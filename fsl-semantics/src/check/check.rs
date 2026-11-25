@@ -3256,7 +3256,7 @@ impl<'a> Typer<'a> {
             clause_kind,
             state: None,
             units: UnitScope::new(scope.types.units()),
-            body: BodyBuilder::default(),
+            body: BodyBuilder::with_capacity(1),
             populations: None,
             named: None,
             history: Vec::new(),

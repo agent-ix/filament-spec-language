@@ -680,6 +680,15 @@ impl BodyBuilder {
     }
 }
 
+// Most typed expressions emit at least one body node.
+impl BodyBuilder {
+    pub(in crate::check) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            nodes: Vec::with_capacity(capacity),
+        }
+    }
+}
+
 /// A node of a [`CheckedBody`] together with the body it lives in, so its
 /// operands can be reached.
 #[derive(Clone, Copy)]

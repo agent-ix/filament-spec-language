@@ -15,18 +15,18 @@ use crate::lexer::Limits;
 use crate::token::{Kind, LexError};
 use filament_exact::Cancel;
 use fsl_foundation::selection::{
-    valid_selection_identity, ImportSelection, ModelSelection, ProfileSelection, SourceSelections,
+    ImportSelection, ModelSelection, ProfileSelection, SourceSelections, valid_selection_identity,
 };
 use fsl_foundation::{Phase, Source, Span, SyntaxLimit};
 
 #[derive(Clone, Debug)]
-struct Significant {
+struct Significant<'source> {
     kind: Option<Kind>,
     span: Span,
-    spelling: Box<str>,
+    spelling: &'source str,
 }
 
-impl Significant {
+impl Significant<'_> {
     /// FR-035-AC-7: whether this token can name a function or predicate or
     /// select its profile alias. `helper`, `rec`, `cast` and `Tuple` are
     /// ordinary identifiers under `1-draft` (FSpec FR-339-AC-5), so every
@@ -36,9 +36,9 @@ impl Significant {
     }
 }
 
-type Scan = (
+type Scan<'source> = (
     Vec<super::CstToken>,
-    Vec<Significant>,
+    Vec<Significant<'source>>,
     Vec<CompleteDiagnostic>,
     Vec<Recovery>,
 );
@@ -73,7 +73,7 @@ impl Failure {
 }
 
 fn format_expected(
-    tokens: &[Significant],
+    tokens: &[Significant<'_>],
     position: usize,
     expected: &BTreeSet<String>,
     reserved_words: &BTreeSet<&'static str>,
@@ -163,12 +163,10 @@ pub(super) fn parse(
     let (tokens, significant, mut diagnostics, mut recoveries) =
         scan(&source, limits, compounds, cancel)?;
     if diagnostics.len() > limits.diagnostics {
-        let cut_span = diagnostics[limits.diagnostics]
-            .byte_span()
-            .unwrap_or(Span {
-                start: source.text().len(),
-                end: source.text().len(),
-            });
+        let cut_span = diagnostics[limits.diagnostics].byte_span().unwrap_or(Span {
+            start: source.text().len(),
+            end: source.text().len(),
+        });
         diagnostics.truncate(limits.diagnostics);
         diagnostics.push(*super::diagnostic::error(
             &source,
@@ -191,11 +189,17 @@ pub(super) fn parse(
         limits,
         cancel,
     );
+    let declaration_words = declaration_starts(grammar);
+    let declaration_token_starts: Vec<_> = significant
+        .iter()
+        .filter(|token| declaration_words.contains(token.spelling))
+        .map(|token| token.span.start)
+        .collect();
     let (matched, parse_significant, mut parser_diagnostics, parser_recoveries) =
         parse_with_declaration_recovery(
             &source,
             grammar,
-            significant.clone(),
+            significant,
             &diagnostics,
             reserved_words,
             limits,
@@ -214,46 +218,46 @@ pub(super) fn parse(
         lower_tree(&source, &parse_significant, &forest)
     } else {
         (
-            vec![RawNode {
-                production: Production::CompleteUnit,
-                span: Span {
+            vec![RawNode::from_raw(
+                Production::CompleteUnit,
+                Span {
                     start: 0,
                     end: source.text().len(),
                 },
-                children: Vec::new(),
-            }],
+                Vec::new(),
+                0,
+            )],
             0,
         )
     };
     // A declaration the recovery skipped is kept as a `Declaration` node,
     // whether or not the declarations around it matched (FR-762-AC-3, AC-9).
     {
-        let starts = declaration_starts(grammar);
         let recovered_declarations: Vec<_> = recoveries
             .iter()
             .filter(|recovery| recovery.expected == "next declaration")
             .filter(|recovery| {
-                significant.iter().any(|token| {
-                    token.span.start == recovery.span.start
-                        && starts.contains(token.spelling.as_ref())
-                })
+                declaration_token_starts
+                    .binary_search(&recovery.span.start)
+                    .is_ok()
             })
             .map(|recovery| recovery.span)
             .collect();
         for span in recovered_declarations {
             let child = nodes.len();
-            nodes.push(RawNode {
-                production: Production::Declaration,
+            nodes.push(RawNode::from_raw(
+                Production::Declaration,
                 span,
-                children: Vec::new(),
-            });
+                Vec::new(),
+                child,
+            ));
             let at = nodes.get(root).map_or(0, |unit| {
                 unit.children
                     .iter()
                     .take_while(|sibling| match sibling {
                         CstElement::Node(index) => nodes
                             .get(*index)
-                            .is_none_or(|node| node.span.start < span.start),
+                            .is_none_or(|node| node.span().start < span.start),
                         CstElement::Token(_) => true,
                     })
                     .count()
@@ -424,35 +428,39 @@ fn reference_literal_spacing(source: &Source, cst: &LosslessCst) -> Vec<Complete
 /// Parse a unit, recovering independently at declaration boundaries. The
 /// recovery path removes only a failed declaration from the parser's view;
 /// the original token stream remains the lossless CST source.
-type DeclarationRecovery = (
+type DeclarationRecovery<'source> = (
     Option<Forest>,
-    Vec<Significant>,
+    Vec<Significant<'source>>,
     Vec<CompleteDiagnostic>,
     Vec<Recovery>,
 );
 
-fn parse_with_declaration_recovery(
+fn parse_with_declaration_recovery<'source>(
     source: &Source,
     grammar: &Grammar,
-    significant: Vec<Significant>,
+    significant: Vec<Significant<'source>>,
     scanned: &[CompleteDiagnostic],
     reserved_words: &std::collections::BTreeSet<&'static str>,
     limits: Limits,
     cancel: &Cancel,
-) -> Result<DeclarationRecovery, Box<CompleteDiagnostic>> {
+) -> Result<DeclarationRecovery<'source>, Box<CompleteDiagnostic>> {
     let lexical_spans: Vec<_> = scanned
         .iter()
         .filter(|diagnostic| diagnostic.phase == Phase::Lex)
         .filter_map(CompleteDiagnostic::byte_span)
         .collect();
-    let mut tokens: Vec<_> = significant
-        .into_iter()
-        .filter(|token| {
-            !lexical_spans
-                .iter()
-                .any(|span| token.span.start < span.end && span.start < token.span.end)
-        })
-        .collect();
+    let mut tokens = if lexical_spans.is_empty() {
+        significant
+    } else {
+        significant
+            .into_iter()
+            .filter(|token| {
+                !lexical_spans
+                    .iter()
+                    .any(|span| token.span.start < span.end && span.start < token.span.end)
+            })
+            .collect()
+    };
     let mut diagnostics = Vec::new();
     let mut recoveries = Vec::new();
     let mut recovered_any = false;
@@ -762,8 +770,7 @@ fn parse_with_declaration_recovery(
                             },
                             str::to_owned,
                         );
-                        if scanned.len().saturating_add(diagnostics.len()) < limits.diagnostics
-                        {
+                        if scanned.len().saturating_add(diagnostics.len()) < limits.diagnostics {
                             diagnostics.push(*super::diagnostic::error(
                                 source,
                                 CompleteCode::InvalidSyntax,
@@ -805,23 +812,23 @@ fn parse_with_declaration_recovery(
                         .collect::<Vec<_>>()
                         .join(" or ");
                     let message = derived_form(&tokens, &failure)
-                    .or_else(|| {
-                        declared_type_name_hint(
-                            &tokens,
-                            &Failure::expected(failure.position, expected.clone()),
-                        )
-                    })
-                    .map_or_else(
-                        || {
-                            format_expected(
+                        .or_else(|| {
+                            declared_type_name_hint(
                                 &tokens,
-                                failure.position,
-                                &failure.expected,
-                                reserved_words,
+                                &Failure::expected(failure.position, expected.clone()),
                             )
-                        },
-                        str::to_owned,
-                    );
+                        })
+                        .map_or_else(
+                            || {
+                                format_expected(
+                                    &tokens,
+                                    failure.position,
+                                    &failure.expected,
+                                    reserved_words,
+                                )
+                            },
+                            str::to_owned,
+                        );
                     if scanned.len().saturating_add(diagnostics.len()) < limits.diagnostics {
                         diagnostics.push(*super::diagnostic::error(
                             source,
@@ -1266,11 +1273,12 @@ fn selection_prelude_nodes(
     cancel: &Cancel,
 ) -> Vec<RawNode> {
     fn raw(source: &Source, tokens: &[Significant], node: &Matched) -> RawNode {
-        RawNode {
-            production: node.production,
-            span: token_span(source, tokens, node.start, node.end),
-            children: Vec::new(),
-        }
+        RawNode::from_raw(
+            node.production,
+            token_span(source, tokens, node.start, node.end),
+            Vec::new(),
+            0,
+        )
     }
 
     let mut engine = Engine::new(grammar, reserved_words, tokens, limits, cancel);
@@ -1427,8 +1435,9 @@ fn extract_selections(
 
     let mut selections = SourceSelections::default();
     for node in nodes {
-        let start = tokens.partition_point(|token| token.span.end <= node.span.start);
-        let end = tokens.partition_point(|token| token.span.start < node.span.end);
+        let node_span = node.span();
+        let start = tokens.partition_point(|token| token.span.end <= node_span.start);
+        let end = tokens.partition_point(|token| token.span.start < node_span.end);
         let selected = &tokens[start..end];
         let Some(captured) = capture(node.production, selected) else {
             // A selection node whose tokens do not fit its schema is never
@@ -1442,8 +1451,8 @@ fn extract_selections(
                     HostCause::SelectionIdentity.code(),
                     CompleteCause::Host(HostCause::SelectionIdentity),
                     Phase::Profile,
-                    node.span.start,
-                    node.span.end,
+                    node_span.start,
+                    node_span.end,
                     "selection declaration does not carry its identity string",
                 ));
             }
@@ -1458,7 +1467,7 @@ fn extract_selections(
                     Ok(identity) => selections.profiles.push(ProfileSelection {
                         alias: alias.spelling.to_string(),
                         identity,
-                        span: node.span,
+                        span: node_span,
                         identity_span: captured.identity.span,
                     }),
                     Err(invalid) => record_invalid(source, invalid, diagnostics),
@@ -1468,7 +1477,7 @@ fn extract_selections(
                 Ok(identity) => selections.imports.push(ImportSelection {
                     alias: captured.alias.map(|alias| alias.spelling.to_string()),
                     identity,
-                    span: node.span,
+                    span: node_span,
                     identity_span: captured.identity.span,
                 }),
                 Err(invalid) => record_invalid(source, invalid, diagnostics),
@@ -1481,7 +1490,7 @@ fn extract_selections(
                     Ok(identity) => selections.models.push(ModelSelection {
                         alias: alias.spelling.to_string(),
                         identity,
-                        span: node.span,
+                        span: node_span,
                         identity_span: captured.identity.span,
                     }),
                     Err(invalid) => record_invalid(source, invalid, diagnostics),
@@ -1641,12 +1650,12 @@ fn enforce_leaf_budget(
     Ok(())
 }
 
-fn scan(
-    source: &Source,
+fn scan<'source>(
+    source: &'source Source,
     limits: Limits,
     compounds: &[&'static str],
     cancel: &Cancel,
-) -> Result<Scan, Box<CompleteDiagnostic>> {
+) -> Result<Scan<'source>, Box<CompleteDiagnostic>> {
     enforce_leaf_budget(source, limits.tokens, compounds, cancel)?;
     let mut tokens = Vec::new();
     let mut significant = Vec::new();
@@ -1775,7 +1784,7 @@ fn scan(
                         start: span.start,
                         end: span.start + 2,
                     },
-                    spelling: "0x".into(),
+                    spelling: &spelling[..2],
                 })
                 .chain(
                     spelling[2..]
@@ -1786,7 +1795,7 @@ fn scan(
                                 start: span.start + 2 + offset,
                                 end: span.start + 3 + offset,
                             },
-                            spelling: character.to_string().into(),
+                            spelling: &spelling[offset + 2..offset + 3],
                         }),
                 )
                 .collect::<Vec<_>>()
@@ -1794,7 +1803,7 @@ fn scan(
                 vec![Significant {
                     kind,
                     span,
-                    spelling: spelling.into(),
+                    spelling,
                 }]
             };
             significant.extend(parts);
@@ -1870,10 +1879,10 @@ fn coalesce_complete_cst_tokens(
     output
 }
 
-fn coalesce_complete_compounds(
-    tokens: Vec<Significant>,
+fn coalesce_complete_compounds<'source>(
+    tokens: Vec<Significant<'source>>,
     compounds: &[&'static str],
-) -> Vec<Significant> {
+) -> Vec<Significant<'source>> {
     let mut output = Vec::with_capacity(tokens.len());
     let mut index = 0;
     while index < tokens.len() {
@@ -1899,7 +1908,7 @@ fn coalesce_complete_compounds(
                     start: tokens[index].span.start,
                     end: tokens[end - 1].span.end,
                 },
-                spelling: (*compound).into(),
+                spelling: *compound,
             });
             index = end;
         } else {
@@ -3029,11 +3038,12 @@ fn lower_tree(source: &Source, tokens: &[Significant], forest: &Forest) -> (Vec<
             token_span(source, tokens, matched.start, matched.end)
         };
         let index = nodes.len();
-        nodes.push(RawNode {
-            production: matched.production,
+        nodes.push(RawNode::from_raw(
+            matched.production,
             span,
-            children: done.children,
-        });
+            done.children,
+            index,
+        ));
         if let Some(parent) = path.last_mut() {
             parent.children.push(CstElement::Node(index));
         }

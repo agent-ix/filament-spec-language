@@ -668,6 +668,13 @@ impl fmt::Debug for SemanticGraph {
 }
 
 impl SemanticGraph {
+    fn with_node_capacity(capacity: usize) -> Self {
+        Self {
+            nodes: HashMap::with_capacity(capacity),
+            ..Self::default()
+        }
+    }
+
     fn replace_declared_node(&mut self, key: NodeKey, content: NodeContent) {
         self.nodes
             .insert(key.clone(), SemanticNode::declared(key, content));
@@ -2278,7 +2285,7 @@ impl<'a> Lowering<'a> {
     ) -> Self {
         Self {
             package_name: package_name.to_owned(),
-            node_index: HashMap::new(),
+            node_index: HashMap::with_capacity(function_count),
             ordinals: HashMap::new(),
             scope,
             owner: owner.clone(),
@@ -2288,7 +2295,7 @@ impl<'a> Lowering<'a> {
             units,
             correspondence: ModelCorrespondence::default(),
             protocol_profile,
-            graph: SemanticGraph::default(),
+            graph: SemanticGraph::with_node_capacity(function_count),
             occurrences,
             functions: vec![None; function_count],
             composites: HashMap::new(),

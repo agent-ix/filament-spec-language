@@ -439,24 +439,41 @@ impl CstToken {
 /// Named interior grammar node.
 #[derive(Clone, Debug)]
 pub struct CstNode {
-    production: Production,
-    span: Span,
-    children: Vec<CstElement>,
-    identity: NodeIdentity,
-    /// Parent node index; `None` only for the root.
-    parent: Option<usize>,
+    pub(crate) production: Production,
+    pub(crate) children: Vec<CstElement>,
+    pub(crate) identity: NodeIdentity,
+    /// Parent node index; `usize::MAX` only for the root or before linking.
+    pub(crate) parent: usize,
     /// Ordinal among the parent's node children.
-    ordinal: u32,
+    pub(crate) ordinal: u32,
 }
 
 impl CstNode {
+    pub(crate) fn from_raw(
+        production: Production,
+        span: Span,
+        children: Vec<CstElement>,
+        node: usize,
+    ) -> Self {
+        Self {
+            production,
+            children,
+            identity: NodeIdentity {
+                span,
+                node: NodeIndex(node),
+            },
+            parent: usize::MAX,
+            ordinal: 0,
+        }
+    }
+
     /// Named grammar production.
     pub fn production(&self) -> Production {
         self.production
     }
     /// Exact half-open source range.
     pub fn span(&self) -> Span {
-        self.span
+        self.identity.span
     }
     /// Ordered lossless children.
     pub fn children(&self) -> &[CstElement] {
@@ -502,39 +519,11 @@ impl LosslessCst {
     pub(crate) fn new(
         source: Source,
         tokens: Vec<CstToken>,
-        mut nodes: Vec<RawNode>,
+        mut nodes: Vec<CstNode>,
         root: usize,
         recoveries: Vec<Recovery>,
     ) -> Self {
         materialize_elements(&tokens, &mut nodes);
-        let mut links = vec![(None, 0_u32); nodes.len()];
-        for (index, node) in nodes.iter().enumerate() {
-            let children = node.children.iter().filter_map(|child| match child {
-                CstElement::Node(child) => Some(*child),
-                CstElement::Token(_) => None,
-            });
-            for (ordinal, child) in children.enumerate() {
-                if let Some(link) = links.get_mut(child) {
-                    *link = (Some(index), u32::try_from(ordinal).unwrap_or(u32::MAX));
-                }
-            }
-        }
-        let nodes = nodes
-            .into_iter()
-            .zip(links)
-            .enumerate()
-            .map(|(index, (node, (parent, ordinal)))| CstNode {
-                production: node.production,
-                span: node.span,
-                children: node.children,
-                identity: NodeIdentity {
-                    span: node.span,
-                    node: NodeIndex(index),
-                },
-                parent,
-                ordinal,
-            })
-            .collect();
         Self {
             source,
             tokens,
@@ -640,7 +629,7 @@ impl LosslessCst {
     pub fn structural_path(&self, node: &CstNode) -> Vec<u32> {
         let mut path: Vec<u32> = self
             .ancestry(node)
-            .filter(|step| step.parent.is_some())
+            .filter(|step| step.parent != usize::MAX)
             .map(|step| step.ordinal)
             .collect();
         path.reverse();
@@ -656,7 +645,9 @@ impl LosslessCst {
     /// `node` followed by each of its ancestors up to the root.
     fn ancestry<'s>(&'s self, node: &'s CstNode) -> impl Iterator<Item = &'s CstNode> + 's {
         std::iter::successors(Some(node), |step| {
-            step.parent.and_then(|parent| self.nodes.get(parent))
+            (step.parent != usize::MAX)
+                .then_some(step.parent)
+                .and_then(|parent| self.nodes.get(parent))
         })
     }
     /// FR-302 reuse: for each node of this revision, the node of
@@ -709,7 +700,7 @@ impl LosslessCst {
         let mut located = std::collections::HashMap::new();
         for (index, node) in successor.nodes.iter().enumerate() {
             located
-                .entry((node.span.start, node.span.end, after_paths[index]))
+                .entry((node.span().start, node.span().end, after_paths[index]))
                 .and_modify(|found: &mut Option<usize>| *found = None)
                 .or_insert(Some(index));
         }
@@ -719,12 +710,13 @@ impl LosslessCst {
             .iter()
             .enumerate()
             .map(|(index, node)| {
-                let span = if node.span.end <= start {
-                    node.span
-                } else if node.span.start >= end {
+                let node_span = node.span();
+                let span = if node_span.end <= start {
+                    node_span
+                } else if node_span.start >= end {
                     Span {
-                        start: node.span.start - end + resumed,
-                        end: node.span.end - end + resumed,
+                        start: node_span.start - end + resumed,
+                        end: node_span.end - end + resumed,
                     }
                 } else {
                     return None;
@@ -753,7 +745,7 @@ impl LosslessCst {
         let mut ids = vec![usize::MAX; self.nodes.len()];
         for index in (0..self.nodes.len()).rev() {
             let node = &self.nodes[index];
-            let parent = node.parent.map(|parent| ids[parent]);
+            let parent = (node.parent != usize::MAX).then(|| ids[node.parent]);
             let next = paths.len();
             ids[index] = *paths
                 .entry((parent, label(node.production)))
@@ -765,8 +757,8 @@ impl LosslessCst {
     pub fn node_covering(&self, span: Span) -> Option<&CstNode> {
         self.nodes
             .iter()
-            .filter(|node| node.span.start <= span.start && node.span.end >= span.end)
-            .min_by_key(|node| node.span.end.saturating_sub(node.span.start))
+            .filter(|node| node.span().start <= span.start && node.span().end >= span.end)
+            .min_by_key(|node| node.span().end.saturating_sub(node.span().start))
     }
 
     /// Apply a single whitespace-only insertion to this CST without
@@ -807,17 +799,18 @@ impl LosslessCst {
         }
         let mut nodes = Vec::with_capacity(self.nodes.len());
         for existing in &self.nodes {
-            let mut span = existing.span;
+            let mut span = existing.span();
             if span.start >= at {
                 span.start = span.start.checked_add(added)?;
                 span.end = span.end.checked_add(added)?;
             } else if span.end > at {
                 span.end = span.end.checked_add(added)?;
             }
-            nodes.push(RawNode {
-                production: existing.production,
+            let index = nodes.len();
+            nodes.push(CstNode::from_raw(
+                existing.production,
                 span,
-                children: existing
+                existing
                     .children
                     .iter()
                     .filter_map(|element| match element {
@@ -825,9 +818,10 @@ impl LosslessCst {
                         CstElement::Token(_) => None,
                     })
                     .collect(),
-            });
+                index,
+            ));
         }
-        nodes.get_mut(self.root)?.span = Span {
+        nodes.get_mut(self.root)?.identity.span = Span {
             start: 0,
             end: source.text().len(),
         };
@@ -835,12 +829,7 @@ impl LosslessCst {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct RawNode {
-    pub production: Production,
-    pub span: Span,
-    pub children: Vec<CstElement>,
-}
+pub(crate) type RawNode = CstNode;
 
 pub(crate) fn token(class: TokenClass, kind: TokenKind, span: Span, spelling: &[u8]) -> CstToken {
     CstToken {
@@ -851,28 +840,48 @@ pub(crate) fn token(class: TokenClass, kind: TokenKind, span: Span, spelling: &[
     }
 }
 
-fn materialize_elements(tokens: &[CstToken], nodes: &mut [RawNode]) {
+fn materialize_elements(tokens: &[CstToken], nodes: &mut [CstNode]) {
     for index in 0..nodes.len() {
-        let child_nodes: Vec<_> = nodes[index]
-            .children
+        let mut children = std::mem::take(&mut nodes[index].children);
+        let child_nodes: Vec<_> = children
             .iter()
             .filter_map(|child| match child {
                 CstElement::Node(node) => Some(*node),
                 CstElement::Token(_) => None,
             })
             .collect();
-        let span = nodes[index].span;
-        let mut children = Vec::new();
+        children.clear();
+        let span = nodes[index].span();
+        let mut child_spans = Vec::with_capacity(child_nodes.len());
+        for &child in &child_nodes {
+            child_spans.push(nodes[child].span());
+        }
+        let mut token_count = 0_usize;
         let mut cursor = span.start;
-        for child in child_nodes {
-            let child_span = nodes[child].span;
+        for child_span in &child_spans {
+            token_count =
+                token_count.saturating_add(count_tokens(tokens, cursor, child_span.start));
+            cursor = child_span.end.max(cursor);
+        }
+        token_count = token_count.saturating_add(count_tokens(tokens, cursor, span.end));
+        children.reserve(child_nodes.len().saturating_add(token_count));
+        cursor = span.start;
+        for (ordinal, (child, child_span)) in child_nodes.into_iter().zip(child_spans).enumerate() {
             append_tokens(tokens, cursor, child_span.start, &mut children);
             children.push(CstElement::Node(child));
             cursor = child_span.end.max(cursor);
+            nodes[child].parent = index;
+            nodes[child].ordinal = u32::try_from(ordinal).unwrap_or(u32::MAX);
         }
         append_tokens(tokens, cursor, span.end, &mut children);
         nodes[index].children = children;
     }
+}
+
+fn count_tokens(tokens: &[CstToken], start: usize, end: usize) -> usize {
+    let first = tokens.partition_point(|token| token.span.end <= start);
+    let last = tokens.partition_point(|token| token.span.end <= end);
+    last.saturating_sub(first)
 }
 
 fn append_tokens(tokens: &[CstToken], start: usize, end: usize, output: &mut Vec<CstElement>) {
@@ -949,19 +958,17 @@ impl LosslessCst {
             fsl_foundation::source::MAX_SOURCE_BYTES,
         )
         .expect("fixture text is within the byte limit");
-        let root = RawNode {
-            production: Production::CompleteUnit,
-            span: Span {
+        let root = RawNode::from_raw(
+            Production::CompleteUnit,
+            Span {
                 start: 0,
                 end: text.len(),
             },
-            children: vec![CstElement::Node(1)],
-        };
-        let declaration = RawNode {
-            production: Production::Declaration,
-            span: declaration_span,
-            children: Vec::new(),
-        };
+            vec![CstElement::Node(1)],
+            0,
+        );
+        let declaration =
+            RawNode::from_raw(Production::Declaration, declaration_span, Vec::new(), 1);
         Self::new(source, tokens, vec![root, declaration], 0, recoveries)
     }
 }
@@ -969,7 +976,7 @@ impl LosslessCst {
 #[cfg(test)]
 mod tests {
     use super::{LosslessCst, Production, SourceChange};
-    use crate::{parse, Limits};
+    use crate::{Limits, parse};
     use fsl_foundation::{SourceIdentity, Span};
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile Complete = \"filament.value.complete/v1\";\n";
