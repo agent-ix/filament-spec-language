@@ -26,7 +26,7 @@ struct Significant<'source> {
     spelling: &'source str,
 }
 
-impl Significant<'_> {
+impl Significant {
     /// FR-035-AC-7: whether this token can name a function or predicate or
     /// select its profile alias. `helper`, `rec`, `cast` and `Tuple` are
     /// ordinary identifiers under `1-draft` (FSpec FR-339-AC-5), so every
@@ -79,7 +79,7 @@ fn format_expected(
     reserved_words: &BTreeSet<&'static str>,
 ) -> String {
     if let Some(token) = tokens.get(position) {
-        if reserved_words.contains(token.spelling.as_ref())
+        if reserved_words.contains(token.spelling)
             && expected.iter().any(|item| {
                 item == "identifier"
                     || item.starts_with("identifier or ")
@@ -873,7 +873,7 @@ fn parse_with_declaration_recovery<'source>(
 /// The cause of a parse failure at `position`: a malformed numeric spelling is a
 /// lexical `invalid-token` (FR-091-AC-58) wherever the failure is recovered, the
 /// end of input is `unexpected-end`, and anything else `unexpected-token`.
-fn failure_cause(tokens: &[Significant], position: usize) -> CompleteCause {
+fn failure_cause(tokens: &[Significant<'_>], position: usize) -> CompleteCause {
     if position == tokens.len() {
         CompleteCause::UnexpectedEnd
     } else if malformed_decimal_argument(tokens, position) {
@@ -883,7 +883,7 @@ fn failure_cause(tokens: &[Significant], position: usize) -> CompleteCause {
     }
 }
 
-fn failure_span(source: &Source, tokens: &[Significant], position: usize) -> Span {
+fn failure_span(source: &Source, tokens: &[Significant<'_>], position: usize) -> Span {
     tokens.get(position).map_or(
         Span {
             start: source.text().len(),
@@ -1030,16 +1030,13 @@ fn push_recovery(recoveries: &mut Vec<Recovery>, bound: usize, recovery: Recover
     }
 }
 
-fn is_header_start(token: &Significant) -> bool {
-    matches!(
-        token.spelling.as_ref(),
-        "language" | "profile" | "import" | "model"
-    )
+fn is_header_start(token: &Significant<'_>) -> bool {
+    matches!(token.spelling, "language" | "profile" | "import" | "model")
 }
 
 fn header_start_for_failure(
     grammar: &Grammar,
-    tokens: &[Significant],
+    tokens: &[Significant<'_>],
     position: usize,
 ) -> Option<usize> {
     let header = tokens
@@ -1054,21 +1051,21 @@ fn header_start_for_failure(
         .enumerate()
         .take(position.saturating_add(1))
         .skip(header.saturating_add(1))
-        .any(|(_, token)| declaration_words.contains(token.spelling.as_ref()));
+        .any(|(_, token)| declaration_words.contains(token.spelling));
     (!declaration_after_header).then_some(header)
 }
 
 fn next_header_resumption(
     grammar: &Grammar,
-    tokens: &[Significant],
+    tokens: &[Significant<'_>],
     start: usize,
     failure: usize,
 ) -> Option<usize> {
     let starts = declaration_starts(grammar);
     let mut delimiters = Vec::new();
     for (position, token) in tokens.iter().enumerate().skip(start) {
-        match token.spelling.as_ref() {
-            "(" | "[" | "{" => delimiters.push(token.spelling.as_ref()),
+        match token.spelling {
+            "(" | "[" | "{" => delimiters.push(token.spelling),
             ")" if delimiters.last() == Some(&"(") => {
                 delimiters.pop();
             }
@@ -1085,7 +1082,7 @@ fn next_header_resumption(
         }
         if position > failure
             && delimiters.is_empty()
-            && (starts.contains(token.spelling.as_ref()) || is_header_start(token))
+            && (starts.contains(token.spelling) || is_header_start(token))
         {
             return Some(position);
         }
@@ -1096,7 +1093,7 @@ fn next_header_resumption(
 fn next_declaration_start(
     grammar: &Grammar,
     source: &Source,
-    tokens: &[Significant],
+    tokens: &[Significant<'_>],
     from: usize,
     declaration: usize,
 ) -> Option<usize> {
@@ -1107,18 +1104,18 @@ fn next_declaration_start(
         let line_start = source.text()[previous_end..token.span.start]
             .bytes()
             .any(|byte| matches!(byte, b'\n' | b'\r'));
-        if position >= from && delimiters.is_empty() && starts.contains(token.spelling.as_ref()) {
+        if position >= from && delimiters.is_empty() && starts.contains(token.spelling) {
             return Some(position);
         }
         if position >= from
             && !delimiters.is_empty()
             && line_start
-            && starts.contains(token.spelling.as_ref())
+            && starts.contains(token.spelling)
         {
             return Some(position);
         }
-        match token.spelling.as_ref() {
-            "(" | "[" | "{" => delimiters.push(token.spelling.as_ref()),
+        match token.spelling {
+            "(" | "[" | "{" => delimiters.push(token.spelling),
             ")" if delimiters.last() == Some(&"(") => {
                 delimiters.pop();
             }
@@ -1185,14 +1182,14 @@ fn declaration_starts(grammar: &Grammar) -> BTreeSet<String> {
 /// protocol keyword. Only a delimiter attributable to the preceding
 /// declaration is recoverable; header, selection and EOF errors stay at the
 /// unit boundary.
-fn recover_at_protocol_delimiter(
+fn recover_at_protocol_delimiter<'source>(
     grammar: &Grammar,
     reserved_words: &BTreeSet<&'static str>,
-    significant: &[Significant],
+    significant: &[Significant<'source>],
     limits: Limits,
     cancel: &Cancel,
     failure_position: usize,
-) -> Option<(Forest, Vec<Significant>, Span)> {
+) -> Option<(Forest, Vec<Significant<'source>>, Span)> {
     let is_protocol = |token: &Significant| token.kind == Some(Kind::Protocol);
     let next = significant
         .iter()
@@ -1268,11 +1265,11 @@ fn selection_prelude_nodes(
     source: &Source,
     grammar: &Grammar,
     reserved_words: &BTreeSet<&'static str>,
-    tokens: &[Significant],
+    tokens: &[Significant<'_>],
     limits: Limits,
     cancel: &Cancel,
 ) -> Vec<RawNode> {
-    fn raw(source: &Source, tokens: &[Significant], node: &Matched) -> RawNode {
+    fn raw(source: &Source, tokens: &[Significant<'_>], node: &Matched) -> RawNode {
         RawNode::from_raw(
             node.production,
             token_span(source, tokens, node.start, node.end),
@@ -1312,19 +1309,19 @@ fn selection_prelude_nodes(
 
 fn extract_selections(
     source: &Source,
-    tokens: &[Significant],
+    tokens: &[Significant<'_>],
     nodes: &[RawNode],
     diagnostics: &mut Vec<CompleteDiagnostic>,
 ) -> SourceSelections {
     struct SelectionCapture<'a> {
-        alias: Option<&'a Significant>,
-        identity: &'a Significant,
+        alias: Option<&'a Significant<'_>>,
+        identity: &'a Significant<'_>,
     }
 
     #[ix_trace_rs::string_edge]
     fn capture<'a>(
         production: Production,
-        selected: &'a [Significant],
+        selected: &'a [Significant<'_>],
     ) -> Option<SelectionCapture<'a>> {
         let schema = grammar::selection_schema(production)?;
         let mut cursor = 0_usize;
@@ -1335,7 +1332,7 @@ fn extract_selections(
             match part {
                 SelectionPart::Exact(expected) => {
                     let token = selected.get(cursor)?;
-                    if token.spelling.as_ref() != *expected {
+                    if token.spelling != *expected {
                         return None;
                     }
                     cursor += 1;
@@ -1351,7 +1348,7 @@ fn extract_selections(
                 SelectionPart::OptionalAlias => {
                     if selected
                         .get(cursor)
-                        .is_some_and(|token| token.spelling.as_ref() == "as")
+                        .is_some_and(|token| token.spelling == "as")
                     {
                         alias = Some(selected.get(cursor + 1)?);
                         cursor += 2;
@@ -1365,7 +1362,7 @@ fn extract_selections(
         })
     }
 
-    fn text(token: &Significant) -> Option<&str> {
+    fn text(token: &Significant<'_>) -> Option<&str> {
         match &token.kind {
             Some(Kind::Text(value)) => Some(value),
             _ => None,
@@ -1373,14 +1370,14 @@ fn extract_selections(
     }
 
     struct InvalidDefinition<'a> {
-        token: &'a Significant,
+        token: &'a Significant<'_>,
         cause: HostCause,
         message: &'static str,
     }
 
     /// A header profile's identity (FSpec shared grammar
     /// `profile = 'profile', ident, '=', string, ';'`).
-    fn profile_identity(identity: &Significant) -> Result<String, InvalidDefinition<'_>> {
+    fn profile_identity(identity: &Significant<'_>) -> Result<String, InvalidDefinition<'_>> {
         text(identity)
             .filter(|value| valid_selection_identity(value))
             .map(str::to_owned)
@@ -1393,7 +1390,7 @@ fn extract_selections(
 
     /// An `import` selection (ADR-015 D-2): the library identity alone,
     /// under the profile bounds. The library is selected by identity.
-    fn import_identity(identity: &Significant) -> Result<String, InvalidDefinition<'_>> {
+    fn import_identity(identity: &Significant<'_>) -> Result<String, InvalidDefinition<'_>> {
         text(identity)
             .filter(|value| valid_selection_identity(value))
             .map(str::to_owned)
@@ -1406,7 +1403,7 @@ fn extract_selections(
 
     /// A `model` selection: the domain package identity alone (FSpec
     /// FR-154). It carries no version and no digest.
-    fn model_identity(identity: &Significant) -> Result<String, InvalidDefinition<'_>> {
+    fn model_identity(identity: &Significant<'_>) -> Result<String, InvalidDefinition<'_>> {
         text(identity)
             .filter(|value| valid_selection_identity(value))
             .map(str::to_owned)
@@ -1786,18 +1783,14 @@ fn scan<'source>(
                     },
                     spelling: &spelling[..2],
                 })
-                .chain(
-                    spelling[2..]
-                        .char_indices()
-                        .map(|(offset, character)| Significant {
-                            kind: None,
-                            span: Span {
-                                start: span.start + 2 + offset,
-                                end: span.start + 3 + offset,
-                            },
-                            spelling: &spelling[offset + 2..offset + 3],
-                        }),
-                )
+                .chain(spelling[2..].char_indices().map(|(offset, _)| Significant {
+                    kind: None,
+                    span: Span {
+                        start: span.start + 2 + offset,
+                        end: span.start + 3 + offset,
+                    },
+                    spelling: &spelling[offset + 2..offset + 3],
+                }))
                 .collect::<Vec<_>>()
             } else {
                 vec![Significant {
@@ -1923,16 +1916,16 @@ fn coalesce_complete_compounds<'source>(
 /// the `signed-int` coefficient or the `uint` scale of a `decimal(c, s)`
 /// constructor (FR-091-AC-58): a sign `+`, a second `-` for the scale, or a
 /// fractional literal, written where the constructor expects an argument.
-fn malformed_decimal_argument(tokens: &[Significant], position: usize) -> bool {
+fn malformed_decimal_argument(tokens: &[Significant<'_>], position: usize) -> bool {
     let Some(token) = tokens.get(position) else {
         return false;
     };
-    let numeric = matches!(token.kind, Some(Kind::Fractional))
-        || matches!(token.spelling.as_ref(), "+" | "-");
+    let numeric =
+        matches!(token.kind, Some(Kind::Fractional)) || matches!(token.spelling, "+" | "-");
     if !numeric || position == 0 {
         return false;
     }
-    let spelling = |index: usize| tokens.get(index).map(|each| each.spelling.as_ref());
+    let spelling = |index: usize| tokens.get(index).map(|each| each.spelling);
     match spelling(position - 1) {
         Some("(") => position >= 2 && spelling(position - 2) == Some("decimal"),
         Some(",") => {
@@ -2099,7 +2092,7 @@ fn interval_bounds(source: &Source, cst: &LosslessCst) -> Vec<CompleteDiagnostic
 /// a temporal formula admits an operator, naming the derived form that
 /// expresses it (FSpec FR-092 "Derived forms"); `None` for any other failure.
 #[ix_trace_rs::string_edge]
-fn derived_form(tokens: &[Significant], failure: &Failure) -> Option<&'static str> {
+fn derived_form(tokens: &[Significant<'_>], failure: &Failure) -> Option<&'static str> {
     const FORMULA_STARTS: [&str; 16] = [
         "holds",
         "(",
@@ -2121,15 +2114,15 @@ fn derived_form(tokens: &[Significant], failure: &Failure) -> Option<&'static st
     let word = tokens.get(failure.position)?;
     let follower = tokens.get(failure.position + 1)?;
     let admits = |operator: &str| failure.expected.contains(&format!("`{operator}`"));
-    let starts_formula = || FORMULA_STARTS.contains(&follower.spelling.as_ref());
-    match word.spelling.as_ref() {
+    let starts_formula = || FORMULA_STARTS.contains(&follower.spelling);
+    match word.spelling {
         "previous" if admits("once") && starts_formula() => {
             Some("`previous` is not a temporal operator; strong previous is written `once[1,1] p`")
         }
         "next" if admits("eventually") && starts_formula() => {
             Some("`next` is not a temporal operator; next is written `eventually[1,1] p`")
         }
-        "weak" if follower.spelling.as_ref() == "until" => Some(
+        "weak" if follower.spelling == "until" => Some(
             "`weak until` is not a temporal operator; weak until is written \
              `(p until[a,b] q) or always[a,b] p`, and under the infinite-trace profile \
              `(p until q) or always p`",
@@ -2140,24 +2133,24 @@ fn derived_form(tokens: &[Significant], failure: &Failure) -> Option<&'static st
 
 /// Explain that query type arguments take declared names, not inline types,
 /// when parsing stops at the type argument.
-fn declared_type_name_hint(tokens: &[Significant], failure: &Failure) -> Option<&'static str> {
+fn declared_type_name_hint(tokens: &[Significant<'_>], failure: &Failure) -> Option<&'static str> {
     let position = failure.position;
     let is_query = |at: usize| {
-        tokens.get(at).is_some_and(|token| {
-            matches!(token.spelling.as_ref(), "count" | "sum" | "fold" | "reduce")
-        })
+        tokens
+            .get(at)
+            .is_some_and(|token| matches!(token.spelling, "count" | "sum" | "fold" | "reduce"))
     };
     let type_argument_start = if tokens
         .get(position.checked_sub(1)?)
-        .is_some_and(|token| token.spelling.as_ref() == "<")
+        .is_some_and(|token| token.spelling == "<")
     {
         position.checked_sub(2)?
     } else if tokens
         .get(position)
-        .is_some_and(|token| token.spelling.as_ref() == "[")
+        .is_some_and(|token| token.spelling == "[")
         && tokens
             .get(position.checked_sub(2)?)
-            .is_some_and(|token| token.spelling.as_ref() == "<")
+            .is_some_and(|token| token.spelling == "<")
     {
         position.checked_sub(3)?
     } else {
@@ -2171,29 +2164,29 @@ fn declared_type_name_hint(tokens: &[Significant], failure: &Failure) -> Option<
 /// An empty unknown declaration body is malformed syntax, while a non-empty
 /// unselected extension-shaped form retains the unsupported cause. Keep the
 /// refusal located at the declaration word in either case.
-fn empty_unknown_declaration_body(tokens: &[Significant], position: usize) -> bool {
+fn empty_unknown_declaration_body(tokens: &[Significant<'_>], position: usize) -> bool {
     tokens.get(position).is_some_and(Significant::names)
         && tokens.get(position + 1).is_some_and(Significant::names)
         && tokens
             .get(position + 2)
-            .is_some_and(|token| token.spelling.as_ref() == "{")
+            .is_some_and(|token| token.spelling == "{")
         && tokens
             .get(position + 3)
-            .is_some_and(|token| token.spelling.as_ref() == "}")
+            .is_some_and(|token| token.spelling == "}")
 }
 
 #[ix_trace_rs::string_edge]
-fn selection_code(tokens: &[Significant], position: usize) -> Option<CompleteCode> {
+fn selection_code(tokens: &[Significant<'_>], position: usize) -> Option<CompleteCode> {
     match position {
         1 if tokens
             .first()
-            .is_some_and(|token| token.spelling.as_ref() == "language") =>
+            .is_some_and(|token| token.spelling == "language") =>
         {
             Some(CompleteCode::UnknownLanguage)
         }
         3 if tokens
             .get(2)
-            .is_some_and(|token| token.spelling.as_ref() == "edition") =>
+            .is_some_and(|token| token.spelling == "edition") =>
         {
             Some(CompleteCode::UnknownEdition)
         }
@@ -2384,7 +2377,7 @@ pub(crate) const DEFAULT_WORK_UNITS: usize = 288;
 struct Engine<'a> {
     grammar: &'a Grammar,
     reserved_words: &'a std::collections::BTreeSet<&'static str>,
-    tokens: &'a [Significant],
+    tokens: &'a [Significant<'_>],
     limits: Limits,
     cancel: &'a Cancel,
     frames: Vec<Frame<'a>>,
@@ -2419,7 +2412,7 @@ impl<'a> Engine<'a> {
     fn new(
         grammar: &'a Grammar,
         reserved_words: &'a std::collections::BTreeSet<&'static str>,
-        tokens: &'a [Significant],
+        tokens: &'a [Significant<'_>],
         limits: Limits,
         cancel: &'a Cancel,
     ) -> Self {
@@ -2588,9 +2581,10 @@ impl<'a> Engine<'a> {
     /// word every declaration alternative refused at its first token.
     fn starts_unknown_declaration(&self, position: usize) -> bool {
         self.declaration_starts.get(position).copied() == Some(true)
-            && self.tokens.get(position).is_some_and(|token| {
-                token.names() && !self.reserved_words.contains(token.spelling.as_ref())
-            })
+            && self
+                .tokens
+                .get(position)
+                .is_some_and(|token| token.names() && !self.reserved_words.contains(token.spelling))
     }
 
     fn enter_production(&mut self, production: Production, position: usize) -> Step<'a> {
@@ -2863,15 +2857,15 @@ impl<'a> Engine<'a> {
                 match terminal {
                     Terminal::Exact(value)
                     | Terminal::Literal(value)
-                    | Terminal::ContextualWord(value) => token.spelling.as_ref() == *value,
+                    | Terminal::ContextualWord(value) => token.spelling == *value,
                     Terminal::Identifier => {
                         crate::token::identifier_spelling(&token.spelling)
-                            && !self.reserved_words.contains(token.spelling.as_ref())
+                            && !self.reserved_words.contains(token.spelling)
                     }
                     Terminal::CallableName(allowed) => {
                         token.names()
-                            && (!self.reserved_words.contains(token.spelling.as_ref())
-                                || Some(token.spelling.as_ref()) == *allowed)
+                            && (!self.reserved_words.contains(token.spelling)
+                                || Some(token.spelling) == *allowed)
                     }
                     Terminal::MemberName => crate::token::identifier_spelling(&token.spelling),
                     Terminal::Text => matches!(token.kind, Some(Kind::Text(_))),
@@ -2884,7 +2878,7 @@ impl<'a> Engine<'a> {
                             && !token.spelling.contains(['e', 'E'])
                     }
                     Terminal::Peek(spellings) => {
-                        return if spellings.contains(&token.spelling.as_ref()) {
+                        return if spellings.contains(&token.spelling) {
                             Outcome::Match(position)
                         } else {
                             self.fail(Failure::expected(position, terminal.description()))
@@ -2894,16 +2888,16 @@ impl<'a> Engine<'a> {
                         matches!(&token.kind, Some(Kind::Integer(digits)) if digits.parse::<u64>().is_ok())
                     }
                     Terminal::ClockType { word, qualifier } => {
-                        token.spelling.as_ref() == *word
+                        token.spelling == *word
                             && self
                                 .tokens
                                 .get(position + 1)
-                                .is_none_or(|next| next.spelling.as_ref() != *qualifier)
+                                .is_none_or(|next| next.spelling != *qualifier)
                     }
                     Terminal::TypeIdentifier { except } => {
                         crate::token::identifier_spelling(&token.spelling)
-                            && !self.reserved_words.contains(token.spelling.as_ref())
-                            && token.spelling.as_ref() != *except
+                            && !self.reserved_words.contains(token.spelling)
+                            && token.spelling != *except
                     }
                     Terminal::EmptyCallEnd { namespace, names } => {
                         let intrinsic = position
@@ -2917,27 +2911,27 @@ impl<'a> Engine<'a> {
                                 prefix
                                     .iter()
                                     .zip(namespace.iter())
-                                    .all(|(token, spelling)| token.spelling.as_ref() == *spelling)
+                                    .all(|(token, spelling)| token.spelling == *spelling)
                                     && prefix
                                         .get(namespace.len())
-                                        .is_some_and(|name| names.contains(&name.spelling.as_ref()))
+                                        .is_some_and(|name| names.contains(&name.spelling))
                                     && prefix
                                         .get(namespace.len() + 1)
-                                        .is_some_and(|open| open.spelling.as_ref() == "(")
+                                        .is_some_and(|open| open.spelling == "(")
                                     && start
                                         .checked_sub(1)
                                         .and_then(|before| self.tokens.get(before))
-                                        .is_none_or(|before| before.spelling.as_ref() != "::")
+                                        .is_none_or(|before| before.spelling != "::")
                             });
-                        if intrinsic && token.spelling.as_ref() == ")" {
+                        if intrinsic && token.spelling == ")" {
                             return self.fail(Failure::expected(position, "an expression".into()));
                         }
-                        token.spelling.as_ref() == ")"
+                        token.spelling == ")"
                     }
                     Terminal::ExtensionKeyword(word) | Terminal::ExtensionClause(word) => {
-                        token.spelling.as_ref() == word.as_ref()
+                        token.spelling == word.as_ref()
                     }
-                    Terminal::ExtensionSeparator(_) => token.spelling.as_ref() == ",",
+                    Terminal::ExtensionSeparator(_) => token.spelling == ",",
                     Terminal::End => false,
                 }
             }
@@ -2978,7 +2972,7 @@ impl Terminal {
 
 /// Source span of significant tokens `start..end`; empty at `start`'s
 /// offset when the range is empty.
-fn token_span(source: &Source, tokens: &[Significant], start: usize, end: usize) -> Span {
+fn token_span(source: &Source, tokens: &[Significant<'_>], start: usize, end: usize) -> Span {
     let span_start = tokens
         .get(start)
         .map_or(source.text().len(), |token| token.span.start);
@@ -2998,7 +2992,11 @@ fn token_span(source: &Source, tokens: &[Significant], start: usize, end: usize)
 /// memoized match reused in the tree is never a shared CST node. The walk
 /// keeps its path on a heap stack, so it is iterative and linear in the
 /// nodes it emits.
-fn lower_tree(source: &Source, tokens: &[Significant], forest: &Forest) -> (Vec<RawNode>, usize) {
+fn lower_tree(
+    source: &Source,
+    tokens: &[Significant<'_>],
+    forest: &Forest,
+) -> (Vec<RawNode>, usize) {
     /// A stored match being lowered: its next child link and the CST
     /// children lowered so far.
     struct Visit<'f> {
