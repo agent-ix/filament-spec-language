@@ -26,7 +26,7 @@ struct Significant<'source> {
     spelling: &'source str,
 }
 
-impl Significant {
+impl Significant<'_> {
     /// FR-035-AC-7: whether this token can name a function or predicate or
     /// select its profile alias. `helper`, `rec`, `cast` and `Tuple` are
     /// ordinary identifiers under `1-draft` (FSpec FR-339-AC-5), so every
@@ -1313,16 +1313,16 @@ fn extract_selections(
     nodes: &[RawNode],
     diagnostics: &mut Vec<CompleteDiagnostic>,
 ) -> SourceSelections {
-    struct SelectionCapture<'a> {
-        alias: Option<&'a Significant<'_>>,
-        identity: &'a Significant<'_>,
+    struct SelectionCapture<'a, 'source> {
+        alias: Option<&'a Significant<'source>>,
+        identity: &'a Significant<'source>,
     }
 
     #[ix_trace_rs::string_edge]
-    fn capture<'a>(
+    fn capture<'a, 'source>(
         production: Production,
-        selected: &'a [Significant<'_>],
-    ) -> Option<SelectionCapture<'a>> {
+        selected: &'a [Significant<'source>],
+    ) -> Option<SelectionCapture<'a, 'source>> {
         let schema = grammar::selection_schema(production)?;
         let mut cursor = 0_usize;
         let mut alias = None;
@@ -1362,27 +1362,27 @@ fn extract_selections(
         })
     }
 
-    fn text(token: &Significant<'_>) -> Option<&str> {
+    fn text<'a>(token: &'a Significant<'_>) -> Option<&'a str> {
         match &token.kind {
             Some(Kind::Text(value)) => Some(value),
             _ => None,
         }
     }
 
-    struct InvalidDefinition<'a> {
-        token: &'a Significant<'_>,
+    struct InvalidDefinition {
+        span: Span,
         cause: HostCause,
         message: &'static str,
     }
 
     /// A header profile's identity (FSpec shared grammar
     /// `profile = 'profile', ident, '=', string, ';'`).
-    fn profile_identity(identity: &Significant<'_>) -> Result<String, InvalidDefinition<'_>> {
+    fn profile_identity(identity: &Significant<'_>) -> Result<String, InvalidDefinition> {
         text(identity)
             .filter(|value| valid_selection_identity(value))
             .map(str::to_owned)
             .ok_or(InvalidDefinition {
-                token: identity,
+                span: identity.span,
                 cause: HostCause::SelectionIdentity,
                 message: "profile identity must be non-empty and at most 512 bytes",
             })
@@ -1390,12 +1390,12 @@ fn extract_selections(
 
     /// An `import` selection (ADR-015 D-2): the library identity alone,
     /// under the profile bounds. The library is selected by identity.
-    fn import_identity(identity: &Significant<'_>) -> Result<String, InvalidDefinition<'_>> {
+    fn import_identity(identity: &Significant<'_>) -> Result<String, InvalidDefinition> {
         text(identity)
             .filter(|value| valid_selection_identity(value))
             .map(str::to_owned)
             .ok_or(InvalidDefinition {
-                token: identity,
+                span: identity.span,
                 cause: HostCause::SelectionIdentity,
                 message: "import identity must be non-empty and at most 512 bytes",
             })
@@ -1403,12 +1403,12 @@ fn extract_selections(
 
     /// A `model` selection: the domain package identity alone (FSpec
     /// FR-154). It carries no version and no digest.
-    fn model_identity(identity: &Significant<'_>) -> Result<String, InvalidDefinition<'_>> {
+    fn model_identity(identity: &Significant<'_>) -> Result<String, InvalidDefinition> {
         text(identity)
             .filter(|value| valid_selection_identity(value))
             .map(str::to_owned)
             .ok_or(InvalidDefinition {
-                token: identity,
+                span: identity.span,
                 cause: HostCause::SelectionIdentity,
                 message: "model identity must be a non-empty string of at most 512 bytes",
             })
@@ -1416,7 +1416,7 @@ fn extract_selections(
 
     fn record_invalid(
         source: &Source,
-        invalid: InvalidDefinition<'_>,
+        invalid: InvalidDefinition,
         diagnostics: &mut Vec<CompleteDiagnostic>,
     ) {
         diagnostics.push(*super::diagnostic::error(
@@ -1424,8 +1424,8 @@ fn extract_selections(
             invalid.cause.code(),
             CompleteCause::Host(invalid.cause),
             Phase::Profile,
-            invalid.token.span.start,
-            invalid.token.span.end,
+            invalid.span.start,
+            invalid.span.end,
             invalid.message,
         ));
     }
@@ -2377,7 +2377,7 @@ pub(crate) const DEFAULT_WORK_UNITS: usize = 288;
 struct Engine<'a> {
     grammar: &'a Grammar,
     reserved_words: &'a std::collections::BTreeSet<&'static str>,
-    tokens: &'a [Significant<'_>],
+    tokens: &'a [Significant<'a>],
     limits: Limits,
     cancel: &'a Cancel,
     frames: Vec<Frame<'a>>,
@@ -2412,7 +2412,7 @@ impl<'a> Engine<'a> {
     fn new(
         grammar: &'a Grammar,
         reserved_words: &'a std::collections::BTreeSet<&'static str>,
-        tokens: &'a [Significant<'_>],
+        tokens: &'a [Significant<'a>],
         limits: Limits,
         cancel: &'a Cancel,
     ) -> Self {
