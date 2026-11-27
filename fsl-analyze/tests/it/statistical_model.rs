@@ -3913,7 +3913,7 @@ fn the_provider_entry_settles_an_on_each_claim_over_no_instance() {
 
 /// FSpec FR-361-AC-16 and FR-125 "Instancing": over a subject with no initial
 /// state the same entry settles `no-initial-state`, not `no-instance`.
-#[trace("TC-3241", "FR-875-AC-1")]
+#[trace("FSpec-TC-294", "FSpec-FR-361-AC-16", "FR-125-AC-4", "FR-125-AC-13")]
 #[test]
 fn the_provider_entry_settles_an_on_each_claim_over_no_initial_state() {
     let world = on_each_timed_world(&["c"]);
