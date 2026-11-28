@@ -1032,10 +1032,10 @@ pub(crate) struct ProviderWork<'a> {
 /// The selected target retained until an external provider's verdict settles.
 enum ProviderSelection<'a> {
     Composition(CompositionTarget),
-    Value(Result<ValueTarget<'a>, Selection>),
+    Value(Result<Box<ValueTarget<'a>>, Selection>),
     Contract(
         Result<
-            crate::contract_check::ContractRequest<'a>,
+            Box<crate::contract_check::ContractRequest<'a>>,
             fsl_replay::contract_check::ContractSelection,
         >,
     ),
@@ -1095,7 +1095,7 @@ pub(crate) fn provider_item_over<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
-            selection: ProviderSelection::Value(input.selection),
+            selection: ProviderSelection::Value(input.selection.map(Box::new)),
         },
     )
 }
@@ -1123,7 +1123,7 @@ pub(crate) fn package_provider_item<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
-            selection: ProviderSelection::Value(Ok(input.target)),
+            selection: ProviderSelection::Value(Ok(Box::new(input.target))),
         },
     )
 }
@@ -1171,7 +1171,7 @@ pub(crate) fn contract_provider_item_over<'a>(
             routed,
             emit,
             read,
-            selection: ProviderSelection::Contract(selection),
+            selection: ProviderSelection::Contract(selection.map(Box::new)),
         },
     )
 }
@@ -1313,9 +1313,11 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
                     _ => None,
                 })
             },
-            |typed| match typed.host_allocation_failure.as_deref() {
-                Some(failure) => NotAdmitted::HostAllocationFailed(*failure),
-                None => NotAdmitted::Refused(typed),
+            |typed| match typed.reader_failure.as_deref() {
+                Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
+                    NotAdmitted::HostAllocationFailed(*failure)
+                }
+                Some(_) | None => NotAdmitted::Refused(typed),
             },
         )
     })
@@ -1568,7 +1570,7 @@ pub(crate) fn finish(
                 EngineReport::Provider(Box::new(ProviderReport::ReplayParity))
             }
             ProviderVerdict::RefutedContract { counterexample } => match contract {
-                Some(request) => read_contract(request, &counterexample),
+                Some(request) => read_contract(*request, &counterexample),
                 // A `contract-counterexample` belongs to an `operation-contract`
                 // item only (FR-968 "Verdicts").
                 None => EngineReport::Provider(Box::new(ProviderReport::ReplayParity)),

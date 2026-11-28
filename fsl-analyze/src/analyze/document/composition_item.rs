@@ -1149,7 +1149,7 @@ mod tests {
             cause,
             pointer: None,
             identity: None,
-            host_allocation_failure: None,
+            reader_failure: None,
         }
     }
 

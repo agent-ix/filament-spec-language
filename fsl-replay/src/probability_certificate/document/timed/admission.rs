@@ -151,6 +151,7 @@ fn claimed_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
             return match single_event(formula) {
                 Some((form, SingleEvent::Always)) => (form, !upper(bound)),
                 Some((form, SingleEvent::Eventual)) => (form, upper(bound)),
+                None if dual_nested(formula) => (ClaimForm::NestedWindow, false),
                 None if steps_only(formula) => (ClaimForm::DiscreteStepMeasure, false),
                 None => (ClaimForm::OtherFormula, false),
             };
@@ -277,6 +278,34 @@ fn steps_only(formula: &CheckedTemporalFormula) -> bool {
     }
     counted
 }
+
+/// QSL-3324: `eventually[I] always[J] P` or `always[I] eventually[J] P`,
+/// both intervals timed. The grid walk reads such a monitor inside delays,
+/// so the table gives it no certificate route over a strict subject.
+#[implements("FR-921-AC-5")]
+fn dual_nested(formula: &CheckedTemporalFormula) -> bool {
+    let checked = formula.formula();
+    let operator_at = |index: usize| {
+        let Some(FormulaNode::Unary {
+            operator,
+            interval: Some(CheckedInterval::Timed(_)),
+            operand,
+        }) = checked.nodes().get(index)
+        else {
+            return None;
+        };
+        Some((operator, operand.index()))
+    };
+    let Some((root, operand)) = operator_at(checked.root().index()) else {
+        return false;
+    };
+    matches!(
+        (root, operator_at(operand).map(|(inner, _)| inner)),
+        (UnaryTemporal::Eventually, Some(UnaryTemporal::Always))
+            | (UnaryTemporal::Always, Some(UnaryTemporal::Eventually))
+    )
+}
+
 /// The integer grid of one model's region partition: constants are
 /// multiples of `1 / scale`, and no clock is compared above `largest` such
 /// units. The regions themselves are the checker's [`CheckerRegion`].
