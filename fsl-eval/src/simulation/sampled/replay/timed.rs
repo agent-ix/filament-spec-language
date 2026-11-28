@@ -15,6 +15,7 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_semantics::check::{DelayDistribution, Workload};
+use ix_trace_rs::implements;
 
 use super::{
     check_rewards, draw_difference, drawn_step, Departs, SampledDisagreement, SampledReplayRefusal,
@@ -610,6 +611,11 @@ impl<'r> Replaying<'r, '_, '_> {
 /// delay among them); [`SampledReplayRefusal::Rewards`] for a malformed
 /// reward list; [`SampledReplayRefusal::Timed`] and
 /// [`SampledReplayRefusal::Sample`] when the subject stops.
+#[implements("FR-193-AC-7")]
+#[implements("FR-254-AC-10")]
+#[implements("FSpec-FR-410-AC-13")]
+#[implements("FSpec-FR-410-AC-15")]
+#[implements("FSpec-FR-331-AC-70")]
 #[allow(clippy::too_many_arguments)]
 pub fn replay_timed_record(
     system: &TimedSystem<'_, '_>,

@@ -17,6 +17,7 @@ use filament_exact::{Cancel, Identifier, Integer, Rational, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::selection::DefinitionRef;
 use fsl_semantics::check::Workload;
+use ix_trace_rs::implements;
 
 use super::{Draw, DrawValue, SampleStop, SampledStep, StepAt};
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
@@ -402,6 +403,7 @@ pub(crate) fn drawn_step(
 /// FSpec FR-410 "Witness replay": `recorded` must be one entry per reward of
 /// `replayed`, each name once, in bytewise name order (a refusal), and each
 /// value the replayed one (a parity at `step`).
+#[implements("FSpec-FR-410-AC-15")]
 pub(crate) fn check_rewards(
     step: u64,
     recorded: &[(Identifier, Value)],
@@ -525,6 +527,7 @@ fn replay_step(
 /// [`SampledReplayRefusal::Rewards`] for a malformed reward list;
 /// [`SampledReplayRefusal::Sample`] for another sampler, a cancelled replay,
 /// an expansion stop or a step that is not Markov.
+#[implements("FSpec-FR-331-AC-70")]
 pub fn replay_record(
     system: &ModelSystem<'_>,
     workload: &Workload,
@@ -734,6 +737,7 @@ mod tests {
     /// FSpec FR-410 "Witness replay": an untimed step's item draw checked at
     /// its recorded index. A draw moved to another index, a selected item
     /// changed, a draw dropped and a draw added each disagree at that draw.
+    #[trace("FSpec-FR-331-AC-70")]
     #[test]
     fn each_recorded_item_draw_is_checked_at_its_choice_index() {
         let world = World::new(&world::service(""));

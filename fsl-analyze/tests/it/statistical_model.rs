@@ -4401,6 +4401,13 @@ fn with_delay(
 /// or `a`'s by its other support point 3 ms, or `a`'s choice index changed,
 /// it settles `replay-parity` at that draw, and no change refuses
 /// `invalid-value`.
+#[trace(
+    "TC-709",
+    "FR-193-AC-7",
+    "FSpec-FR-410-AC-13",
+    "FSpec-FR-410-AC-15",
+    "FSpec-FR-331-AC-70"
+)]
 #[test]
 fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
     let world = race_world("");
@@ -4469,6 +4476,7 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
 /// as a sampler that allocated the racers' indices in the other order would
 /// write them, is checked draw by draw against the allocation FSpec's sampler
 /// definition fixes, and settles `replay-parity` at its first draw.
+#[trace("TC-709", "FR-193-AC-7")]
 #[test]
 fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() {
     let world = race_world("");
@@ -4521,6 +4529,7 @@ fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() 
 /// name order and replays `Reproduced`. The list out of order, with `cost`
 /// twice, or without `units` refuses `invalid_runtime_input`/`invalid-value`;
 /// with `cost` 2 it settles `replay-parity`.
+#[trace("FSpec-FR-410-AC-15")]
 #[test]
 fn a_timed_witness_checks_its_reward_list_at_replay() {
     let world = race_world("reward cost on M::Call::a = 1;\nreward units on M::Call::a = 2;\n");
@@ -4570,6 +4579,7 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
 /// choice 0. It replays `Reproduced`; with its delay 3 ms, or under seed
 /// 424243 (`k = 0`, delay 0 ms), it settles `replay-parity`; at `q` 0 the
 /// re-derived delay is 0 ms with no choice index, so it too is parity.
+#[trace("TC-709", "FR-254-AC-10")]
 #[test]
 fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
     let world = window_world_uniform();

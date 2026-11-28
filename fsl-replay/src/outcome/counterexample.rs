@@ -1194,6 +1194,7 @@ fn sampled_end_wire(
 /// censored measure, whose horizon the witness does not keep, or a step
 /// with random arguments, whose scheduled identity is not separated from
 /// them.
+#[implements("FSpec-FR-410-AC-14")]
 pub fn sampled_witness_wire(
     witness: &crate::statistical::SampledWitness,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -3716,6 +3717,7 @@ mod tests {
     /// choice, a reward and each run end, and an untimed step whose draw is
     /// an item with no `end`; a trailing stutter step has no draw and no
     /// reward.
+    #[trace("FSpec-FR-410-AC-14")]
     #[test]
     fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
         use crate::statistical::{SampledWitness, WitnessValue};

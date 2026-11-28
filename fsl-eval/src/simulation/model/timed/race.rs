@@ -598,6 +598,7 @@ struct Candidate {
 /// Delays draw independently at consecutive choice indices. The workload
 /// orders ties by weighted operation, then uniformly among that operation's
 /// identities, without replacement.
+#[implements("FR-254-AC-10")]
 pub fn sample_timed_race(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
