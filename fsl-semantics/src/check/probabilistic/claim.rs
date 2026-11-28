@@ -204,6 +204,10 @@ impl StatePredicate for CheckedPredicate {
         Self::package_claim(self)
     }
 
+    fn package_predicate_node(&self) -> Option<&NodeKey> {
+        Self::package_node(self)
+    }
+
     fn slots(&self) -> usize {
         Self::slots(self)
     }
@@ -624,6 +628,25 @@ pub enum PackageProbabilityClaimBody {
         /// The exact probability comparison.
         bound: Bound,
     },
+    /// `quantile q of (elapsed from holds(A) until holds(B) within h) op c`.
+    ElapsedQuantile {
+        /// The quantile level.
+        q: Rational,
+        /// The admitted source predicate node.
+        from: NodeKey,
+        /// The source predicate's evaluation slots.
+        from_slots: usize,
+        /// The admitted target predicate node.
+        until: NodeKey,
+        /// The target predicate's evaluation slots.
+        until_slots: usize,
+        /// The source span of the measure.
+        span: Span,
+        /// The horizon in the subject's declared time unit.
+        within: Rational,
+        /// The threshold in the subject's declared time unit.
+        threshold: Bound,
+    },
     /// `expected elapsed until holds(B) op c`.
     MeanTime {
         /// The admitted target predicate node.
@@ -680,6 +703,25 @@ impl CheckedProbabilisticClaim {
             } => ProbForm::MeanTime {
                 bound,
                 until: package_predicate(until, slots),
+            },
+            PackageProbabilityClaimBody::ElapsedQuantile {
+                q,
+                from,
+                from_slots,
+                until,
+                until_slots,
+                span,
+                within,
+                threshold,
+            } => ProbForm::Quantile {
+                q,
+                measure: BoundedMeasure::Elapsed {
+                    span,
+                    from: Box::new(package_predicate(from, from_slots)),
+                    until: Box::new(package_predicate(until, until_slots)),
+                    within,
+                },
+                threshold,
             },
         };
         let fairness_declaring = vec![None; fairness.len()];

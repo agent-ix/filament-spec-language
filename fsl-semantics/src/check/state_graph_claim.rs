@@ -205,6 +205,11 @@ pub trait StatePredicate {
         None
     }
 
+    /// The admitted package node for a package-backed probabilistic predicate.
+    fn package_predicate_node(&self) -> Option<&NodeKey> {
+        None
+    }
+
     /// The package expression when this predicate is a timed-model predicate
     /// projected from admitted package nodes.
     fn package_expression(&self) -> Option<&PackagePredicate> {

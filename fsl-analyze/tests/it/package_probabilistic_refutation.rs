@@ -607,6 +607,12 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let package_form = bare
         .probability_claim_form(&occurrence)
         .expect("the exact eventuality form reads from the package");
+    let package_predicate = match &package_form.form {
+        fsl_semantics::check::PackageProbabilityClaimBody::Eventually { predicate, .. } => {
+            predicate
+        }
+        _ => panic!("the fixture is a package eventuality"),
+    };
     if claim.contains("under every scheduler") {
         assert_eq!(
             package_form.scheduler,
@@ -656,6 +662,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let expected = checked
         .evaluate_state_predicate(
             predicate,
+            checked.graph().scope().types(),
             &objects,
             Some(over.clone()),
             Vec::new(),
@@ -665,6 +672,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let actual = bare
         .evaluate_probability_predicate(
             &package_form.occurrence,
+            package_predicate,
             bare.world().expect("the package world").types(),
             &objects,
             Some(over),

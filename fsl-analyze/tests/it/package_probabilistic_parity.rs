@@ -259,6 +259,12 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let package_form = bare
         .probability_claim_form(&occurrence)
         .expect("the exact eventuality form reads from the package");
+    let package_predicate = match &package_form.form {
+        fsl_semantics::check::PackageProbabilityClaimBody::Eventually { predicate, .. } => {
+            predicate
+        }
+        _ => panic!("the fixture is a package eventuality"),
+    };
 
     std::fs::remove_file(ws.path("program.fsl")).expect("delete the source program");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
@@ -312,6 +318,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let expected = checked
         .evaluate_state_predicate(
             predicate,
+            checked.graph().scope().types(),
             &objects,
             Some(over.clone()),
             Vec::new(),
@@ -321,6 +328,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let actual = bare
         .evaluate_probability_predicate(
             &package_form.occurrence,
+            package_predicate,
             bare.world().expect("the package world").types(),
             &objects,
             Some(over),

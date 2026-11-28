@@ -395,8 +395,10 @@ fn package_retx_expected_elapsed_matches_source_route() {
     package_retx_claim_matches_source_route(
         "package-retx-2169",
         "inf",
+        "every scheduler",
         "MeanLate",
         "expected elapsed until holds(c.late) <= 3 ms",
+        "proved",
     );
 }
 
@@ -408,15 +410,38 @@ fn package_retx_mean_time_timed_profile_matches_source_route() {
     package_retx_claim_matches_source_route(
         "package-retx-639",
         "ev",
+        "every scheduler",
         "MeanLate",
         "expected elapsed until holds(c.late) <= 3 ms",
+        "proved",
     );
 }
 
-fn package_retx_claim_matches_source_route(workspace: &str, profile: &str, name: &str, form: &str) {
+/// FR-940-AC-39, TC-2494: elapsed quantiles retain package/source parity.
+#[trace("FR-940-AC-39", "TC-2494")]
+#[test]
+fn package_retx_elapsed_quantile_matches_source_route() {
+    package_retx_claim_matches_source_route(
+        "package-retx-2494",
+        "ev",
+        "every scheduler",
+        "MedianLate",
+        "quantile 0.5 of (elapsed from holds(not c.late) until holds(c.late) within 5 ms) <= 3 ms",
+        "proved",
+    );
+}
+
+fn package_retx_claim_matches_source_route(
+    workspace: &str,
+    profile: &str,
+    scheduler: &str,
+    name: &str,
+    form: &str,
+    expected_label: &str,
+) {
     let ws = Workspace::new(workspace);
     let claim = format!(
-        "probabilistic {name} using {profile} on M over (c: M::Call) under every scheduler on origin \
+        "probabilistic {name} using {profile} on M over (c: M::Call) under {scheduler} on origin \
          {{ {form} }}\n"
     );
     let profile_uri = if profile == "ev" {
@@ -473,8 +498,7 @@ fn package_retx_claim_matches_source_route(workspace: &str, profile: &str, name:
         json!({"items": [{"claim": name}]}),
     );
     let source = analyze(&source_path);
-    assert_eq!(source.exit, 0, "{}", source.document());
-    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+    assert_eq!(label(&source.item(0)), expected_label, "{}", source.document());
     let source_request: Value = serde_json::from_slice(
         &std::fs::read(&source_path).expect("the source request is readable"),
     )
@@ -488,6 +512,7 @@ fn package_retx_claim_matches_source_route(workspace: &str, profile: &str, name:
     );
     let package = analyze(&package_path);
     assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(label(&package.item(0)), expected_label, "{}", package.document());
     assert_eq!(package.item(0)["record"], source.item(0)["record"]);
     assert_eq!(
         package.item(0)["certificate"],

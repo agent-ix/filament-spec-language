@@ -776,12 +776,13 @@ pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    predicate: &filament_exact::NodeKey,
     objects: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     let predicate = package
-        .project_probability_predicate(claim)
+        .project_probability_predicate_node(claim, predicate)
         .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
     let over = over.map_or(StateGraphOver::None, StateGraphOver::Bound);
     evaluate_projected_state_predicate(package, types, &predicate, objects, over, Vec::new(), meter)

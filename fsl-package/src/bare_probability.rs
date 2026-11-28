@@ -3,8 +3,8 @@
 
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedOccurrenceRole, ProbabilisticActivation,
-    ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticExact, ProbabilisticReachTarget,
-    ProbabilisticScheduler,
+    ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticExact, ProbabilisticMeasure,
+    ProbabilisticReachTarget, ProbabilisticScheduler,
 };
 use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::{
@@ -81,12 +81,24 @@ impl BarePackage<'_> {
             fact,
             node: node.node_id.clone(),
         };
-        let (predicate, bound, mean_time) = match &read.form {
+        let (predicate, bound, mean_time, elapsed_quantile) = match &read.form {
             ProbabilisticClaimForm::Reach {
                 target: ProbabilisticReachTarget::Eventually(predicate),
                 bound,
-            } => (predicate, bound, false),
-            ProbabilisticClaimForm::ExpectedElapsed { until, bound } => (until, bound, true),
+            } => (predicate, bound, false, None),
+            ProbabilisticClaimForm::ExpectedElapsed { until, bound } => {
+                (until, bound, true, None)
+            }
+            ProbabilisticClaimForm::Quantile {
+                level,
+                measure:
+                    ProbabilisticMeasure::Elapsed {
+                        from,
+                        until,
+                        within,
+                    },
+                bound,
+            } => (until, bound, true, Some((level, from, within))),
             ProbabilisticClaimForm::Reach {
                 target: ProbabilisticReachTarget::Always(_) | ProbabilisticReachTarget::Until(..),
                 ..
@@ -146,6 +158,7 @@ impl BarePackage<'_> {
             }
         };
         if !matches!(read.activation, ProbabilisticActivation::Origin)
+            || (elapsed_quantile.is_some() && (!read.rewards.is_empty() || !read.delays.is_empty()))
             || (!mean_time && !read.rewards.is_empty())
             || (!mean_time && !read.delays.is_empty())
             || read.confidence.is_some()
@@ -215,7 +228,42 @@ impl BarePackage<'_> {
         let declaration_index = self.probability_declaration_index(claim)?;
         let projected =
             self.project_probability_predicate_at(claim, &predicate, declaration_index)?;
-        let form = if mean_time {
+        let form = if let Some((level, from, within)) = elapsed_quantile {
+            let q = Rational::new(
+                level.numerator.parse().map_err(|_| malformed())?,
+                level.denominator.parse().map_err(|_| malformed())?,
+            )
+            .map_err(|_| malformed())?;
+            let within = self
+                .elapsed_bound(
+                    &read.subject,
+                    &ProbabilisticBound {
+                        direction: BoundDirection::AtMost,
+                        value: within.clone(),
+                    },
+                )
+                .filter(|(_, unit)| time_unit.as_ref() == Some(unit))
+                .map(|(value, _)| value)
+                .ok_or_else(|| pending("probabilistic-exact-eventual-form"))?;
+            let from = self.node_key(from).ok_or_else(malformed)?;
+            let projected_from =
+                self.project_probability_predicate_at(claim, &from, declaration_index)?;
+            PackageProbabilityClaimBody::ElapsedQuantile {
+                q,
+                from,
+                from_slots: projected_from.projection().frame_slots(),
+                until: predicate,
+                until_slots: projected.projection().frame_slots(),
+                span: fsl_foundation::Span {
+                    start: usize::try_from(row.declaration_region.start)
+                        .map_err(|_| malformed())?,
+                    end: usize::try_from(row.declaration_region.end)
+                        .map_err(|_| malformed())?,
+                },
+                within,
+                threshold: bound,
+            }
+        } else if mean_time {
             PackageProbabilityClaimBody::MeanTime {
                 until: predicate,
                 slots: projected.projection().frame_slots(),
@@ -360,9 +408,19 @@ impl BarePackage<'_> {
             _ => return Err(malformed()),
         };
         let predicate = self.node_key(predicate).ok_or_else(malformed)?;
+        self.project_probability_predicate_node(claim, &predicate)
+    }
+
+    /// Project one predicate node of a supported exact package claim.
+    #[implements("FR-940-AC-39")]
+    pub fn project_probability_predicate_node(
+        &self,
+        claim: &OccurrenceKey,
+        predicate: &NodeKey,
+    ) -> Result<BareStatePredicate, BareSelectionFailure> {
         self.project_probability_predicate_at(
             claim,
-            &predicate,
+            predicate,
             self.probability_declaration_index(claim)?,
         )
     }
