@@ -686,6 +686,7 @@ fn every_scheduler_long_run_claims_settle_instead_of_unsupported() {
 }
 
 #[trace("TC-1401", "FR-201-AC-30")]
+#[trace("TC-3241", "FR-203-AC-34")]
 #[test]
 fn no_bound_instance_produces_no_document_or_fabricated_probability() {
     let source="probabilistic Empty using inf on M over (s: M::Server) under Steady on origin { long_run_fraction holds(s.phase = 0) >= rational(1,2) }";
@@ -699,14 +700,13 @@ fn no_bound_instance_produces_no_document_or_fabricated_probability() {
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
     );
-    let fsl_analyze::analyze::Settlement::Disposed(disposed) = &records[0].settlement else {
-        panic!("expected unsupported disposition: {:?}", records[0]);
-    };
     assert_eq!(
-        disposed.kind,
-        fsl_analyze::analyze::DispositionKind::Unsupported
+        records[0]
+            .terminal()
+            .expect("no instance is a terminal record")
+            .value(),
+        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
     );
-    assert!(records[0].terminal().is_none());
     assert!(records[0].exact_probabilistic.is_none());
     assert!(records[0].counterexample().is_none());
 }

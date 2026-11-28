@@ -360,6 +360,7 @@ pub struct AnalyzeLimits {
     pub position_limit: u64,
     pub deadline: DeadlineSupply,
     pub emit: fsl_package::EmitLimits,
+    pub read: fsl_package::V2ReadLimits, // `i2.*`; `emit` carries the same value to the clause-root read-back
     pub replay: fsl_replay::ReplayLimits,
     pub engines: EngineBounds,
 }

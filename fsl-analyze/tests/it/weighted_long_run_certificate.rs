@@ -655,6 +655,7 @@ fn actual_weight_representation_and_numeric_arithmetic_limits_are_separate() {
 }
 
 #[trace("TC-1402", "FR-201-AC-34")]
+#[trace("TC-3241", "FR-203-AC-34")]
 #[test]
 fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() {
     for initial in [0, 2] {
@@ -699,11 +700,13 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
     );
-    let Settlement::Disposed(disposed) = &records[0].settlement else {
-        panic!("{:?}", records[0]);
-    };
-    assert_eq!(disposed.kind, DispositionKind::Unsupported);
-    assert!(records[0].terminal().is_none());
+    assert_eq!(
+        records[0]
+            .terminal()
+            .expect("no instance is a terminal record")
+            .value(),
+        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    );
     assert!(records[0].exact_probabilistic.is_none());
 }
 
