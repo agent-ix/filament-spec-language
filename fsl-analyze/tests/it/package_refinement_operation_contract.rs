@@ -88,6 +88,60 @@ fn generated_operation_contract_record_count(
         .count()
 }
 
+fn generated_operation_contract_ordinals(
+    world: &refinement_fixture::World,
+    refinement_node: &filament_exact::NodeKey,
+) -> Vec<u64> {
+    let mut ordinals: Vec<_> = world
+        .package()
+        .graph()
+        .requirements()
+        .iter()
+        .filter(|(occurrence, record)| {
+            occurrence.node() == refinement_node
+                && occurrence.origin().role().as_str() == "generated"
+                && record.requirements().kind()
+                    == fsl_semantics::check::Capability::OperationContract
+        })
+        .map(|(occurrence, _)| occurrence.origin().ordinal())
+        .collect();
+    ordinals.sort_unstable();
+    ordinals
+}
+
+fn assert_generated_occurrences(
+    run: &crate::analyze_cli_support::Run,
+    refinement_node: &filament_exact::NodeKey,
+    expected_ordinals: &[u64],
+) {
+    let items = run.document()["items"]
+        .as_array()
+        .expect("generated operation-contract items");
+    assert_eq!(items.len(), expected_ordinals.len(), "{}", run.document());
+    let mut actual_ordinals = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        assert_eq!(item["request_index"], json!(index), "{}", run.document());
+        let claim = &item["request"]["claim"];
+        assert_eq!(claim["node"]["package"], refinement_node.package());
+        assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
+        assert_eq!(claim["node"]["ordinal"], refinement_node.ordinal());
+        assert_eq!(claim["occurrence"]["role"], "generated");
+        actual_ordinals.push(
+            claim["occurrence"]["ordinal"]
+                .as_u64()
+                .expect("generated occurrence ordinal"),
+        );
+    }
+    assert_eq!(actual_ordinals, expected_ordinals, "{}", run.document());
+}
+
+fn contract_refusal_reason(item: &Value) -> &str {
+    item["record"]["cause"]["refusal"]
+        .as_str()
+        .or_else(|| item["record"]["diagnostic"]["detail"]["reason"].as_str())
+        .expect("unsupported generated operation-contract reason")
+}
+
 fn operation_contract_nodes(wire: &Value) -> usize {
     wire["semantic_graph"]["nodes"]
         .as_array()
@@ -126,20 +180,7 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
         .v2_emission()
         .expect("the refinement has a V2 package node")
         .identity;
-    let mut generated: Vec<u64> = world
-        .package()
-        .graph()
-        .requirements()
-        .iter()
-        .filter(|(occurrence, record)| {
-            occurrence.node() == &refinement_node
-                && occurrence.origin().role().as_str() == "generated"
-                && record.requirements().kind()
-                    == fsl_semantics::check::Capability::OperationContract
-        })
-        .map(|(occurrence, _)| occurrence.origin().ordinal())
-        .collect();
-    generated.sort_unstable();
+    let generated = generated_operation_contract_ordinals(&world, &refinement_node);
     assert_eq!(
         generated.first(),
         Some(&0),
@@ -168,12 +209,10 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
             .all(|row| row["kind"] != "operation-contract")
     );
 
+    assert_generated_occurrences(&source, &refinement_node, &generated);
     let package = package_analyze(&ws, &members);
+    assert_generated_occurrences(&package, &refinement_node, &generated);
     assert_eq!(package.exit, source.exit);
-    assert_eq!(
-        package.document()["items"].as_array().map(Vec::len),
-        Some(generated.len())
-    );
     assert_eq!(package.stdout, source.stdout);
     for item in package.document()["items"]
         .as_array()
@@ -201,15 +240,23 @@ fn any_refinement_operation_contract_is_unsupported_without_contract_reading() {
             "step Impl::Counter::commitB -> any;",
         );
     let ws = Workspace::new("refinement-any-operation-contract-package");
-    let (source, members, _, _) = refinement_request(&ws, &refinement);
+    let (source, members, _, world) = refinement_request(&ws, &refinement);
+    let refinement_node = world
+        .refinement()
+        .v2_emission()
+        .expect("the refinement has a V2 package node")
+        .identity;
+    let generated = generated_operation_contract_ordinals(&world, &refinement_node);
+    assert_eq!(generated.first(), Some(&0));
     let package = package_analyze(&ws, &members);
-    for result in [source.document(), package.document()] {
-        let items = result["items"].as_array().expect("generated items");
-        assert!(!items.is_empty());
-        for item in items {
+    assert_generated_occurrences(&source, &refinement_node, &generated);
+    assert_generated_occurrences(&package, &refinement_node, &generated);
+    for run in [&source, &package] {
+        for item in run.document()["items"].as_array().expect("generated items") {
             assert_eq!(label(item), "unsupported", "{item}");
             assert_eq!(
-                item["record"]["diagnostic"]["detail"]["reason"], "no-contract-level-reading",
+                contract_refusal_reason(item),
+                "no-contract-level-reading",
                 "{item}"
             );
             assert!(item.get("check").is_none(), "no check ran: {item}");
@@ -219,4 +266,5 @@ fn any_refinement_operation_contract_is_unsupported_without_contract_reading() {
             );
         }
     }
+    assert_eq!(source.stdout, package.stdout);
 }
