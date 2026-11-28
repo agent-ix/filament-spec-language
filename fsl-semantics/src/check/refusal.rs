@@ -3204,8 +3204,9 @@ pub enum CheckCause {
         keyword: &'static str,
         /// The bound, spelled canonically.
         bound: String,
-        /// The bounded quantity type the position expects, `Quantity<u>[min,
-        /// max]` with `*` for an absent bound (FSpec FR-154-AC-31).
+        /// The bounded quantity type the position expects, as the model
+        /// spells it: `Quantity<ms>[0 ms, 10 ms]`, `*` for an absent bound
+        /// (FSpec FR-154-AC-31).
         expected: String,
     },
     /// `refused { code: ill_typed }` with its FR-272 cause.
