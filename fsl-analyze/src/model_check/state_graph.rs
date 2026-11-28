@@ -646,6 +646,7 @@ pub fn check_state_graph(
         Ok(initial) => initial,
         Err(halt) => {
             return Ok(stopped_before_exploring(
+                &system,
                 &views,
                 request.deadlock_freedom,
                 halt,
@@ -679,6 +680,7 @@ pub fn check_state_graph(
         Ok(sampled) => sampled,
         Err(halt) => {
             return Ok(stopped_before_exploring(
+                &system,
                 &views,
                 request.deadlock_freedom,
                 halt,
@@ -984,6 +986,7 @@ fn check_and_settle_state_graph_until(
 /// The run phase 0 stopped before any exploration: every instance and the
 /// deadlock-freedom item decide nothing.
 fn stopped_before_exploring(
+    system: &ModelSystem<'_>,
     views: &[Vec<InstanceView<'_>>],
     deadlock_freedom: bool,
     halt: Halt,
@@ -1010,7 +1013,17 @@ fn stopped_before_exploring(
                     .collect()
             })
             .collect(),
-        graph: explore::empty(halt.end()),
+        graph: {
+            let mut graph = explore::empty(halt.end());
+            // The initial states admitted before the stop were generated.
+            #[cfg(feature = "test-support")]
+            {
+                graph.stats.generated_model_initial_states = system.generated_initial_count();
+            }
+            #[cfg(not(feature = "test-support"))]
+            let _ = system;
+            graph
+        },
         deadlock: deadlock_freedom.then_some(ModelCheckOutcome::Stopped {
             cause: halt.cause,
             limit: halt.limit,
