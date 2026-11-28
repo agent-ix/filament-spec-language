@@ -2605,8 +2605,9 @@ fn gapped_windows_take_their_dense_extrema_over_regions() {
         &every_window("Offsets", "<= 0.95", offsets),
     );
     let window = "always[1 ms, 2 ms] holds(false)";
-    let gap_world = gap(&(every_window("GapMax", "<= 0.5", window)
-        + &every_window("GapMin", ">= 0.5", window)));
+    let gap_world = gap(
+        &(every_window("GapMax", "<= 0.5", window) + &every_window("GapMin", ">= 0.5", window))
+    );
     for (world, claim) in [
         (&retx_world, "Offsets"),
         (&gap_world, "GapMax"),
@@ -2652,8 +2653,10 @@ fn a_window_monitor_counts_its_obligation_clocks() {
             "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)",
         ),
     );
-    let mut limits = ExactProbLimits::default();
-    limits.max_clocks = 2;
+    let limits = ExactProbLimits {
+        max_clocks: 2,
+        ..ExactProbLimits::default()
+    };
     assert_construction_limit(
         build_with_limits(&world, "Counted", limits),
         "exact_prob.max_clocks",

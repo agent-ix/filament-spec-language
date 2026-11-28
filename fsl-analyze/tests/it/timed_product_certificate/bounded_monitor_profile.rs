@@ -924,7 +924,11 @@ fn a_delay_without_a_step_is_not_a_predicate_position() {
         " and self.x >= 3 ms",
         "",
         &[
-            ("Empty", "<= 0.01", "eventually[1 ms, 2 ms] holds(not c.late)"),
+            (
+                "Empty",
+                "<= 0.01",
+                "eventually[1 ms, 2 ms] holds(not c.late)",
+            ),
             ("Vacuous", ">= 0.99", "always[1 ms, 2 ms] holds(c.late)"),
         ],
     );
