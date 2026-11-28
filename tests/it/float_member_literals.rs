@@ -78,6 +78,50 @@ fn operand_forms(wire: &Value) -> Vec<[&str; 2]> {
     forms
 }
 
+#[trace("FR-056-AC-57", "TC-3005")]
+#[test]
+fn exact_float_member_arithmetic_compares_with_an_exact_float_member() {
+    let wire = admitted(&invariant("self.a + self.a = self.a"));
+    assert_eq!(operand_forms(&wire), [["float64", "float64"]]);
+}
+
+#[trace("FR-056-AC-58", "TC-3005")]
+#[test]
+fn admitted_float_member_equality_reads_back_its_witness() {
+    let document = model();
+    let documents = [document.as_slice()];
+    let package_input = fsl_semantics::model::intake::package_input(documents.iter().copied())
+        .expect("the float model is valid package input");
+    let source = format!("{HEADER}{}", invariant("self.a = self.a"));
+    let emitted = crate::support::front_end::emitted(
+        fsl_foundation::SourceIdentity::new("local", "source:float-member.native"),
+        "float-member.native",
+        source.as_bytes(),
+        &package_input,
+        &fsl_replay::spine::DependencyInput::default(),
+    )
+    .expect("the equality source emits");
+    let package = crate::emit_checked_v2::read_back(emitted.package().bytes(), &documents);
+    let row = emitted
+        .emission()
+        .equality_producer_identity_rows()
+        .first()
+        .expect("the member equality has a producer row");
+    let decision = emitted
+        .emission()
+        .admitted_equality(
+            &package,
+            row.checked_node(),
+            row.occurrence(),
+            &mut filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000),
+        )
+        .expect("the admitted member equality has a readable witness");
+    assert_eq!(
+        decision.schedule(),
+        filament_semantic_value::declaration::EqualitySchedule::Float
+    );
+}
+
 #[trace("FSpec-TC-1926", "FSpec-FR-322-AC-288")]
 #[test]
 fn a_member_equal_to_a_constant_compares_at_the_scalar_type() {
