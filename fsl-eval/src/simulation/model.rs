@@ -4600,7 +4600,7 @@ fn generated<'s>(
         .flat_map(move |state| through(state.clone(), stages));
     #[cfg(feature = "test-support")]
     let states = states.inspect(|_| {
-        let _ = generated_initial.fetch_update(
+        let _ = generated_initial.try_update(
             std::sync::atomic::Ordering::Relaxed,
             std::sync::atomic::Ordering::Relaxed,
             |count| Some(count.saturating_add(1)),

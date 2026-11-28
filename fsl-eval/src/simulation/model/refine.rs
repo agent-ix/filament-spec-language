@@ -376,7 +376,7 @@ impl ModelSystem<'_> {
             }
             #[cfg(feature = "test-support")]
             {
-                let _ = self.generated_initial.fetch_update(
+                let _ = self.generated_initial.try_update(
                     std::sync::atomic::Ordering::Relaxed,
                     std::sync::atomic::Ordering::Relaxed,
                     |count| Some(count.saturating_add(1)),

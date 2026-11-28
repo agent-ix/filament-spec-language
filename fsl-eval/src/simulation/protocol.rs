@@ -1994,7 +1994,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         over: &Value,
     ) -> Result<ProtocolState<M>, ProtocolRefusal> {
         #[cfg(feature = "test-support")]
-        let _ = self.constructed_initial.fetch_update(
+        let _ = self.constructed_initial.try_update(
             std::sync::atomic::Ordering::Relaxed,
             std::sync::atomic::Ordering::Relaxed,
             |count| Some(count.saturating_add(1)),
