@@ -76,13 +76,13 @@ and by every relationship end navigable from `T` under that role. It resolves
 to the one candidate; otherwise:
 
 - no candidate: `ill_typed`/`type-mismatch` at the form, the refusal an
-  undeclared record field and an undeclared object field both get (FR-300).
-  When a record or model field is absent, the refusal SHALL retain the
-  declared owner's qualified type name, the authored field spelling and the
-  exact authored field-token span, with model-field refusals keeping their
-  `StateModel` attribution and `ill_typed`/`type-mismatch` pair (FR-300). For
-  a model object, the owner is the declared qualified type spelling (for
-  example `Config::Account`); a single-segment type remains bare, and the
+  undeclared relationship-end access receives. An absent record field remains
+  `ill_typed`/`type-mismatch` (FR-363-AC-8), while an absent model field is
+  `missing_declaration`/`missing-name` under `StateModel` attribution
+  (FR-363-AC-9, FR-300). Both refusals SHALL retain the declared owner's
+  qualified type name, authored field spelling and exact authored field-token
+  span. For a model object, the owner is the declared qualified type spelling
+  (for example `Config::Account`); a single-segment type remains bare, and the
   owner is not shortened to the final node-id segment.
 - two or more candidates (a field and an end, or two ends):
   `ambiguous_declaration`/`ambiguous-name` at the form, naming every
