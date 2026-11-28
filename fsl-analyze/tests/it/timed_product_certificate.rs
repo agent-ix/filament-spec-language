@@ -2870,7 +2870,8 @@ fn resident_bytes() -> u64 {
 fn a_region_subject_over_a_region_limit_settles_limit_reached_naming_the_setting() {
     use fsl_replay::ModelCheckLimit as Limit;
     let world = retx(STRICT, true, "", &every_deadlines());
-    let rows: [(Limit, fn(&mut ExactProbLimits, u64)); 3] = [
+    type LimitSetter = fn(&mut ExactProbLimits, u64);
+    let rows: [(Limit, LimitSetter); 3] = [
         (Limit::ExactProbMaxClocks, |limits, bound| {
             limits.max_clocks = bound;
         }),
