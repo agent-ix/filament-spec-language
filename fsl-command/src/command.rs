@@ -3904,13 +3904,13 @@ fn complete_sources(
          failure| {
             let cancel = filament_exact::Cancel::new();
             #[cfg(feature = "test-support")]
-            let result = if let Some(probe) = probe.as_deref_mut() {
+            let result = if let Some(probe) = probe.as_mut() {
                 fsl_replay::spine::package_with_temporal_selections_and_probe(
                     &checked,
                     selections,
                     limits.package,
                     &cancel,
-                    probe,
+                    *probe,
                 )
             } else {
                 fsl_replay::spine::package_with_temporal_selections(
@@ -5942,7 +5942,9 @@ mod tests {
                     fsl_package::PackageAdmissionRefusal {
                         limit: None,
                         code: Code::InvalidPackage,
-                        cause: Some("invalid-value".to_owned()),
+                        cause: Some(
+                            filament_contract_model::CheckedPackageRefusalCause::InvalidValue,
+                        ),
                         pointer: Some("/claim_names/2".to_owned()),
                         identity: None,
                         host_allocation_failure: None,
