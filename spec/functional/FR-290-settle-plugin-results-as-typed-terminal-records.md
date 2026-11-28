@@ -103,15 +103,17 @@ together with the cross-check's verdict, Z3's own result for the same query
 SMT row's certification from FR-314's check alone (FR-127), then:
 
 When the accepted SMT certificate carries more than one query, the backend
-cross-checks every query carried by that certificate. The cross-check verdict
-is `Proved` only when Z3 reports `unsat` for every query, `Refuted` when Z3
-reports `sat` for any query, and `Inconclusive` otherwise (including an
-`unknown` result, timeout or other unsuccessful result when no query returned
-`sat`). A result that could not be run because Z3 is not configured or cannot
-be started is absent; the backend does not use a partial set of Z3 results.
-For an inductive certificate, the queries are its base query and step query.
-This aggregates Z3's answer to whether each cvc5 proof query is unsatisfiable;
-it does not let Z3 settle the claim or replace FR-314's certificate check.
+cross-checks every query carried by that certificate. It short-circuits at the
+first Z3 `sat` result and returns `Refuted`, even if another query returned
+`unknown`. The cross-check verdict is `Proved` only when Z3 reports `unsat`
+for every query; it is `Inconclusive` otherwise when no query returned `sat`,
+including an `unknown` result, timeout or other unsuccessful result. A
+cross-check is absent if Z3 is not configured, its binary is missing, or
+starting it fails on any query; the backend does not use a partial set of Z3
+results. For an inductive certificate, the queries are its base query and step
+query. This aggregates Z3's answer to whether each cvc5 proof query is
+unsatisfiable; it does not let Z3 settle the claim or replace FR-314's
+certificate check.
 
 | cvc5 result, after FR-314's check | Z3's verdict | Terminal record |
 | --- | --- | --- |
@@ -614,7 +616,7 @@ One FSL terminal record per routed item.
 | FR-290-AC-18 | `read_plugin_basis` reads `{"type":"bounded-solver","exhaustive":[],"horizon":{"denominator":"1","numerator":"10"},"jumps":0,"method":"unclassified"}` as `BoundedSolver{Unclassified, 10, 0, {}}` and `{"type":"inductive-solver","method":"inductive-enclosure"}` as `InductiveSolver{InductiveEnclosure}`, each settling `proved`, `trusted` on a hybrid claim it covers; it refuses a `bounded-solver` with `method` `"inductive-enclosure"` and an `inductive-solver` with `method` `"delta-complete"`, each `Malformed` at `/basis/method`; a `bounded-solver` without `exhaustive` is `MissingMember` at `/basis/exhaustive`, and one with `exhaustive` `["time","time"]` or `["positions"]` is `Malformed` at `/basis/exhaustive`. `read_plugin_inconclusive_cause` reads `{"type":"insufficient-horizon","exhaustive":["time"],"horizon":{"denominator":"1","numerator":"1"},"jumps":1}` on FR-447's `SlowEnough` as `InsufficientHorizon{1, 1, {Time}}`, and the same cause on an FR-468 refinement item is `Malformed` at `/cause/type`. | Test (TC-774) |
 | FR-290-AC-19 | For a routed hybrid claim, `read_plugin_hybrid_counterexample` reads a process-provider `refuted` entry's FSpec FR-193 `hybrid-counterexample` into the same typed `HybridCounterexample` represented by its named wire trace; exact replay that reproduces it settles `refuted` with that counterexample, while `NotReproduced` and `NotExact` settle through FR-450's distinct `ReplayParity(DisagreementCause::HybridTrace(...))` arms, each preserving it. The shared `DisagreementCause` codec round-trips those arms when given the checked model bound to the routed claim; a missing model context is refused for a hybrid-trace cause. A malformed hybrid trace is refused before a terminal record is built; the hybrid-counterexample arm on a non-hybrid claim is malformed. | Test (TC-1221) |
 | FR-290-AC-20 | A refuted external-provider verdict whose counterexample is unusable for one of the five reasons above yields exactly that closed reason in `ProviderVerdict`, never provider text or a partial assignment; FSL settles the item `inconclusive`/`replay-parity` without replay or a counterexample and writes exactly one item diagnostic with code `invalid_result`, cause `invalid-value` and the reason spelling. When defects coexist, the selected reason follows the declared priority: package-graph-unreadable over node-id-unresolved; node-id-unresolved over assignment-not-claim-parameter; assignment-not-claim-parameter over claim-parameter-unassigned; and claim-parameter-unassigned over parameter-value-kind-mismatch. Mapped assignments continue through replay, and a reproduced violation still settles `refuted`. | Test (TC-774) |
-| FR-290-AC-21 | For an accepted bounded certificate, Z3 cross-checks its one query. For an accepted inductive certificate, Z3 cross-checks both its base and step queries. Across either query set the verdict is `Proved` exactly when every query is `unsat`, `Refuted` when any query is `sat`, and `Inconclusive` when none is `sat` and at least one is `unknown` or has an unsuccessful result; the terminal result follows the FR-290-AC-16 table. If Z3 is not configured or cannot start on any query, no partial verdict is used and the cvc5 settlement retains `cross-check-absent{z3}`. | Test (TC-1642) |
+| FR-290-AC-21 | For an accepted bounded certificate, Z3 cross-checks its one query. For an accepted inductive certificate, Z3 cross-checks both its base and step queries. Across either query set the verdict is `Proved` exactly when every query is `unsat`; the first `sat` short-circuits to `Refuted`, even if another query returned `unknown`; otherwise the verdict is `Inconclusive`. The terminal result follows the FR-290-AC-16 table. If Z3 is unconfigured, its binary is missing, or it fails to start on any query, no partial verdict is used and the cvc5 settlement retains `cross-check-absent{z3}`. | Test (TC-1642) |
 
 ## Dependencies
 
