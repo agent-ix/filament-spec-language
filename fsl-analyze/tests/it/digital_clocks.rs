@@ -1733,12 +1733,15 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
 
 /// FR-498-AC-8 (TC-1288 step 3) and FR-204-AC-21: a punctual `eventually`
 /// inside a bounded `always` window settles an exact verdict for the selected
-/// claim, whose wire locus is exactly `{node, occurrence}`. Every scheduler
-/// that sends first at 2 ms delivers by 2 ms only on that send, so the minimum
-/// is `9/10`: `>= 0.99` is refuted on it and `>= 0.9` is proved by it.
+/// claim, whose wire locus is exactly `{node, occurrence}`. Its FSpec FR-416
+/// pointwise minimum is `0` (FR-204 "Worked example: pointwise values", item
+/// 5: the scheduler attempts at 1 ms, then stutters at 3 ms after a delivery
+/// or attempts at 3 ms after a loss, so no position with `delivered` is at
+/// 2 ms). `>= 0.99` and `>= 0.9` are both refuted on it. The `9/10` this test
+/// asserted before is the minimum when the state is read at every instant.
 #[trace("TC-1288", "FR-498-AC-8", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495: a window form that is not a deadline event reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     let claim = |name: &str, bound: &str| {
         format!(
@@ -1755,8 +1758,19 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     let world = retx(GUARD, true, "", &claims);
 
     assert_eq!(
-        exact_value(&settle_trio(&world, "NestedMinimum", None)),
-        ratio(9, 10)
+        exact_initial(
+            &product(&world, "NestedMinimum"),
+            Bound::AtLeast(ratio(9, 10))
+        ),
+        Some(ratio(0, 1))
+    );
+    let minimum = settle_trio(&world, "NestedMinimum", None);
+    assert!(
+        matches!(
+            minimum.terminal().expect("a terminal record").value(),
+            TerminalValue::Refuted
+        ),
+        "{minimum:#?}"
     );
     let selected = world
         .package
@@ -2464,4 +2478,194 @@ fn every_tail_shape_decides_as_the_table_through_the_real_key() {
             assert_eq!(found, Some(verdict), "{name}");
         }
     }
+}
+
+// --- QSL-3324: nested and gapped windows, FSpec FR-416 pointwise values ------
+//
+// Hand values re-derived for B1 from FR-204 R1-R3 and FSpec FR-416 "Pointwise
+// meaning" over `Retx` (`late` is `delivered`; attempts at time stamps
+// `t1 < t2 < …`, `t1` and every gap in `[1, 2]` ms, at most one attempt per
+// time stamp; after the delivery at `T` the state is quiescent and the
+// positions are stutters at time stamps the scheduler chooses). They agree
+// with FR-204 "Worked example: pointwise values" items 4 to 7.
+
+/// A claim over `Retx` under every scheduler.
+fn every_window(name: &str, bound: &str, formula: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M over (c: M::Call) under every scheduler \
+         on origin {{ probability {bound} [ {formula} ] }}\n"
+    )
+}
+
+/// The verdict of a settled record: `proved v`, `refuted`, or the debug form.
+fn verdict(record: &fsl_analyze::analyze::AnalyzeRecord) -> String {
+    match record.terminal().map(|terminal| terminal.value()) {
+        Some(TerminalValue::Proved {
+            basis: fsl_replay::ProofBasis::ExactValue { value, .. },
+            ..
+        }) => format!(
+            "proved {}/{}",
+            value.value().numerator().as_big(),
+            value.value().denominator().as_big()
+        ),
+        Some(TerminalValue::Refuted) => "refuted".to_owned(),
+        Some(other) => format!("{other:?}"),
+        None => "no terminal".to_owned(),
+    }
+}
+
+/// FR-204-AC-21's nested `Retx` forms (items 4 and 5):
+/// - `eventually[0, 4] always[1, 1] late` is false only when every position
+///   `i` at most 4 ms has a position with `late` false 1 ms later: lost
+///   attempts at exactly 1, 2, 3, 4 and 5 ms. Minimum `1 - (1/10)^5 =
+///   99999/100000`; maximum `1` (first attempt at 2 ms: no position at 1 ms,
+///   so the inner `always` holds vacuously at position 0).
+/// - `always[0, 4] eventually[2, 2] late` needs a position with `late` at
+///   exactly 2 ms. Minimum `0` (attempt at 1, then a stutter or the next
+///   attempt at 3); maximum `99/100` (attempts at 1 and 2, then stutters at
+///   every whole millisecond up to 6).
+#[trace("TC-639", "FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
+fn nested_retx_windows_take_their_pointwise_extrema() {
+    let eventually_always = "eventually[0 ms, 4 ms] always[1 ms, 1 ms] holds(c.late)";
+    let always_eventually = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
+    let claims = [
+        every_window("EaLow", ">= 0.99", eventually_always),
+        every_window("AeLow", ">= 0.99", always_eventually),
+        every_window("AeHigh", "<= 0.99", always_eventually),
+    ]
+    .concat();
+    let world = retx(GUARD, true, "", &claims);
+    for (claim, min, max) in [
+        ("EaLow", ratio(99_999, 100_000), ratio(1, 1)),
+        ("AeLow", ratio(0, 1), ratio(99, 100)),
+    ] {
+        let built = product(&world, claim);
+        assert_eq!(
+            exact_initial(&built, Bound::AtLeast(ratio(1, 2))),
+            Some(min),
+            "{claim} minimum"
+        );
+        assert_eq!(
+            exact_initial(&built, Bound::AtMost(ratio(1, 2))),
+            Some(max),
+            "{claim} maximum"
+        );
+    }
+    let observed = ["EaLow", "AeLow", "AeHigh"]
+        .map(|claim| (claim, verdict(&settle_trio(&world, claim, None))));
+    assert_eq!(
+        observed,
+        [
+            ("EaLow", "proved 99999/100000".to_owned()),
+            ("AeLow", "refuted".to_owned()),
+            ("AeHigh", "proved 99/100".to_owned()),
+        ]
+    );
+}
+
+/// `Gap` of FR-204's worked example (item 7): `a` at a time `s` in `[0, 1]`
+/// ms of the scheduler's choice resets `x`, `b` runs at exactly `s + 2` ms,
+/// and phase 2 is quiescent.
+fn gap(claims: &str) -> World {
+    let document = timed_world::document(&["x"], &[("a", &["phase", "x"]), ("b", &["phase"])]);
+    let body = format!(
+        "{}\
+         pre CanA using v on M::Call::a {{ self.phase = 0 }}\n\
+         post DidA using v on M::Call::a {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre CanB using v on M::Call::b {{ self.phase = 1 and self.x >= 2 ms }}\n\
+         post DidB using v on M::Call::b {{ self.phase = 2 }}\n\
+         time invariant WaitA when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+         time invariant WaitB when {{ self.phase = 1 }} {{ self.x <= 2 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&document, PROFILES, &body)
+}
+
+/// FR-204-AC-26 (items 6 and 7), over the region MDP with closed constraints:
+/// - `Retx`, `always[0, 4] always[2, 2] holds(false)` holds exactly when no
+///   two positions are 2 ms apart with the first at most 4 ms. Minimum `0`
+///   (first attempt at 2 ms); maximum `1` (dense: gaps of 1.1 ms, stutters
+///   from 10 ms after the delivery). The digital MDP's `9/10` would prove
+///   `<= 0.95`; it is refuted on the maximum `1`.
+/// - `Gap`, `always[1, 2] holds(false)` holds exactly when no position is in
+///   `[1, 2]` ms. Minimum `0` (`s = 0` puts `b` at 2 ms); maximum `1` (`s`
+///   strictly inside `(0, 1)`). `<= 0.5` and `>= 0.5` are both refuted.
+#[trace("TC-639", "FR-204-AC-26")]
+#[test]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); these windows settle incomplete until then"]
+fn gapped_windows_take_their_dense_extrema_over_regions() {
+    let offsets = "always[0 ms, 4 ms] always[2 ms, 2 ms] holds(false)";
+    let retx_world = retx(
+        GUARD,
+        true,
+        "",
+        &every_window("Offsets", "<= 0.95", offsets),
+    );
+    let window = "always[1 ms, 2 ms] holds(false)";
+    let gap_world = gap(&(every_window("GapMax", "<= 0.5", window)
+        + &every_window("GapMin", ">= 0.5", window)));
+    for (world, claim) in [
+        (&retx_world, "Offsets"),
+        (&gap_world, "GapMax"),
+        (&gap_world, "GapMin"),
+    ] {
+        let built = product(world, claim);
+        assert_eq!(
+            exact_initial(&built, Bound::AtLeast(ratio(1, 2))),
+            Some(ratio(0, 1)),
+            "{claim} minimum"
+        );
+        assert_eq!(
+            exact_initial(&built, Bound::AtMost(ratio(1, 2))),
+            Some(ratio(1, 1)),
+            "{claim} maximum"
+        );
+        assert_eq!(
+            verdict(&settle_trio(world, claim, None)),
+            "refuted",
+            "{claim}"
+        );
+    }
+}
+
+/// The clock count of a window monitor includes its obligation clocks (FR-922
+/// "The clock count is the model's clocks plus the obligation clocks the claim
+/// adds"). Over `Retx`, `always[0, 4] eventually[2, 2] late` holds two
+/// obligations at position 0 (`always` occurrence 0 and `eventually`
+/// occurrence 1, both started there), so with `exact_prob.max_clocks` at the
+/// model clock plus one the build stops `LimitReached` naming that setting;
+/// with the default bound it builds and gives item 5's extrema.
+#[trace("TC-639", "FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3324: the per-state clock count of the FR-196 window monitor is not wired (B7)"]
+fn a_window_monitor_counts_its_obligation_clocks() {
+    let world = retx(
+        GUARD,
+        true,
+        "",
+        &every_window(
+            "Counted",
+            ">= 0.99",
+            "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)",
+        ),
+    );
+    let mut limits = ExactProbLimits::default();
+    limits.max_clocks = 2;
+    assert_construction_limit(
+        build_with_limits(&world, "Counted", limits),
+        "exact_prob.max_clocks",
+        2,
+    );
+    let built = product(&world, "Counted");
+    assert_eq!(
+        exact_initial(&built, Bound::AtLeast(ratio(1, 2))),
+        Some(ratio(0, 1))
+    );
+    assert_eq!(
+        exact_initial(&built, Bound::AtMost(ratio(1, 2))),
+        Some(ratio(99, 100))
+    );
 }

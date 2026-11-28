@@ -101,9 +101,16 @@ fn repro_a_drawn_delay_decides_a_refuted_event() {
     assert!(is_refuted(&record), "{record:#?}");
 }
 
+/// Hand value (FSpec FR-416 "Pointwise meaning", FR-204 R1-R3; QSL-3324 B1,
+/// re-derived, not product output): the invariant always applies, so no
+/// behaviour ends; `step` is drawn at 1 ms after each reset, so the positions
+/// are 0 at 0 ms (`late` false) and one `step` at each of 1, 2, 3, … ms
+/// (`late` true). At position 0 `always[0, 0]` reads position 0 and fails; at
+/// the step at 1 ms (in `[0, 1]`) it reads that step alone and holds. Value 1
+/// on the only behaviour.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495: a window form that is not a deadline event reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn nested_punctual_always_consumes_the_initial_position() {
     let claims = "\
         probabilistic InitialNested using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ eventually[0 ms, 1 ms] always[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -123,9 +130,15 @@ fn nested_punctual_always_consumes_the_initial_position() {
     assert!(accepted(&world, "InitialNested", &document(&record)));
 }
 
+/// Hand value (FR-416, FR-204 R1-R3; B1 re-derivation): `first` and `second`
+/// fire at 0 ms, then phase 2 has no step and the invariant `x <= 0 ms`, a
+/// time-lock at 0 ms whose stutters are its one last position (FR-416
+/// "Time-locks"). Positions: 0 (`late` false), `first` (true), `second`
+/// (false), all at 0 ms. Every `i` in `[0, 1]` has `second` at or after it
+/// at 0 ms, so `always[0, 0] late` fails at each: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495: a window form that is not a deadline event reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn nested_punctual_always_rejects_a_true_hop_before_a_false_same_time_hop() {
     let claims = "\
         probabilistic HopNested using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 1 ms] always[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -352,9 +365,14 @@ fn bounded_always_does_not_accept_its_true_initial_observation() {
     assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
 }
 
+/// Hand value (FR-416, FR-204 R1-R3; B1 re-derivation): `rise` and `fall`
+/// fire at 0 ms; phase 2 has no step and a bounded delay, a time-lock with no
+/// later position. Positions: 0 (false), `rise` (true), `fall` (false), all
+/// at 0 ms, and `fall` follows every one of them at 0 ms, so
+/// `always[0, 0] late` fails at each: value 0, and `>= 0.99` is refuted.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495: a window form that is not a deadline event reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn nested_always_does_not_use_a_transient_true_atom_as_its_witness() {
     let claims = "\
         probabilistic NestedAfterChange using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ] }\n\
@@ -386,12 +404,25 @@ fn nested_always_does_not_use_a_transient_true_atom_as_its_witness() {
     assert!(is_refuted(&refuted), "{refuted:#?}");
 }
 
+/// Hand values (FR-416, FR-204 R1-R3; B1 re-derivation). `late` is true
+/// initially; `rise` fires at 1 ms and `fall` right after it at 1 ms; phase 2
+/// has no step and a bounded delay, a time-lock at 1 ms with no later
+/// position (FR-416 "Time-locks", "How claims read a time-lock"). Positions:
+/// 0 at 0 ms (true), `rise` at 1 ms (true), `fall` at 1 ms (false).
+/// - `always[0, 0] always[1, 1] late` reads position 0 only, whose targets at
+///   1 ms include `fall`: value 0. This is the same-time check the test is
+///   named for.
+/// - `eventually[0, 4] always[1, 1] late`: at `rise` (1 ms, in `[0, 4]`) no
+///   position is at 2 ms, so the inner `always` holds vacuously: value 1.
+///   QSL-3324 B1 disagrees here with the value 0 this test asserted before:
+///   that value does not read the vacuous later positions.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495: a window form that is not a deadline event reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn nested_positive_offset_always_checks_all_same_time_target_observations() {
     let claims = "\
-        probabilistic NestedPositiveOffset using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ eventually[0 ms, 4 ms] always[1 ms, 1 ms] holds(c.late) ] }\n";
+        probabilistic NestedPositiveOffset using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 0 ms] always[1 ms, 1 ms] holds(c.late) ] }\n\
+        probabilistic NestedVacuousLater using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ eventually[0 ms, 4 ms] always[1 ms, 1 ms] holds(c.late) ] }\n";
     let package_document = timed_world::document(
         &["x"],
         &[
@@ -417,17 +448,28 @@ fn nested_positive_offset_always_checks_all_same_time_target_observations() {
         &body,
         &json!({ "late": { "boolean": true } }),
     );
-    let record = settle(&world, "NestedPositiveOffset");
-    assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
-    assert!(accepted(&world, "NestedPositiveOffset", &document(&record)));
+    for (claim, value) in [
+        ("NestedPositiveOffset", ratio(0, 1)),
+        ("NestedVacuousLater", ratio(1, 1)),
+    ] {
+        let record = settle(&world, claim);
+        assert_eq!(proved_value(&record), value, "{claim}: {record:#?}");
+        assert!(accepted(&world, claim, &document(&record)), "{claim}");
+    }
 }
 
 /// A dual nested window needs one true observation at each target time: a
 /// later false hop at that time does not retract it, and every target time of
 /// the outer window is checked.
+///
+/// Hand values (FR-416, FR-204 R1-R3; B1 re-derivation): positions 0 at 0 ms
+/// (false), `rise` at 1 ms (true), `fall` at 1 ms (false), then a time-lock
+/// with no later position. `FirstTarget`: only position 0 is at 0 ms, and
+/// `rise` is at 1 ms with `late`: value 1. `SecondTarget`: `rise` is in
+/// `[0, 1]` and no position is at 2 ms: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495: a window form that is not a deadline event reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn nested_eventually_inside_always_checks_every_target_time() {
     let claims = "\
         probabilistic FirstTarget using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ always[0 ms, 0 ms] eventually[1 ms, 1 ms] holds(c.late) ] }\n\
@@ -442,9 +484,14 @@ fn nested_eventually_inside_always_checks_every_target_time() {
 
 /// At zero offset the last position at a timestamp can witness only itself,
 /// so an earlier true hop does not satisfy a dual nested window.
+///
+/// Hand value (FR-416, FR-204 R1-R3; B1 re-derivation): positions 0, `rise`
+/// (true) and `fall` (false), all at 0 ms, then a time-lock whose stutters
+/// are `fall` itself. At `fall` the only position at or after it at 0 ms is
+/// `fall`: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495: a window form that is not a deadline event reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn nested_zero_offset_eventually_is_decided_by_the_last_same_time_hop() {
     let claims = "\
         probabilistic LastHop using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 0 ms] eventually[0 ms, 0 ms] holds(c.late) ] }\n";
@@ -844,4 +891,90 @@ fn a_workload_refutes_a_window_through_the_step_inside_it() {
             assert!(is_refuted(&record), "{claim} {delay}: {record:#?}");
         }
     }
+}
+
+// --- QSL-3324: the ticket's `Step` claims (FR-204-AC-21, A5 split) ----------
+//
+// Hand values (FR-204 "Worked example: pointwise values", `Step`; re-derived
+// for B1 from FR-204 R1-R3 and FSpec FR-416, not product output): `step` is
+// guarded by `phase = 0 and x >= 3 ms` under the invariant `x <= 3 ms`, so it
+// fires at exactly 3 ms, and its post-state is quiescent. The positions are 0
+// at 0 ms (`late` false), the `step` at 3 ms (`late` true) and stutters after
+// 3 ms (`late` true). No position is in `[1, 2]` ms and none is at 2 ms.
+
+/// `Step` with `claims` over every scheduler, `guard` and `delay` as
+/// [`one_step`] takes them.
+fn ticket_step(guard: &str, delay: &str, claims: &[(&str, &str, &str)]) -> World {
+    let claims = claims
+        .iter()
+        .map(|(name, bound, formula)| claim_under(name, "under every scheduler", bound, formula))
+        .collect::<String>();
+    one_step(guard, delay, &claims)
+}
+
+/// `eventually[1, 2] not late` has no position in its window (value 0) and
+/// `always[1, 2] late` holds vacuously (value 1). Both are single windows with
+/// a lower end above 0, which the window monitor serves once step 6's
+/// `SingleWindow` admits them (QSL-3495).
+#[trace("FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3324: a single window above 0 waits on the FR-196 window monitor (B7); incomplete until then"]
+fn a_delay_without_a_step_is_not_a_predicate_position() {
+    let world = ticket_step(
+        " and self.x >= 3 ms",
+        "",
+        &[
+            ("Empty", "<= 0.01", "eventually[1 ms, 2 ms] holds(not c.late)"),
+            ("Vacuous", ">= 0.99", "always[1 ms, 2 ms] holds(c.late)"),
+        ],
+    );
+    for (claim, value) in [("Empty", ratio(0, 1)), ("Vacuous", ratio(1, 1))] {
+        let record = settle(&world, claim);
+        assert_eq!(proved_value(&record), value, "{claim}: {record:#?}");
+        assert!(accepted(&world, claim, &document(&record)), "{claim}");
+    }
+}
+
+/// `always[0, 0] eventually[2, 2] not late`: position 0 is the only position
+/// at 0 ms and no position is at 2 ms, so the inner `eventually` fails at
+/// position 0: value 0.
+#[trace("FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
+fn a_nested_target_time_with_no_position_is_false() {
+    let world = ticket_step(
+        " and self.x >= 3 ms",
+        "",
+        &[(
+            "NoTarget",
+            "<= 0.01",
+            "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)",
+        )],
+    );
+    let record = settle(&world, "NoTarget");
+    assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
+    assert!(accepted(&world, "NoTarget", &document(&record)));
+}
+
+/// The drawn variant: `step` guarded by `phase = 0` only, its delay drawn at
+/// 3 ms with probability 1, inside the `[0, 3]` the invariant leaves, so the
+/// positions are the same. `late` is false at position 0, the only position
+/// at 0 ms, and no position is at 2 ms: `always[0, 0] eventually[2, 2] late`
+/// has value 0.
+#[trace("FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
+fn a_drawn_delay_past_a_nested_target_time_does_not_satisfy_it() {
+    let world = ticket_step(
+        "",
+        "delay M::Call::step ~ discrete { 3 ms: 1 };\n",
+        &[(
+            "Drawn",
+            "<= 0.01",
+            "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(c.late)",
+        )],
+    );
+    let record = settle(&world, "Drawn");
+    assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
+    assert!(accepted(&world, "Drawn", &document(&record)));
 }
