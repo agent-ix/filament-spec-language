@@ -29,8 +29,8 @@ pub use settle::{
     SubjectLimits, UnsettledRefusal,
 };
 pub use witness::{
-    replay_sampled_witness, SampledParity, SampledWitnessRefusal, SampledWitnessReplay,
-    WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
+    replay_sampled_witness, RecordedReading, SampledParity, SampledWitnessRefusal,
+    SampledWitnessReplay, WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
 };
 
 /// How a request decides a claim from its samples (FR-189, FR-190;

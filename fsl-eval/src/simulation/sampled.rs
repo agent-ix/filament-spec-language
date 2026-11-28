@@ -39,7 +39,8 @@ mod replay;
 mod timed;
 
 pub use replay::{
-    replay_sampled, SampledDisagreement, SampledRecord, SampledReplay, SampledReplayRefusal,
+    replay_record, replay_timed_record, SampledDisagreement, SampledRecord, SampledReplay,
+    SampledReplayRefusal, TimedRecord, TimedReplay,
 };
 pub use timed::{draw_timed_delay, TimedDelayDraw, TimedDelayRefusal};
 

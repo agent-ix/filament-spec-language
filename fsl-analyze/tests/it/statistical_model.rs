@@ -16,8 +16,9 @@ use fsl_analyze::statistical::{
     DEFAULT_MAX_WITNESSES,
 };
 use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::simulation::model::TransitionId;
 use fsl_eval::simulation::model::{ExpansionLimits, TimedSystem};
-use fsl_eval::simulation::model::{TimedSampleDisagreement, TransitionId};
+use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::selection::DefinitionRef;
@@ -1959,9 +1960,9 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
     altered.steps[1].delay = Some(ratio(2, 1));
     assert_eq!(
         replay_sampled_witness(&replay, &altered, &mut reader),
-        Ok(SampledWitnessReplay::Inconclusive(
-            SampledParity::TimedDraw(TimedSampleDisagreement::Step { step: 1 })
-        ))
+        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+            SampledDisagreement::Step { step: 1 }
+        )))
     );
 }
 
@@ -4136,7 +4137,6 @@ fn two_laws_over_points_draw_independently() {
 #[trace("TC-709", "FR-193-AC-7")]
 #[test]
 fn a_two_racer_step_records_both_delays_at_consecutive_indices() {
-    use fsl_eval::simulation::{Draw, DrawValue};
     let world = two_point_world(
         "discrete { 1 ms: 1, 3 ms: 1 }",
         "probability >= 0.65 [eventually[0 ms, 2 ms] not holds(c.phase = 0)]",
@@ -4281,4 +4281,352 @@ fn a_witness_over_two_point_laws_replays() {
         replay_sampled_witness(&replay, witness, &mut reader),
         Ok(SampledWitnessReplay::Reproduced)
     );
+}
+
+/// FSpec TC-374 ST-16's `Race`: from `phase` 0, `a` (`x >= 1 ms`, to 1) races
+/// `b` (`x >= 2 ms`, to 2) under `x <= 3 ms`, `a ~ discrete { 1 ms: 1, 3 ms:
+/// 1 }` and `b ~ uniform`, so `a` wins exactly when it draws 1 ms: `Early`'s
+/// event has probability 1/2. `rewards` holds `reward` declarations.
+fn race_world(rewards: &str) -> crate::timed_world::World {
+    timed_world_with(
+        &[("a", &["phase"]), ("b", &["phase"])],
+        &format!(
+            "pre A using v on M::Call::a {{ self.phase = 0 and self.x >= 1 ms }}\n\
+             post Ad using v on M::Call::a {{ self.phase = 1 }}\n\
+             pre B using v on M::Call::b {{ self.phase = 0 and self.x >= 2 ms }}\n\
+             post Bd using v on M::Call::b {{ self.phase = 2 }}\n\
+             time invariant Start when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+             delay M::Call::a ~ discrete {{ 1 ms: 1, 3 ms: 1 }};\n\
+             delay M::Call::b ~ uniform;\n\
+             {rewards}\
+             workload Even on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+             probabilistic Early using ev on M over (c: M::Call) under Even on origin\n\
+                 with alpha 0.01, beta 0.01, indifference 0.05\n\
+                 {{ probability <= 0.4 [ eventually[0 ms, 3 ms] holds(c.phase = 1) ] }}\n"
+        ),
+    )
+}
+
+/// `claim`'s verdict over `world` with one witness, seed 7 and grid `q`.
+fn one_witness(
+    world: &crate::timed_world::World,
+    claim: &str,
+    q: u32,
+    seed: u64,
+) -> StatisticalVerdict {
+    completed(run_timed_method(
+        world,
+        claim,
+        StatisticalMethod::Okamoto,
+        seed,
+        fsl_replay::statistical::TimedSampling {
+            q,
+            max_sample_steps: 100,
+        },
+        1,
+    ))
+}
+
+/// Replay `witness` of `claim` over `world`'s timed subject under
+/// `provenance`, from its recorded draws.
+fn replay_recorded(
+    world: &crate::timed_world::World,
+    claim: &str,
+    provenance: &fsl_replay::statistical::StatisticalProvenance,
+    witness: &fsl_replay::statistical::SampledWitness,
+) -> Result<SampledWitnessReplay, fsl_replay::statistical::SampledWitnessRefusal> {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let model = world.package.graph().probabilistic_model();
+    let claim = model.claim(claim).expect("the claim checks");
+    let workload = model.workload("Even").expect("the workload checks");
+    let cancel = Cancel::new();
+    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
+        .expect("the timed claim is readable");
+    let replay = WitnessReplay {
+        system: &system,
+        timed: Some(&timed),
+        workload,
+        provenance,
+        cancel: &cancel,
+    };
+    replay_sampled_witness(&replay, witness, &mut reader)
+}
+
+fn parity(
+    step: u64,
+    choice: Option<u32>,
+) -> Result<SampledWitnessReplay, fsl_replay::statistical::SampledWitnessRefusal> {
+    Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+        SampledDisagreement::Draw { step, choice },
+    )))
+}
+
+/// The racing identity and delay of a delay draw.
+fn delay_of(
+    draw: &Draw,
+) -> (
+    &filament_semantic_value::model_transition::ModelTransition,
+    &Rational,
+) {
+    match &draw.value {
+        DrawValue::Delay { identity, delay } => (identity, delay),
+        DrawValue::Item { .. } => panic!("a delay draw: {draw:?}"),
+    }
+}
+
+/// `witness` with the delay of its step-0 draw `draw` set to `delay`, and the
+/// step's delay to the least recorded one.
+fn with_delay(
+    witness: &fsl_replay::statistical::SampledWitness,
+    draw: usize,
+    delay: Rational,
+) -> fsl_replay::statistical::SampledWitness {
+    let mut changed = witness.clone();
+    if let DrawValue::Delay {
+        delay: recorded, ..
+    } = &mut changed.steps[0].draws[draw].value
+    {
+        *recorded = delay;
+    }
+    changed
+}
+
+/// FR-193-AC-7, FR-331-AC-70, FSpec FR-410-AC-13 and FR-410-AC-15 (FSpec
+/// TC-374 ST-16, TC-709 step 7): `Early`'s first witness takes `a` at 1 ms,
+/// and its step records the delay draws of both racers at consecutive choice
+/// indices, the losing `b`'s included, with the run end `idle-tail` (`phase`
+/// 1 is terminal before 3 ms). It replays `Reproduced` from those draws. With
+/// `b`'s recorded delay replaced by another delay of its window `[2 ms, 3 ms]`,
+/// or `a`'s by its other support point 3 ms, or `a`'s choice index changed,
+/// it settles `replay-parity` at that draw, and no change refuses
+/// `invalid-value`.
+#[test]
+fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
+    let world = race_world("");
+    let verdict = one_witness(&world, "Early", 64, 7);
+    let before = verdict.clone();
+    assert_eq!(verdict.decision, Decision::Rejected);
+    let witness = &verdict.witnesses[0];
+    assert_eq!(witness.value, WitnessValue::Event(true));
+    assert_eq!(witness.end, Some(SampleEnd::DenseIdleTail));
+    let step = &witness.steps[0];
+    assert_eq!(step.delay, Some(ratio(1, 1)));
+    let [first, second] = &step.draws[..] else {
+        panic!("two delay draws: {:?}", step.draws);
+    };
+    assert_eq!((first.choice, second.choice), (Some(0), Some(1)));
+    let TransitionId::Operation(taken) = &step.transition else {
+        panic!("an operation step");
+    };
+    // `a`, the winner, is the step's transition; `b` lost.
+    let a = usize::from(delay_of(first).0 != taken);
+    let b = 1 - a;
+    assert_eq!(delay_of(&step.draws[a]).0, taken);
+    assert_eq!(*delay_of(&step.draws[a]).1, ratio(1, 1));
+    let lost = delay_of(&step.draws[b]).1.clone();
+    assert!(lost >= ratio(2, 1) && lost < ratio(3, 1), "{lost:?}");
+
+    assert_eq!(
+        replay_recorded(&world, "Early", &verdict.provenance, witness),
+        Ok(SampledWitnessReplay::Reproduced)
+    );
+    let other = if lost == ratio(5, 2) {
+        ratio(9, 4)
+    } else {
+        ratio(5, 2)
+    };
+    let index = |draw: usize| u32::try_from(draw).expect("small");
+    assert_eq!(
+        replay_recorded(
+            &world,
+            "Early",
+            &verdict.provenance,
+            &with_delay(witness, b, other)
+        ),
+        parity(0, Some(index(b)))
+    );
+    assert_eq!(
+        replay_recorded(
+            &world,
+            "Early",
+            &verdict.provenance,
+            &with_delay(witness, a, ratio(3, 1))
+        ),
+        parity(0, Some(index(a)))
+    );
+    let mut moved = witness.clone();
+    moved.steps[0].draws[a].choice = Some(5);
+    assert_eq!(
+        replay_recorded(&world, "Early", &verdict.provenance, &moved),
+        parity(0, Some(5))
+    );
+    assert_eq!(verdict, before, "a replay leaves the verdict unchanged");
+}
+
+/// The record checker does not reproduce the sampler's choice allocation:
+/// a record whose two delay draws are each valid at their own recorded index,
+/// as a sampler that allocated the racers' indices in the other order would
+/// write them, is checked draw by draw against the allocation FSpec's sampler
+/// definition fixes, and settles `replay-parity` at its first draw.
+#[test]
+fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() {
+    let world = race_world("");
+    let verdict = one_witness(&world, "Early", 64, 7);
+    let witness = &verdict.witnesses[0];
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let initial = timed.initial().remove(0);
+    let windows = timed.scheduled_windows(&initial).expect("the windows read");
+    let law = |identity: &filament_semantic_value::model_transition::ModelTransition| {
+        let window = windows
+            .iter()
+            .find(|window| window.transition.transition() == identity)
+            .expect("the identity races");
+        (
+            window.distribution.clone().expect("a delay law"),
+            window.intervals.clone(),
+        )
+    };
+    let mut swapped = witness.clone();
+    for (draw, choice) in swapped.steps[0].draws.iter_mut().zip([1_u32, 0]) {
+        let (identity, _) = delay_of(draw);
+        let (distribution, intervals) = law(identity);
+        let drawn = fsl_eval::simulation::draw_timed_delay(
+            &distribution,
+            &intervals,
+            fsl_eval::simulation::ChoicePoint {
+                seed: verdict.provenance.seed,
+                trace: witness.trace,
+                step: 0,
+                choice,
+            },
+            64,
+        )
+        .expect("the law draws in its window");
+        assert!(drawn.consumed_choice);
+        draw.choice = Some(choice);
+        if let DrawValue::Delay { delay, .. } = &mut draw.value {
+            *delay = drawn.delay;
+        }
+    }
+    assert_eq!(
+        replay_recorded(&world, "Early", &verdict.provenance, &swapped),
+        parity(0, Some(1))
+    );
+}
+
+/// FSpec FR-410-AC-15's reward checks (FSpec TC-374 ST-17): with `cost` 1 and
+/// `units` 2 on `a`, the witness's `a` step records both rewards in bytewise
+/// name order and replays `Reproduced`. The list out of order, with `cost`
+/// twice, or without `units` refuses `invalid_runtime_input`/`invalid-value`;
+/// with `cost` 2 it settles `replay-parity`.
+#[test]
+fn a_timed_witness_checks_its_reward_list_at_replay() {
+    let world = race_world("reward cost on M::Call::a = 1;\nreward units on M::Call::a = 2;\n");
+    let verdict = one_witness(&world, "Early", 64, 7);
+    let witness = &verdict.witnesses[0];
+    let rewards = &witness.steps[0].rewards;
+    let names: Vec<&str> = rewards.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["cost", "units"]);
+    assert_eq!(
+        replay_recorded(&world, "Early", &verdict.provenance, witness),
+        Ok(SampledWitnessReplay::Reproduced)
+    );
+    let with_rewards = |rewards: Vec<(filament_exact::Identifier, Value)>| {
+        let mut changed = witness.clone();
+        changed.steps[0].rewards = rewards;
+        replay_recorded(&world, "Early", &verdict.provenance, &changed)
+    };
+    let (cost, units) = (rewards[0].clone(), rewards[1].clone());
+    for list in [
+        vec![units.clone(), cost.clone()],
+        vec![cost.clone(), cost.clone(), units.clone()],
+        vec![cost.clone()],
+    ] {
+        let refusal = with_rewards(list.clone()).expect_err("the list is malformed");
+        assert_eq!(
+            refusal.catalog_code(),
+            filament_semantic_value::catalog::CatalogCode::new(
+                "invalid_runtime_input",
+                "invalid-value"
+            ),
+            "{list:?}"
+        );
+    }
+    let doubled = (cost.0.clone(), Value::Integer(Integer::from(2_i64)));
+    assert_eq!(
+        with_rewards(vec![doubled, units]),
+        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+            SampledDisagreement::Step { step: 0 }
+        )))
+    );
+}
+
+/// FR-254-AC-10 (TC-709 step 6): `send ~ uniform[0 ms, 4 ms]` at `q` 2,
+/// seed 424242: trace 0's draw-0 digest is `k = 2` mod 4, so `u = 1/2` and
+/// the delay is 2 ms, after `eventually[0 ms, 1 ms]`'s window, so the run
+/// ends crossing it and the witness's crossing step records the delay at
+/// choice 0. It replays `Reproduced`; with its delay 3 ms, or under seed
+/// 424243 (`k = 0`, delay 0 ms), it settles `replay-parity`; at `q` 0 the
+/// re-derived delay is 0 ms with no choice index, so it too is parity.
+#[test]
+fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
+    let world = window_world_uniform();
+    let verdict = one_witness(&world, "Probe", 2, 424_242);
+    let witness = &verdict.witnesses[0];
+    assert_eq!(witness.trace, 0);
+    assert!(witness.steps.is_empty(), "{:?}", witness.steps);
+    let Some(SampleEnd::Crossing(step)) = &witness.end else {
+        panic!("the run crosses the window: {:?}", witness.end);
+    };
+    assert_eq!(step.delay, Some(ratio(2, 1)));
+    let [draw] = &step.draws[..] else {
+        panic!("one delay draw: {:?}", step.draws);
+    };
+    assert_eq!((draw.choice, delay_of(draw).1), (Some(0), &ratio(2, 1)));
+    assert_eq!(
+        replay_recorded(&world, "Probe", &verdict.provenance, witness),
+        Ok(SampledWitnessReplay::Reproduced)
+    );
+    let mut later = witness.clone();
+    let Some(SampleEnd::Crossing(step)) = &mut later.end else {
+        unreachable!("the witness crosses");
+    };
+    step.delay = Some(ratio(3, 1));
+    if let DrawValue::Delay { delay, .. } = &mut step.draws[0].value {
+        *delay = ratio(3, 1);
+    }
+    assert_eq!(
+        replay_recorded(&world, "Probe", &verdict.provenance, &later),
+        parity(0, Some(0))
+    );
+    let mut reseeded = verdict.provenance.clone();
+    reseeded.seed = 424_243;
+    assert_eq!(
+        replay_recorded(&world, "Probe", &reseeded, witness),
+        parity(0, Some(0))
+    );
+    let mut coarse = verdict.provenance.clone();
+    coarse.delay_grid_bits = Some(0);
+    assert_eq!(
+        replay_recorded(&world, "Probe", &coarse, witness),
+        parity(0, Some(0))
+    );
+}
+
+/// FR-254-AC-10's fixture: `send` moves `phase` 0 to 1 after a
+/// `uniform[0 ms, 4 ms]` delay; `Probe` asks it to by 1 ms.
+fn window_world_uniform() -> crate::timed_world::World {
+    timed_world_with(
+        &[("send", &["phase"])],
+        &format!(
+            "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+             post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+             delay M::Call::send ~ uniform[0 ms, 4 ms];\n\
+             workload Even on M {{ weight Call::send = 1; }}\n\
+             {}",
+            window_claim("probability >= 0.9 [eventually[0 ms, 1 ms] holds(c.phase = 1)]")
+        ),
+    )
 }

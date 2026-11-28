@@ -62,9 +62,10 @@ pub mod admission;
 mod race;
 pub use race::{
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, TimedAdvance,
-    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleDisagreement,
-    TimedSampleStop, TimedSchedulerChoice,
+    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleStop,
+    TimedSchedulerChoice,
 };
+pub(crate) use race::{tick_actions, time_locked, workload_weight};
 
 /// One clock of the subject: a clock field of one object of its universe.
 #[derive(Clone, Debug, Eq, PartialEq)]

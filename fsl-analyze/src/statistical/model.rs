@@ -28,20 +28,21 @@ use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutom
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     advance_timed, step_rewards, ModelSimState, ModelSimulationRequest, ModelSystem,
-    NoClaimInstances, PredicateReading, TimedAdvance, TimedRaceStep, TimedRaceStop, TimedSampleStop,
-    TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
+    NoClaimInstances, PredicateReading, TimedAdvance, TimedRaceStep, TimedRaceStop,
+    TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
 };
 use fsl_eval::simulation::{
     ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop, SampledPosition,
-    SampledStep, StepAt, SymmetryGroup, TotalAboveDrawRange, TransitionSystem,
+    SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup, TimedRecord, TotalAboveDrawRange,
+    TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::selection::DefinitionRef;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
-    ClaimForm, Confidence, MeasureValue, OnEachRead, StatisticalLimits, StatisticalMethod,
-    StatisticalOutcome, StatisticalRefusal, TestProvenance, TimedSampling, WitnessReadStop,
-    WitnessReader, WitnessReading, WitnessValue,
+    ClaimForm, Confidence, MeasureValue, OnEachRead, RecordedReading, SampledWitness,
+    StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal, TestProvenance,
+    TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
 };
 use fsl_replay::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -67,6 +68,8 @@ use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
 
 mod window;
+
+use window::{ReplayHalt, Replayed};
 
 /// FR-189's statistical request over a model subject.
 pub struct StatisticalRequest<'a> {
@@ -448,12 +451,8 @@ fn instancing_refusal(failure: NoClaimInstances) -> StatisticalRefusal {
         return StatisticalRefusal::Admission(Box::new(conflict.admission_failure()));
     }
     match instance_stop(failure) {
-        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => {
-            StatisticalRefusal::NoTest
-        }
-        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
-            StatisticalRefusal::NoInstance
-        }
+        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => StatisticalRefusal::NoTest,
+        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => StatisticalRefusal::NoInstance,
         InstanceStop::Inconclusive(_) | InstanceStop::Refused(_) => {
             fault("over-instances-classify")
         }
@@ -1013,24 +1012,10 @@ impl<'c> Shared<'_, '_, 'c> {
     /// Draw and read one sample of `test` at `trace` (FR-189 "Per sample").
     fn sample(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
         let (binding, start) = self.start(test)?;
-        if let Reading::Formula {
-            formula,
-            timed_horizon: Some(horizon),
-            ..
-        } = &self.reading
-        {
-            return self.timed_formula(test, binding, seed, trace, formula, horizon);
-        }
-        if let Reading::Measure { measure, .. } = &self.reading {
-            if let Some(horizon) = &measure.timed_within {
-                return self.timed_measure(test, binding, seed, trace, horizon);
-            }
-        }
-        // A delay-weighted fraction has a time window too.
-        if let Reading::Fraction { fraction, .. } = &self.reading {
-            if let Some(horizon) = &fraction.timed_window {
-                return self.timed_fraction(test, binding, seed, trace, horizon);
-            }
+        // A timed formula, measure or delay-weighted fraction reads a time
+        // window.
+        if let Some(window) = self.timed_window() {
+            return self.timed_sample(test, binding, seed, trace, &window);
         }
         let mut cursor = match self.cursor(start, seed, trace) {
             Ok(cursor) => cursor,
@@ -1709,6 +1694,7 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
                         return Ok(WitnessReading {
                             value: Some(WitnessValue::Undefined(evaluation)),
                             steps,
+                            end: None,
                         });
                     }
                     Ok(WalkStep::Position { .. }) => {}
@@ -1724,43 +1710,64 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
             return Ok(WitnessReading {
                 value: None,
                 steps: Vec::new(),
+                end: None,
             });
         }
-        let Drawn { sample, steps, .. } = self.shared.borrow_mut().sample(&subject, seed, trace)?;
+        let Drawn { sample, steps, end } =
+            self.shared.borrow_mut().sample(&subject, seed, trace)?;
         let value = match sample {
             Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
             other => violating(&self.bound, &other),
         };
-        Ok(WitnessReading { value, steps })
+        Ok(WitnessReading { value, steps, end })
     }
 
-    fn read_timed(
+    fn read_recorded(
         &mut self,
         test: &TestProvenance,
         seed: u64,
         trace: u64,
-        sampling: TimedSampling,
-    ) -> Result<WitnessReading, WitnessReadStop> {
+        q: u32,
+        witness: &SampledWitness,
+    ) -> Result<RecordedReading, WitnessReadStop> {
         let subject = TestSubject {
             initial: test.initial,
             binding: test.binding.clone(),
             reference: test.reference.clone(),
         };
-        let mut shared = self.shared.borrow_mut();
-        shared.timed_sampling = sampling;
-        let Drawn { sample, steps, .. } =
-            shared
-                .sample(&subject, seed, trace)
-                .map_err(|halt| match halt {
-                    SampleHalt::NotStochastic { .. }
-                    | SampleHalt::NotStochasticIdleTail { .. }
-                    | SampleHalt::MaxSampleSteps { .. } => WitnessReadStop::TimedNotRegenerated,
-                    other => WitnessReadStop::from(other),
-                })?;
+        let end = witness
+            .end
+            .as_ref()
+            .ok_or_else(|| WitnessReadStop::Record(Box::new(SampledReplayRefusal::MissingEnd)))?;
+        let shared = self.shared.borrow();
+        let window = shared
+            .timed_window()
+            .ok_or_else(|| WitnessReadStop::from(broken()))?;
+        let (binding, _) = shared.start(&subject)?;
+        let record = TimedRecord {
+            steps: &witness.steps,
+            end,
+        };
+        let replayed = shared
+            .replay_timed(&subject, binding, seed, trace, q, record, &window)
+            .map_err(|halt| match halt {
+                ReplayHalt::Refused(refusal) => WitnessReadStop::Record(Box::new(refusal)),
+                ReplayHalt::Halt(halt) => WitnessReadStop::from(halt),
+            })?;
+        let Drawn { sample, steps, end } = match replayed {
+            Replayed::Read(drawn) => *drawn,
+            Replayed::Disagrees(disagreement) => {
+                return Ok(RecordedReading::Disagrees(disagreement));
+            }
+        };
         let value = match sample {
             Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
             other => violating(&self.bound, &other),
         };
-        Ok(WitnessReading { value, steps })
+        Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+            value,
+            steps,
+            end,
+        })))
     }
 }

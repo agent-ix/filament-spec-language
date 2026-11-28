@@ -162,18 +162,6 @@ pub enum TimedSampleStop {
     },
 }
 
-/// A sampled timed witness disagrees with deterministic recomputation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum TimedSampleDisagreement {
-    /// The recorded step differs from the seed-derived step.
-    Step {
-        /// The first differing step index.
-        step: u64,
-    },
-    /// All recorded steps agree but the final time or end does not.
-    EndPosition,
-}
-
 /// Sample one timed run whose window `[0, horizon]` starts at its first
 /// position. See [`sample_timed_from`].
 ///
@@ -383,7 +371,7 @@ fn free_delay(choice: &TimedSchedulerChoice) -> Result<TimedRaceStop, TimedRaceS
 /// from here (`None`: the walk has no window).
 #[implements("FSpec-FR-420-AC-4")]
 #[implements("FSpec-FR-420-AC-7")]
-fn time_locked(
+pub(crate) fn time_locked(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
     remaining: Option<&Rational>,
@@ -519,17 +507,13 @@ pub fn step_rewards(
         .ok_or_else(|| TimedRaceStop::StateKey.into())
 }
 
-/// One step of a tick subject from `state`: FR-408's scheduler draw and
-/// random parameters over the identities the clocks enable, the enabled step
-/// taken, the reached timed state and the time it advances. `None` at an
-/// idle tail.
-#[implements("FR-254-AC-6")]
-fn tick_step(
+/// The enabled actions of a tick subject at `state`, restricted to the
+/// identities its clocks enable (FSpec FR-420 "Tick subjects"), with the
+/// timed steps they take; `None` at an idle tail.
+pub(crate) fn tick_actions(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
-    workload: &Workload,
-    at: StepAt,
-) -> Result<Option<(SampledStep, GuardedStep, TimedState, Rational)>, TimedSampleStop> {
+) -> Result<Option<TickActions>, TimedSampleStop> {
     let successors = system.steps(state).map_err(TimedRaceStop::Timed)?;
     let model = system.model_system();
     let mut actions = model
@@ -546,9 +530,31 @@ fn tick_step(
         }
     }
     actions.retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
-    if actions.is_empty() {
+    Ok((!actions.is_empty()).then_some((actions, successors)))
+}
+
+/// A tick subject's enabled actions at a state and the timed steps its
+/// clocks admit there.
+pub(crate) type TickActions = (
+    Vec<crate::simulation::model::Action>,
+    Vec<(GuardedStep, TimedState)>,
+);
+
+/// One step of a tick subject from `state`: FR-408's scheduler draw and
+/// random parameters over the identities the clocks enable, the enabled step
+/// taken, the reached timed state and the time it advances. `None` at an
+/// idle tail.
+#[implements("FR-254-AC-6")]
+fn tick_step(
+    system: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    workload: &Workload,
+    at: StepAt,
+) -> Result<Option<(SampledStep, GuardedStep, TimedState, Rational)>, TimedSampleStop> {
+    let Some((actions, successors)) = tick_actions(system, state)? else {
         return Ok(None);
-    }
+    };
+    let model = system.model_system();
     let key = system
         .state_key(state)
         .map_err(|_| TimedRaceStop::StateKey)?;
@@ -867,7 +873,7 @@ fn choose(weights: &[Rational], at: ChoicePoint) -> Result<Chosen, TimedRaceStop
     })
 }
 
-fn workload_weight(
+pub(crate) fn workload_weight(
     system: &TimedSystem<'_, '_>,
     workload: &Workload,
     operation: &str,

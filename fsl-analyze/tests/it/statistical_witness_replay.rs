@@ -117,7 +117,7 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
         let mut provenance = verdict.provenance.clone();
         provenance.seed = seed;
         let Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
-            SampledDisagreement::Step { step },
+            SampledDisagreement::Draw { step, .. },
         ))) = replay(&world, "Two", &provenance, witness)
         else {
             return None;
