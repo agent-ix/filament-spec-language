@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_exact::Cancel;
-use fsl_eval::hyper::{CheckedStepMatch, ParameterBinding};
+use fsl_eval::hyper::CheckedStepMatch;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
@@ -231,7 +231,8 @@ impl<'a> PackageHyperSubject<'a> {
         }
     }
 
-    #[implements("FR-940-AC-17")]
+    #[implements("FR-940-AC-17", "FR-181-AC-10")]
+    #[allow(clippy::too_many_arguments)]
     fn single_existential(
         &self,
         certificate: &fsl_replay::PackageHyperClosureRequest<'_>,
@@ -244,7 +245,7 @@ impl<'a> PackageHyperSubject<'a> {
     ) -> EngineReport {
         use fsl_replay::{StateGraphMethod, StateGraphPropertyForm, TerminalValue};
 
-        if clause.parameters().len() > 1 {
+        if !clause.parameters().is_empty() {
             return EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET));
         }
         let [system] = systems else {

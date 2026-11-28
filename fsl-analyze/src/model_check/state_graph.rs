@@ -37,7 +37,7 @@ use fsl_eval::simulation::model::{
     check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
 use fsl_eval::simulation::{
-    ExpansionLimit, ExpansionStop, NotSimulated, Permutation, StateKey, SymmetryGroup,
+    ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup,
 };
 use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::ReplayRefusal;
@@ -708,9 +708,10 @@ pub fn check_state_graph(
     } else {
         None
     };
-    let retained = request.retained.cloned().unwrap_or_else(|| {
-        EngineBounds::default().item_budget(budgets.meter, cancel)
-    });
+    let retained = request
+        .retained
+        .cloned()
+        .unwrap_or_else(|| EngineBounds::default().item_budget(budgets.meter, cancel));
     let explored = explore::Exploration {
         system: &system,
         limits: &request.limits,
