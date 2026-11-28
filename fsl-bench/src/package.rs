@@ -381,10 +381,121 @@ impl ReplayProbeArtifact {
     }
 }
 
+/// One replay/request probe report row: what the isolated replay worker
+/// prints, the probe stores and the package report reads back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReplayProbeRow {
+    /// The number of models (`M`) the request covered.
+    pub count: usize,
+    /// Wall time of the replay, setup excluded.
+    pub wall_ms: f64,
+    /// Process peak RSS; `None` where the platform reports none.
+    pub peak_rss_kib: Option<u64>,
+    /// Parse calls per source document during the replay.
+    pub parse_calls_per_source_document: u64,
+    /// Source documents the request carried.
+    pub source_documents: u64,
+    /// Whether the replay succeeded.
+    pub succeeded: bool,
+}
+
+impl std::fmt::Display for ReplayProbeRow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "axis=replay/request M={} wall_ms={:.6} ",
+            self.count, self.wall_ms
+        )?;
+        match self.peak_rss_kib {
+            Some(kib) => write!(formatter, "peak_rss_kib={kib}")?,
+            None => write!(formatter, "peak_rss_kib=unavailable")?,
+        }
+        write!(
+            formatter,
+            " parse_calls_per_source_document={} source_documents={} succeeded={}",
+            self.parse_calls_per_source_document, self.source_documents, self.succeeded
+        )
+    }
+}
+
+impl ReplayProbeRow {
+    /// The first replay/request row in a probe's output, decoded.
+    #[ix_trace_rs::string_edge]
+    pub fn find(output: &str) -> Result<Self, String> {
+        let row = output
+            .lines()
+            .find(|line| line.starts_with("axis=replay/request "))
+            .ok_or_else(|| "probe output has no replay/request row".to_owned())?;
+        let fields = row
+            .split_whitespace()
+            .filter_map(|part| part.split_once('='))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let field = |name: &str| {
+            fields
+                .get(name)
+                .copied()
+                .ok_or_else(|| format!("probe report is missing {name}: {row}"))
+        };
+        fn parsed<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, String>
+        where
+            T::Err: std::fmt::Display,
+        {
+            value
+                .parse()
+                .map_err(|error| format!("probe report {name} is invalid: {error}"))
+        }
+        let peak_rss_kib = match field("peak_rss_kib")? {
+            "unavailable" => None,
+            value => Some(parsed("peak_rss_kib", value)?),
+        };
+        Ok(Self {
+            count: parsed("M", field("M")?)?,
+            wall_ms: parsed("wall_ms", field("wall_ms")?)?,
+            peak_rss_kib,
+            parse_calls_per_source_document: parsed(
+                "parse_calls_per_source_document",
+                field("parse_calls_per_source_document")?,
+            )?,
+            source_documents: parsed("source_documents", field("source_documents")?)?,
+            succeeded: parsed("succeeded", field("succeeded")?)?,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{models, source, MODEL_COUNTS};
+    use super::{models, source, ReplayProbeRow, MODEL_COUNTS};
     use ix_trace_rs::trace;
+
+    #[trace("NFR-141-AC-4", "NFR-141-AC-5")]
+    #[test]
+    fn replay_probe_row_reads_back_what_it_prints() {
+        let row = ReplayProbeRow {
+            count: 10,
+            wall_ms: 12.5,
+            peak_rss_kib: Some(32_768),
+            parse_calls_per_source_document: 1,
+            source_documents: 1,
+            succeeded: true,
+        };
+        let printed = row.to_string();
+        assert_eq!(
+            printed,
+            "axis=replay/request M=10 wall_ms=12.500000 peak_rss_kib=32768 parse_calls_per_source_document=1 source_documents=1 succeeded=true"
+        );
+        let output = format!("setup line\n{printed}\ntrailer");
+        assert_eq!(ReplayProbeRow::find(&output), Ok(row.clone()));
+        let unavailable = ReplayProbeRow {
+            peak_rss_kib: None,
+            ..row
+        };
+        assert_eq!(
+            ReplayProbeRow::find(&unavailable.to_string()),
+            Ok(unavailable)
+        );
+        assert!(ReplayProbeRow::find("axis=package/emit M=1").is_err());
+        assert!(ReplayProbeRow::find("axis=replay/request M=1 wall_ms=x").is_err());
+    }
 
     #[trace("NFR-141-AC-1", "NFR-141-AC-2", "NFR-141-AC-3")]
     #[test]

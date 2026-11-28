@@ -191,7 +191,23 @@ const ALLOWLIST: &str = include_str!("../limit-literals.allow");
 
 /// The ticket the baseline rows were written under. A row naming only this
 /// ticket cannot be raised above its `baseline N`.
-const BASELINE_TICKET: &str = "QSL-3573";
+const BASELINE_TICKET: Ticket<'static> = Ticket {
+    team: "QSL",
+    number: 3573,
+};
+
+/// A ticket id (`QSL-3573`) a reason names: its team key and number.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Ticket<'a> {
+    team: &'a str,
+    number: u64,
+}
+
+impl std::fmt::Display for Ticket<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}-{}", self.team, self.number)
+    }
+}
 
 /// One (path, kind) the gate reads.
 type Key = (String, String);
@@ -224,15 +240,21 @@ fn allowed(text: &str) -> BTreeMap<Key, Row> {
 
 /// The ticket ids (`QSL-3573`) a reason names.
 #[ix_trace_rs::string_edge]
-fn tickets(reason: &str) -> Vec<&str> {
+fn tickets(reason: &str) -> Vec<Ticket<'_>> {
     reason
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-        .filter(|word| {
-            word.split_once('-').is_some_and(|(team, number)| {
-                team.len() >= 2
-                    && team.chars().all(|c| c.is_ascii_uppercase())
-                    && !number.is_empty()
-                    && number.chars().all(|c| c.is_ascii_digit())
+        .filter_map(|word| {
+            let (team, number) = word.split_once('-')?;
+            let is_ticket = team.len() >= 2
+                && team.chars().all(|c| c.is_ascii_uppercase())
+                && !number.is_empty()
+                && number.chars().all(|c| c.is_ascii_digit());
+            if !is_ticket {
+                return None;
+            }
+            Some(Ticket {
+                team,
+                number: number.parse().ok()?,
             })
         })
         .collect()
