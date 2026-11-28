@@ -94,9 +94,9 @@ pub(crate) enum Vault {
     /// [`Self::Busy`] whose `step` leaks as [`Self::Leaky`] does:
     /// `l = (i + h) mod 2`.
     BusyLeaky,
-    /// [`Self::Busy`] whose `step` also requires `quotient(1 - self.l + self.h)
-    /// >= 0`, which has no value at `(h, l) = (0, 1)` (needs the `quotient`
-    /// function of a Kernel world).
+    /// [`Self::Busy`] whose `step` also requires
+    /// `quotient(1 - self.l + self.h) >= 0`, which has no value at
+    /// `(h, l) = (0, 1)` (needs the `quotient` function of a Kernel world).
     BusyUndefined,
 }
 

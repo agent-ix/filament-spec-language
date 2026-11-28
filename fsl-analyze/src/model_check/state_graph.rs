@@ -36,9 +36,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
-use fsl_eval::simulation::{
-    ExpansionLimit, ExpansionStop, NotSimulated, Permutation, StateKey, SymmetryGroup,
-};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
 use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::ReplayRefusal;
 use fsl_replay::{
@@ -646,6 +644,7 @@ pub fn check_state_graph(
         Ok(initial) => initial,
         Err(halt) => {
             return Ok(stopped_before_exploring(
+                &system,
                 &views,
                 request.deadlock_freedom,
                 halt,
@@ -679,6 +678,7 @@ pub fn check_state_graph(
         Ok(sampled) => sampled,
         Err(halt) => {
             return Ok(stopped_before_exploring(
+                &system,
                 &views,
                 request.deadlock_freedom,
                 halt,
@@ -983,12 +983,23 @@ fn check_and_settle_state_graph_until(
 
 /// The run phase 0 stopped before any exploration: every instance and the
 /// deadlock-freedom item decide nothing.
+#[implements("FR-126-AC-26")]
 fn stopped_before_exploring(
+    system: &ModelSystem<'_>,
     views: &[Vec<InstanceView<'_>>],
     deadlock_freedom: bool,
     halt: Halt,
     seed: u64,
 ) -> StateGraphRun {
+    let mut graph = explore::empty(halt.end());
+    #[cfg(feature = "test-support")]
+    let graph_generated = system.generated_initial_count();
+    #[cfg(feature = "test-support")]
+    {
+        graph.stats.generated_model_initial_states = graph_generated;
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = (system, &mut graph);
     StateGraphRun {
         items: views
             .iter()
@@ -1010,11 +1021,16 @@ fn stopped_before_exploring(
                     .collect()
             })
             .collect(),
-        graph: explore::empty(halt.end()),
+        graph,
         deadlock: deadlock_freedom.then_some(ModelCheckOutcome::Stopped {
             cause: halt.cause,
             limit: halt.limit,
-            stats: fsl_replay::RunStats::default(),
+            stats: fsl_replay::RunStats {
+                // The initial states admitted before the stop were generated.
+                #[cfg(feature = "test-support")]
+                generated_model_initial_states: graph_generated,
+                ..fsl_replay::RunStats::default()
+            },
         }),
         seed,
     }

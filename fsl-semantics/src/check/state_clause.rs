@@ -42,6 +42,7 @@ use crate::family::{
     FamilyContract, Requirements,
 };
 use crate::model::clause_observation::Observation;
+use crate::model::domain_package::DomainPackageRecord;
 use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
@@ -1037,7 +1038,39 @@ fn check_clause_typed(
         self_slot: 0,
         result_slot: has_result.then_some(1),
     });
-    let body = typer.infer(form.body, Some(&ValueType::Boolean), location)?;
+    // FSpec FR-154-AC-31: the fields a postcondition's operation modifies,
+    // with the unit bounds of each, for its assignments `self.f = c`.
+    let mut assigned = Vec::new();
+    if let (StateClauseKind::Postcondition, Some(operation)) = (form.kind, form.operation) {
+        for key in operation.declaration.effect().written_fields() {
+            let bounds = input.scope.field_bounds(&key.node);
+            if bounds.is_empty() {
+                continue;
+            }
+            for model in input.models {
+                let (Some(name), Some(DomainPackageRecord::FieldMember(field))) = (
+                    model.original_member_name(key),
+                    model.declaration_record(key),
+                ) else {
+                    continue;
+                };
+                if let Some(owner) = model.object_type_id(&field.owner) {
+                    assigned.push((
+                        filament_semantic_value::declaration::FieldRef {
+                            owner,
+                            name: name.to_owned(),
+                        },
+                        bounds.to_vec(),
+                    ));
+                }
+            }
+        }
+    }
+    let body = if assigned.is_empty() {
+        typer.infer(form.body, Some(&ValueType::Boolean), location)?
+    } else {
+        typer.infer_assigning(form.body, Some(&ValueType::Boolean), location, &assigned)?
+    };
     if body.root().value_type() != &ValueType::Boolean {
         return Err(SemanticCheckRefusal {
             location: location.clone(),

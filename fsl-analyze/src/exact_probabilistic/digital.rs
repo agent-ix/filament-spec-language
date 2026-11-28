@@ -803,6 +803,10 @@ struct DelayMove<'a> {
     omit_unchanged: bool,
 }
 
+/// The size of [`Halt`], which the build's size test reads.
+#[cfg(test)]
+pub(super) const HALT_BYTES: usize = std::mem::size_of::<Halt>();
+
 enum Halt {
     Refusal(ProductRefusal),
     Undefined(Box<UndefinedPath>),
@@ -1067,7 +1071,7 @@ impl<'c> Builder<'_, '_, 'c> {
         let actions = match self.system.actions(model) {
             Ok(Ok(actions)) => actions,
             Ok(Err(undecided)) => {
-                return Err(ProductRefusal::UndecidedSuccessor(undecided).into());
+                return Err(ProductRefusal::UndecidedSuccessor(Box::new(undecided)).into());
             }
             Err(stop) => return Err(ProductRefusal::Expansion(stop).into()),
         };
@@ -1075,11 +1079,13 @@ impl<'c> Builder<'_, '_, 'c> {
             // An undefined step guard leaves the state's successors not
             // exactly known (ADR-018 UE-6); the exact route's refutation of
             // it is its own ticket's.
-            TimedStop::Undefined(_) => ProductRefusal::UndecidedSuccessor(UndecidedSuccessor {
-                state: StateKey::from_canonical_bytes(key.clone()),
-                undefined: None,
-            })
-            .into(),
+            TimedStop::Undefined(_) => {
+                ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
+                    state: StateKey::from_canonical_bytes(key.clone()),
+                    undefined: None,
+                }))
+                .into()
+            }
             TimedStop::Undecided(reading)
                 if reading.cause.is_some()
                     && matches!(
@@ -1087,10 +1093,10 @@ impl<'c> Builder<'_, '_, 'c> {
                         fsl_eval::simulation::model::TimedSite::Guard { .. }
                     ) =>
             {
-                ProductRefusal::UndecidedSuccessor(UndecidedSuccessor {
+                ProductRefusal::UndecidedSuccessor(Box::new(UndecidedSuccessor {
                     state: StateKey::from_canonical_bytes(key.clone()),
                     undefined: None,
-                })
+                }))
                 .into()
             }
             stop => timed_refusal(stop),
