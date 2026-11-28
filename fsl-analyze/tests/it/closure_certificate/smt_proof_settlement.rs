@@ -80,7 +80,7 @@ fn counter_refutation(query: &[u8]) -> String {
     proof
 }
 
-#[trace("FR-314-AC-23", "TC-774", "FR-290-AC-16")]
+#[trace("FR-314-AC-23", "TC-774", "TC-1642", "FR-290-AC-16", "FR-290-AC-21")]
 #[test]
 fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let world = world(CONTRACT, &[("c", 0)]);
@@ -280,4 +280,29 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     );
     assert_eq!(document["items"][0]["certificate"]["checker"], "smt-proof");
     assert_eq!(document["items"][0]["certificate"]["accepted"], true);
+
+    let absent_evidence = fsl_analyze::model_check::smt::settle_temporal_smt_proof(
+        &bound_request,
+        &cg_settlement.outcome,
+        None,
+        &CertificateCheckLimits::default(),
+        &cancel,
+    );
+    let absent_evidence = [(RequestIndex::new(0), absent_evidence)].into();
+    let settled = settle_run_with_smt_proofs(
+        make_run(),
+        &crate::analyze_cli_support::Fr290,
+        &cancel,
+        &absent_evidence,
+    )
+    .expect("the full FR-621 writer settles the absent Z3 handoff");
+    let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+    let document: serde_json::Value =
+        serde_json::from_slice(&serialized).expect("the serialized document parses");
+    assert_eq!(document["items"][0]["record"]["result"], "proved");
+    assert_eq!(
+        document["items"][0]["record"]["warnings"],
+        serde_json::json!([{"code": "cross-check-absent", "tool": "z3"}])
+    );
+    assert!(document["items"][0]["record"].get("cross_check").is_none());
 }
