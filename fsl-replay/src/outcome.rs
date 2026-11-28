@@ -4268,6 +4268,64 @@ mod tests {
         serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("is JSON")
     }
 
+    #[trace("TC-770", "FR-286-AC-1", "FR-621-AC-1", "FR-267-AC-33")]
+    #[test]
+    fn filament_outcome_imported_diagnostic_locus_validates_against_published_schema() {
+        let mut expected = OutcomeDocument::new(
+            Operation::Analyze,
+            Some(OutcomeStage::S2),
+            Category::Refusal,
+        )
+        .with_diagnostics(vec![OutcomeDiagnostic::new(
+            Some("unbounded-parameter-origin"),
+            "unsupported-feature",
+            Some(OutcomeLocus::ImportedLocated {
+                file: "lib/source.fsl".to_owned(),
+                source_identity: "pkg:lib/source.fsl".to_owned(),
+                span: fsl_foundation::SourceCoordinates {
+                    start: fsl_foundation::SourcePoint {
+                        line: std::num::NonZeroU64::new(7).expect("nonzero line"),
+                        column: std::num::NonZeroU64::new(3).expect("nonzero column"),
+                    },
+                    end: fsl_foundation::SourcePoint {
+                        line: std::num::NonZeroU64::new(7).expect("nonzero line"),
+                        column: std::num::NonZeroU64::new(19).expect("nonzero column"),
+                    },
+                },
+            }),
+            "the imported declaration cannot be analyzed",
+        )]);
+        expected.empty_analyze_members = true;
+        let bytes = expected.to_bytes().expect("the outcome writes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("the schema compiles");
+        assert!(schema.is_valid(&wire), "{wire}");
+        assert_eq!(
+            wire["diagnostics"][0]["locus"],
+            json!({
+                "kind": "located",
+                "file": "lib/source.fsl",
+                "sourceIdentity": "pkg:lib/source.fsl",
+                "span": {
+                    "start": {"line": 7, "column": 3},
+                    "end": {"line": 7, "column": 19}
+                }
+            })
+        );
+        assert_eq!(wire["items"], json!([]));
+        assert_eq!(wire["artifacts"], json!([]));
+        assert_eq!(wire["result"], Value::Null);
+        assert_eq!(wire["registry"], json!([]));
+        assert_eq!(
+            wire["aggregate"],
+            json!({"status": "incomplete", "gaps": []})
+        );
+    }
+
     fn text_of(document: &OutcomeDocument) -> String {
         String::from_utf8(document.to_bytes().expect("encodes")).expect("is UTF-8")
     }
