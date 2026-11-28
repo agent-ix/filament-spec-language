@@ -36,9 +36,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
-use fsl_eval::simulation::{
-    ExpansionLimit, ExpansionStop, NotSimulated, Permutation, StateKey, SymmetryGroup,
-};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
 use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::ReplayRefusal;
 use fsl_replay::{
