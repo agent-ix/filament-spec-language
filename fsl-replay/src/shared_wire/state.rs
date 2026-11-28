@@ -27,6 +27,8 @@ pub fn state_key_from_text(text: &str) -> Option<StateKey> {
 
 /// FSpec FR-331's State locus `{key}`. Reading it checks the spelling, not
 /// membership in a model.
+///
+/// filament:canonical
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StateLocus {
     key: StateKey,
