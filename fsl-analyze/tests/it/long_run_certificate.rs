@@ -9,10 +9,10 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_probability_certificate_document, read_long_run_probability_certificate,
-    read_weighted_long_run_probability_certificate, write_long_run_probability_certificate,
-    ExactProbabilityCertificateCheck, IncompleteCause, LongRunProbabilityDocument, ModelCheckLimit,
-    ModelCheckLimits, ProbabilityDocumentError, ProbabilityDocumentLimits, TerminalValue,
+    read_long_run_probability_certificate, read_weighted_long_run_probability_certificate,
+    write_long_run_probability_certificate, ExactProbabilityCertificateCheck, IncompleteCause,
+    LongRunProbabilityDocument, ModelCheckLimit, ModelCheckLimits, ProbabilityDocumentError,
+    ProbabilityDocumentLimits, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -248,10 +248,9 @@ fn check(
     control: &Cancel,
     limits: ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
-    check_probability_certificate_document(
-        &system,
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
         bytes,
@@ -398,11 +397,10 @@ fn long_run_zero_weight_component() {
         .iter()
         .all(|component| component.value == ratio(1800, 1801)));
 
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim("Zero")).unwrap();
     assert!(matches!(
-        check_probability_certificate_document(
-            &system,
+        subject.check_document(
             world.package.graph().probabilistic_model().claims(),
             &item,
             bytes,

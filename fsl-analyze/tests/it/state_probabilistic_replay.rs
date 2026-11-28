@@ -7,8 +7,8 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    replay_probabilistic_witness, ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample,
-    ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay, TerminalValue,
+    ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample, ProbabilityWitnessError,
+    ProbabilityWitnessPath, ProbabilityWitnessReplay, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -71,15 +71,8 @@ fn replay(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    replay_probabilistic_witness(
-        system.source_package().expect("a source-route system"),
-        &system,
-        &witness.item,
-        witness,
-        limits,
-        cancel,
-    )
+    let subject = world.checker();
+    subject.replay_witness(&witness.item, witness, limits, cancel)
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
@@ -503,7 +496,10 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
         request.subject.simulation.universes[0]
             .keys
             .retain(|key| key == "m");
-        let system = ModelSystem::new(request.subject.simulation.clone()).unwrap();
+        let subject = world.checker_with(fsl_replay::ProbabilitySubjectInput {
+            universes: request.subject.simulation.universes.clone(),
+            ..world.subject_input()
+        });
         let record = analyze_items(
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(RequestIndex::new(0), request)],
@@ -524,9 +520,7 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             "the actual checked over node differs from the claim node"
         );
         assert!(matches!(
-            replay_probabilistic_witness(
-                system.source_package().expect("a source-route system"),
-                &system,
+            subject.replay_witness(
                 &witness.item,
                 witness,
                 &ExactProbLimits::default(),
@@ -542,13 +536,9 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &["m", "other"],
             std::slice::from_ref(&model.initial),
         );
-        let unrestricted = ModelSystem::new(both.subject().simulation).unwrap();
+        let unrestricted_subject = both.checker();
         assert!(matches!(
-            replay_probabilistic_witness(
-                unrestricted
-                    .source_package()
-                    .expect("a source-route system"),
-                &unrestricted,
+            unrestricted_subject.replay_witness(
                 &witness.item,
                 witness,
                 &ExactProbLimits::default(),

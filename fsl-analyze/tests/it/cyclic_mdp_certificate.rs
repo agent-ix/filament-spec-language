@@ -6,8 +6,8 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
-    check_cyclic_mdp_probability_certificate_observing, check_probability_certificate_document,
-    probabilistic_claim_identity, read_probability_proof_document, CyclicMdpProbabilityPhase as P,
+    check_cyclic_mdp_probability_certificate_observing, probabilistic_claim_identity,
+    read_probability_proof_document, CyclicMdpProbabilityPhase as P,
     ExactProbabilityCertificateCheck, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
@@ -76,18 +76,18 @@ fn first_hit_candidate_does_not_evaluate_query_after_target_and_original_model_s
             3,
             "post-target state is absent"
         );
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let subject = world.checker();
         let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
         assert!(matches!(
-            check_probability_certificate_document(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &item,
-                &bytes,
-                limits(),
-                &Cancel::new()
-            )
-            .unwrap(),
+            subject
+                .check_document(
+                    world.package.graph().probabilistic_model().claims(),
+                    &item,
+                    &bytes,
+                    limits(),
+                    &Cancel::new()
+                )
+                .unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
     }
@@ -98,6 +98,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     let fixture = world(">=", "x.phase = 1");
     let bytes = produce(&fixture, "Likely");
     let system = ModelSystem::new(fixture.subject().simulation).unwrap();
+    let subject = fixture.checker();
     let item = probabilistic_claim_identity(fixture.claim("Likely")).unwrap();
     let claims = fixture.package.graph().probabilistic_model().claims();
     for phase in [
@@ -131,15 +132,9 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     for tiny in [0, 1, 128] {
         let mut bound = limits();
         bound.storage_bytes = tiny;
-        assert!(check_probability_certificate_document(
-            &system,
-            claims,
-            &item,
-            &bytes,
-            bound,
-            &Cancel::new()
-        )
-        .is_err());
+        assert!(subject
+            .check_document(claims, &item, &bytes, bound, &Cancel::new())
+            .is_err());
     }
     let empty = world("<=", "false");
     let empty_bytes = produce(&empty, "Likely");
@@ -173,8 +168,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
         assert!(reached);
         assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
     }
-    let result = fsl_replay::check_cyclic_mdp_probability_certificate_with_identity(
-        &system,
+    let result = subject.check_cyclic_mdp_with_identity(
         claims,
         &item,
         &bytes,
@@ -194,27 +188,14 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     let mut representation = limits();
     representation.accounting.integer_bits = 1;
     assert!(matches!(
-        check_probability_certificate_document(
-            &system,
-            claims,
-            &item,
-            &bytes,
-            representation,
-            &Cancel::new()
-        ),
+        subject.check_document(claims, &item, &bytes, representation, &Cancel::new()),
         Err(ProbabilityDocumentError::Accounting(_))
     ));
     let mut bound = limits();
     bound.accounting.work_units = 1;
-    assert!(check_probability_certificate_document(
-        &system,
-        claims,
-        &item,
-        &bytes,
-        bound,
-        &Cancel::new()
-    )
-    .is_err());
+    assert!(subject
+        .check_document(claims, &item, &bytes, bound, &Cancel::new())
+        .is_err());
 }
 
 #[trace("TC-1404", "FR-201-AC-42")]

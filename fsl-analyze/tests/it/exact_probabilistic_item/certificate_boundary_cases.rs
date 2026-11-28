@@ -3,9 +3,8 @@
 
 use super::*;
 use fsl_replay::{
-    check_probability_certificate_document, read_probability_certificate,
-    write_probability_certificate, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityDocumentLimits,
+    read_probability_certificate, write_probability_certificate, ProbabilityDocumentError,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits,
 };
 
 fn limits() -> ProbabilityDocumentLimits {
@@ -92,16 +91,16 @@ fn engine_certificate_transport_preserves_all_rows_targets_ranks_and_identity() 
     assert_eq!(parsed.ranking.len(), parsed.values.len());
     let written = write_probability_certificate(&parsed, limits(), &Cancel::new()).expect("writes");
     assert_eq!(written, bytes);
-    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
-    let checked = check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &parsed.identity,
-        &written,
-        limits(),
-        &Cancel::new(),
-    )
-    .expect("independent checker");
+    let subject = world.checker();
+    let checked = subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &parsed.identity,
+            &written,
+            limits(),
+            &Cancel::new(),
+        )
+        .expect("independent checker");
     let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
         panic!("transported genuine evidence must be accepted: {checked:?}");
     };
@@ -138,17 +137,17 @@ fn correct_bellman_values_cannot_hide_broken_positive_progress_ranks() {
     );
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new())
         .expect("canonical writes");
-    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+    let subject = world.checker();
     assert_eq!(
-        check_probability_certificate_document(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &document.identity,
-            &bytes,
-            limits(),
-            &Cancel::new()
-        )
-        .expect("typed rejection"),
+        subject
+            .check_document(
+                world.package.graph().probabilistic_model().claims(),
+                &document.identity,
+                &bytes,
+                limits(),
+                &Cancel::new()
+            )
+            .expect("typed rejection"),
         ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
             rule: ProbabilityCertificateRule::RankBroken,
             at: ProbabilityCertificateLocus::ProductState(expected),

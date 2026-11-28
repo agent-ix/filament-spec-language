@@ -10,12 +10,11 @@ use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::{model::ModelSystem, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_probability_certificate_document, probability_certificate_document,
-    read_probability_certificate, write_probability_certificate, ExactProbabilityCertificate,
-    ExactProbabilityCertificateCheck, ExactProbabilityValue, ModelCheckLimits,
-    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimits,
-    ProbabilityProductKey,
+    probability_certificate_document, read_probability_certificate, write_probability_certificate,
+    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityValue,
+    ModelCheckLimits, ProbabilityCertificateDocument, ProbabilityCertificateLocus,
+    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityDocumentError,
+    ProbabilityDocumentLimits, ProbabilityProductKey,
 };
 use ix_trace_rs::trace;
 
@@ -49,10 +48,9 @@ fn check(
     control: &Cancel,
     limits: ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
-    check_probability_certificate_document(
-        &system,
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
         bytes,

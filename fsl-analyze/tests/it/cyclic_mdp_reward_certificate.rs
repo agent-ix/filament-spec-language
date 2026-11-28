@@ -9,8 +9,8 @@ use fsl_analyze::analyze::{
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
-    check_probability_certificate_document, probabilistic_claim_identity,
-    read_probability_proof_document, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
+    probabilistic_claim_identity, read_probability_proof_document,
+    ExactProbabilityCertificateCheck, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
 fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Model {
@@ -59,17 +59,11 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
     assert!(document.is_cyclic_mdp_reward());
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = probabilistic_claim_identity(world.claim("Cost")).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     assert!(matches!(
-        check_probability_certificate_document(
-            &system,
-            claims,
-            &item,
-            &bytes,
-            limits(),
-            &Cancel::new()
-        ),
+        subject.check_document(claims, &item, &bytes, limits(), &Cancel::new()),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
     use fsl_replay::RewardProbabilityPhase as P;
@@ -112,7 +106,7 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     assert_eq!(
-        check_probability_certificate_document(&system, claims, &item, &bytes, limits(), &cancel),
+        subject.check_document(claims, &item, &bytes, limits(), &cancel),
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
     );
     for which in 0..7 {
@@ -127,15 +121,9 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
             _ => bound.scalar_bits = 1,
         }
         assert!(
-            check_probability_certificate_document(
-                &system,
-                claims,
-                &item,
-                &bytes,
-                bound,
-                &Cancel::new()
-            )
-            .is_err(),
+            subject
+                .check_document(claims, &item, &bytes, bound, &Cancel::new())
+                .is_err(),
             "quota {which}"
         );
     }

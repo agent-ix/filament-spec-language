@@ -12,7 +12,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_probability_certificate_document, read_weighted_long_run_probability_certificate,
+    read_weighted_long_run_probability_certificate,
     write_weighted_long_run_probability_certificate, ExactProbabilityCertificateCheck,
     ModelCheckLimits, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
     ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimits,
@@ -219,10 +219,9 @@ fn check(
     cancel: &Cancel,
     limits: ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let identity = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
-    check_probability_certificate_document(
-        &system,
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         bytes,

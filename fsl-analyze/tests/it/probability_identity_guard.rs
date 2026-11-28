@@ -9,12 +9,8 @@ use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
 use filament_exact::Cancel;
-use fsl_eval::simulation::model::ModelSystem;
 use fsl_package::{ModelIdentity, ObligationIdentity};
-use fsl_replay::{
-    check_probability_certificate_document, probabilistic_claim_identity,
-    ProbabilityDocumentError,
-};
+use fsl_replay::{probabilistic_claim_identity, ProbabilityDocumentError};
 use ix_trace_rs::trace;
 
 const CLAIM: &str = "probabilistic Likely using ev on M over (m: M::Msg) under every scheduler fair weak Msg::send_a fair strong each Msg::send_b on origin { probability >= 0.95 [ eventually[0,2] holds(m.delivered) ] }\n";
@@ -22,16 +18,16 @@ const CLAIM: &str = "probabilistic Likely using ev on M over (m: M::Msg) under e
 fn check_as(item: &ObligationIdentity) -> Result<(), ProbabilityDocumentError> {
     let world = World::new(&prob_world::link(CLAIM));
     let bytes = produce(&world, "Likely");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        item,
-        &bytes,
-        limits(),
-        &Cancel::new(),
-    )
-    .map(|_| ())
+    let subject = world.checker();
+    subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            item,
+            &bytes,
+            limits(),
+            &Cancel::new(),
+        )
+        .map(|_| ())
 }
 
 fn actual() -> ObligationIdentity {
@@ -50,7 +46,10 @@ fn the_identity_the_claim_derives_is_accepted() {
 fn an_identity_with_a_wrong_ordinal_is_refused() {
     let item = actual();
     let wrong = ObligationIdentity::new(item.node().clone(), None, item.ordinal() + 1);
-    assert_eq!(check_as(&wrong), Err(ProbabilityDocumentError::IdentityMismatch));
+    assert_eq!(
+        check_as(&wrong),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    );
 }
 
 #[trace("FR-1051-AC-4")]
@@ -62,5 +61,8 @@ fn an_identity_naming_an_owning_model_is_refused_in_process() {
         Some(ModelIdentity::new("M")),
         item.ordinal(),
     );
-    assert_eq!(check_as(&held), Err(ProbabilityDocumentError::IdentityMismatch));
+    assert_eq!(
+        check_as(&held),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    );
 }

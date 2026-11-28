@@ -21,8 +21,8 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    replay_probabilistic_witness, ActivationPhase, ExactOrBounds, ModelCheckLimits, OnEachOutcome,
-    ProbabilityProductKey, ProofBasis, TerminalValue,
+    ActivationPhase, ExactOrBounds, ModelCheckLimits, OnEachOutcome, ProbabilityProductKey,
+    ProofBasis, TerminalValue,
 };
 
 use crate::analyze_cli_support::{
@@ -590,13 +590,12 @@ fn probabilistic_witness_replays() {
 
     let witness = reproduced.evidence();
     let system = ModelSystem::new(world.subject().simulation).expect("the source model admits");
-    let package = system
+    let subject = world.checker();
+    system
         .source_package()
         .expect("the subject is source-backed");
     assert!(matches!(
-        replay_probabilistic_witness(
-            package,
-            &system,
+        subject.replay_witness(
             &witness.item,
             witness,
             &ExactProbLimits::default(),
@@ -965,9 +964,9 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     }
     assert_ne!(active_m, waiting_n, "m and n initial keys differ");
     assert!(matches!(
-        fsl_replay::check_probability_certificate_document(
-            &system, claims, &item, &document, limits, &cancel
-        ),
+        world
+            .checker()
+            .check_document(claims, &item, &document, limits, &cancel),
         Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
     ));
 

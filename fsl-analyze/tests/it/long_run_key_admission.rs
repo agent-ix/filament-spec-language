@@ -15,8 +15,8 @@ use fsl_eval::simulation::model::{ModelKeyBudget, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::{BackendId, IdentityLimits, RequestIndex, Setting};
 use fsl_replay::{
-    check_long_run_probability_certificate_with_identity, IncompleteCause, ModelCheckLimit,
-    OutcomeItem, ProbabilityDocumentError, ProbabilityKeyAdmission, TerminalRecord,
+    IncompleteCause, ModelCheckLimit, OutcomeItem, ProbabilityDocumentError,
+    ProbabilityKeyAdmission, TerminalRecord,
 };
 use ix_trace_rs::trace;
 
@@ -91,18 +91,18 @@ fn reward_admission_preserves_the_identity_limit_separate_from_document_limits()
 fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
     let world = availability();
     let bytes = produce(&world, "Lower");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
-    let error = check_long_run_probability_certificate_with_identity(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &item,
-        &bytes,
-        limits(),
-        IdentityLimits { input_bytes: 0 },
-        &Cancel::new(),
-    )
-    .unwrap_err();
+    let error = subject
+        .check_long_run_with_identity(
+            world.package.graph().probabilistic_model().claims(),
+            &item,
+            &bytes,
+            limits(),
+            IdentityLimits { input_bytes: 0 },
+            &Cancel::new(),
+        )
+        .unwrap_err();
     let ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
         exceeded,
     )) = error
@@ -345,23 +345,22 @@ fn caller_storage_and_work_remain_cumulative_across_raw_keys() {
 fn model_representation_bits_are_distinct_from_probability_value_bits() {
     let world = growth();
     let bytes = produce(&world, "Growth");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim("Growth")).unwrap();
     let mut ceiling = limits();
     ceiling.scalar_bits = 2;
-    let control = fsl_replay::check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &item,
-        &bytes,
-        ceiling,
-        &Cancel::new(),
-    )
-    .unwrap();
+    let control = subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &item,
+            &bytes,
+            ceiling,
+            &Cancel::new(),
+        )
+        .unwrap();
     assert!(matches!(control,fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)),"model integer 99 needs seven representation bits while all probabilities and the threshold fit two");
     ceiling.accounting.integer_bits = 6;
-    let result = fsl_replay::check_probability_certificate_document(
-        &system,
+    let result = subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
         &bytes,

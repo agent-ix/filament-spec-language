@@ -12,11 +12,11 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_cyclic_mdp_probability_certificate_observing, check_probability_certificate_document,
-    probabilistic_claim_identity, read_probability_proof_document,
-    write_probability_proof_document, BoundsMethod, CyclicMdpProbabilityPhase as P, ExactBound,
-    ExactProbabilityCertificateCheck as Check, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProbabilityBoundSide, ProbabilityCertificateLocus as Locus, ProbabilityCertificateRule as Rule,
+    check_cyclic_mdp_probability_certificate_observing, probabilistic_claim_identity,
+    read_probability_proof_document, write_probability_proof_document, BoundsMethod,
+    CyclicMdpProbabilityPhase as P, ExactBound, ExactProbabilityCertificateCheck as Check,
+    IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProbabilityBoundSide,
+    ProbabilityCertificateLocus as Locus, ProbabilityCertificateRule as Rule,
     ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityObjective,
     ProbabilityStateEvent, ProofBasis, TerminalValue,
 };
@@ -97,10 +97,9 @@ fn check_with(
     bytes: &[u8],
     bound: fsl_replay::ProbabilityDocumentLimits,
 ) -> Result<Check, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = probabilistic_claim_identity(world.claim(name)).unwrap();
-    check_probability_certificate_document(
-        &system,
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
         bytes,
@@ -818,20 +817,14 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
         let world = World::new(&model(with_b, &claim("Likely", bound, event)));
         let bytes = produce(&world, "Likely", ModelCheckLimits::default());
         let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let subject = world.checker();
         let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
         let claims = world.package.graph().probabilistic_model().claims();
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
             assert_eq!(
-                check_probability_certificate_document(
-                    &system,
-                    claims,
-                    &item,
-                    &bytes,
-                    limits(),
-                    &cancel
-                ),
+                subject.check_document(claims, &item, &bytes, limits(), &cancel),
                 Err(ProbabilityDocumentError::Cancelled(cause))
             );
             if !with_b {

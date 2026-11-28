@@ -9,11 +9,10 @@ use crate::prob_world::World;
 use base64::Engine as _;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_probability_certificate_document, ExactProbabilityCertificateCheck, ModelCheckLimits,
-    ProbabilityCertificateRule, ProbabilityDocumentError, TerminalValue,
+    ExactProbabilityCertificateCheck, ModelCheckLimits, ProbabilityCertificateRule,
+    ProbabilityDocumentError, TerminalValue,
 };
 use serde_json::Value;
 
@@ -48,11 +47,10 @@ pub(crate) fn check(
     name: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).expect("the checked model binds");
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim(name))
         .expect("the claim has a checked identity");
-    check_probability_certificate_document(
-        &system,
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
         &serde_json::to_vec(document).expect("the document encodes"),

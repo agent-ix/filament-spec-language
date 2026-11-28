@@ -44,10 +44,9 @@ fn check(
     name: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
-    fsl_replay::check_probability_certificate_document(
-        &system,
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
         &serde_json::to_vec(document).unwrap(),
@@ -450,10 +449,8 @@ fn measure_and_fraction_undefined_reads_replay_the_unadvanced_control() {
         assert_eq!(undefined.evaluation.site.position, 1);
         let decoded: Value = serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
         assert!(!decoded[5].is_null() && !decoded[6].is_null(), "{decoded}");
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
-        let replay = fsl_replay::replay_probabilistic_undefined(
-            &world.package,
-            &system,
+        let subject = world.checker();
+        let replay = subject.replay_undefined(
             &undefined.path.item,
             undefined,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -479,7 +476,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
     )));
     let doc = proof(&world, "Q", ratio(3, 80));
     let bytes = serde_json::to_vec(&doc).unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim("Q")).unwrap();
     let limits = fsl_replay::ProbabilityDocumentLimits {
         bytes: 1_000_000,
@@ -490,8 +487,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
         accounting: fsl_replay::AccountingLimits::default().0,
     };
     let run = |limits, cancel: &Cancel| {
-        fsl_replay::check_probability_certificate_document(
-            &system,
+        subject.check_document(
             world.package.graph().probabilistic_model().claims(),
             &item,
             &bytes,
@@ -1189,10 +1185,8 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
         token.wire.as_ref().unwrap()["bound"]["comparison"],
         "greater-or-equal"
     );
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let replay = fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
+    let subject = world.checker();
+    let replay = subject.replay_witness(
         &token.evidence().item,
         token.evidence(),
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -1224,9 +1218,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
             )
             .unwrap(),
         ));
-        let replay = fsl_replay::replay_probabilistic_witness(
-            &world.package,
-            &system,
+        let replay = subject.replay_witness(
             &offered.item,
             &offered,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -1261,9 +1253,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
         )
         .unwrap(),
     ));
-    let replay = fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
+    let replay = subject.replay_witness(
         &offered.item,
         &offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -1341,6 +1331,7 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
     let baseline = settle(&world, "MinNo", ModelCheckLimits::default());
     let token = baseline.probabilistic_counterexample.as_ref().unwrap();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let initial = system.initial().remove(0);
     let fast = system
         .actions(&initial)
@@ -1362,9 +1353,7 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
         "the adverse action must differ from the actual minimizing policy"
     );
     row.1 = fsl_replay::ProbabilisticSchedulerChoice::Deterministic(fast);
-    let replay = fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
+    let replay = subject.replay_witness(
         &changed.item,
         &changed,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -1460,10 +1449,8 @@ fn replay_mean_document(
         )
         .unwrap(),
     ));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
+    let subject = world.checker();
+    subject.replay_witness(
         &offered.item,
         &offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -2106,6 +2093,7 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
     model.body = model.body.replace("self.delivered = (lost = 1)", "true");
     let world = World::new(&model);
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     for name in ["Event", "Quantile"] {
         let record = settle(&world, name, ModelCheckLimits::default());
         assert_eq!(
@@ -2131,9 +2119,7 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
                 )
         }));
         let replay = |offered: &fsl_replay::ProbabilisticCounterexample| {
-            fsl_replay::replay_probabilistic_witness(
-                &world.package,
-                &system,
+            subject.replay_witness(
                 &offered.item,
                 offered,
                 &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -2233,11 +2219,9 @@ fn a_residual_undefined_measure_keeps_its_pending_policy_and_unadvanced_control(
             fsl_replay::ProductAction::PostState(_)
         )
     )));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let replay = |offered: &fsl_replay::ProbabilityUndefinedWitness| {
-        fsl_replay::replay_probabilistic_undefined(
-            &world.package,
-            &system,
+        subject.replay_undefined(
             &offered.path.item,
             offered,
             &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -2427,16 +2411,9 @@ fn a_live_mean_bound_checker_limit_or_cancellation_cannot_produce_a_token() {
         )
         .unwrap(),
     ));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let replay = |limits: &fsl_analyze::exact_probabilistic::ExactProbLimits, cancel: &Cancel| {
-        fsl_replay::replay_probabilistic_witness(
-            &world.package,
-            &system,
-            &offered.item,
-            &offered,
-            limits,
-            cancel,
-        )
+        subject.replay_witness(&offered.item, &offered, limits, cancel)
     };
     let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     let accepted = replay(&limits, &Cancel::new());
@@ -2504,6 +2481,7 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
     );
 
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let post = &undefined.path.paths[0].steps[0].post;
     let readings = system
         .state_predicates_with_cancel(
@@ -2524,9 +2502,7 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
         readings.as_slice(),
         [fsl_eval::simulation::model::PredicateReading::Undefined { .. }]
     ));
-    let replay = fsl_replay::replay_probabilistic_undefined(
-        &world.package,
-        &system,
+    let replay = subject.replay_undefined(
         &undefined.path.item,
         undefined,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -2577,6 +2553,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
         let wire = token.wire.as_ref().unwrap();
         assert_eq!(wire["evidence"]["undefined"]["cause"], "division-by-zero");
         let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let subject = world.checker();
         let post = &undefined.path.paths[0].steps[0].post;
         let readings = system
             .state_predicates_with_cancel(
@@ -2601,9 +2578,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
             "the actual outside-window object must really be absent: {readings:?}"
         );
         let replay = |offered: &fsl_replay::ProbabilityUndefinedWitness| {
-            fsl_replay::replay_probabilistic_undefined(
-                &world.package,
-                &system,
+            subject.replay_undefined(
                 &offered.path.item,
                 offered,
                 &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -2910,15 +2885,8 @@ fn a_partial_lower_expands_only_named_states_and_their_immediate_successors() {
     ));
     let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     limits.model.limits.max_states = cap;
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let accepted = fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
-        &offered.item,
-        &offered,
-        &limits,
-        &Cancel::new(),
-    );
+    let subject = world.checker();
+    let accepted = subject.replay_witness(&offered.item, &offered, &limits, &Cancel::new());
     assert!(
         matches!(
             accepted,
@@ -3278,10 +3246,8 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
         )
         .unwrap(),
     ));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let replayed = fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
+    let subject = world.checker();
+    let replayed = subject.replay_witness(
         &offered.item,
         &offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),

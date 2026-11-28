@@ -225,9 +225,8 @@ fn r16_a_weighted_long_run_fraction_above_its_hand_value_is_rejected_threshold_m
 fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
     use filament_exact::Cancel;
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item_witness_tampered, Engines};
-    use fsl_eval::simulation::model::ModelSystem;
     use fsl_foundation::RequestIndex;
-    use fsl_replay::{replay_on_each_witness, ModelCheckLimits, ProbabilityWitnessReplay};
+    use fsl_replay::{ModelCheckLimits, ProbabilityWitnessReplay};
     use std::sync::{Arc, Mutex};
 
     let world = World::new(&prob_world::link(EACH));
@@ -253,19 +252,19 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
         .unwrap()
         .take()
         .expect("the refutation carries a witness");
-    let system = ModelSystem::new(world.subject().simulation).expect("the checked model binds");
+    let subject = world.checker();
     let claims = world.package.graph().probabilistic_model().claims();
     let replay = |evidence: &fsl_replay::ProbabilisticCounterexample, name: &str| {
-        replay_on_each_witness(
-            &system,
-            claims,
-            &fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap(),
-            evidence,
-            crate::long_run_support::limits(),
-            64,
-            &Cancel::new(),
-        )
-        .expect("the replay completes")
+        subject
+            .replay_on_each_witness(
+                claims,
+                &fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap(),
+                evidence,
+                crate::long_run_support::limits(),
+                64,
+                &Cancel::new(),
+            )
+            .expect("the replay completes")
     };
     assert!(matches!(
         replay(&evidence, "FalseEach"),

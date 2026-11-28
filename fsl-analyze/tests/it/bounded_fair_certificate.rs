@@ -11,9 +11,9 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_bounded_fair_probability_certificate_observing, check_probability_certificate_document,
-    probabilistic_claim_identity, read_probability_proof_document, BoundedFairProbabilityPhase,
-    ExactProbabilityCertificateCheck, ModelCheckLimits, ProbabilityDocumentError,
+    check_bounded_fair_probability_certificate_observing, probabilistic_claim_identity,
+    read_probability_proof_document, BoundedFairProbabilityPhase, ExactProbabilityCertificateCheck,
+    ModelCheckLimits, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
 
@@ -36,6 +36,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     );
     let undefined = World::new_with_mode(&prob_world::link(&undefined_source), CheckMode::Kernel);
     let system = ModelSystem::new(undefined.subject().simulation).unwrap();
+    let subject = undefined.checker();
     let claim = undefined.claim("Likely");
     let item = probabilistic_claim_identity(claim).unwrap();
     assert_ne!(
@@ -71,8 +72,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         panic!("the actual input must evaluate as undefined, not refuse or return false");
     };
     assert_eq!(
-        check_probability_certificate_document(
-            &system,
+        subject.check_document(
             undefined.package.graph().probabilistic_model().claims(),
             &item,
             &bytes,
@@ -94,6 +94,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
             .is_bounded_fair()
     );
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     for phase in [
@@ -156,14 +157,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
             6 => narrow.accounting.integer_bits = 0,
             _ => unreachable!(),
         }
-        let stopped = check_probability_certificate_document(
-            &system,
-            claims,
-            &item,
-            &bytes,
-            narrow,
-            &Cancel::new(),
-        );
+        let stopped = subject.check_document(claims, &item, &bytes, narrow, &Cancel::new());
         assert!(
             matches!(
                 stopped,
@@ -263,6 +257,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
     });
     let bytes = terminal.exact_certificate_document().unwrap().to_vec();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let actions = system.actions(&system.initial()[0]).unwrap().unwrap();
     assert_eq!(actions.len(), 4);
     let receivers: std::collections::BTreeSet<_> = actions
@@ -276,8 +271,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         .all(|draw| draw.successors.len() == 1));
     let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
     assert!(matches!(
-        check_probability_certificate_document(
-            &system,
+        subject.check_document(
             world.package.graph().probabilistic_model().claims(),
             &item,
             &bytes,

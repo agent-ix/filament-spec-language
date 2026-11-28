@@ -241,10 +241,8 @@ fn replay(
     world: &World,
     offered: &ProbabilisticCounterexample,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
+    let subject = world.checker();
+    subject.replay_witness(
         &offered.item,
         offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),

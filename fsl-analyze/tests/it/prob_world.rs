@@ -735,6 +735,25 @@ impl World {
         }
     }
 
+    /// The checker subject of this world's checked package (the source
+    /// route), over [`Self::subject_input`].
+    pub(crate) fn checker(&self) -> fsl_replay::ProbabilityCheckSubject<'_> {
+        self.checker_with(self.subject_input())
+    }
+
+    /// The checker subject of this world's checked package over `input`.
+    pub(crate) fn checker_with<'w>(
+        &'w self,
+        input: fsl_replay::ProbabilitySubjectInput<'w>,
+    ) -> fsl_replay::ProbabilityCheckSubject<'w> {
+        fsl_replay::ProbabilityCheckSubject::from_checked(
+            &self.package,
+            input,
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the source subject admits")
+    }
+
     /// Run `check` once over a checker subject of each route: the source
     /// route (`from_checked`) and the package route (`from_package`, over the
     /// package emitted, read back and rebuilt from its wire bytes). `check`

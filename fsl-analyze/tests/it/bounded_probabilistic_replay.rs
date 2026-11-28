@@ -6,8 +6,8 @@ use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    replay_probabilistic_witness, ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample,
-    ProbabilityProductKey, ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
+    ExactProbLimits, ModelCheckLimits, ProbabilisticCounterexample, ProbabilityProductKey,
+    ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -210,15 +210,8 @@ fn replay(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    replay_probabilistic_witness(
-        system.source_package().expect("a source-route system"),
-        &system,
-        &witness.item,
-        witness,
-        limits,
-        cancel,
-    )
+    let subject = world.checker();
+    subject.replay_witness(&witness.item, witness, limits, cancel)
 }
 fn mass(world: &World, witness: &ProbabilisticCounterexample) -> Rational {
     match replay(world, witness, &ExactProbLimits::default(), &Cancel::new()).unwrap() {
@@ -811,6 +804,10 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
         .keys
         .retain(|key| key == "m");
     let system = ModelSystem::new(request.subject.simulation.clone()).unwrap();
+    let subject = world.checker_with(fsl_replay::ProbabilitySubjectInput {
+        universes: request.subject.simulation.universes.clone(),
+        ..world.subject_input()
+    });
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(RequestIndex::new(0), request)],
@@ -825,9 +822,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
         .unwrap()
         .evidence();
     assert!(matches!(
-        replay_probabilistic_witness(
-            system.source_package().expect("a source-route system"),
-            &system,
+        subject.replay_witness(
             &witness.item,
             witness,
             &ExactProbLimits::default(),
@@ -874,9 +869,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
         )
         .unwrap();
         assert!(matches!(
-            replay_probabilistic_witness(
-                system.source_package().expect("a source-route system"),
-                &system,
+            subject.replay_witness(
                 &counterfeit.item,
                 &counterfeit,
                 &ExactProbLimits::default(),
@@ -972,11 +965,9 @@ fn an_unwindowed_atom_claim_replays_exactly_as_eventually_at_horizon_zero() {
 
         // FR-202-AC-13: offered unchanged for the at-most claim, the step 1
         // counterexample is not reusable.
-        let system = ModelSystem::new(tails.subject().simulation).unwrap();
+        let subject = tails.checker();
         let at_most = fsl_replay::probabilistic_claim_identity(tails.claim("AtMost")).unwrap();
-        let reused = replay_probabilistic_witness(
-            system.source_package().expect("a source-route system"),
-            &system,
+        let reused = subject.replay_witness(
             &at_most,
             &witness,
             &ExactProbLimits::default(),
@@ -1030,21 +1021,21 @@ fn check_document(
     claim: &str,
     bytes: &[u8],
 ) -> fsl_replay::ExactProbabilityCertificateCheck {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim(claim)).unwrap();
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,
     );
-    fsl_replay::check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &item,
-        bytes,
-        limits,
-        &Cancel::new(),
-    )
-    .unwrap()
+    subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &item,
+            bytes,
+            limits,
+            &Cancel::new(),
+        )
+        .unwrap()
 }
 
 #[trace("TC-3195", "FR-201-AC-57")]

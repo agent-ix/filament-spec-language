@@ -330,10 +330,8 @@ fn replay(
     world: &World,
     offered: &ProbabilisticCounterexample,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
+    let subject = world.checker();
+    subject.replay_witness(
         &offered.item,
         offered,
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
@@ -696,6 +694,12 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
         ..simulation
     })
     .expect("the owner-backed system admits");
+    let package_subject = fsl_replay::ProbabilityCheckSubject::from_package(
+        &owner,
+        package_world.subject_input(),
+        &Cancel::new(),
+    )
+    .expect("the owner-backed subject admits");
     let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     let owner_claim = package_system
         .input()
@@ -737,9 +741,7 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
                 ))
                 .expect("the fixed source product and production prefix is admitted");
         }
-        let result = fsl_replay::replay_probabilistic_witness_from_package_with_work_scope(
-            &owner,
-            &package_system,
+        let result = package_subject.replay_witness_with_work_scope(
             &package_witness.evidence().item,
             package_witness.evidence(),
             &exact,
@@ -1525,17 +1527,11 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     let replay_under = |meter: filament_exact::ScalarLimits,
                         limits: &fsl_analyze::exact_probabilistic::ExactProbLimits,
                         cancel: &Cancel| {
-        let mut simulation = world.subject().simulation;
-        simulation.meter = meter;
-        let system = ModelSystem::new(simulation).unwrap();
-        fsl_replay::replay_probabilistic_witness(
-            &world.package,
-            &system,
-            &found.item,
-            &found,
-            limits,
-            cancel,
-        )
+        let subject = world.checker_with(fsl_replay::ProbabilitySubjectInput {
+            meter,
+            ..world.subject_input()
+        });
+        subject.replay_witness(&found.item, &found, limits, cancel)
     };
     let defaults = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     // A handle that cancels itself at its `at`-th meter charge.
@@ -2253,11 +2249,10 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
         .unwrap()
         .exact_certificate_document()
         .expect("the accepted FR-201 MDP long-run proof has a document");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim("Proof")).unwrap();
     assert!(matches!(
-        fsl_replay::check_probability_certificate_document(
-            &system,
+        subject.check_document(
             world.package.graph().probabilistic_model().claims(),
             &item,
             proof_bytes,

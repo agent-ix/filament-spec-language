@@ -9,8 +9,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    check_claim_exact_reachability, claim_binding, ExactProbabilityCertificate,
-    ExactProbabilityGraphError, ModelCheckLimits,
+    claim_binding, ExactProbabilityCertificate, ExactProbabilityGraphError, ModelCheckLimits,
 };
 use ix_trace_rs::trace;
 
@@ -26,6 +25,7 @@ fn the_checker_reports_an_empty_over_population_as_unsupported_binding() {
     let world = World::with_objects(&prob_world::link(CLAIM), &[]);
     let system = ModelSystem::new(world.subject().simulation)
         .expect("the empty bounded population must admit before checking the binding");
+    let subject = world.checker();
     let claim = world.claim("Likely");
     let over = claim
         .over
@@ -47,8 +47,7 @@ fn the_checker_reports_an_empty_over_population_as_unsupported_binding() {
     let item = ObligationIdentity::new(occurrence.node().clone(), None, 0);
     let limits = ModelCheckLimits::default();
     assert_eq!(
-        check_claim_exact_reachability(
-            &system,
+        subject.check_exact_reachability(
             world.package.graph().probabilistic_model().claims(),
             &item,
             &ExactProbabilityCertificate { values: Vec::new() },
