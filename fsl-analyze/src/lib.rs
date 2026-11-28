@@ -105,3 +105,11 @@ pub(crate) mod units;
 #[cfg(test)]
 #[path = "../tests/it/timed_world.rs"]
 pub(crate) mod timed_world;
+
+#[cfg(test)]
+#[path = "../tests/it/zone_orbit_support.rs"]
+pub(crate) mod zone_search;
+
+#[cfg(test)]
+#[path = "../tests/it/zone_orbits.rs"]
+mod zone_orbits;

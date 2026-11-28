@@ -357,6 +357,10 @@ pub struct GuardedSteps {
     /// The first contract conjunction or protocol expression the expansion
     /// evaluated undefined.
     pub undefined: Option<super::ModelFinding>,
+    /// The first contract conjunction or protocol expression the expansion
+    /// refused, so the successor relation of the state is not exactly known
+    /// (ADR-018 V-6); a route that reads the steps settles nothing from them.
+    pub refused: Option<super::ModelFinding>,
 }
 
 impl GuardedSteps {
@@ -369,6 +373,14 @@ impl GuardedSteps {
             .and_then(super::ModelFinding::undefined_contract)
             .and_then(|contract| contract.guard_of)
     }
+}
+
+/// The first finding of an expansion that was refused (ADR-018 V-6).
+fn first_refused(findings: &[super::ModelFinding]) -> Option<super::ModelFinding> {
+    findings
+        .iter()
+        .find(|finding| finding.is_refused_contract())
+        .cloned()
 }
 
 /// The first finding of an expansion that evaluated undefined.
@@ -1944,7 +1956,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// predicate has no truth value.
     #[implements("FR-852-AC-9", "FR-852-AC-13")]
     pub fn guarded_steps(&self, state: &ModelSimState) -> Result<Vec<GuardedStep>, TimedStop> {
-        let GuardedSteps { steps, undefined } = self.guarded_expansion(state)?;
+        let GuardedSteps {
+            steps, undefined, ..
+        } = self.guarded_expansion(state)?;
         match undefined {
             Some(finding) => Err(self.undefined_stop(finding)),
             None => Ok(steps),
@@ -1997,6 +2011,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             Some(&self.clock_selectors),
         )?;
         let undefined = first_undefined(&expansion.findings);
+        let refused = first_refused(&expansion.findings);
         let mut steps = Vec::new();
         for vector in enabled {
             // Each binding of the operation's `Clock` parameters to places
@@ -2223,7 +2238,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .collect::<Result<Vec<_>, ExpansionStop>>()?;
         keyed.sort_by(|left, right| left.0.cmp(&right.0));
         let steps = keyed.into_iter().map(|(_, step)| step).collect();
-        Ok(GuardedSteps { steps, undefined })
+        Ok(GuardedSteps {
+            steps,
+            undefined,
+            refused,
+        })
     }
 
     fn task_releases_for(&self, operation: &str) -> Result<Vec<TaskReleaseBinding>, TimedStop> {
@@ -2249,6 +2268,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             Some(&self.clock_selectors),
         )?;
         let undefined = first_undefined(&expansion.findings);
+        let refused = first_refused(&expansion.findings);
         let mut steps = Vec::new();
         for vector in enabled {
             for position in vector.successors.clone() {
@@ -2287,6 +2307,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Ok(GuardedSteps {
             steps: keyed.into_iter().map(|(_, step)| step).collect(),
             undefined,
+            refused,
         })
     }
 

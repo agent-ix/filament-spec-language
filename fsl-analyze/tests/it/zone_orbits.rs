@@ -8,25 +8,30 @@
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
-use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
+use crate::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use fsl_replay::TemporalCounterexample;
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
 
 use crate::timed_world::{ident, symmetric_document, world_armed_with_mode, World, DENSE, PACKAGE};
 use crate::zone_search::{claim_with, violated, Outcome, INFINITE};
+use crate::model_check::scripted::{Script, Scripted};
+use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding, ModelSimState};
+use fsl_eval::simulation::TransitionSystem;
+use filament_exact::Value;
+use std::ops::Deref;
 
 /// How far the fixture goes past the initial state `R`, where only `t3` is
 /// inflight.
 #[derive(Clone, Copy)]
 enum Shape {
-    /// `lag` alone, giving `late`: no undefined guard anywhere.
+    /// `lag` alone, giving `late`: no undecided node anywhere.
     Plain,
     /// `lag` gives `t3.late`: a violation one step from `R`.
     Shallow,
     /// `lag` gives `phase = 2` and `finish` gives `t3.late`: two steps.
     Deep,
-    /// [`Shape::Deep`] and `peek`, whose guard is undefined at the `lag`
+    /// [`Shape::Deep`] and `peek`, whose guard is refused at the `lag`
     /// successor.
     Peek,
 }
@@ -51,7 +56,89 @@ fn symmetry(class: &[&str]) -> Reductions {
 
 /// The orbit fixture: objects `keys`, those `armed` inflight, the claim
 /// `always holds(atom)` over `t`.
-fn orbits(shape: Shape, atom: &str, keys: &[&str], armed: &[&str]) -> World {
+///
+/// `aprobe` and `peek` read functions `m1` and `m2` that are defined
+/// everywhere: since FR-239-AC-11 an undefined guard is a violation, and an
+/// authored model has no way to be refused under `Kernel` (its domains are
+/// unenforced), so the fixture's undecided nodes are scripted as FR-120's
+/// refused `ContractUndetermined`: the `aprobe` successor refuses `Probe`,
+/// and with [`Shape::Peek`] the `lag` successor refuses `Peek`.
+fn orbits(shape: Shape, atom: &str, keys: &[&str], armed: &[&str]) -> Orbits {
+    scripted_orbits(shape, atom, keys, armed, ClauseOutcome::NotBoolean)
+}
+
+/// [`orbits`] whose scripted nodes end with `evaluation`: a refused one
+/// leaves the node undecided, an undefined one refutes it (FR-239-AC-11).
+fn scripted_orbits(
+    shape: Shape,
+    atom: &str,
+    keys: &[&str],
+    armed: &[&str],
+    evaluation: ClauseOutcome,
+) -> Orbits {
+    let world = orbits_world(shape, atom, keys, armed);
+    let transition = {
+        let system = world.system();
+        let initial = system.try_initial().expect("an initial state");
+        let expansion = system.successors(&initial[0]).expect("expands");
+        expansion.successors[0].0.clone()
+    };
+    let refuses = move |clause: &str| {
+        Script::Finding(ModelFinding::ContractUndetermined {
+            transition: transition.clone(),
+            candidate: None,
+            clause: clause.to_owned(),
+            evaluation: evaluation.clone(),
+        })
+    };
+    let script = Scripted::install(move |state| {
+        let (phase, inflight) = receiver_of_t3(state);
+        match (phase, inflight) {
+            (1, true) if !matches!(shape, Shape::Plain) => Some(refuses("Probe")),
+            (2, false) if matches!(shape, Shape::Peek) => Some(refuses("Peek")),
+            _ => None,
+        }
+    });
+    Orbits {
+        world,
+        _script: script,
+    }
+}
+
+/// A world with the script of its undecided nodes in force.
+struct Orbits {
+    world: World,
+    _script: Scripted,
+}
+
+impl Deref for Orbits {
+    type Target = World;
+
+    fn deref(&self) -> &World {
+        &self.world
+    }
+}
+
+/// `t3`'s `phase` and `inflight` at `state`.
+fn receiver_of_t3(state: &ModelSimState) -> (i64, bool) {
+    let object = &state.state().populations[&calls()]["t3"];
+    let field = |name: &str| {
+        let key = DeclarationKey {
+            package: PACKAGE.to_owned(),
+            node: ident(&format!("Call/{name}")),
+        };
+        object.fields.get(&key).cloned()
+    };
+    let Some(Value::Integer(phase)) = field("phase") else {
+        panic!("t3.phase is not an integer");
+    };
+    let Some(Value::Boolean(inflight)) = field("inflight") else {
+        panic!("t3.inflight is not a Boolean");
+    };
+    (phase.to_string().parse().expect("a small phase"), inflight)
+}
+
+fn orbits_world(shape: Shape, atom: &str, keys: &[&str], armed: &[&str]) -> World {
     let aprobe: (&str, &[&str]) = ("aprobe", &["phase"]);
     let operations: Vec<(&str, &[&str])> = match shape {
         Shape::Plain => vec![("lag", &["inflight", "late"])],
@@ -100,8 +187,8 @@ fn orbits(shape: Shape, atom: &str, keys: &[&str], armed: &[&str]) -> World {
         INFINITE,
         &format!(
             "{DENSE}\
-             function m1 using v(n: Int[0, 3]): Boolean pure {{ 6 mod (1 - n) >= 0 }}\n\
-             function m2 using v(n: Int[0, 3]): Boolean pure {{ 6 mod (2 - n) >= 0 }}\n\
+             function m1 using v(n: Int[0, 3]): Boolean pure {{ 6 mod (4 - n) >= 0 }}\n\
+             function m2 using v(n: Int[0, 3]): Boolean pure {{ 6 mod (4 - n) >= 0 }}\n\
              {probing}\
              pre Lag using v on M::Call::lag {{ self.inflight }}\n\
              post Lagged using v on M::Call::lag {{ {lag} }}\n\
@@ -272,7 +359,7 @@ fn an_undecided_node_leaves_the_search_going_and_the_item_undecided() {
 }
 
 /// FR-239-AC-15: of the undecided nodes, `aprobe`'s successor and `lag`'s
-/// successor (whose `peek` guard is undefined), both one step from `R`, the
+/// successor (whose `peek` guard is refused), both one step from `R`, the
 /// first in breadth-first order gives the item's cause: the guard `Probe`.
 #[trace("TC-694", "FR-239-AC-15")]
 #[test]
@@ -282,4 +369,34 @@ fn the_first_undecided_cause_in_breadth_first_order_is_kept() {
     let cause = undecided_clause(&outcome);
     assert!(cause.contains("\"Probe\""), "{cause}");
     assert!(!cause.contains("\"Peek\""), "{cause}");
+}
+
+/// FR-239-AC-11 (ADR-023 HV-8): the `aprobe` successor's guard `Probe`
+/// evaluated undefined, not refused, refutes the item as an undefined
+/// evaluation, where the same node refused is undecided
+/// (`an_undecided_node_leaves_the_search_going_and_the_item_undecided`).
+#[trace("TC-694", "FR-239-AC-11", "FR-239-AC-15")]
+#[test]
+fn an_undefined_guard_refutes_where_a_refused_one_leaves_the_node_undecided() {
+    let world = scripted_orbits(
+        Shape::Deep,
+        "not t.retried",
+        &["t1", "t2", "t3"],
+        &["t3"],
+        ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero),
+    );
+    let counterexample = violated(decide(
+        &world,
+        ZoneCheckLimits::default(),
+        &Reductions::default(),
+    ));
+    assert!(
+        matches!(
+            counterexample.kind,
+            fsl_replay::CounterexampleKind::UndefinedEvaluation(_)
+        ),
+        "{:?}",
+        counterexample.kind
+    );
+    assert_eq!(steps(&counterexample), ["aprobe"]);
 }

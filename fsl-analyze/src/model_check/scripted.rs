@@ -61,6 +61,24 @@ pub(crate) fn apply<T, S>(
     }
 }
 
+/// `steps`, the guarded expansion of `state`, with the finding the script
+/// names for it: an undefined conjunction is the expansion's `undefined`, a
+/// refused one its `refused` (a stop cannot be scripted past the steps).
+pub(crate) fn apply_guarded(
+    state: &ModelSimState,
+    mut steps: fsl_eval::simulation::model::GuardedSteps,
+) -> fsl_eval::simulation::model::GuardedSteps {
+    let rule = RULE.with(|slot| slot.borrow().clone());
+    if let Some(Script::Finding(finding)) = rule.and_then(|rule| rule(state)) {
+        if finding.undefined_contract().is_some() {
+            steps.undefined.get_or_insert(finding);
+        } else {
+            steps.refused.get_or_insert(finding);
+        }
+    }
+    steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

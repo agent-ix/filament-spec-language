@@ -2161,7 +2161,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         if let Some(steps) = self.steps.get(&key) {
             return Ok(steps.clone());
         }
-        let mut steps = self.timed(self.timed.guarded_expansion(state))?;
+        let steps = self.timed(self.timed.guarded_expansion(state))?;
+        #[cfg(test)]
+        let steps = crate::model_check::scripted::apply_guarded(state, steps);
+        let mut steps = steps;
         if matches!(self.judged, Judged::StateGraph) {
             // The state-graph route retains the undefined guard and
             // explores no step past it.
@@ -2172,6 +2175,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                         steps = fsl_eval::simulation::model::GuardedSteps {
                             steps: Vec::new(),
                             undefined: None,
+                            refused: None,
                         };
                     }
                     stop => return self.timed(Err(stop)),

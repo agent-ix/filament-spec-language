@@ -33,7 +33,7 @@ mod relation;
 mod request;
 mod scc;
 #[cfg(test)]
-mod scripted;
+pub(crate) mod scripted;
 pub mod smt;
 mod state_graph;
 
