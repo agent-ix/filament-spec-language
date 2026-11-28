@@ -1433,7 +1433,7 @@ impl ModelWalk<'_, '_, '_> {
                     self.timed = Some(walk);
                     return Ok(WalkStep::TimeLocked);
                 }
-                Err(stop) => return Err(timed_halt(stop).into()),
+                Err(stop) => return Err(timed_halt(stop)),
             };
             match advance {
                 TimedAdvance::Terminal => {
@@ -1452,7 +1452,7 @@ impl ModelWalk<'_, '_, '_> {
             Some(Weighting::Reward(_)) => step_rewards(timed, &walk.state, &leaving.transition)
                 .map_err(|stop| match stop {
                     TimedSampleStop::Step(stop) => Ended::from(*stop),
-                    other => timed_halt(other).into(),
+                    other => timed_halt(other),
                 })?,
             _ => Vec::new(),
         };
