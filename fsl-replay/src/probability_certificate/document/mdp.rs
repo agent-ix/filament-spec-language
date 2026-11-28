@@ -2272,6 +2272,11 @@ mod tests {
     fn probability_proof_document_round_trips() {
         let limits = super::super::tests::limits();
         let mut document = super::super::tests::document();
+        document.identity = ObligationIdentity::new(
+            document.identity.node().clone(),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            document.identity.ordinal(),
+        );
         document.optimization = ProbabilityObjective::Minimum;
         document.values[0].value = rational(3);
         document.reward = Some(ProbabilityRewardObjective {
