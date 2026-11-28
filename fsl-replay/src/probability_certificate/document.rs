@@ -1583,6 +1583,7 @@ type SubjectGraph = (
 /// The graph the checker rebuilds for `item`'s base. With `expand`, it is the
 /// explored part of a partial product, those states and their successors,
 /// which only a base `partial` admits.
+#[implements("FR-203-AC-30")]
 #[allow(clippy::too_many_arguments)]
 fn subject_graph_with_identity(
     system: &ModelSystem<'_>,

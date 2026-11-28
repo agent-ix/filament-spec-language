@@ -5159,6 +5159,7 @@ fn read_integer_division(
         })
 }
 
+#[implements("FR-960-AC-3")]
 fn prepare_complete_run(
     intake: &mut Intake<'_>,
     request: &wire::Request,
