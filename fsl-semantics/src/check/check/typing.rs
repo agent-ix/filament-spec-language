@@ -1432,6 +1432,7 @@ impl<'a> Typer<'a> {
     /// A constant written where `bound` applies, as the value itself, an
     /// element, a present payload or a branch, satisfies it; the refusal
     /// lands at the outermost constant expression.
+    #[implements("FSpec-FR-154-AC-31")]
     fn admit_written(
         &self,
         written: Option<NodeId>,
@@ -1448,8 +1449,8 @@ impl<'a> Typer<'a> {
                     return Err(refuse(
                         &held.location,
                         CheckCause::UnitBound {
-                            member: bound.member.clone(),
-                            constraint: bound.constraint.clone(),
+                            member: Box::new(bound.member.clone()),
+                            constraint: Box::new(bound.constraint.clone()),
                             keyword: bound.keyword(),
                             bound: bound.canonical_bound(),
                             expected: self.expected_type(&held.value_type, position),
