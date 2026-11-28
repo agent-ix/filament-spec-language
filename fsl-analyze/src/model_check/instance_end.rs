@@ -65,13 +65,13 @@ mod tests {
                 counter: filament_exact::LimitKind::WorkUnits,
             },
         ] {
-            assert_eq!(end(run.clone()), End::Run { cancel: false }, "{run:?}");
+            assert_eq!(end(run), End::Run { cancel: false }, "{run:?}");
         }
         for binding in [
             ModelCheckLimit::MaxCandidates,
             ModelCheckLimit::MaxAutomatonStates,
         ] {
-            assert_eq!(end(binding.clone()), End::Instance, "{binding:?}");
+            assert_eq!(end(binding), End::Instance, "{binding:?}");
         }
     }
 
