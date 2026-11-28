@@ -1577,7 +1577,9 @@ impl<'a> Typer<'a> {
         if let Some(annotation) = &annotation {
             self.check_declared_type(annotation, &location)?;
         }
-        let bounds = declared.map(|form| self.scope.form_bounds(form)).unwrap_or_default();
+        let bounds = declared
+            .map(|form| self.scope.form_bounds(form))
+            .unwrap_or_default();
         let value_goal = match &annotation {
             Some(annotation) => Goal::Expect(
                 value,

@@ -1141,7 +1141,10 @@ fn assert_alias_bound_at(accepted: &[String], refused: &[String]) {
             "{function}"
         );
         assert_eq!(refusal.cause.code(), Code::IllTyped, "{function}");
-        assert_eq!(at, constant, "{function}: the refusal lands at the constant");
+        assert_eq!(
+            at, constant,
+            "{function}: the refusal lands at the constant"
+        );
     }
 }
 
@@ -1152,11 +1155,15 @@ fn assert_alias_bound_at(accepted: &[String], refused: &[String]) {
 #[test]
 fn a_constant_beyond_an_alias_bound_is_refused_in_a_source_let() {
     let function = |written: &str| {
-        format!("function f using v(): Config::D pure {{ let x: Config::D = {written}; x }}")
+        format!("function f using v(): Config::D pure {{ let x: Config::D = {written} in x }}")
     };
     assert_alias_bound_at(
         &[function("3 ms"), function("4 ms - 2 ms")],
-        &[function("4 ms"), function("2 ms + 2 ms"), function("2 ms * 2")],
+        &[
+            function("4 ms"),
+            function("2 ms + 2 ms"),
+            function("2 ms * 2"),
+        ],
     );
 }
 
@@ -1173,7 +1180,11 @@ fn a_constant_beyond_an_alias_bound_is_refused_as_a_source_argument() {
     };
     assert_alias_bound_at(
         &[function("3 ms"), function("4 ms - 2 ms")],
-        &[function("4 ms"), function("2 ms + 2 ms"), function("2 ms * 2")],
+        &[
+            function("4 ms"),
+            function("2 ms + 2 ms"),
+            function("2 ms * 2"),
+        ],
     );
 }
 
@@ -1182,11 +1193,13 @@ fn a_constant_beyond_an_alias_bound_is_refused_as_a_source_argument() {
 #[trace("TC-685", "FR-154-AC-31")]
 #[test]
 fn a_constant_beyond_an_alias_bound_is_refused_as_a_source_result() {
-    let function = |written: &str| {
-        format!("function f using v(): Config::D pure {{ {written} }}")
-    };
+    let function = |written: &str| format!("function f using v(): Config::D pure {{ {written} }}");
     assert_alias_bound_at(
         &[function("3 ms"), function("4 ms - 2 ms")],
-        &[function("4 ms"), function("2 ms + 2 ms"), function("2 ms * 2")],
+        &[
+            function("4 ms"),
+            function("2 ms + 2 ms"),
+            function("2 ms * 2"),
+        ],
     );
 }

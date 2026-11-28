@@ -355,7 +355,11 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticChe
     )
     .expect("I1 admits both packages")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("kept clauses parse");
     let raw = fsl_cst::parse(

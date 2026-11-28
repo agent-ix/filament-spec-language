@@ -310,7 +310,8 @@ fn assemble_k2_unit(document: &Value, declarations: &str) -> PackageDeclarations
          model M = {PACKAGE:?};\n\
          {declarations}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "tc235-assembly"),
         "tc235-assembly.native",
         source.as_bytes(),

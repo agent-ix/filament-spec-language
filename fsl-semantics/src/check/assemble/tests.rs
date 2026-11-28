@@ -58,7 +58,8 @@ fn assemble_as(
     text: &str,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
@@ -2757,7 +2758,8 @@ fn the_decimal_scale_bound_refuses_with_a_work_budget_limit() {
                  unit c : Length = decimal(1, {scale}) * m;"
             ),
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -4027,7 +4029,8 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
 fn a_declaration_named_quantity_is_invalid_syntax() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = text(PROFILE_V, "record Quantity { x: Boolean; }");
-    let admissible = fsl_cst::parse(&qsl3309_parser_context,
+    let admissible = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
@@ -4434,7 +4437,8 @@ fn a_union_is_bounded_only_by_the_configured_ceilings() {
         &format!("union Big {{ {} }}", members.join(", ")),
     );
     let assemble_under = |work_units: u64| {
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -4603,7 +4607,8 @@ fn parsed_unit_as(
     text: &str,
 ) -> (RawSourceRef, fsl_forms::ParsedUnit) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),

@@ -6005,7 +6005,8 @@ mod tests {
 
     /// The data literal that the clause text `text` spells.
     fn literal(parser: &fsl_cst::ParserContext, text: &str) -> (DataLiteral, bool) {
-        let expression = parse_clause_text(parser, text, fsl_cst::Limits::default()).expect("one clause");
+        let expression =
+            parse_clause_text(parser, text, fsl_cst::Limits::default()).expect("one clause");
         let spans = ExpressionSpans::at_point(&expression, 0).expect("spans fit");
         (
             DataLiteral::EmptyCollection(ExpressionForm { expression, spans }),
@@ -6020,10 +6021,16 @@ mod tests {
     #[test]
     fn two_spellings_of_one_text_dedup_to_one_data_literal() {
         let parser = fsl_cst::ParserContext::new();
-        let mut same = vec![literal(&parser, "x = \"\u{e9}\""), literal(&parser, "x = \"\\u00e9\"")];
+        let mut same = vec![
+            literal(&parser, "x = \"\u{e9}\""),
+            literal(&parser, "x = \"\\u00e9\""),
+        ];
         same.dedup();
         assert_eq!(same.len(), 1);
-        let mut different = vec![literal(&parser, "x = \"\u{e9}\""), literal(&parser, "x = \"e\\u0301\"")];
+        let mut different = vec![
+            literal(&parser, "x = \"\u{e9}\""),
+            literal(&parser, "x = \"e\\u0301\""),
+        ];
         different.dedup();
         assert_eq!(different.len(), 2);
     }
