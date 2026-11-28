@@ -85,7 +85,12 @@ value, ADR-038 RL-7):
    progress and the time-locks, each found by its own code (FR-924); a locked
    state's value is the shared mapping's;
 6. the deadline and elapsed clocks, activation, completion, censoring and the
-   quantile transform's terminal reward (FR-877);
+   quantile transform's terminal reward (FR-877); and, for a
+   `time-window-measure` document, the window clock, each position's
+   membership of the window, the measure's phase, its amount or its sums `t`
+   and `T`, its completion and censoring, the value of each time-locked state
+   and the terminal payoff, by FR-920's rules and a monitor EN-5 does not
+   call;
 7. the claim monitor of every other bounded-window formula, nested interval
    operators included: its readings at positions only and the pending target
    times it keeps, giving FSpec FR-416's pointwise value (FR-204 "Form
@@ -165,6 +170,7 @@ threshold; the first failure or instancing outcome is the result.
 | FR-921-AC-5 | For each row of the route admission table and each entry of the locked-run value mapping, EN-5 and the checker each give the route or value the test states by hand, none derived from the shared declaration. | Test (TC-2490) |
 | FR-921-AC-6 | FR-920-AC-5's document with one value row added, or with one ranking row added, is rejected `Malformed`; the document of the proved claim `expected elapsed until holds(c.late) >= 1 ms`, whose least expected time is `10/9 ms`, with its `values` and `ranking` emptied is rejected `Malformed`. | Test (TC-2490) |
 | FR-921-AC-7 | Under a workload, FR-204-AC-24's delay-independent infinite expected-time documents are accepted `AcceptedInfinite` only when the checker independently rebuilds the workload product and proves the target unreachable for every scheduler-chosen free delay, including `ClosesBeforeFiring` and `ManyFreeEnabled`; a false-infinity document for a workload that can reach the target is rejected `Malformed`, and a value row added to a value-free infinity document is rejected. | Test (TC-2490) |
+| FR-921-AC-8 | FR-204-AC-27's document for `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost) <= 0.25` with its initial value set to `1/2` is rejected `InequalityFails`; with one key's window clock `w` raised by 1, and the document of AC-27's `steps ... within 12 ms <= 2` with one key's phase `complete` replaced by `censored`, each is rejected `Malformed` at `values`, naming a state the checker did not rebuild; with `form` set to `deadline` or `elapsed-quantile` it is refused `ObjectiveMismatch`, and with `optimization` set to `minimum` it is refused `OptimizationMismatch`, before any value is read. | Test (TC-2490) |
 
 ## Dependencies
 

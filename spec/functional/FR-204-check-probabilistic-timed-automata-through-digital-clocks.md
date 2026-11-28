@@ -25,6 +25,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-421
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-407
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-920
+    type: references
 ---
 # FR-204: Check probabilistic timed automata through digital clocks
 
@@ -137,6 +141,32 @@ unsupported cause `DelayDistribution{operation}`.
   every behaviour of the product and SHALL keep whatever pending target times
   that value needs (FSpec FR-421 "Admitted forms"); its product-key member is
   FR-196's `["window",residual]`.
+- **Time-window measures.** A `steps` or `accumulate` measure within a time
+  horizon `h` and a `fraction` over `[0, h]` `weighted by R`, each read
+  `on origin` (FSpec FR-421 "Time-window measures"), SHALL be decided over the
+  digital MDP with one more clock, the window clock, and the measure's
+  monitor. The window clock is 0 at position 0, advances with every delay
+  move while the measure is undecided, is reset by no step, is capped at
+  `h + 1` in scaled units and is frozen once the measure is decided; a discrete post-state reached while it
+  is at most `h` is a position of the window, and a delay move reads no
+  position. The monitor gives the measure's FSpec FR-407 value on every
+  behaviour of the product; its rules and key members are FR-920's. A state
+  that "Zero-delay cycles" or "Time-locks" makes a time-lock is terminal and
+  is read as FSpec FR-416 "How claims read a time-lock" and FSpec FR-407
+  "Fraction" state: a `steps` or `accumulate` measure active there is
+  censored and one not yet activated is not activated; a fraction counts 0
+  when the time-lock comes before its window completes and keeps its value
+  otherwise, a time-lock at a window clock equal to `h` coming when the
+  window completes (FSpec FR-407-AC-27). A weighted fraction whose sums grow
+  on a zero-delay cycle of positive reward has no finite product, and the run
+  stops `incomplete` at the request's `max_states`. **Pending QSL-3683:** EN-5
+  decides these forms under a workload with every racing delay given, where
+  the product is a DTMC; the same forms under every scheduler and under a
+  workload with a free delay, and a complete weighted window of total weight
+  0 (undefined, FSpec FR-407-AC-28), settle `unsupported` with the
+  diagnostic `unsupported_construct`/`not-yet-implemented` and no cause
+  (FR-203-AC-22). That stop is a known gap against Admission's first bullet, not a result it
+  admits, and it replaces no criterion.
 - **Positions.** Every form, deadline events included, SHALL read its
   predicates at positions only: the initial state, each discrete post-step
   and each TS-5 idle observation stutter (FR-196). A delay move is not a
@@ -371,6 +401,8 @@ unsupported cause `DelayDistribution{operation}`.
 | FR-204-AC-24 | On timed `Retx` with a workload-resolved `MeanTime` lower bound and delay-independent value `+infinity`, the item settles `proved`, basis `exhaustive`, certification `certified`, retaining an FR-920 document with `optimization: workload` that FR-921 independently accepts. Cover a free-delay window that closes before firing (`ClosesBeforeFiring`) and multiple enabled free delays (`ManyFreeEnabled`) where the target is unreachable for every scheduler-chosen delay. A false hand-valued infinity is rejected. A finite value that changes with the selected free delay remains unsupported, not stochastic (FR-203-AC-17). | Test (TC-639) |
 | FR-204-AC-25 | On timed `Retx` with `expected elapsed until holds(false) >= 3 ms` under every scheduler, scheduler-chosen free delays are MDP choices and both extrema are computed. If every choice makes the target unreachable, the relevant extremum is `+infinity`; the item settles `proved`, certified with an independently re-derived certificate and no infinite `ExactValue` or fabricated finite value. A row added to the value-free infinite document is rejected. | Test (TC-639) |
 | FR-204-AC-26 | A bounded-window form other than a deadline event is decided over the region MDP even when every constraint is closed, with dense values derived in "Worked example: pointwise values" (items 6 and 7). Over the closed model `Gap` of that example, over every scheduler, `always[1 ms, 2 ms] holds(false)` has minimum `0` and maximum `1`: `probability <= 0.5` settles `refuted` on the maximum `ExactValue{1}` and `probability >= 0.5` settles `refuted` on the minimum `ExactValue{0}`, never `proved` on the digital MDP's maximum `0`, and the item's certificate document has `route: "region"`. Over `Retx` of AC-1, `always[0 ms, 4 ms] always[2 ms, 2 ms] holds(false)` has minimum `0` and maximum `1`, so `probability <= 0.95` does not settle `proved`, which the digital MDP's maximum `9/10` would give: it settles `refuted` on the maximum `ExactValue{1}`. | Test (TC-639) |
+| FR-204-AC-27 | Over TC-709's `Send` (`send` given 2 ms, `reply` given 10 ms, weight 1 each) with `reward cost on M::Call::send = 1;` and `reward cost on M::Call::reply = 3;`, under its workload, exact evidence requested, every item read `on origin` over `(c: M::Call)`: the one run has positions stamped 0, 2 ms and 12 ms with `phase` 0, 1 and 2 before the idle tail, scale 1. `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost) <= 0.25` settles `refuted`, `ExactValue{3/4}` (window positions 0 and 2 ms, weights 1 and 3, the second left by `reply` landing past 5 ms); `over [0 ms, 1 ms]` settles `proved`, `ExactValue{0}`; with `reply` given 3 ms the position stamped 5 ms is in the window and weighs 0, and the first claim settles `refuted`, `ExactValue{3/4}`. `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]` and `probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 4]` settle `proved`, `ExactValue{1}`; the same `steps` claim `within 11 ms <= 5` settles `refuted`, `ExactValue{0}` (censored); `probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]` and its `accumulate cost` form settle `refuted`, `ExactValue{0}`, the window starting at position 0, not where `A` holds. Each verdict carries a `timed-product/v1` document with form `time-window-measure` that FR-921 accepts, and none settles `unsupported` or `not-yet-implemented`. | Test (TC-709) |
+| FR-204-AC-28 | Over AC-27's `Send` with an operation `retry` (pre and post `phase = 1`, weight 1): with `retry` given 0 ms at cost 0 and `reply` given 10 ms, `retry` always wins at 2 ms, a zero-delay end component with no exit and so a time-lock at window clock 2; `mean of (fraction holds(c.phase = 0) over [0 ms, 5 ms] weighted by cost) <= 0.25` settles `proved`, `ExactValue{0}` (the time-lock before the window completes), `over [0 ms, 1 ms]` settles `refuted`, `ExactValue{1}` (`send` lands past 1 ms and completes the window first), and `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]` settles `refuted`, `ExactValue{0}` (active at the time-lock, so censored). With `retry` and `reply` both given 0 ms, `retry` at cost 0 and `reply` at cost 3, the product has a zero-delay cycle with an exit: `mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by cost) <= 0.25` settles `refuted`, `ExactValue{3/4}`, and `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]` settles `proved`, `ExactValue{1/2}`; with `retry` at cost 1 the first claim's sums grow on the cycle and, with a small `max_states`, it settles `incomplete` naming `max_states`, never a value or `unsupported`. With `send` declaring no cost, `over [0 ms, 1 ms]` weighs 0 in total, so the fraction has no value (FSpec FR-407-AC-28), and the item settles `unsupported` with the diagnostic `unsupported_construct`/`not-yet-implemented` and no cause, never `proved` and never a value (Pending QSL-3683). | Test (TC-709) |
 
 The Chain check also asserts that the six firing orders listed in the worked
 example are represented as six outcome edges from the initial product key,
