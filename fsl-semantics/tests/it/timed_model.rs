@@ -347,6 +347,7 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticChe
          model Other = \"example/jobs\";\n\
          {body}\n"
     );
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let built = crate::model_operations::parse_and_build(&unit);
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
@@ -356,14 +357,14 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticChe
     .expect("I1 admits both packages")
     .with_parsed_operation_clauses(|text| {
         fsl_forms::parse_clause_text(
-            &fsl_cst::ParserContext::new(),
+                &qsl3309_parser_context,
             text,
             fsl_cst::Limits::default(),
         )
     })
     .expect("kept clauses parse");
     let raw = fsl_cst::parse(
-        &fsl_cst::ParserContext::new(),
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1334"),
         "unit.native",
         unit.as_bytes(),
