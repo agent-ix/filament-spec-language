@@ -486,6 +486,9 @@ impl Shared<'_, '_, '_> {
             {
                 let sample = self.completion(&run, binding, formula, &[])?;
                 if matches!(sample, Sample::Event(_)) {
+                    if let Some(cause) = self.cancel.cause() {
+                        return Err(SampleHalt::Cancelled(cause));
+                    }
                     return Ok(drawn(run, sample));
                 }
             }
@@ -537,6 +540,9 @@ impl Shared<'_, '_, '_> {
             formula: &CheckedTemporalFormula,
             id: FormulaNodeId,
         ) -> Result<Option<bool>, SampleHalt> {
+            if let Some(cause) = shared.cancel.cause() {
+                return Err(SampleHalt::Cancelled(cause));
+            }
             let Some(node) = formula.formula().nodes().get(id.index()) else {
                 return Err(broken());
             };
@@ -608,6 +614,9 @@ impl Shared<'_, '_, '_> {
             id: FormulaNodeId,
             saw_temporal: &mut bool,
         ) -> Result<bool, SampleHalt> {
+            if let Some(cause) = shared.cancel.cause() {
+                return Err(SampleHalt::Cancelled(cause));
+            }
             let Some(node) = formula.formula().nodes().get(id.index()) else {
                 return Err(broken());
             };

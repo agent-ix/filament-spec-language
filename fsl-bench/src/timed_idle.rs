@@ -5,10 +5,7 @@ use crate::world::{Model, Operation, World, WorldError};
 use filament_exact::Cancel;
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
 use fsl_foundation::selection::DefinitionRef;
-use fsl_replay::statistical::{
-    Decision, IdleTailReason, StatisticalLimits, StatisticalMethod, StatisticalOutcome,
-    StatisticalStop,
-};
+use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalOutcome};
 
 /// Builds adjacent always windows with exactly `pieces / 2` distinct bounds.
 ///
@@ -110,6 +107,9 @@ pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay::statistical::{
+        Decision, IdleTailReason, StatisticalStop, StatisticalUnsupported,
+    };
     use ix_trace_rs::trace;
 
     /// FR-254-AC-7: every dense-tail completion agrees for this flat formula
@@ -128,11 +128,25 @@ mod tests {
     }
 
     /// FR-254-AC-8: a tail insertion can change this flat formula's result,
-    /// so the >12-piece case keeps its typed incomplete outcome.
+    /// so the in-cap case is unsupported and the >12-piece case keeps its
+    /// existing typed incomplete outcome.
     #[trace("FR-254-AC-8")]
     #[test]
-    fn varying_flat_dense_tail_formula_keeps_typed_stop_above_piece_cap() {
+    fn varying_flat_dense_tail_formula_keeps_typed_outcomes() {
         let parser = fsl_cst::ParserContext::new();
+        let formula = invariant_flat_formula(4)
+            .expect("four pieces is even")
+            .replacen("always[3 ms, 4 ms]", "eventually[3 ms, 4 ms]", 1);
+        let world = flat_dense_tail_world(&formula, &parser).expect("model builds");
+        let outcome = run_flat_dense_tail(&world).expect("request runs");
+        assert!(matches!(
+            outcome,
+            StatisticalOutcome::Unsupported {
+                cause: StatisticalUnsupported::NotStochasticIdleTail { .. },
+                ..
+            }
+        ));
+
         let formula = invariant_flat_formula(14)
             .expect("fourteen pieces is even")
             .replacen("always[3 ms, 4 ms]", "eventually[3 ms, 4 ms]", 1);
