@@ -392,10 +392,39 @@ fn a_timed_state_graph_claim_is_decided_from_a_package_selection() {
 #[trace("FR-940-AC-39", "TC-2169")]
 #[test]
 fn package_retx_expected_elapsed_matches_source_route() {
-    let ws = Workspace::new("package-retx-2169");
-    let claim = "probabilistic MeanLate using inf on M over (c: M::Call) under every scheduler on origin \
-         { expected elapsed until holds(c.late) <= 3 ms }\n";
-    let profiles = "profile inf = \"filament.temporal.infinite-trace/v1\";\n";
+    package_retx_claim_matches_source_route(
+        "package-retx-2169",
+        "inf",
+        "MeanLate",
+        "expected elapsed until holds(c.late) <= 3 ms",
+    );
+}
+
+/// FR-940-AC-39, TC-639: timed Retx MeanTime has package/source result and
+/// certificate parity under the timed temporal profile.
+#[trace("FR-940-AC-39", "TC-639")]
+#[test]
+fn package_retx_mean_time_timed_profile_matches_source_route() {
+    package_retx_claim_matches_source_route(
+        "package-retx-639",
+        "ev",
+        "MeanLate",
+        "expected elapsed until holds(c.late) <= 3 ms",
+    );
+}
+
+fn package_retx_claim_matches_source_route(workspace: &str, profile: &str, name: &str, form: &str) {
+    let ws = Workspace::new(workspace);
+    let claim = format!(
+        "probabilistic {name} using {profile} on M over (c: M::Call) under every scheduler on origin \
+         {{ {form} }}\n"
+    );
+    let profile_uri = if profile == "ev" {
+        "filament.temporal.timed/v1"
+    } else {
+        "filament.temporal.infinite-trace/v1"
+    };
+    let profiles = format!("profile {profile} = \"{profile_uri}\";\n");
     let body = format!(
         "dimension Time; unit ms : Time = rational(1, 1);\n\
          time M dense unit ms;\n\
@@ -405,7 +434,7 @@ fn package_retx_expected_elapsed_matches_source_route() {
          time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n\
          {claim}"
     );
-    let unit = crate::timed_world::unit_text("test/timed", profiles, &body);
+    let unit = crate::timed_world::unit_text("test/timed", &profiles, &body);
     let mut model: Value = serde_json::from_slice(&crate::timed_world::document(
         &["x"],
         &[("send", &["late", "x"])],
@@ -441,7 +470,7 @@ fn package_retx_expected_elapsed_matches_source_route() {
         &unit,
         &model.to_string().into_bytes(),
         &[snapshot.to_string().into_bytes()],
-        json!({"items": [{"claim": "MeanLate"}]}),
+        json!({"items": [{"claim": name}]}),
     );
     let source = analyze(&source_path);
     assert_eq!(source.exit, 0, "{}", source.document());
