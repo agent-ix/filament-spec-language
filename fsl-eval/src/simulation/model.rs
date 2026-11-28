@@ -52,13 +52,13 @@ mod model_based_test;
 pub use model_based_test::{
     read_clause, run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
-    ClauseReading, ModelBasedCaseProvenance, ModelBasedCounterexample, ModelBasedCoverage,
-    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRunLimits,
-    ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts,
+    ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedCounterexample, ModelBasedCoverage,
+    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
+    ModelBasedRunLimits, ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts,
     ModelBasedTestDefect, ModelBasedTestDiscardCount, ModelBasedTestDiscardReason,
     ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord, ModelBasedTestRefusal,
     ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject, ModelBasedValueBoundCut,
-    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission,
+    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
 mod letters;

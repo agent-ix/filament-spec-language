@@ -167,8 +167,21 @@ pub struct ModelBasedSizeBoundedRoot {
     pub node: NodeKey,
     /// FR-331 child path to the root.
     pub path: Vec<u32>,
+    /// The root type's unbounded measures, its row of FR-190's "Size
+    /// measure" table.
+    pub measures: Vec<&'static str>,
     /// The number of values in the size-bounded domain.
     pub values: String,
+}
+
+/// FSpec FR-190 "Size measure": the unbounded measures of a class S root's
+/// type, in the table's order. The runner admits `Integer` as its only class
+/// S type, whose one measure is the value.
+fn size_measures(value_type: &ValueType) -> Vec<&'static str> {
+    match value_type {
+        ValueType::Integer => vec!["value"],
+        _ => Vec::new(),
+    }
 }
 
 /// A value-bound cut observed while constructing operation successors.
@@ -316,9 +329,54 @@ pub struct ModelBasedCoverage {
     pub uncovered: BTreeMap<ModelOperationCoverageReasonKind, usize>,
 }
 
+/// The failing disposition every accepted shrink step preserved: the
+/// `disposition` of FR-190's `retained` member.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModelBasedRetainedDisposition {
+    /// A value clause or pure Boolean predicate is false.
+    PredicateFalse,
+    /// A state clause is false at a state of the trace.
+    InvariantViolated,
+    /// The failing case evaluated undefined.
+    UndefinedEvaluation,
+    /// A temporal clause fails on the trace, or a contract clause fails at a
+    /// check point.
+    ModelCheckFailed,
+}
+
+/// The retained disposition of a failing case's disposition text.
+fn retained_disposition(disposition: &str) -> ModelBasedRetainedDisposition {
+    match disposition {
+        "value-false" => ModelBasedRetainedDisposition::PredicateFalse,
+        "undefined-evaluation" => ModelBasedRetainedDisposition::UndefinedEvaluation,
+        "invariant-violated" => ModelBasedRetainedDisposition::InvariantViolated,
+        _ => ModelBasedRetainedDisposition::ModelCheckFailed,
+    }
+}
+
+/// One parameter of a retained value assignment, in FR-331's `Assignments`
+/// form: the parameter's node and its FR-181 typed value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelBasedAssignedValue {
+    /// The parameter's node in the checked package.
+    pub parameter: NodeKey,
+    /// The value in FR-181 typed canonical form.
+    pub value: serde_json::Value,
+}
+
 /// The FR-190 result record for a run over a checked clause.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelBasedTestResult {
+    /// The retained value counterexample as `Assignments` members, one per
+    /// parameter in declaration order; `Some` exactly when `counterexample`
+    /// is a [`ModelBasedCounterexample::ValueAssignment`].
+    pub assignment: Option<Vec<ModelBasedAssignedValue>>,
+    /// The selected clause's node identity, set by [`run_model_based_test`],
+    /// which selects the clause by it; `None` for a run entered below it.
+    pub clause_node: Option<NodeKey>,
+    /// What the retained counterexample's shrink preserved; `Some` exactly
+    /// with `counterexample`.
+    pub retained: Option<ModelBasedRetainedDisposition>,
     /// Runtime resource bounds that produced this evidence.
     pub limits: ModelBasedRunLimits,
     /// The checked clause selected by the run.
@@ -484,8 +542,24 @@ fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
 /// FR-752's result record.
 pub type ModelBasedTestRecord = ModelBasedTestResult;
 
+/// The largest `max_cases`: FSpec FR-331's `Count`, 2^53 - 1, the range the
+/// record writes it in (FR-190 "Refusals", FR-190-AC-9).
+pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
+
 /// FR-752's single public model-based test entry.
+#[implements("FR-190-AC-9")]
 pub fn run_model_based_test(
+    package: &fsl_package::CheckedPackage,
+    request: &ModelBasedTestRequest<'_>,
+    admission: &dyn RootAdmission,
+    cancel: &filament_exact::Cancel,
+) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
+    let mut record = run_selected_clause(package, request, admission, cancel)?;
+    record.clause_node.clone_from(&request.clause);
+    Ok(record)
+}
+
+fn run_selected_clause(
     package: &fsl_package::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,
     admission: &dyn RootAdmission,
@@ -494,7 +568,7 @@ pub fn run_model_based_test(
     let Some(identity) = request.clause.as_ref() else {
         return Err(refuse("clause", "missing-member"));
     };
-    if request.max_cases == 0 {
+    if request.max_cases == 0 || request.max_cases > MAX_CASES_COUNT {
         return Err(refuse("max_cases", "invalid-value"));
     }
     if request
@@ -695,6 +769,9 @@ pub enum ModelBasedTestError {
         /// The checked clause kind.
         kind: String,
     },
+    /// A retained value has no FR-181 typed form.
+    #[error("a retained counterexample value has no typed canonical form")]
+    Unspelled,
     /// A temporal clause could not be read through the model's native letters.
     #[error("the temporal clause could not be evaluated: {0}")]
     Temporal(#[from] crate::temporal::TemporalRefusal),
@@ -1118,7 +1195,7 @@ fn validate_limits(max_cases: u64, max_trace_length: usize) -> Result<(), ModelB
 }
 
 fn validate_case_limit(max_cases: u64) -> Result<(), ModelBasedTestError> {
-    if max_cases == 0 {
+    if max_cases == 0 || max_cases > MAX_CASES_COUNT {
         return Err(ModelBasedTestError::InvalidLimit {
             member: "max_cases",
         });
@@ -1321,6 +1398,9 @@ fn limit_record(
         },
     });
     ModelBasedTestResult {
+        assignment: None,
+        clause_node: None,
+        retained: None,
         limits,
         clause,
         profile: sampler.clone(),
@@ -1368,9 +1448,10 @@ fn model_size_bounded_roots(
         .rooted_domains()
         .into_iter()
         .filter(|(_, _, value_type)| matches!(value_type, ValueType::Integer))
-        .map(|(node, path, _)| ModelBasedSizeBoundedRoot {
+        .map(|(node, path, value_type)| ModelBasedSizeBoundedRoot {
             node,
             path,
+            measures: size_measures(&value_type),
             values: size_domain_count(bits).to_string(),
         })
         .collect();
@@ -1670,6 +1751,7 @@ fn run_model_based_value_function(
         })
         .collect();
     let mut counterexample = None;
+    let mut counterexample_disposition: Option<String> = None;
     let mut case_index = 0_u64;
 
     for (partition_index, (parameter_index, parameter, value_type, partition)) in
@@ -1770,8 +1852,9 @@ fn run_model_based_value_function(
                     CaseResult::Discard(reason) => {
                         record_discard(&mut counts, &mut discarded_by, reason, case_index)
                     }
-                    CaseResult::Fail(_) => {
+                    CaseResult::Fail(disposition) => {
                         counts.failing = counts.failing.saturating_add(1);
+                        counterexample_disposition = Some(disposition);
                         counterexample = Some(ModelBasedCounterexample::ValueAssignment(
                             shrink_value_assignment(
                                 package,
@@ -1840,8 +1923,9 @@ fn run_model_based_value_function(
             CaseResult::Discard(reason) => {
                 record_discard(&mut counts, &mut discarded_by, reason, case_index)
             }
-            CaseResult::Fail(_) => {
+            CaseResult::Fail(disposition) => {
                 counts.failing = counts.failing.saturating_add(1);
+                counterexample_disposition = Some(disposition);
                 counterexample = Some(ModelBasedCounterexample::ValueAssignment(
                     shrink_value_assignment(
                         package,
@@ -1879,11 +1963,21 @@ fn run_model_based_value_function(
             Some(ModelBasedSizeBoundedRoot {
                 node: identity.clone(),
                 path: vec![u32::try_from(index).ok()?],
+                measures: size_measures(value_type),
                 values: size_domain_count(max_value_bits?).to_string(),
             })
         })
         .collect();
+    let assignment = match &counterexample {
+        Some(ModelBasedCounterexample::ValueAssignment(values)) => {
+            Some(typed_assignment(package, identity, values)?)
+        }
+        _ => None,
+    };
     Ok(ModelBasedTestResult {
+        assignment,
+        clause_node: None,
+        retained: counterexample_disposition.map(|text| retained_disposition(&text)),
         limits: run_limits,
         clause: name,
         profile: sampler.clone(),
@@ -1954,6 +2048,37 @@ fn value_function_result(
             });
         }
     })
+}
+
+/// FR-331's `Assignments` members of a retained value counterexample: each
+/// parameter's node with its value in FR-181 typed canonical form, so no
+/// implementation text stands for a value.
+fn typed_assignment(
+    package: &fsl_package::CheckedPackage,
+    identity: &NodeKey,
+    values: &[Value],
+) -> Result<Vec<ModelBasedAssignedValue>, ModelBasedTestError> {
+    let parameters = package
+        .graph()
+        .semantic_graph()
+        .node(identity.clone())
+        .and_then(|node| node.function_parameters())
+        .ok_or(ModelBasedTestError::Unspelled)?;
+    if parameters.len() != values.len() {
+        return Err(ModelBasedTestError::Unspelled);
+    }
+    let types = package.graph().scope().types();
+    parameters
+        .into_iter()
+        .zip(values)
+        .map(|(parameter, value)| {
+            Ok(ModelBasedAssignedValue {
+                parameter,
+                value: super::typed_value_json(value, types, &[], &[])
+                    .ok_or(ModelBasedTestError::Unspelled)?,
+            })
+        })
+        .collect()
 }
 
 fn shrink_value_assignment(
@@ -2178,6 +2303,7 @@ where
     let mut checks = ModelBasedTestChecks::default();
     let mut discarded_by = discard_counts();
     let mut counterexample = None;
+    let mut counterexample_disposition: Option<String> = None;
     let mut cut_by_steps = None;
 
     let mut case_index = 0_u64;
@@ -2281,6 +2407,7 @@ where
                     if let Some(run_error) = error {
                         return Err(run_error);
                     }
+                    counterexample_disposition = Some(disposition.clone());
                     counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
                 }
             }
@@ -2386,6 +2513,7 @@ where
                 if let Some(run_error) = error {
                     return Err(run_error);
                 }
+                counterexample_disposition = Some(disposition.clone());
                 counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
                 break;
             }
@@ -2429,6 +2557,9 @@ where
     let value_bound_cuts = system.value_bound_cuts();
 
     Ok(ModelBasedTestResult {
+        assignment: None,
+        clause_node: None,
+        retained: counterexample_disposition.map(|text| retained_disposition(&text)),
         limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
         clause: clause.to_owned(),
         profile: sampler.clone(),
@@ -3236,6 +3367,9 @@ fn tool_failure_record(
     let value_bound_cuts = system.value_bound_cuts();
     let evidence = ModelBasedTestEvidence::Failed;
     Ok(ModelBasedTestResult {
+        assignment: None,
+        clause_node: None,
+        retained: None,
         limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
         clause: clause.to_owned(),
         profile: sampler.clone(),
