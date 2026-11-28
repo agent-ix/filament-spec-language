@@ -719,8 +719,8 @@ impl Check<'_> {
         };
         outcome.errors.extend(self.data_errors());
 
-        // Each item's first site per file in checker, producer and settling
-        // code.
+        // Each item's distinct sites (file and line) in checker, producer and
+        // settling code.
         let mut sites: BTreeMap<String, Sites> = BTreeMap::new();
         let wanted = |module: usize| {
             matches!(
@@ -871,7 +871,7 @@ impl Check<'_> {
                     "stale entry: row {} {}{taking} has a call-site count of zero",
                     entry.row, entry.item
                 ));
-            } else if used && sites > entry.count {
+            } else if used && sites != entry.count {
                 outcome.findings.push(format!(
                     "entry {} {}{taking}: {sites} call sites, the recorded count is {}",
                     entry.row, entry.item, entry.count

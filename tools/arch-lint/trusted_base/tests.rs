@@ -642,9 +642,24 @@ fn a_call_site_count_that_rises_fails_naming_the_entry_and_both_counts() {
         outcome.report()
     );
 
-    fixture.checker("pub fn f() {}\n");
-    let fallen = fixture.run(&policy);
-    assert!(fallen.findings.is_empty(), "{}", fallen.report());
+    // A count that falls but stays above zero fails until it is lowered.
+    const TWO: &[Entry] = &[counted(2)];
+    let recorded_two = Policy {
+        entries: TWO,
+        ..policy
+    };
+    fixture.checker("pub fn f() {\n    fsl_eval::probabilistic::step();\n}\n");
+    let fallen = fixture.run(&recorded_two);
+    assert!(
+        has(
+            &fallen.findings,
+            "entry S-3 fsl_eval::probabilistic::step: 1 call sites, the recorded count is 2"
+        ),
+        "{}",
+        fallen.report()
+    );
+    let lowered = fixture.run(&policy);
+    assert!(lowered.passed(), "{}", lowered.report());
 }
 
 #[trace("FR-1051-AC-23")]
