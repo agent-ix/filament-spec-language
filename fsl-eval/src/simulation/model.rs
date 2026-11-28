@@ -4653,7 +4653,19 @@ mod tests {
             field: flag.clone(),
             values: domain::Domain::Boolean,
         }];
+        #[cfg(feature = "test-support")]
+        let generated_initial = std::sync::atomic::AtomicU64::new(0);
+        #[cfg(feature = "test-support")]
+        let pulled: Vec<ModelSimState> = generated(&base, &stages, &generated_initial)
+            .take(3)
+            .collect();
+        #[cfg(not(feature = "test-support"))]
         let pulled: Vec<ModelSimState> = generated(&base, &stages).take(3).collect();
+        #[cfg(feature = "test-support")]
+        assert_eq!(
+            generated_initial.load(std::sync::atomic::Ordering::Relaxed),
+            3
+        );
         assert_eq!(pulled.len(), 3);
         let set = |state: &ModelSimState| -> Vec<bool> {
             state.state().populations[&population]
