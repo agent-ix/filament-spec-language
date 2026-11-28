@@ -2705,7 +2705,7 @@ fn enumerate_region_deadline(
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
         // A tail-entry state is decided: its value is the checker's own
-        // table reading of the key (FR-196-AC-20), never a stated value.
+        // table reading of the key (FR-196-AC-21), never a stated value.
         if current.tail == DigitalTail::IdleEntry {
             let value = tail_entry_value(
                 system,
@@ -2992,10 +2992,10 @@ fn enumerate_region_deadline(
     })
 }
 
-/// The checker's own value of the tail-entry state of `state` (FR-196-AC-20),
+/// The checker's own value of the tail-entry state of `state` (FR-196-AC-21),
 /// or `None` when the monitor has no plain-deadline tail rule (a window not
 /// opening at zero, a nested monitor, an elapsed measure).
-#[implements("FR-196-AC-20")]
+#[implements("FR-196-AC-21")]
 fn tail_entry_value(
     system: &ModelSystem<'_>,
     watch: &Watch<'_>,
