@@ -15,6 +15,7 @@ mod instances;
 mod keys;
 mod long_run;
 mod measure;
+mod subject_shape;
 mod subsystem;
 mod undefined;
 
@@ -51,6 +52,8 @@ use num_bigint::BigInt;
 
 use claim_subject::claim_binding;
 pub(crate) use claim_subject::claim_identity;
+#[cfg(feature = "test-support")]
+pub use subject_shape::{acyclic_model_graph, acyclic_model_graph_with_identity};
 use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
@@ -2682,7 +2685,7 @@ fn acyclic_subject(
 ) -> Result<bool, Box<EngineReport>> {
     let system = admit_in_scope(simulation, work, cancel)
         .map_err(|refusal| Box::new(build_refusal(refusal, subject)))?;
-    fsl_replay::admit_acyclic_probabilistic_refutation_subject(&system, limits, cancel)
+    subject_shape::acyclic_model_graph(&system, limits, cancel)
         .map_err(|error| Box::new(document_failure(error, subject)))
 }
 

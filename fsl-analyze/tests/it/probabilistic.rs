@@ -35,6 +35,7 @@ mod bounded_closure;
 mod bounded_fair_certificate;
 mod probability_identity_guard;
 mod probability_subject_api;
+mod producer_subject_shape;
 mod bounded_probabilistic_replay;
 mod bounded_successors;
 mod cyclic_key_admission;

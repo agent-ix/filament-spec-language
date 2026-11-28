@@ -278,7 +278,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     call("P-4", "fsl_replay::probability_certificate::document::instances::on_each_outcome_with_work_scope", 3),
     call("P-5", "fsl_replay::probability_certificate::bounded::probabilistic_formula_monitor_context", 1),
     call("P-5", "fsl_replay::probability_certificate::claim_binding", 1),
-    call("P-5", "fsl_replay::probability_certificate::cyclic::admit_acyclic_probabilistic_refutation_subject", 2),
+    call("P-5", "fsl_replay::probability_certificate::cyclic::admit_acyclic_probabilistic_refutation_subject", 1),
     call("P-5", "fsl_replay::probability_certificate::cyclic::admit_acyclic_probabilistic_refutation_subject_with_identity", 1),
     call("P-5", "fsl_replay::probability_certificate::document::admit_cyclic_eventual_certificate_subject_with_identity", 1),
     call("P-5", "fsl_replay::probability_certificate::document::admit_expected_reward_certificate_subject", 2),
