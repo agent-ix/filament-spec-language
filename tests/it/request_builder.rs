@@ -58,6 +58,7 @@ pub(super) fn check(declarations: &str) -> CheckedGraph {
     )
     .expect("each checked request-builder fixture retains its formatted package identity");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -407,6 +408,7 @@ fn division_package(
          {{ if b != 0 then a {operator} b else 0 }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

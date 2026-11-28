@@ -86,6 +86,7 @@ fn native_parser_formatter_probe() {
     let source = fsl_foundation::SourceIdentity::new("test", "native-without-runtimes");
     let bytes = include_bytes!("../fixtures/spine-compile.native");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         "unit.native",
         bytes,
@@ -95,6 +96,7 @@ fn native_parser_formatter_probe() {
     let formatted = fsl_cst::format::format_with_limit(&parsed, usize::MAX)
         .expect("native formatter formats the parsed fixture");
     let reparsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source,
         "formatted.native",
         formatted.as_bytes(),
@@ -152,7 +154,7 @@ fn complete_v1_parse_and_forms(count: usize) -> std::time::Duration {
     };
     let identity = fsl_foundation::SourceIdentity::new("test", "nfr001-syntax-scaling");
     let started = Instant::now();
-    let parsed = fsl_cst::parse(identity, "scale.native", source.as_bytes(), limits)
+    let parsed = fsl_cst::parse(&fsl_cst::ParserContext::new(), identity, "scale.native", source.as_bytes(), limits)
         .expect("raised S1 limits admit the generated declarations");
     assert!(parsed.is_admissible());
     fsl_forms::build_unit(&parsed).expect("S2 builds all generated declarations");
@@ -220,7 +222,7 @@ fn deep_input_generator_returns_outcomes_for_ten_thousand_inputs() {
             bytes.extend_from_slice(&kinds);
             let input = fsl_bench::deep_input::DeepInput::from_bytes(&bytes);
             assert_eq!(input.depth(), depth);
-            match input.compile() {
+            match input.compile_with_context(&fsl_cst::ParserContext::new()) {
                 Ok(_) => compiled += 1,
                 Err(StageFailure::Limit(_) | StageFailure::LimitWithPayload(..)) => limited += 1,
                 Err(StageFailure::Refused(refusal))
@@ -257,7 +259,7 @@ fn a_sum_in_an_else_branch_compiles_or_stops_at_a_limit() {
     use fsl_bench::deep_input::{DeepInput, Level, Shape};
     // `if true then x else x + x`
     let input = DeepInput::new(Shape::Expression(vec![Level::ElseIf, Level::Sum]));
-    match input.compile() {
+    match input.compile_with_context(&fsl_cst::ParserContext::new()) {
         Ok(_) | Err(StageFailure::Limit(_) | StageFailure::LimitWithPayload(..)) => {}
         Err(other) => panic!("neither a result nor a limit: {other:?}\n{}", input.source),
     }

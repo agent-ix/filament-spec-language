@@ -33,6 +33,7 @@ fn reaches() -> CheckedGraph {
          on origin { eventually holds(c.versionNumber = 2) }\n",
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:negotiation"),
         "program.native",
         text.as_bytes(),
