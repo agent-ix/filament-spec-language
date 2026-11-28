@@ -16,7 +16,6 @@ use std::{
 
 #[cfg(any(test, feature = "test-support"))]
 use std::cell::Cell;
-#[cfg(feature = "test-support")]
 
 use filament_contract_model::{
     encode_checked_package_v2_with_path_condition_frames, ApplicationOperator,
