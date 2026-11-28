@@ -503,10 +503,7 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
 #[trace("TC-1402", "FR-201-AC-34")]
 #[test]
 fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
-    use fsl_replay::{
-        check_long_run_probability_certificate_observing, LongRunProbabilityPhase as Phase,
-        PhaseProbe,
-    };
+    use fsl_replay::{LongRunProbabilityPhase as Phase, PhaseProbe};
     let world = availability();
     let bytes = produce(&world, "Lower");
     let system = ModelSystem::new(world.subject().simulation).unwrap();
@@ -563,27 +560,19 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         Some(CancelCause::Deadline),
     ] {
         let cancel = Cancel::new();
-        let mut membership = false;
-        let mut reached = false;
-        let result = check_long_run_probability_certificate_observing(
-            &system,
+        let mut probe = match cause {
+            Some(cause) => PhaseProbe::stopping_after(Phase::Membership, Phase::Arithmetic, cause),
+            None => PhaseProbe::watching(),
+        };
+        let result = subject.check_long_run_observing(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             &bytes,
             limits(),
             &cancel,
-            &mut |phase| {
-                if phase == Phase::Membership {
-                    membership = true;
-                }
-                if membership && phase == Phase::Arithmetic {
-                    reached = true;
-                    if let Some(cause) = cause {
-                        cancel.cancel(cause);
-                    }
-                }
-            },
+            &mut probe,
         );
+        let reached = probe.has_reached_after(Phase::Membership, Phase::Arithmetic);
         assert!(reached);
         match cause {
             Some(cause) => assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause))),

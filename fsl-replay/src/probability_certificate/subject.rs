@@ -62,7 +62,7 @@ pub struct ProbabilitySubjectInput<'a> {
 /// reached. It replaces a caller-supplied closure (FR-1051 O-7).
 #[derive(Clone, Debug)]
 pub struct PhaseProbe<P> {
-    stop: Option<(P, CancelCause)>,
+    stop: Option<(Option<P>, P, CancelCause)>,
     reached: Vec<P>,
 }
 
@@ -81,9 +81,29 @@ impl<P: Copy + PartialEq> PhaseProbe<P> {
     #[must_use]
     pub fn stopping_at(phase: P, cause: CancelCause) -> Self {
         Self {
-            stop: Some((phase, cause)),
+            stop: Some((None, phase, cause)),
             reached: Vec::new(),
         }
+    }
+
+    /// A probe that cancels the check with `cause` when `phase` is reached,
+    /// but only after `prior` was reached: a phase can recur, and only its
+    /// occurrence after `prior` is the one a test means to stop at.
+    #[must_use]
+    pub fn stopping_after(prior: P, phase: P, cause: CancelCause) -> Self {
+        Self {
+            stop: Some((Some(prior), phase, cause)),
+            reached: Vec::new(),
+        }
+    }
+
+    /// Whether `phase` was reached after `prior` was.
+    #[must_use]
+    pub fn has_reached_after(&self, prior: P, phase: P) -> bool {
+        self.reached
+            .iter()
+            .position(|reached| *reached == prior)
+            .is_some_and(|first| self.reached[first..].contains(&phase))
     }
 
     /// The phases reached, in order.
@@ -100,8 +120,9 @@ impl<P: Copy + PartialEq> PhaseProbe<P> {
 
     fn observe(&mut self, phase: P, cancel: &Cancel) {
         self.reached.push(phase);
-        if let Some((at, cause)) = self.stop {
-            if at == phase {
+        if let Some((prior, at, cause)) = self.stop {
+            let after_prior = prior.is_none_or(|prior| self.reached.contains(&prior));
+            if at == phase && after_prior {
                 cancel.cancel(cause);
             }
         }
@@ -596,5 +617,51 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
         let claim = bind_claim(claims, item, cancel).map_err(ProbabilityDocumentError::from)?;
         instancing_outcome(&self.system, claim).map_err(ProbabilityDocumentError::from)
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use super::PhaseProbe;
+    use filament_exact::{Cancel, CancelCause};
+    use ix_trace_rs::trace;
+
+    const ADMISSION: u8 = 0;
+    const MEMBERSHIP: u8 = 1;
+    const ARITHMETIC: u8 = 2;
+
+    /// A probe that stops only at an occurrence after a prior phase: the
+    /// arithmetic phase seen before membership does not stop it, the one
+    /// after does, and the stop carries the named cause.
+    #[trace("FR-1051-AC-4")]
+    #[test]
+    fn stopping_after_stops_only_at_the_phase_that_follows_the_prior_phase() {
+        let cancel = Cancel::new();
+        let mut probe = PhaseProbe::stopping_after(MEMBERSHIP, ARITHMETIC, CancelCause::Deadline);
+        probe.observe(ADMISSION, &cancel);
+        probe.observe(ARITHMETIC, &cancel);
+        assert_eq!(cancel.cause(), None, "arithmetic before membership");
+        assert!(!probe.has_reached_after(MEMBERSHIP, ARITHMETIC));
+        probe.observe(MEMBERSHIP, &cancel);
+        assert_eq!(cancel.cause(), None, "membership alone");
+        probe.observe(ARITHMETIC, &cancel);
+        assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+        assert!(probe.has_reached_after(MEMBERSHIP, ARITHMETIC));
+        assert_eq!(
+            probe.reached(),
+            &[ADMISSION, ARITHMETIC, MEMBERSHIP, ARITHMETIC]
+        );
+    }
+
+    /// `stopping_at` stops at the first occurrence of its phase.
+    #[trace("FR-1051-AC-4")]
+    #[test]
+    fn stopping_at_stops_at_the_first_occurrence() {
+        let cancel = Cancel::new();
+        let mut probe = PhaseProbe::stopping_at(ARITHMETIC, CancelCause::Requested);
+        probe.observe(ADMISSION, &cancel);
+        assert_eq!(cancel.cause(), None);
+        probe.observe(ARITHMETIC, &cancel);
+        assert_eq!(cancel.cause(), Some(CancelCause::Requested));
     }
 }
