@@ -45,6 +45,7 @@ use fsl_bench::model::{
     resolve_root_field_redefinition, view, ModelShape,
 };
 use fsl_bench::widen;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::population::{all_instances, AdmissionOutcome, AllInstancesOutcome};
 use std::hint::black_box;
 use std::sync::Arc;
@@ -247,7 +248,12 @@ fn widening_redefinitions(c: &mut Criterion) {
         let domain_package = Arc::new(
             intake(&offer(document)).expect("the widening-redefinition package passes intake"),
         );
-        let _normalized = view(&domain_package);
+        let _normalized = model::view_with_limits(
+            &domain_package,
+            ModelNormalizationLimits::default()
+                .with_work_units(u64::MAX)
+                .with_ancestor_steps(u64::MAX),
+        );
         assert_eq!(
             domain_package.records.len(),
             types * 2,
