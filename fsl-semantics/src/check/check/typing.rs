@@ -1455,8 +1455,9 @@ impl<'a> Typer<'a> {
     }
 
     /// The bounded quantity type a position under `bounds` expects, spelled
-    /// `Quantity<u>[min, max]` by the unit of `written` and the tightest
-    /// bound of each keyword, `*` for an absent one (FSpec FR-154-AC-31).
+    /// by the one bounded-quantity spelling (`Quantity<ms>[0 ms, 10 ms]`) from
+    /// the unit of `written` and the tightest bound of each keyword, `*` for an
+    /// absent one (FSpec FR-154-AC-31).
     #[implements("FSpec-FR-154-AC-31")]
     fn expected_type(&self, written: &ValueType, bounds: &[MemberBound]) -> String {
         let unit = match written {
@@ -1476,13 +1477,12 @@ impl<'a> Typer<'a> {
                         kept
                     }
                 })
-                .map_or_else(|| "*".to_owned(), MemberBound::canonical_bound)
+                .map(|bound| &bound.bound)
         };
-        format!(
-            "Quantity<{}>[{}, {}]",
-            unit.unwrap_or_default(),
+        crate::model::spelling::bounded_quantity_spelling(
+            &unit.unwrap_or_default(),
             tightest(false),
-            tightest(true)
+            tightest(true),
         )
     }
 
