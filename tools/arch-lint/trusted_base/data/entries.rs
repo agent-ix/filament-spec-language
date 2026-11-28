@@ -238,7 +238,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     call("P-2", "fsl_replay::probability_certificate::ProbabilityProductKey::for_formula_state_with_budget", 1),
     call("P-2", "fsl_replay::probability_certificate::ProbabilityProductKey::for_model_state_with_budget", 1),
     call("P-2", "fsl_replay::probability_certificate::ProbabilityProductKey::for_model_state_with_limits", 4),
-    call("P-2", "fsl_replay::probability_certificate::region_probability_product_key", 3),
+    call("P-2", "fsl_replay::probability_certificate::region_key::RegionKey::encode", 1),
     call("P-3", "fsl_replay::probability_certificate::document::long_run::long_run_probability_certificate_document", 1),
     call("P-3", "fsl_replay::probability_certificate::document::long_run::long_run_probability_certificate_document_with_work_scope", 7),
     call("P-3", "fsl_replay::probability_certificate::document::long_run::weighted_long_run_probability_certificate_document", 1),
