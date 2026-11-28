@@ -22,6 +22,7 @@
 mod call_input;
 mod cases;
 mod deep_json;
+mod differential;
 mod fault_backend;
 mod matrix;
 mod parity;
@@ -36,6 +37,11 @@ pub use matrix::{
 pub use run::{run_case, run_case_with, CaseError, CaseOutcome, CaseStage, Report};
 
 pub use cases::{lifecycle_matrix, task_set_case};
+#[cfg(feature = "test-support")]
+pub use differential::{
+    compare_routes, find_disagreement, generated_models, run_differential, DifferentialExclusion,
+    DifferentialFinding, DifferentialReport, GeneratedModel, RouteComparison, RouteResult,
+};
 pub use fault_backend::FaultInjectingBackend;
 pub use parity::{
     run_parity, BackendEntry, BackendReport, Finding, FindingKind, ParityInputs, ParityLimits,
