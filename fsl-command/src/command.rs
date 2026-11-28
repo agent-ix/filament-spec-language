@@ -711,7 +711,7 @@ pub enum PreparedRun {
     /// package's own records without compiling source.
     Package(Box<package_run::PreparedPackageRun>),
     /// FSpec FR-190: the result of the direct model-based testing request.
-    ModelBasedTest(PreparedModelBasedTestRun),
+    ModelBasedTest(Box<PreparedModelBasedTestRun>),
     /// FR-1030: a refinement transfer, settled by the native run executor.
     RefinementTransfer(Box<transfer::PreparedTransfer>),
 }

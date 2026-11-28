@@ -592,9 +592,11 @@ pub(super) fn prepare(
     let exit_code = record.exit_code();
     let record = result_record(&record, &package_name(source.source().identity()));
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
-    Ok(PreparedRun::ModelBasedTest(PreparedModelBasedTestRun {
-        record,
-        exit_code,
-        sources,
-    }))
+    Ok(PreparedRun::ModelBasedTest(Box::new(
+        PreparedModelBasedTestRun {
+            record,
+            exit_code,
+            sources,
+        },
+    )))
 }
