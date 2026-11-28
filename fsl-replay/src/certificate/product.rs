@@ -638,20 +638,19 @@ fn check(
         });
     }
     let subjects: Vec<&ModelSystem<'_>> = systems.iter().collect();
-    let tuples =
-        fsl_eval::hyper::claim_instance_tuples(&subjects, &requests).map_err(|refusal| {
-            match refusal {
-                fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
-                    ProductClosureRefusal::Input("no-initial-state")
-                }
-                fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                    ProductClosureRefusal::Input("instance-key")
-                }
-                fsl_eval::simulation::model::NoClaimInstances::NotSimulated(_) => {
-                    ProductClosureRefusal::Input("parameter-universe")
-                }
+    let tuples = fsl_eval::hyper::claim_instance_tuples(&subjects, &requests).map_err(
+        |refusal| match refusal {
+            fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+                ProductClosureRefusal::Input("no-initial-state")
             }
-        })?;
+            fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                ProductClosureRefusal::Input("instance-key")
+            }
+            fsl_eval::simulation::model::NoClaimInstances::NotSimulated(_) => {
+                ProductClosureRefusal::Input("parameter-universe")
+            }
+        },
+    )?;
     for (parameter, (name, key)) in clause.parameters().iter().zip(&certificate.instance) {
         if name != &parameter.name {
             return Err(ProductClosureRefusal::Input("parameter"));

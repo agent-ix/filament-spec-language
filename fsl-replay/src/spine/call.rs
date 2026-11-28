@@ -43,7 +43,7 @@ use fsl_semantics::value::environment_stage::membership_failure_code;
 use ix_trace_rs::implements;
 
 use super::lifecycle as front_end;
-use super::run_value::{unit_bound_defect, ArgumentDefect, Forms, ReadStop};
+use super::run_value::{ArgumentDefect, Forms, ReadStop, unit_bound_defect};
 use super::{
     AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit, ProfileCatalogInput,
     SpineLimits,
