@@ -1736,7 +1736,7 @@ fn an_undefined_assumption_predicate_refutes_the_refinement() {
     let (_world, safety) = unknown_fairness_outcome(
         "function unknown_at_one using v(n: Int[0, 2]): Boolean pure { 6 mod (1 - n) >= 0 }",
     );
-    let SafetyOutcome::Violated { counterexample } = &safety else {
+    let SafetyOutcome::Violated { counterexample, .. } = &safety else {
         panic!("an undefined precondition refutes: {safety:?}");
     };
     assert!(matches!(
