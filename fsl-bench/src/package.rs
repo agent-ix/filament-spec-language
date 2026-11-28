@@ -8,6 +8,7 @@
 
 use crate::world::{Model, Operation};
 use filament_exact::{NodeKey, PathSegment};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -420,6 +421,7 @@ impl std::fmt::Display for ReplayProbeRow {
 
 impl ReplayProbeRow {
     /// The first replay/request row in a probe's output, decoded.
+    #[implements("NFR-141-AC-4", "NFR-141-AC-5")]
     #[ix_trace_rs::string_edge]
     pub fn find(output: &str) -> Result<Self, String> {
         let row = output

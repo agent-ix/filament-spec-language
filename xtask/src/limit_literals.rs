@@ -239,6 +239,7 @@ fn allowed(text: &str) -> BTreeMap<Key, Row> {
 }
 
 /// The ticket ids (`QSL-3573`) a reason names.
+#[implements("FR-255-AC-48")]
 #[ix_trace_rs::string_edge]
 fn tickets(reason: &str) -> Vec<Ticket<'_>> {
     reason
@@ -272,6 +273,7 @@ fn baseline_of(reason: &str) -> Option<usize> {
 }
 
 /// Whether `reason` names a ticket other than the baseline one.
+#[implements("FR-255-AC-48")]
 fn names_another_ticket(reason: &str) -> bool {
     tickets(reason)
         .iter()
