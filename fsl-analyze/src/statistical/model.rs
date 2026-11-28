@@ -32,9 +32,9 @@ use fsl_eval::simulation::model::{
     TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop, SampledPosition,
-    SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup, TimedRecord, TotalAboveDrawRange,
-    TransitionSystem,
+    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleEnd, SampleStop,
+    SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup, TimedRecord,
+    TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::selection::DefinitionRef;
@@ -1397,6 +1397,7 @@ impl ModelWalk<'_, '_, '_> {
                         cause: cause.clone(),
                     },
                     steps: walk.steps,
+                    end: Some(SampleEnd::Complete),
                 });
             }
             PredicateReading::Refused(outcome) => {
@@ -1510,6 +1511,7 @@ impl ModelWalk<'_, '_, '_> {
                 return Ok(WalkStep::Undefined {
                     evaluation: *evaluation,
                     steps: cursor.steps,
+                    end: None,
                 });
             }
         };
@@ -1534,6 +1536,7 @@ impl ModelWalk<'_, '_, '_> {
                 return Ok(WalkStep::Undefined {
                     evaluation,
                     steps: cursor.steps,
+                    end: None,
                 });
             }
             Err(stop) => return Err(stop.into()),
@@ -1690,7 +1693,9 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
             };
             for _ in 0..=steps {
                 match walk.step_or_end() {
-                    Ok(WalkStep::Undefined { evaluation, steps }) => {
+                    Ok(WalkStep::Undefined {
+                        evaluation, steps, ..
+                    }) => {
                         return Ok(WitnessReading {
                             value: Some(WitnessValue::Undefined(evaluation)),
                             steps,

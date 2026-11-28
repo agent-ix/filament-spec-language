@@ -214,6 +214,10 @@ pub enum WalkStep {
         evaluation: UndefinedEvaluation,
         /// The walk's steps from its initial state to the position.
         steps: Vec<SampledStep>,
+        /// How a timed walk ends there: `complete`, since it draws no step
+        /// from the position and has no window to cross or idle in (FSpec
+        /// FR-410 "Sampled witness"); `None` for an untimed walk.
+        end: Option<SampleEnd>,
     },
     /// A contract conjunction evaluated undecided during the step.
     UndecidedSuccessor,
@@ -960,9 +964,13 @@ impl Plan<'_> {
                 Err(halt) => return halted(halt),
                 // FR-193: a long-run fraction keeps no witness but an
                 // undefined one.
-                Ok(WalkStep::Undefined { evaluation, steps }) => {
+                Ok(WalkStep::Undefined {
+                    evaluation,
+                    steps,
+                    end,
+                }) => {
                     let value = WitnessValue::Undefined(evaluation.clone());
-                    witnesses.undefined = Some(witness(index, trace, steps, None, value));
+                    witnesses.undefined = Some(witness(index, trace, steps, end, value));
                     return Ok(undefined(
                         index,
                         trace,
@@ -1077,9 +1085,13 @@ impl Plan<'_> {
                 tally.draws += 1;
                 match step {
                     Err(halt) => return halted(halt),
-                    Ok(WalkStep::Undefined { evaluation, steps }) => {
+                    Ok(WalkStep::Undefined {
+                        evaluation,
+                        steps,
+                        end,
+                    }) => {
                         let value = WitnessValue::Undefined(evaluation.clone());
-                        witnesses.undefined = Some(witness(index, trace, steps, None, value));
+                        witnesses.undefined = Some(witness(index, trace, steps, end, value));
                         return Ok(undefined(index, trace, None, evaluation));
                     }
                     Ok(WalkStep::UndecidedSuccessor) => return Ok(undecided_successor(None)),

@@ -1469,6 +1469,7 @@ impl RegenerationWalk for UndefinedWalk {
         Ok(WalkStep::Undefined {
             evaluation: undefined_evaluation(0),
             steps: Vec::new(),
+            end: None,
         })
     }
 }
