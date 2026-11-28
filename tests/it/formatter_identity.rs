@@ -20,6 +20,7 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
     );
     let source = SourceIdentity::new("test", "format-output-bound");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         "unit.native",
         text.as_bytes(),
@@ -48,6 +49,7 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
         assert_eq!(formatted, complete);
         let identity = SourceIdentity::new("test", "format-output-bound");
         let reparsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             identity.clone(),
             "unit.native",
             formatted.as_bytes(),
@@ -180,6 +182,7 @@ fn protocol_attempt_identity(declarations: &str) {
     let text = format!("{}{declarations}\n", protocol_attempt_fixture::HEADER);
     let compile = |text: &str, revision: &str| {
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -884,6 +887,7 @@ fn ieee_fixture_identity(text: &str) {
     use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
     let compile = |text: &str, revision: &str| {
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -921,6 +925,7 @@ fn ieee_fixture_identity(text: &str) {
     };
     compile(text, "1");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -929,6 +934,7 @@ fn ieee_fixture_identity(text: &str) {
     .unwrap();
     let formatted = fsl_cst::format::format(&parsed).unwrap();
     let reparsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         formatted.as_bytes(),
@@ -1383,6 +1389,7 @@ fn deep_source_generator_keeps_format_identity(label: &str) {
     limits.package = limits.package.with_output_bytes(u64::MAX);
     if label == "sum" {
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             source.as_bytes(),
@@ -1498,6 +1505,7 @@ fn longest_admitted_and_chain_keeps_format_identity() {
     let admits = |levels| {
         let text = text(levels);
         let Ok(parsed) = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -2133,6 +2141,7 @@ fn mode_switch_declarations_format_to_one_line_and_keep_package_identity() {
     );
     let source = SourceIdentity::new("test", "mode-switch-format");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         "unit.native",
         text.as_bytes(),
@@ -2148,6 +2157,7 @@ fn mode_switch_declarations_format_to_one_line_and_keep_package_identity() {
         "{formatted}"
     );
     let reparsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         "unit.native",
         formatted.as_bytes(),

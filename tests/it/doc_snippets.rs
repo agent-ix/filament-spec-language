@@ -121,6 +121,7 @@ fn run_at_stage(fence: &Fence) -> Result<Option<String>, String> {
     };
     if stage == "parse" {
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity {
                 authority: "test".into(),
                 identity: "test:doc-snippets".into(),

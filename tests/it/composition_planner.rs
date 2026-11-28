@@ -88,6 +88,7 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
     let models =
         fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the model package");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
         "dependency.native",
         unit.as_bytes(),
@@ -148,6 +149,7 @@ fn compile(declaration: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
          function marker using q(): Boolean pure {{ true }}\n{declaration}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:composition"),
         "program.native",
         source.as_bytes(),
