@@ -1277,6 +1277,7 @@ impl<'a> IntoIterator for &'a PackageInput {
 /// identity). Each document is read here under no byte limit, and again when
 /// a selection admits it under the caller's `intake.input_bytes`.
 #[implements("NFR-141-AC-10")]
+#[implements("NFR-141-AC-5")]
 pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {
@@ -1368,6 +1369,7 @@ fn declared_member(document: &PackageDocument, member: &str) -> String {
 /// this returns alongside the admitted selection; [`read_records`] reads
 /// that same tree rather than parsing the bytes again.
 #[ix_trace_rs::string_edge]
+#[implements("NFR-141-AC-5")]
 pub fn admit(
     identity: &str,
     packages: &PackageInput,

@@ -788,7 +788,7 @@ mod tests {
             &mut intake,
             "handoff",
             bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &fsl_semantics::library::bundle::DefinitionCatalog::default(),
             limits,
         )

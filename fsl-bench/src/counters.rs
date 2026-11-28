@@ -57,6 +57,26 @@ pub fn replay_with_parse_calls(
     (result, parse_calls)
 }
 
+/// Run replay while counting both source parses and package document parses.
+pub fn replay_with_all_parse_calls(
+    request: fsl_replay::ReplayRequestWire,
+    limits: fsl_replay::ReplayLimits,
+) -> (
+    Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal>,
+    u64,
+    u64,
+) {
+    let mut source_parse_calls = 0;
+    let mut package_parse_calls = 0;
+    let result = fsl_replay::replay_with_parse_counts(
+        request,
+        limits,
+        &mut source_parse_calls,
+        &mut package_parse_calls,
+    );
+    (result, source_parse_calls, package_parse_calls)
+}
+
 /// The counted workload of one axis input.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Counters {

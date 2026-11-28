@@ -610,4 +610,25 @@ mod tests {
         assert!(result.is_ok(), "replay request succeeds: {result:?}");
         assert_eq!(calls, 1, "one parser invocation for one source document");
     }
+
+    #[cfg(feature = "counters")]
+    #[trace("NFR-141-AC-5")]
+    #[test]
+    fn replay_package_counter_counts_each_supplied_document_once() {
+        let fixture = super::fixture(10).expect("timed replay fixture compiles");
+        let unit = source(10);
+        let request = super::replay_request(&fixture, &unit).expect("request builds");
+        let expected_documents =
+            u64::try_from(request.documents.len()).expect("fixture count fits");
+        let (result, source_calls, package_calls) = crate::counters::replay_with_all_parse_calls(
+            request,
+            fsl_replay::ReplayLimits::default(),
+        );
+        assert!(result.is_ok(), "replay request succeeds: {result:?}");
+        assert_eq!(source_calls, 1, "the source document is parsed once");
+        assert_eq!(
+            package_calls, expected_documents,
+            "every supplied package is parsed once"
+        );
+    }
 }
