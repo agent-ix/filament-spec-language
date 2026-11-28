@@ -1341,6 +1341,7 @@ impl<'a> Typer<'a> {
     /// A constant written where `bound` applies, as the value itself, an
     /// element, a present payload or a branch, satisfies it; the refusal
     /// lands at the outermost constant expression.
+    #[implements("FSpec-FR-154-AC-31")]
     fn admit_written(
         &self,
         written: Option<NodeId>,
