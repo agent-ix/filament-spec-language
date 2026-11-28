@@ -15,13 +15,12 @@
 )]
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning, package_input, PackageInput};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value};
 
@@ -455,12 +454,12 @@ pub fn check_models_with_profiles(
     profiles: &str,
     body: &str,
 ) -> Result<Checked, Vec<Refused>> {
-    let mut packages = BTreeMap::new();
+    let mut packages = PackageInput::new();
     let mut selections = String::new();
     for (alias, identity, bytes) in [("Q", QUEUE, queue), concrete] {
         let single = package_input([bytes]).unwrap();
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.extend(single);
+        packages.append(single).expect("package identities are unique");
     }
     let temporal = if timed {
         "profile t = \"filament.temporal.complete/v1\";\n"

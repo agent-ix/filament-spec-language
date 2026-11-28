@@ -322,7 +322,7 @@ pub enum IntakeFailure {
 /// and the package document it parsed.
 pub fn admit_offer(
     offer: &Offer,
-) -> Result<(DomainPackageRef, PackageDocument), Box<ModelRefusal>> {
+) -> Result<(DomainPackageRef, std::sync::Arc<PackageDocument>), Box<ModelRefusal>> {
     admit(
         offer.selection.identity.as_str(),
         &offer.packages,

@@ -41,8 +41,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 
 use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
 pub use agent_ix_extraction_frontend::ArtifactInput;
@@ -1354,7 +1356,118 @@ fn view_refusal(fault: BuildFault<&str>) -> ModelRefusal {
 /// The package input FR-056 names: each supplied domain package document
 /// keyed by the identity it declares. A source `model` selects a document by
 /// that identity alone.
-pub type PackageInput = BTreeMap<String, Vec<u8>>;
+pub struct PackageInput {
+    bytes: BTreeMap<String, Vec<u8>>,
+    parsed: RwLock<HashMap<String, Arc<PackageDocument>>>,
+    parse_count: AtomicUsize,
+}
+
+impl PackageInput {
+    /// Creates an empty request-local package input.
+    pub fn new() -> Self {
+        Self {
+            bytes: BTreeMap::new(),
+            parsed: RwLock::new(HashMap::new()),
+            parse_count: AtomicUsize::new(0),
+        }
+    }
+
+    /// Returns the package-document parser calls recorded for this input.
+    pub fn parse_count(&self) -> usize {
+        self.parse_count.load(Ordering::Relaxed)
+    }
+
+    fn cached(&self, identity: &str) -> Option<Arc<PackageDocument>> {
+        self.parsed.read().unwrap_or_else(std::sync::PoisonError::into_inner).get(identity).cloned()
+    }
+
+    fn cache(&self, identity: String, document: Arc<PackageDocument>) {
+        self.parsed.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(identity, document);
+    }
+
+    fn record_parse(&self) {
+        self.parse_count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Appends documents from another input, refusing any duplicate identity.
+    pub fn append(&mut self, other: Self) -> Result<(), String> {
+        if let Some(identity) = other.bytes.keys().find(|identity| self.bytes.contains_key(*identity)) {
+            return Err(identity.clone());
+        }
+        let parse_count = other.parse_count();
+        self.bytes.extend(other.bytes);
+        let parsed = other.parsed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.parsed.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).extend(parsed);
+        self.parse_count.fetch_add(parse_count, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+impl Default for PackageInput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for PackageInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PackageInput")
+            .field("identities", &self.bytes.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Clone for PackageInput {
+    fn clone(&self) -> Self {
+        Self {
+            bytes: self.bytes.clone(),
+            parsed: RwLock::new(
+                self.parsed.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+            ),
+            parse_count: AtomicUsize::new(self.parse_count()),
+        }
+    }
+}
+
+impl Deref for PackageInput {
+    type Target = BTreeMap<String, Vec<u8>>;
+    fn deref(&self) -> &Self::Target {
+        &self.bytes
+    }
+}
+
+impl DerefMut for PackageInput {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.parsed.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+        self.parse_count.store(0, Ordering::Relaxed);
+        &mut self.bytes
+    }
+}
+
+impl<const N: usize> From<[(String, Vec<u8>); N]> for PackageInput {
+    fn from(entries: [(String, Vec<u8>); N]) -> Self {
+        let mut input = Self::new();
+        input.bytes.extend(entries);
+        input
+    }
+}
+
+impl IntoIterator for PackageInput {
+    type Item = (String, Vec<u8>);
+    type IntoIter = std::collections::btree_map::IntoIter<String, Vec<u8>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.bytes.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a PackageInput {
+    type Item = (&'a String, &'a Vec<u8>);
+    type IntoIter = std::collections::btree_map::Iter<'a, String, Vec<u8>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.bytes.iter()
+    }
+}
 
 /// Key each supplied domain package document by the identity it declares.
 /// A document that does not read refuses with its own reader refusal; a
@@ -1368,10 +1481,17 @@ pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {
     let mut input = PackageInput::new();
-    let parser_context = fsl_forms::cst::ParserContext::new();
+    let parser_context = fsl_cst::ParserContext::new();
+    let mut parsed = Vec::new();
     for bytes in documents {
         if model_unit::looks_like_model_unit(&parser_context, bytes) {
             let compiled = model_unit::compile_model_unit_bytes(&parser_context, bytes)?;
+            let document = PackageDocument::parse(
+                compiled.bytes(),
+                IntakeLimits::default()
+                    .with_input_bytes(u64::MAX)
+                    .with_sequence_maximum(u32::MAX),
+            )?;
             if input
                 .insert(compiled.identity().to_owned(), compiled.bytes().to_vec())
                 .is_some()
@@ -1387,6 +1507,7 @@ pub fn package_input<'a>(
                     ),
                 });
             }
+            parsed.push((compiled.identity().to_owned(), Arc::new(document)));
             continue;
         }
         let document = PackageDocument::parse(
@@ -1418,6 +1539,11 @@ pub fn package_input<'a>(
                 ),
             });
         }
+        parsed.push((identity, Arc::new(document)));
+    }
+    for (identity, document) in parsed {
+        input.cache(identity, document);
+        input.record_parse();
     }
     Ok(input)
 }
@@ -1446,7 +1572,7 @@ pub fn admit(
     identity: &str,
     packages: &PackageInput,
     limits: IntakeLimits,
-) -> Result<(DomainPackageRef, PackageDocument), ModelRefusal> {
+) -> Result<(DomainPackageRef, Arc<PackageDocument>), ModelRefusal> {
     // ADR-010 OBS-006 / ADR-013 O-03: the reserved `filament/native`
     // pseudo-package never selects, regardless of what its bytes would
     // otherwise admit -- checked first, because this rejects the selected
@@ -1476,7 +1602,19 @@ pub fn admit(
             ),
         });
     };
-    let document = PackageDocument::parse(bytes, limits)?;
+    let length = bytes.len() as u64;
+    if length > limits.input_bytes {
+        return Err(input_bytes_exceeded(limits.input_bytes, length));
+    }
+    let document = if let Some(document) = packages.cached(identity) {
+        document.check_collection_maxima(limits.sequence_maximum)?;
+        document
+    } else {
+        let document = Arc::new(PackageDocument::parse(bytes, limits)?);
+        packages.cache(identity.to_owned(), Arc::clone(&document));
+        packages.record_parse();
+        document
+    };
     let actual_identity = declared_member(&document, "identity");
     if actual_identity != identity {
         return Err(ModelRefusal {
@@ -1506,7 +1644,7 @@ pub fn admit_selections(
     offered: &[String],
     packages: &PackageInput,
     limits: IntakeLimits,
-) -> Result<Vec<(DomainPackageRef, PackageDocument)>, ModelRefusal> {
+) -> Result<Vec<(DomainPackageRef, Arc<PackageDocument>)>, ModelRefusal> {
     admit_located(offered, String::as_str, packages, limits)
         .map(|admitted| {
             admitted
@@ -1519,7 +1657,7 @@ pub fn admit_selections(
 
 /// One item [`admit_located`] admitted: the item, its admitted selection
 /// and its package document.
-pub(crate) type Admitted<'a, T> = (&'a T, DomainPackageRef, PackageDocument);
+pub(crate) type Admitted<'a, T> = (&'a T, DomainPackageRef, Arc<PackageDocument>);
 
 /// [`admit_selections`] over any `offered` items, each naming its
 /// identity through `identity_of`: an admitted item comes back with its

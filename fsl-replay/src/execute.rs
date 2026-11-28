@@ -2333,7 +2333,11 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
     }
     // Rule 2: the proved package's and each dependency's sources name
     // non-empty sets of unique source units, independent of request order.
-    let definition_documents = DefinitionDocumentOwners::from_request(request);
+    // Parse package documents once for this request and reuse the same
+    // request-local input for owner checks and later admission.
+    let packages = domain_packages(request);
+    let definition_documents =
+        DefinitionDocumentOwners::from_request(request, packages.as_ref().ok());
     let sources = package_sources(request, &definition_documents)?;
     let library_sources = request
         .dependencies()
@@ -2403,7 +2407,7 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
             .check_unit_owner(&labels(source))
             .map_err(ReplayRefusal::DependencyInput)?;
     }
-    let packages = domain_packages(request)?;
+    let packages = packages?;
     // Rule 4: the recompile.
     let package_name =
         LibraryName::new(request.package_name()).map_err(ReplayRefusal::InvalidPackageName)?;
@@ -2673,18 +2677,19 @@ struct DefinitionDocumentOwners {
     package_identities: BTreeSet<String>,
 }
 impl DefinitionDocumentOwners {
-    fn from_request(request: &ReplayRequest) -> Self {
+    fn from_request(
+        request: &ReplayRequest,
+        packages: Option<&fsl_semantics::model::intake::PackageInput>,
+    ) -> Self {
         let source_owners = request
             .byte_provision()
             .documents()
             .filter_map(fsl_semantics::model::observation::document_reference)
             .map(|document| (document.authority, document.identity))
             .collect();
-        let package_identities = fsl_semantics::model::intake::package_input(
-            request.byte_provision().package_documents(),
-        )
-        .map(|packages| packages.keys().cloned().collect())
-        .unwrap_or_default();
+        let package_identities = packages
+            .map(|packages| packages.keys().cloned().collect())
+            .unwrap_or_default();
         Self {
             source_owners,
             package_identities,

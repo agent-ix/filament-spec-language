@@ -115,6 +115,22 @@ fn the_model_reader_cohort_admits_dimensions_and_scaled_units() {
     assert_eq!(errors[0].cause.as_str(), "missing-name");
 }
 
+#[trace("NFR-141-AC-5")]
+#[test]
+fn package_input_and_admission_parse_each_document_once() {
+    let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+    let packages = package_input([bytes.as_slice()]).expect("package input parses");
+    let (_, document) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("package admits");
+
+    assert_eq!(packages.parse_count(), 1);
+    assert_eq!(document.tree()["package"]["identity"], "acme/orders");
+}
+
 fn package_with_dimension_and_unit_graph() -> Value {
     let mut document: Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/spine-model.semantic-ir.json"
