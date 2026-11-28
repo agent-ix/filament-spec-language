@@ -18,7 +18,9 @@ use std::{
 use filament_contract_model::CheckedNodePathSegment as Segment;
 use filament_contract_model::{CheckedSemanticNodeV2, CheckedTerm};
 use filament_exact::Rational;
-use ix_trace_rs::{implements, trace};
+use ix_trace_rs::implements;
+#[cfg(test)]
+use ix_trace_rs::trace;
 
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
 
