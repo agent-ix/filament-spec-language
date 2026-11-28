@@ -749,7 +749,6 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
 #[test]
 #[trace("TC-521", "FR-126-AC-26")]
 fn direct_reachability_refuses_before_settling_the_first_initial_state() {
-
     let case = Case::new(&fill_unit("self.v <= 1", ""), &[0]);
     let subject = case.subject("Fill");
     let system = sc_system(&subject);

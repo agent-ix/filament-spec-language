@@ -28,7 +28,8 @@ pub(crate) fn package_of(declarations: &str) -> CheckedPackage {
          {units}{declarations}\n",
         units = crate::monitor_plan::TIME_UNITS
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
