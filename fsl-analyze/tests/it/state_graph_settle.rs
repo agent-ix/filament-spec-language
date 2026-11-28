@@ -2101,3 +2101,70 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         assert_eq!(decided, None);
     }
 }
+
+/// FR-255-AC-1: the claim-root read of a state-graph settlement takes the
+/// subject's `i2.input_bytes`. One byte under the emitted package, it settles
+/// `Incomplete(LimitReached)` naming `i2.input_bytes` and that bound, not
+/// `failed`.
+#[trace("TC-3242", "FR-255-AC-1")]
+#[test]
+fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
+    let instance = &result.items[0][0];
+    let size = fsl_package::emit_checked_with_temporal_selections(
+        &world.package,
+        &crate::fill::tcb_01_event_position_selection(&world.package),
+        EmitLimits::fixture(),
+    )
+    .expect("the package emits")
+    .package()
+    .bytes()
+    .len();
+    let settle_under = |bound: usize| {
+        let mut subject = world.subject(AB, UNLIMITED);
+        subject.simulation.emit = EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
+            artifact_bytes: bound,
+            ..fsl_package::V2ReadLimits::bounded(0)
+        });
+        settle_state_graph(
+            instance,
+            &method(no_samples()),
+            &subject,
+            world.claim("ReachesTwo"),
+            &crate::fill::tcb_01_event_position_selection(&world.package),
+            &Cancel::new(),
+            |_| {
+                Ok(GraphReplayResult {
+                    settlement: GraphReplaySettlement::Reproduced,
+                    evaluated_predicates: Vec::new(),
+                    closure_nodes: None,
+                    first_target: None,
+                    unique_path: false,
+                })
+            },
+        )
+    };
+    assert_ne!(
+        settle_under(size).value,
+        TerminalValue::Failed,
+        "a bound at the size reads"
+    );
+    let record = settle_under(size - 1);
+    assert_eq!(
+        record.value,
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::I2InputBytes,
+            value: (size - 1) as u64,
+            required: None,
+        })
+    );
+    assert_eq!(
+        record.limit_reached,
+        Some(ReachedLimit {
+            limit: ModelCheckLimit::I2InputBytes,
+            value: (size - 1) as u64,
+        })
+    );
+    assert_eq!(ModelCheckLimit::I2InputBytes.setting(), "i2.input_bytes");
+}

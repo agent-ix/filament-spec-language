@@ -149,14 +149,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             cancel,
             caller.spine.package.emit().with_read(caller.spine.imports),
         )
-        .map_err(|refusal| match refusal {
-            crate::model_check::identity::ClauseRootRefusal::Cancelled(cause) => {
-                ReplayRefusal::Cancelled(cause)
-            }
-            _ => ReplayRefusal::ModelGraphMismatch {
-                member: "claim_identity",
-            },
-        })?;
+        .map_err(claim_root_refusal)?;
         if identity.occurrence() != envelope.occurrence_key() {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
@@ -171,14 +164,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             cancel,
             caller.spine.package.emit().with_read(caller.spine.imports),
         )
-        .map_err(|refusal| match refusal {
-            crate::model_check::identity::ClauseRootRefusal::Cancelled(cause) => {
-                ReplayRefusal::Cancelled(cause)
-            }
-            _ => ReplayRefusal::ModelGraphMismatch {
-                member: "claim_identity",
-            },
-        })?;
+        .map_err(claim_root_refusal)?;
         if identity.occurrence() != envelope.occurrence_key() {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "claim_identity",
@@ -391,8 +377,8 @@ pub fn replay_model_graph_from_package(
     let packages =
         fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
             .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
-    let read_limits =
-        fsl_package::V2ReadLimits::bounded(crate::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+    // The request's own `i2.*` stage limits bound this read (FR-255).
+    let read_limits = caller.spine.imports;
     let mut budget = read_limits
         .native_join_limits()
         .budget()
@@ -1519,5 +1505,53 @@ impl Loci<'_> {
         input
             .terminal_at(locus)
             .map_err(|_| fault("state-graph-undefined-terminal-resolution"))
+    }
+}
+
+/// The replay refusal of a claim-root read that did not resolve: a
+/// cancellation stays one, a reached request `i2.*` limit refuses as that
+/// stage limit naming its setting, bound and actual (FR-255 Behavior 1), and
+/// anything else is a claim-identity mismatch.
+fn claim_root_refusal(refusal: crate::model_check::identity::ClauseRootRefusal) -> ReplayRefusal {
+    use crate::model_check::identity::ClauseRootRefusal;
+    match refusal {
+        ClauseRootRefusal::Cancelled(cause) => ReplayRefusal::Cancelled(cause),
+        ClauseRootRefusal::Limit(limit) => ReplayRefusal::Recompile {
+            refusal: Box::new(crate::CompileRefusal::Limit(limit)),
+            pointer: None,
+        },
+        _ => ReplayRefusal::ModelGraphMismatch {
+            member: "claim_identity",
+        },
+    }
+}
+
+#[cfg(test)]
+mod claim_root_refusal_tests {
+    use super::*;
+    use crate::model_check::identity::ClauseRootRefusal;
+    use fsl_foundation::diagnostic::LimitExceeded;
+    use fsl_foundation::Setting;
+    use ix_trace_rs::trace;
+
+    /// FR-255-AC-1: a claim-root read one byte under the request's
+    /// `i2.input_bytes` refuses the replay as that stage limit, naming the
+    /// setting, the bound and the size reached.
+    #[trace("TC-3242", "FR-255-AC-1")]
+    #[test]
+    fn a_reached_i2_limit_refuses_the_replay_naming_setting_bound_and_actual() {
+        let limit = LimitExceeded::new(Setting::I2InputBytes, 999, 1_000);
+        let ReplayRefusal::Recompile { refusal, pointer } =
+            claim_root_refusal(ClauseRootRefusal::Limit(limit))
+        else {
+            panic!("a stage-limit refusal");
+        };
+        assert_eq!(pointer, None);
+        let crate::CompileRefusal::Limit(named) = *refusal else {
+            panic!("a limit refusal");
+        };
+        assert_eq!(named.setting(), Setting::I2InputBytes);
+        assert_eq!(named.configured_bound(), 999);
+        assert_eq!(named.actual(), 1_000);
     }
 }

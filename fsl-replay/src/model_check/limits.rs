@@ -306,6 +306,24 @@ pub enum ModelCheckLimit {
     /// FR-247: EN-7's EDF demand-point budget; setting
     /// `schedule.max_demand_points`.
     ScheduleMaxDemandPoints,
+    /// FR-255: the I2 reader's artifact byte ceiling reached by a read-back of the checked package; setting
+    /// `i2.input_bytes`.
+    I2InputBytes,
+    /// FR-255: the I2 reader's node ceiling reached by a read-back of the checked package; setting
+    /// `i2.nodes`.
+    I2Nodes,
+    /// FR-255: the I2 reader's edge ceiling reached by a read-back of the checked package; setting
+    /// `i2.edges`.
+    I2Edges,
+    /// FR-255: the I2 reader's occurrence ceiling reached by a read-back of the checked package; setting
+    /// `i2.occurrences`.
+    I2Occurrences,
+    /// FR-255: the I2 reader's diagnostic ceiling reached by a read-back of the checked package; setting
+    /// `i2.diagnostics`.
+    I2Diagnostics,
+    /// FR-255: the I2 reader's work ceiling reached by a read-back of the checked package; setting
+    /// `i2.work_units`.
+    I2WorkUnits,
 }
 
 impl ModelCheckLimit {
@@ -370,6 +388,12 @@ impl ModelCheckLimit {
             Self::CertificateMaxRank => "max_rank",
             Self::ValueCheckMaxCases | Self::ContractCheckMaxCases => "max_cases",
             Self::ScheduleMaxDemandPoints => "max_demand_points",
+            Self::I2InputBytes => "input_bytes",
+            Self::I2Nodes => "nodes",
+            Self::I2Edges => "edges",
+            Self::I2Occurrences => "occurrences",
+            Self::I2Diagnostics => "diagnostics",
+            Self::I2WorkUnits => "work_units",
         }
     }
 
@@ -385,6 +409,12 @@ impl ModelCheckLimit {
             S::ZoneCheckMaxZoneBytes => Some(Self::ZoneMaxZoneBytes),
             S::ZoneCheckMaxCheckWork => Some(Self::ZoneMaxCheckWork),
             S::AnalysisRetainedBytes => Some(Self::AnalysisRetainedBytes),
+            S::I2InputBytes => Some(Self::I2InputBytes),
+            S::I2Nodes => Some(Self::I2Nodes),
+            S::I2Edges => Some(Self::I2Edges),
+            S::I2Occurrences => Some(Self::I2Occurrences),
+            S::I2Diagnostics => Some(Self::I2Diagnostics),
+            S::I2WorkUnits => Some(Self::I2WorkUnits),
             _ => None,
         }
     }
@@ -441,6 +471,12 @@ impl ModelCheckLimit {
             Self::ValueCheckMaxCases => "value_check.max_cases",
             Self::ContractCheckMaxCases => "contract_check.max_cases",
             Self::ScheduleMaxDemandPoints => "schedule.max_demand_points",
+            Self::I2InputBytes => "i2.input_bytes",
+            Self::I2Nodes => "i2.nodes",
+            Self::I2Edges => "i2.edges",
+            Self::I2Occurrences => "i2.occurrences",
+            Self::I2Diagnostics => "i2.diagnostics",
+            Self::I2WorkUnits => "i2.work_units",
         }
     }
 }
@@ -634,6 +670,12 @@ mod tests {
             ModelCheckLimit::ScheduleMaxDemandPoints => {
                 ("max_demand_points", "schedule.max_demand_points")
             }
+            ModelCheckLimit::I2InputBytes => ("input_bytes", "i2.input_bytes"),
+            ModelCheckLimit::I2Nodes => ("nodes", "i2.nodes"),
+            ModelCheckLimit::I2Edges => ("edges", "i2.edges"),
+            ModelCheckLimit::I2Occurrences => ("occurrences", "i2.occurrences"),
+            ModelCheckLimit::I2Diagnostics => ("diagnostics", "i2.diagnostics"),
+            ModelCheckLimit::I2WorkUnits => ("work_units", "i2.work_units"),
             ModelCheckLimit::SolverSteps => ("max_solver_steps", "hybrid.max_solver_steps"),
             ModelCheckLimit::SmtMaxSolverSteps => ("max_solver_steps", "smt.max_solver_steps"),
             ModelCheckLimit::SmtMaxSolverTime => ("max_solver_time", "smt.max_solver_time"),
@@ -739,6 +781,12 @@ mod tests {
             ModelCheckLimit::MaxRelationTuples,
             ModelCheckLimit::MaxWindowValues,
             ModelCheckLimit::ScheduleMaxDemandPoints,
+            ModelCheckLimit::I2InputBytes,
+            ModelCheckLimit::I2Nodes,
+            ModelCheckLimit::I2Edges,
+            ModelCheckLimit::I2Occurrences,
+            ModelCheckLimit::I2Diagnostics,
+            ModelCheckLimit::I2WorkUnits,
             ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxDraws),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxCycleSteps),

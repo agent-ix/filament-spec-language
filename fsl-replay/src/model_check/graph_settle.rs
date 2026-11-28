@@ -164,10 +164,23 @@ pub fn settle_state_graph(
                     ClauseRootRefusal::Cancelled(source) => {
                         Row::incomplete(IncompleteCause::Cancelled { source }, None)
                     }
+                    // The claim-root read reached a caller `i2.*` limit: the row
+                    // names that setting and its bound (FR-255 Behavior 1).
+                    ClauseRootRefusal::Limit(limit) => {
+                        match ModelCheckLimit::from_setting(limit.setting()) {
+                            Some(reached) => Row::stopped_run(
+                                IncompleteCause::ResourceExhausted,
+                                Some(ReachedLimit {
+                                    limit: reached,
+                                    value: limit.configured_bound(),
+                                }),
+                            ),
+                            None => Row::failed(),
+                        }
+                    }
                     ClauseRootRefusal::Undeclared { .. }
                     | ClauseRootRefusal::Unresolved(_)
-                    | ClauseRootRefusal::Package(_)
-                    | ClauseRootRefusal::Limit(_) => Row::failed(),
+                    | ClauseRootRefusal::Package(_) => Row::failed(),
                 };
                 return record_of(row, instance, method, None, None);
             }

@@ -238,3 +238,32 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
     let package = from_package(&unguarded(), &Evidence::NeverTrap, timing(true));
     assert_eq!(mismatch(package), "timing");
 }
+
+/// FR-255-AC-1: a state-graph replay reads its package under the request's
+/// `i2.input_bytes`. A bound at the emitted package's size replays; one byte
+/// under refuses at the package read before any verdict. (The claim-root
+/// read's own limit mapping is unit-tested in `graph_replay`: this request's
+/// package admission reads the same bytes first, so it stops there.)
+#[trace("TC-3242", "FR-255-AC-1")]
+#[test]
+fn a_graph_replay_takes_the_requests_i2_input_bytes() {
+    use fsl_foundation::Setting;
+
+    let world = guarded("self.x >= 1 ms");
+    let size = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
+        .expect("the package emits")
+        .package()
+        .bytes()
+        .len();
+    let run = |bound: usize| {
+        let (mut wire, subject) = request(&world, &Evidence::NeverTrap, timing(true));
+        wire.stage_limits
+            .insert(Setting::I2InputBytes.name().to_owned(), bound as u64);
+        fsl_replay::replay_model_graph(wire, &subject, ReplayLimits::default())
+    };
+    assert!(run(size).is_ok(), "a bound at the size replays");
+    assert!(
+        matches!(run(size - 1), Err(ReplayRefusal::PackageWithIdentity { .. })),
+        "one byte under refuses at the package read"
+    );
+}
