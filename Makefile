@@ -13,6 +13,17 @@ check-no-committed-binaries:
 SPEC_VALIDATION_DOCUMENTS ?= spec/**/*.md
 export SPEC_VALIDATION_DOCUMENTS
 WORKSPACE_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+QUIRE ?= quire
+TRACE_ARGS ?= --id FR-097-AC-1
+MATRIX_FORMAT ?= json
+
+.PHONY: trace matrix
+trace:
+	$(QUIRE) trace --scope "$(WORKSPACE_ROOT)" $(TRACE_ARGS)
+
+matrix:
+	$(QUIRE) matrix --scope "$(WORKSPACE_ROOT)" --format "$(MATRIX_FORMAT)"
+
 .PHONY: check-spec-validation
 check-spec-validation:
 	@helper="$(WORKSPACE_ROOT)/xtask/ci_spec_validation.rs"; \
