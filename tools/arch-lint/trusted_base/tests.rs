@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 use super::{
     check, data, index::Index, spec, BaseRow, Classes, Entry, ExceptionRow, Extent, Outcome,
-    Policy, Rule,
+    Policy, Rule, Subject,
 };
 
 /// The base rows the fixtures use, with nothing recorded.
@@ -50,6 +50,7 @@ const BARE: Policy = Policy {
     codec: &[],
     codec_classes: data::FSL.codec_classes,
     entries: &[],
+    subjects: &[],
 };
 
 const EVAL: &str = "pub mod simulation {
@@ -670,6 +671,146 @@ impl std::ops::Deref for Subject {
 
 fn shadowed_path(index: &Index, value: usize) -> &str {
     &index.values[value].item.path
+}
+
+const SUBJECT_ROUTES: &[&str] = &["R-1"];
+const SUBJECTS: &[Subject] = &[Subject {
+    item: "fsl_replay::certificate::Subject",
+    constructors: &[("fsl_replay::certificate::Subject::new", &["R-1"])],
+}];
+const SUBJECT_POLICY: Policy = Policy {
+    routes: SUBJECT_ROUTES,
+    subjects: SUBJECTS,
+    ..BARE
+};
+
+/// A checker subject whose only holder of a `ModelSystem` is private, with
+/// `extra` appended.
+fn subject_source(field: &str, extra: &str) -> String {
+    format!(
+        "use fsl_eval::simulation::model::ModelSystem;
+pub struct Subject {{
+    {field}model: ModelSystem,
+}}
+impl Subject {{
+    pub fn new() -> Subject {{ loop {{}} }}
+    pub fn check(&self, count: u32) -> u32 {{ count }}
+}}
+{extra}
+"
+    )
+}
+
+fn any_line(lines: &[String], part: &str) -> bool {
+    lines.iter().any(|line| line.contains(part))
+}
+
+#[trace("FR-1051-AC-4", "FR-1051-AC-10")]
+#[test]
+fn a_clean_checker_subject_passes_and_producer_code_may_name_its_constructor() {
+    let fixture = Fixture::new();
+    fixture.checker(&subject_source("", ""));
+    fixture.analyze(
+        "pub fn f() {
+    fsl_replay::certificate::Subject::new();
+    fsl_replay::certificate::Subject::check;
+}
+",
+    );
+    let outcome = fixture.run(&SUBJECT_POLICY);
+    assert!(outcome.passed(), "{}", outcome.report());
+}
+
+#[trace("FR-1051-AC-4")]
+#[test]
+fn each_guard_of_a_checker_subject_fails_naming_the_subject_and_the_cause() {
+    let cases: [(&str, String, &str); 8] = [
+        (
+            "a public holding field",
+            subject_source("pub ", ""),
+            "field model is visible outside its module",
+        ),
+        (
+            "a crate-wide holding field",
+            subject_source("pub(crate) ", ""),
+            "field model is visible outside its module",
+        ),
+        (
+            "a second constructor not in the data",
+            subject_source("", "impl Subject { pub fn other() -> Subject { loop {} } }"),
+            "fsl_replay::certificate::Subject::other returns the subject and is not a subject constructor",
+        ),
+        (
+            "a method returning the producer-built value",
+            subject_source("", "impl Subject { pub fn leak(&self) -> &ModelSystem { &self.model } }"),
+            "fsl_replay::certificate::Subject::leak takes or returns producer-built ModelSystem",
+        ),
+        (
+            "a method taking the producer-built value",
+            subject_source("", "impl Subject { pub fn feed(&self, input: &ModelSystem) {} }"),
+            "fsl_replay::certificate::Subject::feed takes or returns producer-built ModelSystem through input",
+        ),
+        (
+            "a From impl over the producer-built value",
+            subject_source("", "impl From<ModelSystem> for Subject { fn from(_: ModelSystem) -> Self { loop {} } }"),
+            "impl From carries producer-built ModelSystem",
+        ),
+        (
+            "an AsRef impl over the producer-built value",
+            subject_source("", "impl AsRef<ModelSystem> for Subject { fn as_ref(&self) -> &ModelSystem { &self.model } }"),
+            "impl AsRef carries producer-built ModelSystem",
+        ),
+        (
+            "a Deref impl whose target is the producer-built value",
+            subject_source("", "impl std::ops::Deref for Subject { type Target = ModelSystem; fn deref(&self) -> &ModelSystem { &self.model } }"),
+            "impl Deref carries producer-built ModelSystem through Deref::Target",
+        ),
+    ];
+    for (name, source, expected) in cases {
+        let fixture = Fixture::new();
+        fixture.checker(&source);
+        let outcome = fixture.run(&SUBJECT_POLICY);
+        assert!(
+            any_line(&outcome.findings, expected)
+                && any_line(
+                    &outcome.findings,
+                    "checker subject fsl_replay::certificate::Subject"
+                ),
+            "{name}: {}",
+            outcome.report()
+        );
+    }
+}
+
+#[trace("FR-1051-AC-8", "FR-1051-AC-10")]
+#[test]
+fn wrong_subject_data_is_named() {
+    const MISSING: &[Subject] = &[Subject {
+        item: "fsl_replay::certificate::Subject",
+        constructors: &[
+            ("fsl_replay::certificate::Subject::gone", &["R-1"]),
+            ("fsl_replay::certificate::Subject::check", &["R-9"]),
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.checker(&subject_source("", ""));
+    let outcome = fixture.run(&Policy {
+        routes: SUBJECT_ROUTES,
+        subjects: MISSING,
+        ..BARE
+    });
+    assert!(any_line(
+        &outcome.errors,
+        "subject constructor fsl_replay::certificate::Subject::gone: the item does not exist"
+    ));
+    assert!(any_line(
+        &outcome.errors,
+        "subject constructor fsl_replay::certificate::Subject::check: does not return Subject"
+    ));
+    assert!(any_line(
+        &outcome.errors,
+        "subject constructor fsl_replay::certificate::Subject::check: no route R-9 in FR-1051"
+    ));
 }
 
 #[trace("FR-1051-AC-7")]

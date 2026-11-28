@@ -854,4 +854,5 @@ pub(crate) const FSL: Policy = Policy {
     codec: lists::CODEC,
     codec_classes: &["C-1", "C-2", "C-3", "C-4"],
     entries: entries::ENTRIES,
+    subjects: &[],
 };

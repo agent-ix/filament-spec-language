@@ -16,6 +16,7 @@ use ix_trace_rs::implements;
 pub(crate) mod data;
 mod index;
 mod scan;
+mod subject;
 
 #[cfg(test)]
 mod spec;
@@ -103,6 +104,16 @@ pub(crate) struct Entry {
     pub(crate) count: usize,
 }
 
+/// A checker subject (FR-1051 "No producer objects"): a type of checker
+/// code that holds a `ModelSystem` the checker built itself.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Subject {
+    /// The canonical type.
+    pub(crate) item: &'static str,
+    /// Each subject constructor with the routes it serves.
+    pub(crate) constructors: &'static [(&'static str, &'static [&'static str])],
+}
+
 /// The classes of code (FR-1051 "Classes of code"). A crate is named by its
 /// package name or its directory (`dir/**` for every crate under it); a file
 /// of the by-file package relative to its `src`.
@@ -136,6 +147,8 @@ pub(crate) struct Policy {
     pub(crate) codec: &'static [(&'static str, &'static str)],
     pub(crate) codec_classes: &'static [&'static str],
     pub(crate) entries: &'static [Entry],
+    /// The checker subjects.
+    pub(crate) subjects: &'static [Subject],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -473,11 +486,17 @@ impl Check<'_> {
             }
         }
         for route in policy.routes {
-            if !policy
+            let served = policy
                 .check_entries
                 .iter()
                 .any(|(_, routes)| routes.contains(route))
-            {
+                || policy.subjects.iter().any(|subject| {
+                    subject
+                        .constructors
+                        .iter()
+                        .any(|(_, routes)| routes.contains(route))
+                });
+            if !served {
                 errors.push(format!("route {route} has no check entry"));
             }
         }
@@ -585,6 +604,8 @@ impl Check<'_> {
             && self.item_class(&record.item) != Some(Class::Checker);
         if producer(name) || implementation {
             walk.hit(name, at);
+        } else if self.is_subject(&record.item.path) {
+            // The subject's holding fields are checked by its guards.
         } else if walk.seen.insert(id) {
             for field in &record.fields {
                 let saved = walk.self_type.replace(id);
@@ -723,6 +744,9 @@ impl Check<'_> {
             ..Outcome::default()
         };
         outcome.errors.extend(self.data_errors());
+        let (guards, subject_errors) = self.subject_results();
+        outcome.findings.extend(guards);
+        outcome.errors.extend(subject_errors);
 
         // Each item's distinct sites (file and line) in checker, producer and
         // settling code.
@@ -785,7 +809,7 @@ impl Check<'_> {
                 .and_then(|item| self.item_class(item));
             let function = record.named.kind == Some(Kind::Function);
             let codec = self.codec.contains(path.as_str());
-            let entry = self.entries.contains(path.as_str());
+            let entry = self.entries.contains(path.as_str()) || self.is_subject_entry(path);
             if class == Some(Class::Checker) {
                 let value = matches!(record.named.kind, Some(Kind::Function | Kind::Const));
                 if !value || codec || entry {
