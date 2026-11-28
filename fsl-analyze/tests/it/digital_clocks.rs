@@ -2333,11 +2333,11 @@ fn tail_entries(built: &ProbProduct) -> Vec<&fsl_analyze::exact_probabilistic::P
         .collect()
 }
 
-/// FR-196 item 1 (FR-196-AC-21): a quiescent state of a plain deadline claim
+/// FR-196 item 1 (FR-196-AC-22): a quiescent state of a plain deadline claim
 /// on the region route takes one `EnterIdleTail` move, probability 1 and
 /// elapsed 0, to a decided `idle-entry` state with no successor, and builds
 /// no `idle-ready` or `idle-delayed` state.
-#[trace("TC-631", "FR-196-AC-21")]
+#[trace("TC-631", "FR-196-AC-22")]
 #[test]
 fn a_quiescent_region_state_enters_the_idle_tail_in_one_move() {
     let world = quiescent_strict_world(&tail_claims());
@@ -2373,10 +2373,10 @@ fn a_quiescent_region_state_enters_the_idle_tail_in_one_move() {
         .any(|edge| matches!(edge.choice, ProductAction::UnitDelay)));
 }
 
-/// FR-196-AC-21: at a pending `eventually` state `B` fails at `q` (else the
+/// FR-196-AC-22: at a pending `eventually` state `B` fails at `q` (else the
 /// monitor accepted), so the tail rejects; at a pending `always` state `B`
 /// holds at `q`, so the tail accepts, on either side of the bound.
-#[trace("TC-631", "FR-196-AC-21")]
+#[trace("TC-631", "FR-196-AC-22")]
 #[test]
 fn the_idle_entry_verdict_follows_the_tail_table() {
     let world = quiescent_strict_world(&tail_claims());

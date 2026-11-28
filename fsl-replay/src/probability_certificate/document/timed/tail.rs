@@ -14,7 +14,7 @@ use ix_trace_rs::implements;
 /// `window_reachable` is `z <= D` at `q`; `body_holds` is the body (`B`) at
 /// `q`'s letter; `maximise` is true when the scheduler wants acceptance (the
 /// claim's bound reads the maximum) and false when it wants rejection.
-#[implements("FR-196-AC-21")]
+#[implements("FR-196-AC-22")]
 pub(super) fn tail_accepts(
     kind: DeadlineKind,
     phase: DeadlinePhase,
@@ -46,7 +46,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     /// FR-196's table, hand-copied: kind, maximum, `z <= D`, `B` at `q`, value.
-    #[trace("FR-196-AC-21")]
+    #[trace("FR-196-AC-22")]
     #[test]
     fn the_checker_tail_value_matches_the_24_hand_rows() {
         use DeadlineKind::{Always, Eventually, Until};
@@ -85,7 +85,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-196-AC-21")]
+    #[trace("FR-196-AC-22")]
     #[test]
     fn a_decided_monitor_keeps_its_verdict_in_the_checker_tail() {
         for kind in [

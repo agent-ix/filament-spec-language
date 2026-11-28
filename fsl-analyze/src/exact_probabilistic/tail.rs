@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The tail value of a plain deadline monitor's tail-entry state (FR-196
-//! "Idle tail of a plain deadline monitor", FR-196-AC-21).
+//! "Idle tail of a plain deadline monitor", FR-196-AC-22).
 //!
 //! The value is a function of the key alone: the monitor kind and phase, the
 //! deadline clock's place (is the window `[0, D]` still reachable, `z <= D`),
@@ -17,7 +17,7 @@ use super::{DeadlineKind, DeadlinePhase};
 /// `window_reachable` is `z <= D` at `q`; `body_holds` is the monitor's body
 /// (`B`) at `q`'s letter; `maximise` is true when the scheduler wants
 /// acceptance (a maximum) and false when it wants rejection (a minimum).
-#[implements("FR-196-AC-21")]
+#[implements("FR-196-AC-22")]
 pub(super) fn plain_deadline_tail_accepts(
     kind: DeadlineKind,
     phase: DeadlinePhase,
@@ -50,7 +50,7 @@ mod tests {
 
     /// FR-196's table, one row per case: kind, side, `z <= D`, `B` at `q`,
     /// the hand value. Three kinds, two sides, two window places, two letters.
-    #[trace("FR-196-AC-21")]
+    #[trace("FR-196-AC-22")]
     #[test]
     fn plain_deadline_tail_value_table_matches_the_hand_rows() {
         use DeadlineKind::{Always, Eventually, Until};
@@ -91,7 +91,7 @@ mod tests {
     }
 
     /// A decided monitor keeps its verdict whatever the tail could do.
-    #[trace("FR-196-AC-21")]
+    #[trace("FR-196-AC-22")]
     #[test]
     fn a_decided_monitor_keeps_its_verdict_in_the_tail() {
         for kind in [

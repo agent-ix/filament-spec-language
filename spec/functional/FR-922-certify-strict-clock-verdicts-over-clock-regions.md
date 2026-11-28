@@ -87,7 +87,7 @@ unsound, and the checker rejects a certificate that states it.
 - Interim, until the symbolic region MDP of ADR-038 RL-3 replaces it
   (QSL-3495): a claim whose reason for the region route is a strict constraint
   (`Region(Strict)` in the route admission table) SHALL be decided by the
-  region product when its form is a plain deadline event (FR-196-AC-21; the
+  region product when its form is a plain deadline event (FR-196-AC-22; the
   digital product with the region successor), and for every other form (an
   expected elapsed time, an elapsed measure, a labelled formula, a mean time)
   by the existing grid walk, and the grid-walk verdict is only as sound as the dense oracle

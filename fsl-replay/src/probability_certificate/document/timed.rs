@@ -2705,7 +2705,7 @@ fn enumerate_region_deadline(
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
         // A tail-entry state is decided: its value is the checker's own
-        // table reading of the key (FR-196-AC-21), never a stated value.
+        // table reading of the key (FR-196-AC-22), never a stated value.
         if current.tail == DigitalTail::IdleEntry {
             let value = tail_entry_value(
                 system,
@@ -2798,6 +2798,113 @@ fn enumerate_region_deadline(
                     activated.insert(key.clone());
                 }
             }
+        }
+        // A quiescent state's idle tail: it waits to the time successor, and
+        // after a wait may observe the unchanged state as a position. Interim: part
+        // of a walk over a finer grid, not the symbolic region MDP of ADR-038
+        // RL-3 (QSL-3495), and no claim of exactness. Known contradiction: FR-196
+        // "Idle tail of a timed window monitor" item 1 has a bounded-window
+        // region product take one move to a decided "idle-entry" state and hold
+        // no "idle-ready" or "idle-delayed" state, as this walk does.
+        if current.tail != DigitalTail::Running {
+            let mut choices = Vec::new();
+            let waiting = RegionState {
+                tail: DigitalTail::IdleDelayed,
+                ..current.clone()
+            };
+            let mut targets: Vec<(ProbabilityProductKey, RegionState)> = next_region_delay(
+                system,
+                timed,
+                watch,
+                binding,
+                &waiting,
+                &caps,
+                base_scale,
+                subdivisions,
+                key_scale,
+                deadline,
+                cancel,
+            )?
+            .into_iter()
+            .collect();
+            // With no later region, a state that has not just waited can
+            // still wait where it is.
+            if targets.is_empty() && current.tail == DigitalTail::IdleReady {
+                let start =
+                    lower_fractions(watch, &current, &caps, subdivisions, key_scale, deadline)?;
+                if let Some(entered) = idle_delayed_state(
+                    system, timed, watch, binding, &start, &caps, key_scale, deadline, cancel,
+                )? {
+                    let target = region_key(
+                        system,
+                        timed,
+                        binding,
+                        &entered,
+                        &caps,
+                        base_scale,
+                        subdivisions,
+                        key_scale,
+                        deadline,
+                    )?;
+                    targets.push((target, entered));
+                }
+            }
+            if current.tail == DigitalTail::IdleDelayed {
+                let (phase, elapsed) = watch.idle_observation(
+                    system,
+                    binding,
+                    current.timed.discrete(),
+                    current.phase.clone(),
+                    current.elapsed,
+                    deadline,
+                    cancel,
+                )?;
+                let observed = RegionState {
+                    timed: current.timed.clone(),
+                    elapsed,
+                    phase,
+                    tail: DigitalTail::IdleReady,
+                };
+                let target = region_key(
+                    system,
+                    timed,
+                    binding,
+                    &observed,
+                    &caps,
+                    base_scale,
+                    subdivisions,
+                    key_scale,
+                    deadline,
+                )?;
+                targets.push((target, observed));
+            }
+            for (target, reached_state) in targets {
+                admit_region_state(
+                    target.clone(),
+                    reached_state,
+                    &mut reached,
+                    &mut pending,
+                    limits,
+                    storage,
+                )?;
+                choices.push(vec![ProbabilityEdge {
+                    target,
+                    probability: one(),
+                }]);
+                edges = edges.saturating_add(1);
+                charge_work(meter, cancel, 1)?;
+            }
+            insert_checker_state(
+                key,
+                CheckerState {
+                    terminal: choices.is_empty().then_some(false),
+                    choices,
+                },
+                &mut states,
+                storage,
+                limits,
+            )?;
+            continue;
         }
         let mut choices = Vec::new();
         if let Some((delayed_key, delayed)) = next_region_delay(
@@ -2915,6 +3022,64 @@ fn enumerate_region_deadline(
                 choices.push(choice);
             }
         }
+        // Step 6 (FR-196 item 1): a state whose monitor has the plain-deadline
+        // tail rule takes the one-move tail entry below, never the interim
+        // idle-ready/idle-delayed walk, which stays only for the forms still
+        // on the grid walk.
+        let entry_decides = tail_entry_value(
+            system,
+            watch,
+            binding,
+            &RegionState {
+                tail: DigitalTail::IdleEntry,
+                ..current.clone()
+            },
+            deadline,
+            tail_maximises,
+            cancel,
+        )?
+        .is_some();
+        // A state with no time invariant that is not urgent may wait for good,
+        // so it can also enter the idle tail.
+        let quiescent = timed
+            .invariants(current.timed.discrete())
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?
+            .is_empty()
+            && !timed
+                .is_urgent(current.timed.discrete())
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        if quiescent && !entry_decides {
+            let start = lower_fractions(watch, &current, &caps, subdivisions, key_scale, deadline)?;
+            if let Some(entered) = idle_delayed_state(
+                system, timed, watch, binding, &start, &caps, key_scale, deadline, cancel,
+            )? {
+                let target = region_key(
+                    system,
+                    timed,
+                    binding,
+                    &entered,
+                    &caps,
+                    base_scale,
+                    subdivisions,
+                    key_scale,
+                    deadline,
+                )?;
+                admit_region_state(
+                    target.clone(),
+                    entered,
+                    &mut reached,
+                    &mut pending,
+                    limits,
+                    storage,
+                )?;
+                choices.push(vec![ProbabilityEdge {
+                    target,
+                    probability: one(),
+                }]);
+                edges = edges.saturating_add(1);
+                charge_work(meter, cancel, 1)?;
+            }
+        }
         if edges > u64::try_from(limits.edges).unwrap_or(u64::MAX) {
             return Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::Edges,
@@ -2992,10 +3157,10 @@ fn enumerate_region_deadline(
     })
 }
 
-/// The checker's own value of the tail-entry state of `state` (FR-196-AC-21),
+/// The checker's own value of the tail-entry state of `state` (FR-196-AC-22),
 /// or `None` when the monitor has no plain-deadline tail rule (a window not
 /// opening at zero, a nested monitor, an elapsed measure).
-#[implements("FR-196-AC-21")]
+#[implements("FR-196-AC-22")]
 fn tail_entry_value(
     system: &ModelSystem<'_>,
     watch: &Watch<'_>,
@@ -3479,7 +3644,6 @@ fn next_digital_delay(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-21")]
 fn digital_idle_delay(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -3491,6 +3655,30 @@ fn digital_idle_delay(
     deadline: u64,
     cancel: &Cancel,
 ) -> Result<Option<(ProbabilityProductKey, RegionState)>, ProbabilityDocumentError> {
+    let Some(state) = idle_delayed_state(
+        system, timed, watch, binding, current, caps, scale, deadline, cancel,
+    )?
+    else {
+        return Ok(None);
+    };
+    let key = digital_key(system, timed, binding, &state, caps, scale, deadline)?;
+    Ok(Some((key, state)))
+}
+
+/// The state one grid unit later in the idle tail.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-21")]
+fn idle_delayed_state(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    watch: &Watch<'_>,
+    binding: Option<&filament_exact::ObjectReference>,
+    current: &RegionState,
+    caps: &[u64],
+    scale: u64,
+    deadline: u64,
+    cancel: &Cancel,
+) -> Result<Option<RegionState>, ProbabilityDocumentError> {
     let delta = rational_units(1, scale)?;
     let Some(delayed) = timed
         .delay(&current.timed, &delta)
@@ -3515,14 +3703,12 @@ fn digital_idle_delay(
         deadline,
         cancel,
     )?;
-    let state = RegionState {
+    Ok(Some(RegionState {
         timed: delayed,
         elapsed,
         phase,
         tail: DigitalTail::IdleDelayed,
-    };
-    let key = digital_key(system, timed, binding, &state, caps, scale, deadline)?;
-    Ok(Some((key, state)))
+    }))
 }
 
 /// Whether `objective` is one of the three workload spellings.
@@ -4851,7 +5037,9 @@ fn digital_state_after_delay(
 /// monitor reads concrete times, so its representative stays.
 ///
 /// Interim: part of a walk over a finer grid, not the symbolic region MDP of
-/// ADR-038 RL-3 (QSL-3495), and no claim of exactness.
+/// ADR-038 RL-3 (QSL-3495), and no claim of exactness. The walk's idle states
+/// contradict FR-196 "Idle tail of a timed window monitor" item 1, which has a
+/// bounded-window region product take one move to a decided idle-entry state.
 #[implements("FR-922-AC-4")]
 fn lower_fractions(
     watch: &Watch<'_>,

@@ -4620,7 +4620,7 @@ fn replay_timed_paths(
                             stepped = Some(clocks);
                             (
                                 Some(identity.clone()),
-                                Some(transition),
+                                transition,
                                 step.draw.clone(),
                                 post,
                                 resume,
@@ -4731,12 +4731,15 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 /// returns that operation's transition, the model state right after it (what a
 /// single recorded transition produces) and the model state at the end of the
 /// chain (what the product key names, and where the next step starts).
+/// When a timed edge leaves the discrete state unchanged, it returns no
+/// transition.
 /// A region key names a region, not a valuation (D-001): the caller threads the
 /// valuation itself through `threaded`, recomputed from the stated delays. A
 /// previous digital key is read as before. A chain still open after `CHAIN`
 /// operations is [`TimedStepFailure::Unbuilt`]; a step expansion or key
 /// encoding that stops names its stop; only a search that exhausted every
 /// chain without reaching the wanted state is a fault.
+#[implements("FR-204-AC-21")]
 #[allow(clippy::too_many_arguments)]
 fn timed_step_for(
     system: &ModelSystem<'_>,
@@ -4749,7 +4752,7 @@ fn timed_step_for(
     wanted: Option<&serde_json::Value>,
 ) -> Result<
     (
-        filament_semantic_value::model_transition::ModelTransition,
+        Option<filament_semantic_value::model_transition::ModelTransition>,
         fsl_eval::simulation::model::ModelSimState,
         fsl_eval::simulation::model::ModelSimState,
         fsl_eval::simulation::model::ClockValuation,
@@ -4773,7 +4776,7 @@ fn timed_step_for(
         fsl_eval::simulation::model::ModelSimState,
     )>;
     type Found = (
-        filament_semantic_value::model_transition::ModelTransition,
+        Option<filament_semantic_value::model_transition::ModelTransition>,
         fsl_eval::simulation::model::ModelSimState,
         fsl_eval::simulation::model::ModelSimState,
         fsl_eval::simulation::model::ClockValuation,
@@ -4784,6 +4787,23 @@ fn timed_step_for(
         for level in 0..CHAIN {
             let mut next = Vec::new();
             for (at, first) in frontier {
+                // A free-delay product edge may advance only the clocks. Its
+                // discrete model state is unchanged, even when an operation
+                // happens to be enabled at the resulting time.
+                if first.is_none() {
+                    let key = system
+                        .state_key(at.discrete(), fsl_foundation::IdentityLimits::default())
+                        .map_err(|error| {
+                            TimedStepFailure::Key(ProbabilityDocumentError::KeyEncoding(error))
+                        })?
+                        .0;
+                    let discrete: serde_json::Value =
+                        serde_json::from_slice(&key).map_err(|_| TimedStepFailure::Fault)?;
+                    if Some(&discrete) == wanted {
+                        let state = at.discrete().clone();
+                        return Ok(Ok((None, state.clone(), state)));
+                    }
+                }
                 let steps = timed.steps(&at).map_err(TimedStepFailure::Stopped)?;
                 for (step, post) in steps {
                     let first = if level == 0 {
@@ -4808,7 +4828,7 @@ fn timed_step_for(
                     if Some(&discrete) == wanted {
                         let (transition, after_first) = first.ok_or(TimedStepFailure::Fault)?;
                         return Ok(Ok((
-                            transition,
+                            Some(transition),
                             after_first,
                             post.discrete().clone(),
                             post.clocks().clone(),
