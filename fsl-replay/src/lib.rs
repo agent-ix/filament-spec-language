@@ -253,6 +253,8 @@ pub use composite::{
 pub use exact_probabilistic::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
 };
+#[cfg(feature = "bench-counters")]
+pub use execute::replay_with_parse_counter;
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
     replay_value_parity, replay_with_cancel, replay_with_cancel_and_temporal_selections,
@@ -262,8 +264,6 @@ pub use execute::{
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayRefusal, ScalarIdentityMismatch,
     ValueParityArgument, ValueParityPreimage, ValueParityReport, ValueParityResult,
 };
-#[cfg(feature = "bench-counters")]
-pub use execute::replay_with_parse_counter;
 pub use hybrid::{
     hybrid_locus_site, hybrid_locus_wire, settle_hybrid_candidates, AdmittedHybridProcessItem,
     AdmittedHybridProcessRequest, BoundDimension, BudgetRefusal, CertificateRecord,
@@ -570,15 +570,15 @@ pub use proof_result::{
     read_plugin_hybrid_counterexample, read_plugin_hybrid_counterexample_over,
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
     BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
-    CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict, DeclineCode, EmptyEnvelopeSet,
-    ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum, FslOnlyCause,
-    IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember,
-    PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
-    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordedWarning,
-    ReportedInconclusiveCause, SettlementBasis, StaleIdentity, StatedInstanceBound,
-    StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal,
-    TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
-    UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
+    DeclineCode, EmptyEnvelopeSet, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
+    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
+    MemoryBoundMember, PluginReplayContext, PluginReplayRefusal, PluginResultRefusal,
+    PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
+    Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis, StaleIdentity,
+    StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
+    SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure,
+    TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

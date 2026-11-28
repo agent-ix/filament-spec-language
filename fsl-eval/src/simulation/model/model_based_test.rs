@@ -367,6 +367,11 @@ pub struct ModelBasedAssignedValue {
 /// The FR-190 result record for a run over a checked clause.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelBasedTestResult {
+    /// Whether the clause is over a state model (a state clause, an
+    /// operation contract or a temporal clause), the clauses whose record
+    /// carries `operations`, `coverage`, `value_bound_cuts` and
+    /// `max_trace_length` (FR-190 "Result record").
+    pub state_model: bool,
     /// The retained value counterexample as `Assignments` members, one per
     /// parameter in declaration order; `Some` exactly when `counterexample`
     /// is a [`ModelBasedCounterexample::ValueAssignment`].
@@ -1398,6 +1403,7 @@ fn limit_record(
         },
     });
     ModelBasedTestResult {
+        state_model: model.is_some(),
         assignment: None,
         clause_node: None,
         retained: None,
@@ -1975,6 +1981,7 @@ fn run_model_based_value_function(
         _ => None,
     };
     Ok(ModelBasedTestResult {
+        state_model: false,
         assignment,
         clause_node: None,
         retained: counterexample_disposition.map(|text| retained_disposition(&text)),
@@ -2557,6 +2564,7 @@ where
     let value_bound_cuts = system.value_bound_cuts();
 
     Ok(ModelBasedTestResult {
+        state_model: true,
         assignment: None,
         clause_node: None,
         retained: counterexample_disposition.map(|text| retained_disposition(&text)),
@@ -3367,6 +3375,7 @@ fn tool_failure_record(
     let value_bound_cuts = system.value_bound_cuts();
     let evidence = ModelBasedTestEvidence::Failed;
     Ok(ModelBasedTestResult {
+        state_model: true,
         assignment: None,
         clause_node: None,
         retained: None,

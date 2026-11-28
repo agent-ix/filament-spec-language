@@ -70,7 +70,9 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
     .to_owned();
     let seed = scalar(members, "seed", Value::as_u64)?;
     let max_cases = scalar(members, "max_cases", |value| {
-        value.as_u64().filter(|count| *count > 0)
+        value
+            .as_u64()
+            .filter(|count| (1..=fsl_eval::simulation::model::MAX_CASES_COUNT).contains(count))
     })?;
     let max_trace_length = members
         .contains_key("max_trace_length")
@@ -142,28 +144,83 @@ fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTestRefusal) -
 fn partition_record(
     partition: &fsl_eval::simulation::model::ModelBoundaryPartition,
 ) -> wire::model_based_test_result::Partition {
-    use fsl_eval::simulation::model::ModelPartitionStatus;
-    use wire::model_based_test_result::{IntegerTag, IntegerValue, Partition, PartitionStatus};
-    Partition {
-        node: partition.node.to_string(),
+    use fsl_eval::simulation::model::{ModelPartitionStatus, ModelPartitionUncoveredReason};
+    use wire::model_based_test_result::{
+        NodeId, Partition, Root, StoppedBy, TypedValue, UncoveredReason,
+    };
+    let root = Root {
+        node: NodeId(partition.node.clone()),
         path: partition.path.clone(),
-        kind: partition.kind,
-        value: IntegerValue {
-            kind: IntegerTag::Integer,
+    };
+    let kind = partition.kind;
+    let value = match &partition.text_value {
+        Some(text) => TypedValue::Text {
+            value: text.clone(),
+        },
+        None => TypedValue::Integer {
             value: partition.value.to_string(),
         },
-        text_value: partition.text_value.clone(),
-        status: partition.status.as_ref().map(|status| match status {
-            ModelPartitionStatus::Covered { first_case } => PartitionStatus::Covered {
-                first_case: *first_case,
-            },
-            ModelPartitionStatus::Refused { first_case } => PartitionStatus::Refused {
-                first_case: *first_case,
-            },
-            ModelPartitionStatus::Uncovered { bounds, .. } => PartitionStatus::Uncovered {
+    };
+    match partition.status.as_ref() {
+        Some(ModelPartitionStatus::Covered { first_case }) => Partition::Covered {
+            root,
+            kind,
+            value,
+            first_case: *first_case,
+        },
+        Some(ModelPartitionStatus::Refused { first_case }) => Partition::Refused {
+            root,
+            kind,
+            value,
+            first_case: *first_case,
+        },
+        Some(ModelPartitionStatus::Uncovered { reason, bounds }) => {
+            let (reason, stopped_by) = match reason {
+                ModelPartitionUncoveredReason::PreconditionFalse => {
+                    (UncoveredReason::PreconditionFalse, None)
+                }
+                ModelPartitionUncoveredReason::Unreachable => (UncoveredReason::Unreachable, None),
+                ModelPartitionUncoveredReason::UnreachableWithinBound => {
+                    (UncoveredReason::UnreachableWithinBound, None)
+                }
+                ModelPartitionUncoveredReason::NotGenerated => {
+                    (UncoveredReason::NotGenerated, None)
+                }
+                ModelPartitionUncoveredReason::Undetermined { limit, value } => (
+                    UncoveredReason::Undetermined,
+                    Some(StoppedBy::LimitReached {
+                        limit: limit.clone(),
+                        value: *value,
+                        setting: exploration_setting(limit),
+                    }),
+                ),
+            };
+            Partition::Uncovered {
+                root,
+                kind,
+                value,
+                reason,
                 bounds: bounds.clone(),
-            },
-        }),
+                stopped_by,
+            }
+        }
+        None => Partition::Uncovered {
+            root,
+            kind,
+            value,
+            reason: UncoveredReason::NotGenerated,
+            bounds: Vec::new(),
+            stopped_by: None,
+        },
+    }
+}
+
+/// The setting that raises a coverage exploration's limit.
+fn exploration_setting(limit: &str) -> String {
+    match limit {
+        "states" => "model_check.max_states".to_owned(),
+        "transitions" => "model_check.max_transitions".to_owned(),
+        other => format!("accounting.{other}"),
     }
 }
 
@@ -172,57 +229,33 @@ fn counterexample_record(
 ) -> Option<wire::model_based_test_result::Counterexample> {
     use fsl_eval::simulation::model::ModelBasedCounterexample;
     use wire::model_based_test_result::{
-        AssignedValue, AssignmentCounterexample, AssignmentDisposition, Counterexample, IntegerTag,
-        IntegerValue, Invocation, Minimality, Replay, TraceCounterexample, TraceDisposition,
+        AssignedValue, AssignmentsCounterexample, AssignmentsTag, Counterexample, Invocation,
+        NodeId, TraceCounterexample,
     };
     Some(match result.counterexample.as_ref()? {
-        ModelBasedCounterexample::Trace(trace) => {
-            let disposition = trace
+        ModelBasedCounterexample::Trace(trace) => Counterexample::Trace(TraceCounterexample {
+            initial: trace.trace.initial.hex(),
+            invocations: trace
                 .trace
-                .findings
+                .steps
                 .iter()
-                .flat_map(|finding| finding.findings.iter())
-                .find_map(|finding| match finding {
-                    fsl_eval::simulation::model::ModelFinding::InvariantViolated {
-                        clause, ..
-                    } if clause == &result.clause => Some(TraceDisposition::InvariantViolated),
-                    _ => None,
+                .map(|step| Invocation {
+                    operation: step.transition.operation().to_owned(),
+                    receiver: step.transition.receiver().map(str::to_owned),
+                    arguments: step.transition.arguments().to_vec(),
                 })
-                .unwrap_or(TraceDisposition::ModelCheckFailed);
-            Counterexample::Trace(TraceCounterexample {
-                minimality: Minimality::OneMinimal,
-                replay: Replay::Reproduced,
-                disposition,
-                initial: trace.trace.initial.hex(),
-                invocations: trace
-                    .trace
-                    .steps
+                .collect(),
+        }),
+        ModelBasedCounterexample::ValueAssignment(_) => {
+            Counterexample::Assignments(AssignmentsCounterexample {
+                kind: AssignmentsTag::Assignments,
+                values: result
+                    .assignment
+                    .as_ref()?
                     .iter()
-                    .map(|step| Invocation {
-                        operation: step.transition.operation().to_owned(),
-                        receiver: step.transition.receiver().map(str::to_owned),
-                        arguments: step.transition.arguments().to_vec(),
-                    })
-                    .collect(),
-            })
-        }
-        ModelBasedCounterexample::ValueAssignment(values) => {
-            Counterexample::Assignment(AssignmentCounterexample {
-                minimality: Minimality::OneMinimal,
-                replay: Replay::Reproduced,
-                disposition: AssignmentDisposition::PredicateFalse,
-                assignment: values
-                    .iter()
-                    .map(|value| match value {
-                        filament_exact::Value::Integer(value) => {
-                            AssignedValue::Integer(IntegerValue {
-                                kind: IntegerTag::Integer,
-                                value: value.to_string(),
-                            })
-                        }
-                        other => AssignedValue::Debug {
-                            debug: format!("{other:?}"),
-                        },
+                    .map(|assigned| AssignedValue {
+                        parameter: NodeId(assigned.parameter.clone()),
+                        value: assigned.value.clone(),
                     })
                     .collect(),
             })
@@ -230,60 +263,96 @@ fn counterexample_record(
     })
 }
 
+fn retained_record(
+    result: &fsl_eval::simulation::model::ModelBasedTestResult,
+) -> Option<wire::model_based_test_result::Retained> {
+    use fsl_eval::simulation::model::ModelBasedRetainedDisposition as Eval;
+    use wire::model_based_test_result::{Disposition, Minimality, Replay, Retained};
+    result.counterexample.as_ref()?;
+    Some(Retained {
+        minimality: Minimality::OneMinimal,
+        replay: Replay::Reproduced,
+        disposition: match result.retained? {
+            Eval::PredicateFalse => Disposition::PredicateFalse,
+            Eval::InvariantViolated => Disposition::InvariantViolated,
+            Eval::UndefinedEvaluation => Disposition::UndefinedEvaluation,
+            Eval::ModelCheckFailed => Disposition::ModelCheckFailed,
+        },
+    })
+}
+
+/// The FR-331 cause of a record, `None` for a cause FR-190 states as a
+/// diagnostic instead.
 fn cause_record(
     cause: &fsl_eval::simulation::model::ModelBasedTestCause,
-) -> wire::model_based_test_result::Cause {
+) -> Option<wire::model_based_test_result::Cause> {
     use fsl_eval::simulation::model::{ModelBasedTestCause, ModelBasedTestDefect};
-    use wire::model_based_test_result::{
-        Cause, CauseName, Defect, LimitCause, LimitReachedKind, ToolFailureCause, ToolFailureKind,
-    };
-    match cause {
-        ModelBasedTestCause::NoEvaluatedCase => Cause::Name(CauseName::NoEvaluatedCase),
+    use wire::model_based_test_result::{Cause, Defect};
+    Some(match cause {
+        ModelBasedTestCause::NoEvaluatedCase => Cause::NoEvaluatedCase,
         ModelBasedTestCause::LimitReached {
             limit,
             value,
             setting,
-        } => Cause::Limit(LimitCause {
-            kind: LimitReachedKind::LimitReached,
+        } => Cause::LimitReached {
             limit: limit.limit_name().to_owned(),
             value: *value,
             setting: setting.clone(),
-        }),
-        ModelBasedTestCause::TraceStepLimit { value } => Cause::Limit(LimitCause {
-            kind: LimitReachedKind::LimitReached,
+        },
+        ModelBasedTestCause::TraceStepLimit { value } => Cause::LimitReached {
             limit: "max_steps".to_owned(),
             value: *value,
             setting: "simulation.max_steps".to_owned(),
-        }),
-        ModelBasedTestCause::ToolFailure { defect } => Cause::ToolFailure(ToolFailureCause {
-            kind: ToolFailureKind::ToolFailure,
+        },
+        ModelBasedTestCause::ToolFailure { defect } => Cause::ToolFailure {
             defect: match defect {
                 ModelBasedTestDefect::OracleDisagreement => Defect::OracleDisagreement,
                 ModelBasedTestDefect::InvalidShrink => Defect::InvalidShrink,
             },
-        }),
-        ModelBasedTestCause::NoContractLevelReading => {
-            Cause::Name(CauseName::NoContractLevelReading)
-        }
-    }
+        },
+        ModelBasedTestCause::NoContractLevelReading => return None,
+    })
 }
 
-/// The FR-752 result record of `result`, over the package `domain`.
+/// The FR-190 result record of `result`, over the package `package`.
+///
+/// # Errors
+///
+/// A run entered below clause selection carries no clause node to write.
+#[implements("FR-190-AC-23", "FR-190-AC-24", "FR-190-AC-25", "FR-190-AC-26")]
 pub(super) fn result_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
-    domain: &str,
-) -> wire::ModelBasedTestResultRecord {
-    use fsl_eval::simulation::model::ModelBasedTestEvidence;
+    package: &str,
+) -> Result<wire::ModelBasedTestResultRecord> {
     use wire::model_based_test_result::{
-        Cases, Checks, Provenance, RunLimits, SizeBounded, ValueBoundCuts, Verdict,
+        Cases, Checks, Count, Diagnostic, NodeId, Profile, Provenance, RunLimits, SizeBounded,
+        Skipped, UnsignedDecimal, ValueBoundCuts,
     };
-    wire::ModelBasedTestResultRecord {
-        clause: result.clause.clone(),
-        domain: domain.to_owned(),
-        status: result.evidence,
-        evidence: result.evidence,
-        verdict: (result.evidence == ModelBasedTestEvidence::Refuted).then_some(Verdict::Refuted),
-        cause: result.cause.as_ref().map(cause_record),
+    let clause = result.clause_node.clone().ok_or_else(|| {
+        invalid(
+            "model_based_test",
+            "the run selected no clause node to write",
+        )
+    })?;
+    let skipped = |reason| result.checks.skipped.get(&reason).copied().unwrap_or(0);
+    let state_model = result.state_model;
+    let diagnostic = matches!(
+        result.cause,
+        Some(fsl_eval::simulation::model::ModelBasedTestCause::NoContractLevelReading)
+    )
+    .then(Diagnostic::no_contract_level_reading);
+    Ok(wire::ModelBasedTestResultRecord {
+        package: package.to_owned(),
+        clause: NodeId(clause),
+        profile: Profile {
+            authority: result.profile.authority().to_owned(),
+            identity: result.profile.identity().to_owned(),
+        },
+        result: result.evidence,
+        cause: result.cause.as_ref().and_then(cause_record),
+        diagnostic,
+        counterexample: counterexample_record(result),
+        retained: retained_record(result),
         cases: Cases {
             generated: result.counts.generated,
             passed: result.counts.passing,
@@ -293,36 +362,51 @@ pub(super) fn result_record(
         },
         checks: Checks {
             evaluated: result.checks.evaluated,
-            skipped: result.checks.skipped.len(),
+            skipped: Skipped {
+                precondition_false: skipped(
+                    fsl_eval::simulation::model::ModelBasedTestDiscardReason::PreconditionFalse,
+                ),
+                invariant_false: skipped(
+                    fsl_eval::simulation::model::ModelBasedTestDiscardReason::InvariantFalse,
+                ),
+            },
         },
         limits: RunLimits {
-            max_cases: result.max_cases,
-            max_trace_length: result.max_trace_length,
-            max_value_bits: result.max_value_bits,
+            max_cases: Count::try_from(result.max_cases)
+                .map_err(|_| refuse("max_cases", "invalid-value"))?,
+            max_trace_length: state_model
+                .then(|| UnsignedDecimal::of(result.max_trace_length as u64)),
         },
         provenance: Provenance {
-            seed: result.seed,
+            seed: UnsignedDecimal::of(result.seed),
             max_value_bits: result.provenance.max_value_bits,
             size_bounded: result
                 .provenance
                 .size_bounded
                 .iter()
                 .map(|root| SizeBounded {
-                    node: root.node.to_string(),
-                    path: root.path.clone(),
+                    root: wire::model_based_test_result::Root {
+                        node: NodeId(root.node.clone()),
+                        path: root.path.clone(),
+                    },
+                    measures: root
+                        .measures
+                        .iter()
+                        .map(|name| (*name).to_owned())
+                        .collect(),
                     values: root.values.clone(),
                 })
                 .collect(),
-            value_bound_cuts: ValueBoundCuts {
+            value_bound_cuts: state_model.then(|| ValueBoundCuts {
                 count: result.provenance.value_bound_cuts.count,
-            },
+                first: None,
+            }),
         },
         partitions: result.partitions.iter().map(partition_record).collect(),
         partition_coverage: result.partition_coverage.clone(),
-        operations: result.operations.clone(),
-        coverage: result.coverage.clone(),
-        counterexample: counterexample_record(result),
-    }
+        operations: state_model.then(|| result.operations.clone()),
+        coverage: state_model.then(|| result.coverage.clone()),
+    })
 }
 
 /// The run-level inputs shared with every other `run` route.
@@ -590,7 +674,7 @@ pub(super) fn prepare(
     )
     .map_err(model_test_error)?;
     let exit_code = record.exit_code();
-    let record = result_record(&record, &package_name(source.source().identity()));
+    let record = result_record(&record, &package_name(source.source().identity()))?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
     Ok(PreparedRun::ModelBasedTest(Box::new(
         PreparedModelBasedTestRun {
