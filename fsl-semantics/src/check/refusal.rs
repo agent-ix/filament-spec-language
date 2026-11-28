@@ -3983,7 +3983,87 @@ impl CheckCause {
             Self::UntypedMember(_) => Code::IllTyped,
             Self::StateModel(cause) => match &cause.cause {
                 Self::UnknownField { .. } => Code::MissingDeclaration,
-                inner => inner.code(),
+                inner @ (Self::TypeCheckAllocation(_)
+                | Self::TypeCheckCapacity(_)
+                | Self::ProfileProhibitedOperator(_)
+                | Self::LayerEquality { .. }
+                | Self::StateModel(_)
+                | Self::TypeInvariant(_)
+                | Self::Probabilistic(_)
+                | Self::RewardEvaluation(_)
+                | Self::Terminal(_)
+                | Self::TerminalWithoutObjectType { .. }
+                | Self::UntypedMember(_)
+                | Self::Abstraction(_)
+                | Self::Extension(_)
+                | Self::Refinement(_)
+                | Self::RefinementNotEmitted { .. }
+                | Self::TimedNotChecked { .. }
+                | Self::PlanUnsupported { .. }
+                | Self::PlanUnknownField { .. }
+                | Self::SynthesisUnboundedDomain { .. }
+                | Self::PlanUnboundedParameter { .. }
+                | Self::ModelConformance(_)
+                | Self::ModelIncomplete(_)
+                | Self::TypeAdmission { .. }
+                | Self::EmptyPackage { .. }
+                | Self::UnitBound { .. }
+                | Self::IllTyped(_)
+                | Self::NullExpression
+                | Self::UndeclaredVariantCase { .. }
+                | Self::OperandTypeMismatch { .. }
+                | Self::WrongSnapshot(_)
+                | Self::MissingName(_)
+                | Self::ExecutionPointBinding(_)
+                | Self::ClockReadingCall(_)
+                | Self::DuplicateClockDeclaration(_)
+                | Self::AmbiguousClockDeclaration(_)
+                | Self::MissingQualifiedName(_)
+                | Self::UnresolvedUnitName { .. }
+                | Self::MissingSegment { .. }
+                | Self::MissingSelf
+                | Self::AmbiguousName { .. }
+                | Self::AmbiguousMember(_)
+                | Self::ReservedSlotName(_)
+                | Self::AmbiguousQualified(_)
+                | Self::UnsupportedNavigation(_)
+                | Self::ObjectReadInValueInvariant
+                | Self::PopulationFormOutsideRefinement
+                | Self::PopulationFormNotChecked { .. }
+                | Self::IntegerOutsideI128(_)
+                | Self::MalformedUuidLiteral { .. }
+                | Self::TextLiteralOutsideBounds { .. }
+                | Self::ReferenceLiteralTypeMismatch { .. }
+                | Self::EmptyReferenceLiteralKey { .. }
+                | Self::IdentityObservingForm(_)
+                | Self::NonBooleanRoot
+                | Self::UnitMismatch
+                | Self::UnanchoredResult { .. }
+                | Self::Unproved(_)
+                | Self::SumCase(_)
+                | Self::UnprovedDecrease { .. }
+                | Self::ResourceExhausted(_)
+                | Self::IeeeProfileNotAdmitted
+                | Self::ReservedIntrinsicConflict(_)
+                | Self::UnrepresentableBound
+                | Self::DefinitionCycle { .. }
+                | Self::DuplicateVerificationStep { .. }
+                | Self::VerificationPlanBoundZero { .. }
+                | Self::VerificationPlanInapplicableMethod { .. }
+                | Self::InvalidDispatchDeclaration(_)
+                | Self::MissingSelection { .. }
+                | Self::UnsupportedFeature { .. }
+                | Self::InternalFault(_)
+                | Self::NodePreimage(_)
+                | Self::Identity(_)
+                | Self::ProtocolAnchor(_)
+                | Self::ProtocolReference(_)
+                | Self::Temporal(_)
+                | Self::Hyper(_)
+                | Self::StateGraph(_)
+                | Self::Hybrid(_)
+                | Self::ProtocolObligation(_)
+                | Self::DispatchLink(_)) => inner.code(),
             },
             Self::TypeInvariant(cause) => cause.cause.code(),
             Self::Terminal(cause) => cause.cause.code(),
