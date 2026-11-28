@@ -120,7 +120,9 @@ unsupported cause `DelayDistribution{operation}`.
   of the claim is strict, EN-5 SHALL decide the claim over the region MDP
   instead of the digital MDP: each clock keeps its integer part, capped as in
   the digital MDP, together with whether its fractional part is zero and the
-  order of the clocks' fractional parts. Region MDPs give exact minimum and
+  order of the clocks' fractional parts. A clock above its largest compared
+  constant is saturated and has no fractional part in the key: the order of
+  fractions matters only among clocks at most their constants. Region MDPs give exact minimum and
   maximum probabilities and expected times for these forms, which digital
   clocks do not once a constraint is strict, so the strict case keeps an
   exact verdict. Its certificate keys each value by region in place of
@@ -182,8 +184,12 @@ unsupported cause `DelayDistribution{operation}`.
   integer clocks.
 - Over every scheduler, each digital timed state's actions SHALL be its
   admissible UnitDelay and enabled scheduled identities in running mode.
-  A TS-5 quiescent running state additionally admits EnterIdleDelay: a
-  positive unit delay committing irreversibly to idle-delayed. In idle-ready
+  A TS-5 quiescent running state additionally admits EnterIdleDelay on the
+  digital route: a positive unit delay committing irreversibly to
+  idle-delayed. On a region product it admits EnterIdleTail instead (FR-196
+  "Idle tail of a timed window monitor" and "Idle tail of a plain deadline
+  monitor"), in addition to every other move, and builds no idle-ready or
+  idle-delayed state. In idle-ready
   or idle-delayed, IdleDelay applies the actual delay guards/invariants,
   advances one unit and yields idle-delayed. IdleObserve is enabled only in
   idle-delayed, advances no clock/time, emits the current clock-valued

@@ -1523,7 +1523,6 @@ fn a_fair_liveness_lasso_may_pass_through_an_instance_limited_state() {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn liveness_refuses_before_settling_the_crossing_protocol_root() {
-
     // Keep this fixture free of equality expressions: the state limit is
     // about lazy initial protocol roots, while equality metadata is unrelated
     // to the path and can make the checked package depend on emitter details.

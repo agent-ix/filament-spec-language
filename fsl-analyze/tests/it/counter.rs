@@ -220,7 +220,8 @@ pub(crate) fn declarations_with_model_profile(
 fn declarations_from_text(document: &[u8], text: String) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document]).unwrap();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
@@ -326,7 +327,8 @@ pub(crate) fn mixed_package_with_clauses(
     for (name, fairness, formula) in bounded {
         text += &clause_text(name, fairness, formula).replace(" using t0 ", " using t1 ");
     }
-    let source = fsl_cst::parse(&qsl3309_parser_context,
+    let source = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
@@ -607,7 +609,8 @@ impl ModelLetters for Letters {
 pub(crate) fn package_from_text(document: &[u8], text: &str) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document]).unwrap();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
