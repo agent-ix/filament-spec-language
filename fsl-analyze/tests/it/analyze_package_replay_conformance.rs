@@ -263,15 +263,24 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
 
 /// The package run's whole result equals the source run's.
 fn assert_equal(source: &Run, package: &Run) {
+    assert_equal_with_context(source, package, "");
+}
+
+fn assert_equal_with_context(source: &Run, package: &Run, context: &str) {
     for member in ["items", "aggregate", "last_stage", "category", "registry"] {
         assert_eq!(
             package.document()[member],
             source.document()[member],
-            "{member}: {}",
-            package.document()
+            "{member} ({context}): {}",
+            package.document(),
         );
     }
-    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(
+        package.exit,
+        source.exit,
+        "{context}: {}",
+        package.document()
+    );
 }
 
 /// FR-636-AC-3, FR-850-AC-2: a supplied trace of `Placed`, `Got` and `Ship`
@@ -339,7 +348,11 @@ fn generated_source_and_package_routes_agree() {
             &snapshots,
             None,
         );
-        assert_equal(&source, &package);
+        assert_equal_with_context(
+            &source,
+            &package,
+            &format!("seed={SEED}, index={index}, source:\n{protocol}"),
+        );
     }
 }
 
