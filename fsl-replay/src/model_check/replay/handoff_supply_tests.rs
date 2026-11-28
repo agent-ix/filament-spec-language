@@ -160,11 +160,12 @@ fn admit(
     root: &DependencyArtifact,
     dependencies: &[DependencyArtifact],
 ) -> Result<usize, ReplayRefusal> {
+    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     HandoffSupply {
         dependencies,
         identities: &root.identity_bytes,
         equality: Some(&root.equality_bytes),
-        definition_catalog: crate::empty_definition_catalog(),
+        definition_catalog: &definition_catalog,
     }
     .admit_package(
         &root.bytes,

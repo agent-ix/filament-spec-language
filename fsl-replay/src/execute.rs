@@ -202,7 +202,11 @@ pub enum ReplayRefusal {
     PackageRead(PackageReadRefusal),
     /// The catalog-bound package reader refused a lock selection and its
     /// typed cause or pointer must survive replay's package route.
-    #[error("catalog-bound package admission refused: {0:?}")]
+    #[error(
+        "catalog-bound package admission refused: {cause} at {pointer}",
+        cause = .0.catalog_cause(),
+        pointer = .0.pointer.as_deref().unwrap_or("/package")
+    )]
     CatalogPackage(fsl_package::PackageAdmissionRefusal),
     /// The operation catalog itself could not be read; the package was not
     /// judged and the reader failure must remain an internal outcome.

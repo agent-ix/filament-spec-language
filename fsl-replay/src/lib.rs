@@ -43,16 +43,6 @@
 
 #![forbid(unsafe_code)]
 
-static EMPTY_DEFINITION_CATALOG: std::sync::OnceLock<
-    fsl_semantics::library::bundle::DefinitionCatalog,
-> = std::sync::OnceLock::new();
-
-/// The empty request catalog for replay routes that select no extensions.
-/// Callers still supply a catalog explicitly to every handoff admission.
-pub fn empty_definition_catalog() -> &'static fsl_semantics::library::bundle::DefinitionCatalog {
-    EMPTY_DEFINITION_CATALOG.get_or_init(Default::default)
-}
-
 mod admitted;
 mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
@@ -587,8 +577,8 @@ pub use proof_result::{
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
     BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    DeclineCode, EmptyEnvelopeSet, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
-    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
+    DeclineCode, EmptyEnvelopeSet, ExactBound, ExactEntry, ExactOrBounds, ExactRational,
+    Extremum, FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, PluginReplayContext, PluginReplayRefusal, PluginResultRefusal,
     PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
     Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis, StaleIdentity,

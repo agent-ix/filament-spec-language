@@ -423,7 +423,8 @@ impl DefinitionCatalog {
         self.definitions.get(identity).map(Arc::as_ref)
     }
 
-    /// Every known definition, in identity order.
+    /// Every known definition, in identity order. The catalog stores
+    /// definitions in a `BTreeMap`, so iteration is stable by identity.
     pub fn iter(&self) -> impl Iterator<Item = &Definition> {
         self.definitions.values().map(Arc::as_ref)
     }

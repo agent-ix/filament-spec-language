@@ -1018,7 +1018,12 @@ fn admission_replay_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> Re
         Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) => {
             return ReplayRefusal::CatalogUnavailable(error.clone());
         }
-        _ => {}
+        Some(
+            fsl_package::PackageAdmissionReaderFailure::Incomplete(_)
+            | fsl_package::PackageAdmissionReaderFailure::BudgetIncomplete(_)
+            | fsl_package::PackageAdmissionReaderFailure::Exhausted(_),
+        )
+        | None => {}
     }
     match refusal.limit {
         Some(limit) => ReplayRefusal::Recompile {
@@ -1104,6 +1109,7 @@ mod host_allocation_admission_tests {
     #[trace("FR-096-AC-24")]
     #[test]
     fn model_check_admission_does_not_turn_host_allocation_into_package_refusal() {
+        let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
         let failure = CheckedPackageHostAllocationFailed {
             stage: PackageReadStage::Envelope,
             locus: NativeJoinLocus {
@@ -1117,7 +1123,7 @@ mod host_allocation_admission_tests {
             dependencies: &[],
             identities: &[],
             equality: None,
-            definition_catalog: crate::empty_definition_catalog(),
+            definition_catalog: &definition_catalog,
         };
         let mut budget = filament_contract_model::NativeJoinBudget::new(100, 100);
         let refusal = supply

@@ -8,9 +8,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedArtifactRef, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
+    CheckedArtifactRef, CheckedPackageEvidence, CheckedPackageRefusal,
+    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
 };
+#[cfg(any(test, feature = "test-support"))]
+use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_semantics::value::DefinitionRole;
 use ix_trace_rs::implements;
@@ -62,7 +64,8 @@ pub enum PackageAdmissionReaderFailure {
 /// [`PackageAdmissionRefusal`] for bytes the reader refuses, an unsupplied
 /// selected domain package, a supplied document its selection does not admit,
 /// or a read ceiling reached.
-pub fn admit_checked_package(
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn admit_checked_package(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     limits: V2ReadLimits,
@@ -75,7 +78,8 @@ pub fn admit_checked_package(
 ///
 /// # Errors
 /// Returns the original strict reader refusal or a conflicting evidence refusal.
-pub fn admit_checked_package_with_dependencies(
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn admit_checked_package_with_dependencies(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -151,7 +155,8 @@ fn host_allocation_failed(
 ///
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
-pub fn admit_checked_package_with_budget(
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn admit_checked_package_with_budget(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -168,7 +173,8 @@ pub fn admit_checked_package_with_budget(
 ///
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
-pub fn admit_checked_package_with_evidence(
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn admit_checked_package_with_evidence(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
     limits: V2ReadLimits,
@@ -380,6 +386,7 @@ pub fn checked_package_evidence(
 /// The refusal IR's reader raised, with its pointer and typed cause. The
 /// identity at fault is the caller's to read from the bytes.
 #[ix_trace_rs::string_edge]
+#[implements("FR-110-AC-16")]
 fn of_reader_refusal(refusal: &CheckedPackageRefusal) -> PackageAdmissionRefusal {
     let pointer = refusal
         .loci
@@ -417,6 +424,7 @@ fn of_reader_refusal(refusal: &CheckedPackageRefusal) -> PackageAdmissionRefusal
 impl PackageAdmissionRefusal {
     /// The strict reader's cause, when the reader supplied one.
     #[must_use]
+    #[implements("FR-110-AC-16")]
     pub fn reader_cause(&self) -> Option<&'static str> {
         self.cause
             .and_then(|cause| cause_spelling(cause).ok())
@@ -432,6 +440,7 @@ impl PackageAdmissionRefusal {
     /// The refusal spelled `code/cause for identity at pointer`, each part
     /// when present.
     #[must_use]
+    #[implements("FR-110-AC-16")]
     pub fn label(&self) -> String {
         if let Some(PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
             self.reader_failure.as_deref()
@@ -468,6 +477,7 @@ impl PackageAdmissionRefusal {
     /// catalog default of the code (`insufficient-next-charge` for a reached
     /// ceiling, `missing-selection` for a missing import, `invalid-value`
     #[must_use]
+    #[implements("FR-110-AC-16")]
     pub fn catalog_cause(&self) -> &'static str {
         let default = match self.code {
             Code::ResourceExhausted => "insufficient-next-charge",
