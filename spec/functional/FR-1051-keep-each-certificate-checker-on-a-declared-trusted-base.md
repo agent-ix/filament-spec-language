@@ -480,7 +480,7 @@ part of the fragment:
 | Seed | Route | Model fragment | Claim and falsity witness |
 | --- | --- | --- | --- |
 | QSL-923 | R-38 product closure, two copies | finite fields, untimed, no probability | `forall a forall b { (not holds(l@a=1)) and eventually holds(l@a=1) }`; witness the lasso `step(0)` forever from `(0,0)` |
-| QSL-3324 | R-17 timed product, digital | one clock, digital time, a probabilistic race with a 3-unit delay | `always[0,0] eventually[2,2] P` from a not-P state; witness the scheduler taking the 3-unit race delay |
+| QSL-3324 | R-18 timed product, region | one clock, dense time, closed guards: FR-204's `Step`, whose `step` runs at exactly 3 ms | `always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)` from the initial state, `late` false; witness the only behaviour, with positions at 0 ms and 3 ms and stutters after 3 ms, none at 2 ms, value 0 |
 | QSL-3414 | R-13 value bounds | finite fields, untimed, acyclic probabilistic choice, two initial states | a `>= c` quantile with initial value 0 and a reachable tight activation; exact value by path enumeration from the second initial state |
 | QSL-3444 | R-18 timed product, region | two clocks `x`, `y`, dense time, strict guards | `eventually[0 ms, 4 ms] holds(c.late)` with probability `<= 0.999` over every scheduler; witness delays `1/2` ms then `6/5` ms, value 1 |
 | QSL-3445 | R-17 timed product, digital | two clocks, dense time, closed guards, a 1:1 draw | elapsed quantile `0.4 ... <= 1 ms` over every scheduler; witness `first` at `1/2` ms, value 0 |

@@ -117,13 +117,14 @@ unsound, and the checker rejects a certificate that states it.
   is a defect of the interim, closed by the region MDP of QSL-3495 (After
   alpha).
 - EN-5 SHALL build a region product only within three limits, each a setting
-  of FR-255: `exact_prob.max_clocks` (the model clocks plus the claim clock,
-  default 10 clocks), `exact_prob.max_clock_scale` (the plain LCD scale of the
+  of FR-255: `exact_prob.max_clocks` (the clock count, default 10 clocks),
+  `exact_prob.max_clock_scale` (the plain LCD scale of the
   constraint constants, default 1048576 ticks per base unit) and
   `exact_prob.max_clock_cap` (the largest constraint constant, default 1048576
   ticks). A subject over one of them SHALL settle `incomplete` through
   `LimitReached`, naming that setting and its bound, before any state is built
-  and never as a verdict.
+  and never as a verdict. The clock count is the model's clocks plus the
+  obligation clocks the claim adds.
 - The checker SHALL refuse `ObjectiveMismatch` for a digital document over a
   claim the region route decides (FR-204 Admission "Route"), and for a region
   document over a claim the digital route decides.
