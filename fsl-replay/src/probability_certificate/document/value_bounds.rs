@@ -199,7 +199,7 @@ fn read_policy_hints(
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         output.push(ValueBoundsPolicyHint { state, choice });
     }
-    ordered(states.into_iter()).map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+    ordered(states).map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
     Ok(output)
 }
 
