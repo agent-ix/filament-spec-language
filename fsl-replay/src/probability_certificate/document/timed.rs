@@ -19,6 +19,7 @@ mod chain;
 mod elapsed;
 mod region;
 mod tail;
+mod window;
 pub use admission::timed_certificate_route;
 
 #[implements("FR-203-AC-30", "FR-204-AC-21")]
