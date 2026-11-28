@@ -139,20 +139,28 @@ impl TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         settlement: &SmtProofSettlement,
-    ) -> Self {
+    ) -> Result<Self, Box<CrossCheckRefused>> {
         let record = Self::with_backend(request_index, backend, settlement.value().clone());
         record.settled_beside_handed_cross_check(settlement)
     }
 
-    /// FR-290's table applied to the cross-check the handoff carried. A
-    /// refused cross-check leaves the settlement unchanged (one record per
-    /// item); nothing handed leaves it as it was.
-    pub(super) fn settled_beside_handed_cross_check(self, settlement: &SmtProofSettlement) -> Self {
+    /// FR-290's table applied to the cross-check the handoff carried;
+    /// nothing handed leaves the record as it was.
+    ///
+    /// # Errors
+    ///
+    /// [`CrossCheckRefused`] when the table refuses the handed run (an
+    /// unnamed tool, or no row for the result). The refusal surfaces to the
+    /// caller, with the settlement as it was in `record`, so the absence or
+    /// verdict is never lost without a trace; FSpec FR-331's one record per
+    /// item stays the caller's to settle.
+    pub(super) fn settled_beside_handed_cross_check(
+        self,
+        settlement: &SmtProofSettlement,
+    ) -> Result<Self, Box<CrossCheckRefused>> {
         match settlement.cross_check() {
-            Some(run) => self
-                .with_cross_check(run.clone())
-                .unwrap_or_else(|refused| refused.record),
-            None => self,
+            Some(run) => self.with_cross_check(run.clone()),
+            None => Ok(self),
         }
     }
 

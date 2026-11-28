@@ -1081,6 +1081,7 @@ mod tp4 {
                 &Cancel::new(),
             );
             TerminalRecord::from_smt_settlement(index, BackendId::new("cvc5"), &settlement)
+                .expect("no cross-check handed")
         };
         let certified = proved(Some(certificate));
         let uncertified = proved(None);
@@ -1344,7 +1345,8 @@ mod tp4 {
                 RequestIndex::new(0),
                 BackendId::new("cvc5"),
                 &settlement,
-            );
+            )
+            .expect("the table has a row for the pair");
             serde_json::to_value(OutcomeItem::from_terminal(&record)).expect("item serializes")
         };
         let proved = |certification: &str, verdict: &str| {
@@ -1366,6 +1368,22 @@ mod tp4 {
         let certified = item(Some(certificate.clone()), z3(CrossCheckVerdict::Refuted));
         assert_eq!(members(&certified, &proof), proved("certified", "refuted"));
 
+        // Certified stands beside Inconclusive; uncertified stands beside the
+        // verdict equal to its primary result, Proved.
+        let certified = item(
+            Some(certificate.clone()),
+            z3(CrossCheckVerdict::Inconclusive),
+        );
+        assert_eq!(
+            members(&certified, &proof),
+            proved("certified", "inconclusive")
+        );
+        let uncertified = item(None, z3(CrossCheckVerdict::Proved));
+        assert_eq!(
+            members(&uncertified, &proof),
+            proved("uncertified", "proved")
+        );
+
         let disagreeing = item(None, z3(CrossCheckVerdict::Refuted));
         assert_eq!(
             members(&disagreeing, &["result", "cause"]),
@@ -1386,6 +1404,43 @@ mod tp4 {
                 "warnings": [{"code": "cross-check-absent", "tool": "z3"}]})
         );
         assert!(unchecked.get("cross_check").is_none());
+
+        // A run the table refuses surfaces, with the settlement unchanged in
+        // the refusal, for the absent warning as for a verdict.
+        for run in [
+            CrossCheckRun::Absent {
+                tool: String::new(),
+            },
+            CrossCheckRun::Ran(CrossCheck {
+                tool: String::new(),
+                verdict: CrossCheckVerdict::Proved,
+            }),
+        ] {
+            let settlement = settle_smt_proof_with_evidence(
+                &request,
+                &SmtProofOutcome {
+                    basis: SmtProofBasis::BoundedComplete { depth: 3 },
+                    certificate: Some(certificate.clone()),
+                },
+                Some(run),
+                &CertificateCheckLimits::default(),
+                &Cancel::new(),
+            );
+            let refused = TerminalRecord::from_smt_settlement(
+                RequestIndex::new(0),
+                BackendId::new("cvc5"),
+                &settlement,
+            )
+            .expect_err("an unnamed tool is refused, not dropped");
+            assert_eq!(refused.refusal, CrossCheckRefusal::EmptyTool);
+            assert_eq!(refused.record.value(), settlement.value());
+            assert!(fsl_replay::TerminalRecord::proved_by_smt_proof(
+                RequestIndex::new(0),
+                BackendId::new("cvc5"),
+                &settlement,
+            )
+            .is_none());
+        }
 
         // Nothing handed: the settlement stands as it was.
         let bare = item(Some(certificate), None);

@@ -18,6 +18,7 @@
 
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
+use ix_trace_rs::implements;
 
 use filament_exact::{Cancel, Value, ValueType};
 
@@ -379,7 +380,7 @@ pub fn smt_query_digest(query: &[u8]) -> [u8; 32] {
 /// This is the production entry point for callers that write an FR-621 item:
 /// it runs FR-314 once, keeping CG's `cross_check` run for FR-290's table and returning the settled terminal and the checker identity
 /// only when that check accepted the certificate.
-#[ix_trace_rs::implements("FR-290-AC-16")]
+#[implements("FR-290-AC-16")]
 pub fn settle_smt_proof_with_evidence(
     request: &CertificateRequest<'_>,
     outcome: &SmtProofOutcome,
