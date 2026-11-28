@@ -919,3 +919,211 @@ fn a_workload_refutes_a_window_through_the_step_inside_it() {
         }
     }
 }
+
+/// Each `(claim, value)` of `claims` settles `proved` with that exact value,
+/// and the independent checker accepts its certificate.
+fn assert_proved_values(world: &World, claims: &[(&str, Rational)]) {
+    for (claim, value) in claims {
+        let record = settle(world, claim);
+        assert_eq!(&proved_value(&record), value, "{claim}: {record:#?}");
+        assert!(
+            accepted(world, claim, &document(&record)),
+            "independent replay accepts {claim}"
+        );
+    }
+}
+
+/// The lower and upper bound claims `Low` (`>= 0.99`) and `High`
+/// (`<= high`) of `formula` over every scheduler.
+fn low_and_high(prefix: &str, high: &str, formula: &str) -> String {
+    claim_under(
+        &format!("{prefix}Low"),
+        "under every scheduler",
+        ">= 0.99",
+        formula,
+    ) + &claim_under(
+        &format!("{prefix}High"),
+        "under every scheduler",
+        &format!("<= {high}"),
+        formula,
+    )
+}
+
+/// `Retx` (FR-204 "Worked example: pointwise values", `late` is `D`): `D`
+/// is false at position 0 (0 ms) and at every lost attempt; attempts come at
+/// `t1` in `[1, 2]` and gaps in `[1, 2]`, each lost with `1/10`; the delivery
+/// at `T` is a position with `D`, and after it only stutter positions with
+/// `D` follow (rules R1 to R3 there). Attempts by 4 ms: at least 2 (2, 4),
+/// at most 4 (1, 2, 3, 4).
+///
+/// `eventually[1 ms, 4 ms] D` (item 1): a position with `D` in `[1, 4]` exists
+/// exactly when `T <= 4`. `(not D) until[1 ms, 4 ms] D` (item 3): the only
+/// candidate `j` is the delivery position, every earlier position has
+/// `not D`, so it holds exactly when `T <= 4`. Both: minimum, two attempts by
+/// 4 ms, `1 - (1/10)^2 = 99/100`; maximum, four, `1 - (1/10)^4 =
+/// 9999/10000`.
+#[trace("FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3495 step 6.4/6.5: a window form that is not a deadline event reads clock regions; incomplete until the region process is built (QSL-3130 un-ignore)"]
+fn lower_bound_eventually_and_until_are_met_by_a_delivery_by_four_ms() {
+    let claims = low_and_high(
+        "LowerEventually",
+        "0.9999",
+        "eventually[1 ms, 4 ms] holds(c.late)",
+    ) + &low_and_high(
+        "LowerUntil",
+        "0.9999",
+        "holds(not c.late) until[1 ms, 4 ms] holds(c.late)",
+    );
+    let world = retx(GUARD, true, "", &claims);
+    assert_proved_values(
+        &world,
+        &[
+            ("LowerEventuallyLow", ratio(99, 100)),
+            ("LowerEventuallyHigh", ratio(9999, 10000)),
+            ("LowerUntilLow", ratio(99, 100)),
+            ("LowerUntilHigh", ratio(9999, 10000)),
+        ],
+    );
+}
+
+/// `Retx` as above; `eventually[0 ms, 4 ms] always[1 ms, 2 ms] D` needs a
+/// position `i` with `τ_i <= 4` whose every position at `τ_i + [1, 2]` has `D`.
+///
+/// - `i` is the delivery at `T <= 4`: every position from `T` on has `D`, so
+///   the formula holds whenever `T <= 4`.
+/// - `i` is position 0 or the attempt `k` (`D` false): the next attempt is
+///   `1` to `2` ms later, so it is always in `i`'s inner window, and no
+///   window is vacuous. If it is lost the inner `always` fails at `i`; if it
+///   is the delivery, every position in the window has `D` and it holds.
+///
+/// So the formula is false exactly when every attempt by 4 ms and the next
+/// attempt after them are lost: with `m` attempts by 4 ms, probability
+/// `(1/10)^(m + 1)`. The minimizer takes `m = 2` (attempts at 2 and 4, the
+/// third at 5 or 6 ms, inside the attempt at 4's window `[5, 6]`):
+/// `1 - (1/10)^3 = 999/1000`. The maximizer takes `m = 4` (1, 2, 3, 4):
+/// `1 - (1/10)^5 = 99999/100000`.
+#[trace("FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3495 step 6.4/6.5: a window form that is not a deadline event reads clock regions; incomplete until the region process is built (QSL-3130 un-ignore)"]
+fn non_punctual_nested_always_reads_the_next_attempt_in_its_window() {
+    let claims = low_and_high(
+        "NestedWindow",
+        "0.99999",
+        "eventually[0 ms, 4 ms] always[1 ms, 2 ms] holds(c.late)",
+    );
+    let world = retx(GUARD, true, "", &claims);
+    assert_proved_values(
+        &world,
+        &[
+            ("NestedWindowLow", ratio(999, 1000)),
+            ("NestedWindowHigh", ratio(99999, 100000)),
+        ],
+    );
+}
+
+/// `Retx` as above; `eventually[1 ms, 4 ms] D and eventually[0 ms, 4 ms] D`
+/// is read at position 0. The left conjunct holds exactly when `T <= 4`
+/// (item 1). The right one too: position 0 has `D` false and every position
+/// with `D` is the delivery or a stutter after it, so one at most 4 ms needs
+/// `T <= 4`. The conjunction holds exactly when `T <= 4`: minimum `99/100`,
+/// maximum `9999/10000`.
+#[trace("FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3495 step 6.4/6.5: a window form that is not a deadline event reads clock regions; incomplete until the region process is built (QSL-3130 un-ignore)"]
+fn a_conjunction_of_windows_holds_on_a_delivery_by_four_ms() {
+    let claims = low_and_high(
+        "Conjunction",
+        "0.9999",
+        "eventually[1 ms, 4 ms] holds(c.late) and eventually[0 ms, 4 ms] holds(c.late)",
+    );
+    let world = retx(GUARD, true, "", &claims);
+    assert_proved_values(
+        &world,
+        &[
+            ("ConjunctionLow", ratio(99, 100)),
+            ("ConjunctionHigh", ratio(9999, 10000)),
+        ],
+    );
+}
+
+/// FR-186-AC-3's nested `eventually[0, 100] always[0, 10]` with its horizon
+/// 110, under the timed profile. `Retx` would give `1 - (1/10)^50` (at least
+/// 50 attempts by 100 ms), so a deterministic model keeps the value exact and
+/// small: `rise` fires at exactly 100 ms (drawn, under the invariant
+/// `x <= 100 ms` while `phase = 0`) and sets `late`; `fall` fires `fall_ms`
+/// after it (drawn, under `x <= fall_ms` while `phase = 1`) and clears it.
+/// Phases 0 and 1 have an invariant, so no behaviour ends there (R2); phase 2
+/// is quiescent and its stutters, after `100 + fall_ms`, have `late` false.
+///
+/// Positions with time stamp at most 100: position 0 (`late` false) and
+/// `rise` at 100 (`late` true); stutters come only after `fall`. Position 0
+/// fails `always[0, 10]` at itself. At `rise` the window `[100, 110]` holds
+/// `rise` and, exactly when `100 + fall_ms <= 110`, `fall` with `late` false.
+/// So the value is `1` on every behaviour at `fall_ms = 11` and `0` at
+/// `fall_ms = 10`, the closed end 110 being read.
+#[trace("FR-186-AC-3", "FR-204-AC-21")]
+#[test]
+#[ignore = "QSL-3495 step 6.4/6.5: a window form that is not a deadline event reads clock regions; incomplete until the region process is built (QSL-3130 un-ignore)"]
+fn nested_window_with_horizon_110_reads_its_closed_end() {
+    let formula = "eventually[0 ms, 100 ms] always[0 ms, 10 ms] holds(c.late)";
+    let claims = claim_under("Holds", "under every scheduler", ">= 0.99", formula)
+        + &claim_under("Fails", "under every scheduler", "<= 0.01", formula);
+    for (fall_ms, holds) in [(11, true), (10, false)] {
+        let world = rise_then_fall(fall_ms, &claims);
+        let checked = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Holds")
+            .expect("the nested claim checks");
+        assert!(
+            matches!(
+                &checked.form,
+                fsl_semantics::check::ProbForm::Probability {
+                    event: fsl_semantics::check::Event::Formula {
+                        timed_horizon: Some(horizon),
+                        ..
+                    },
+                    ..
+                } if *horizon == ratio(110, 1)
+            ),
+            "the nested claim's time horizon is 110 ms: {:#?}",
+            checked.form
+        );
+        let (proved, refuted) = if holds {
+            ("Holds", "Fails")
+        } else {
+            ("Fails", "Holds")
+        };
+        assert_proved_values(&world, &[(proved, ratio(i64::from(holds), 1))]);
+        let record = settle(&world, refuted);
+        assert!(is_refuted(&record), "{fall_ms} ms {refuted}: {record:#?}");
+    }
+}
+
+/// `late` rises at exactly 100 ms and falls `fall_ms` later; see
+/// [`nested_window_with_horizon_110_reads_its_closed_end`].
+fn rise_then_fall(fall_ms: u64, claims: &str) -> World {
+    let package_document = timed_world::document(
+        &["x"],
+        &[
+            ("rise", &["phase", "late", "x"]),
+            ("fall", &["phase", "late", "x"]),
+        ],
+    );
+    let body = format!(
+        "{}\
+         pre Rise using v on M::Call::rise {{ self.phase = 0 }}\n\
+         post Risen using v on M::Call::rise {{ self.phase = 1 and self.late = true and self.x = 0 ms }}\n\
+         pre Fall using v on M::Call::fall {{ self.phase = 1 }}\n\
+         post Fallen using v on M::Call::fall {{ self.phase = 2 and self.late = false and self.x = 0 ms }}\n\
+         delay M::Call::rise ~ discrete {{ 100 ms: 1 }};\n\
+         delay M::Call::fall ~ discrete {{ {fall_ms} ms: 1 }};\n\
+         time invariant WaitRise when {{ self.phase = 0 }} {{ self.x <= 100 ms }}\n\
+         time invariant WaitFall when {{ self.phase = 1 }} {{ self.x <= {fall_ms} ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&package_document, super::PROFILES, &body)
+}
