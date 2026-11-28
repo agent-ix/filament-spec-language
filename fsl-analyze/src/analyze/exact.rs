@@ -15,6 +15,8 @@ mod instances;
 mod keys;
 mod long_run;
 mod measure;
+mod model_graph;
+mod reward_admission;
 mod subject_shape;
 mod subsystem;
 mod undefined;
@@ -52,6 +54,8 @@ use num_bigint::BigInt;
 
 use claim_subject::claim_binding;
 pub(crate) use claim_subject::claim_identity;
+#[cfg(feature = "test-support")]
+pub use reward_admission::{admit_expected_reward_subject, admit_expected_reward_subject_with_identity};
 #[cfg(feature = "test-support")]
 pub use subject_shape::{acyclic_model_graph, acyclic_model_graph_with_identity};
 use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
@@ -1607,10 +1611,9 @@ fn run(
     let mut reward_subject_undefined = None;
     let mut reward_subject_stopped = None;
     let reward_system = if expected_reward {
-        let item = match claim_subject::claim_identity(claim) {
-            Ok(item) => item,
-            Err(error) => return graph_failure(error, &limits, subject),
-        };
+        if let Err(error) = claim_subject::claim_identity(claim) {
+            return graph_failure(error, &limits, subject);
+        }
         let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
         if let Some(cause) = cancel.tripped() {
             return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
@@ -1619,13 +1622,9 @@ fn run(
             Ok(system) => system,
             Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
         };
-        if let Err(error) = fsl_replay::admit_expected_reward_certificate_subject(
-            &system,
-            probabilistic.claims(),
-            &item,
-            document_limits,
-            cancel,
-        ) {
+        if let Err(error) =
+            reward_admission::admit_expected_reward_subject(&system, claim, document_limits, cancel)
+        {
             match error {
                 error @ ProbabilityDocumentError::UndefinedPredicate(_) => {
                     // Let the product builder confirm that this is its first

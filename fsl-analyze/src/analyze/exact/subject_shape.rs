@@ -11,50 +11,15 @@
 //! typed refusal: the exhausted ceiling, the key owner's refusal, the
 //! expansion stop or the cancellation cause.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-
 use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, ModelSystem};
-use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::IdentityLimits;
 use fsl_replay::{
-    ExactProbBuildIssue, ExactProbLimits, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityKeyAdmission,
+    ExactProbLimits, ExactProbabilityGraphError, ProbabilityDocumentError,
+    ProbabilityDocumentLimit, ProbabilityKeyAdmission,
 };
 
-/// A state of the producer's model graph, labelled by its raw model key.
-struct Node {
-    successors: Vec<Vec<Edge>>,
-}
-
-/// One positive-probability successor.
-struct Edge {
-    target: Vec<u8>,
-    probability: Rational,
-}
-
-/// The ceilings the reading runs under, taken from the item's limits.
-#[derive(Clone, Copy)]
-struct Ceilings {
-    storage_bytes: u64,
-    states: usize,
-    edges: usize,
-    scalar_bits: u64,
-}
-
-/// Why the graph build stopped before it decided the shape.
-enum Stop {
-    /// The subject's shape is outside the acyclic native profile.
-    NotNative,
-    /// A typed refusal the item reports.
-    Refused(ProbabilityDocumentError),
-}
-
-impl From<ProbabilityDocumentError> for Stop {
-    fn from(error: ProbabilityDocumentError) -> Self {
-        Self::Refused(error)
-    }
-}
+use super::model_graph::{self, charge, tick, Built, Question, Reading, Scope};
 
 /// Whether `system`'s model graph from its one initial state is acyclic.
 ///
@@ -80,77 +45,85 @@ pub fn acyclic_model_graph_with_identity(
     cancel: &Cancel,
     identity: IdentityLimits,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let ceilings = Ceilings {
-        storage_bytes: limits.document.storage_bytes,
+    let storage_bytes = limits.document.storage_bytes;
+    let question = Question {
+        target: None,
+        binding: None,
+        workload: None,
+        stop_at_target: false,
+        visit_after_target: false,
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
-        scalar_bits: limits.max_rational_bits,
+        storage_bytes,
+        identity,
     };
     // The item's system hands out meters under its one work allowance, so
     // this reading spends what the item's build left (FR-203).
     let mut meter = system.fresh_meter().with_cancel(cancel.clone());
     let mut storage = 0_u64;
-    let graph = match build(system, ceilings, identity, cancel, &mut meter, &mut storage) {
-        Ok(graph) => graph,
-        Err(Stop::NotNative) => return Ok(false),
-        Err(Stop::Refused(error)) => return Err(error),
+    let mut scope = Scope {
+        meter: &mut meter,
+        storage: &mut storage,
     };
-    for (key, node) in &graph {
-        tick(cancel, &mut meter)?;
+    let mut reading = RawKeys {
+        system,
+        identity,
+        storage_bytes,
+        cancel,
+    };
+    let graph = match model_graph::build(system, question, &mut reading, &mut scope, cancel) {
+        Ok(graph) => graph,
+        Err(Built::Refused(ProbabilityDocumentError::Unsupported)) => return Ok(false),
+        Err(Built::Refused(error)) => return Err(error),
+        Err(Built::Graph(error)) => return shape(error, &question),
+    };
+    for (key, node) in &graph.states {
+        tick(cancel, scope.meter)?;
         charge(
-            &mut storage,
-            ceilings.storage_bytes,
-            key.len()
-                .saturating_mul(3)
-                .saturating_add(std::mem::size_of::<fsl_replay::ProbabilityProductKey>() * 3),
+            scope.storage,
+            storage_bytes,
+            (key.len() as u64).saturating_mul(3).saturating_add(
+                (std::mem::size_of::<fsl_replay::ProbabilityProductKey>() as u64) * 3,
+            ),
         )?;
-        for edge in node.successors.iter().flatten() {
-            tick(cancel, &mut meter)?;
-            scalar(&edge.probability, ceilings.scalar_bits)?;
+        for edge in node.choices.iter().flatten() {
+            tick(cancel, scope.meter)?;
+            scalar(&edge.probability, limits.max_rational_bits)?;
         }
     }
-    has_topological_order(&graph, cancel)
-}
-
-fn stopped(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
-    if let Some(cause) = cancel.tripped() {
-        return Err(ProbabilityDocumentError::Cancelled(cause));
+    match model_graph::topological_order(&graph, cancel) {
+        Ok(_) => Ok(true),
+        Err(ProbabilityDocumentError::Unsupported) => Ok(false),
+        Err(error) => Err(error),
     }
-    if cancel.poll() {
-        if let Some(cause) = cancel.tripped() {
-            return Err(ProbabilityDocumentError::Cancelled(cause));
-        }
-    }
-    Ok(())
 }
 
-/// One visited graph member, charged to the item's work.
-fn tick(
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-) -> Result<(), ProbabilityDocumentError> {
-    stopped(cancel)?;
-    meter
-        .charge(filament_exact::Charge::new(
-            filament_exact::ChargePoint::CollectionMemberTest,
-        ))
-        .map_err(|incomplete| match cancel.tripped() {
-            Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-            None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-        })
-}
-
-fn charge(used: &mut u64, bound: u64, bytes: usize) -> Result<(), ProbabilityDocumentError> {
-    let actual = used.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
-    if actual > bound {
-        return Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes,
+/// A graph stop of the acyclicity reading: a ceiling reached, or a shape
+/// outside the native profile.
+fn shape(
+    error: ExactProbabilityGraphError,
+    question: &Question<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
+    let limit = |limit, bound: usize| {
+        let bound = u64::try_from(bound).unwrap_or(u64::MAX);
+        Err(ProbabilityDocumentError::Limit {
+            limit,
             bound,
-            actual,
-        });
+            actual: bound.saturating_add(1),
+        })
+    };
+    match error {
+        ExactProbabilityGraphError::LimitReached => {
+            limit(ProbabilityDocumentLimit::States, question.states)
+        }
+        ExactProbabilityGraphError::EdgeLimitReached | ExactProbabilityGraphError::TooManyEdges => {
+            limit(ProbabilityDocumentLimit::Edges, question.edges)
+        }
+        other => match ProbabilityDocumentError::from(other) {
+            ProbabilityDocumentError::Unsupported => Ok(false),
+            error => Err(error),
+        },
     }
-    *used = actual;
-    Ok(())
 }
 
 fn scalar(value: &Rational, bits: u64) -> Result<(), ProbabilityDocumentError> {
@@ -168,223 +141,54 @@ fn scalar(value: &Rational, bits: u64) -> Result<(), ProbabilityDocumentError> {
     Ok(())
 }
 
-fn limit(limit: ProbabilityDocumentLimit, bound: usize) -> Stop {
-    let bound = u64::try_from(bound).unwrap_or(u64::MAX);
-    Stop::Refused(ProbabilityDocumentError::Limit {
-        limit,
-        bound,
-        actual: bound.saturating_add(1),
-    })
-}
-
-fn too_many() -> Stop {
-    limit(ProbabilityDocumentLimit::Edges, usize::MAX)
-}
-
-/// The model graph breadth-first from the one initial state, keyed by raw
-/// model-state keys (private equality labels, never certificate evidence).
-fn build(
-    system: &ModelSystem<'_>,
-    ceilings: Ceilings,
+/// Raw model-state keys as private equality labels, never certificate
+/// evidence; storage is admitted by the key owner's budget.
+struct RawKeys<'a, 'm> {
+    system: &'a ModelSystem<'m>,
     identity: IdentityLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-) -> Result<BTreeMap<Vec<u8>, Node>, Stop> {
-    stopped(cancel)?;
-    let initial = system.initial();
-    let [first] = <[ModelSimState; 1]>::try_from(initial).map_err(|_| Stop::NotNative)?;
-    if ceilings.states == 0 {
-        return Err(limit(ProbabilityDocumentLimit::States, ceilings.states));
-    }
-    let key = |state: &ModelSimState,
-               meter: &mut filament_exact::Meter,
-               storage: &mut u64|
-     -> Result<Vec<u8>, Stop> {
-        let mut admission =
-            ProbabilityKeyAdmission::new(meter, storage, ceilings.storage_bytes, cancel);
-        system
-            .state_key_bytes_with_budget(state, identity, &mut admission, cancel)
-            .map_err(|error: ModelKeyError| Stop::Refused(admission.refusal(error)))
-    };
-    let reserve =
-        |meter: &mut filament_exact::Meter, storage: &mut u64, bytes: usize| -> Result<(), Stop> {
-            let mut admission =
-                ProbabilityKeyAdmission::new(meter, storage, ceilings.storage_bytes, cancel);
-            filament_exact::Reservation::reserve(&mut admission, bytes)
-                .map_err(|_| Stop::Refused(admission.refusal(ModelKeyError::Denied)))
-        };
-    let pair = std::mem::size_of::<(fsl_replay::ProbabilityProductKey, ModelSimState)>();
-    let label = std::mem::size_of::<fsl_replay::ProbabilityProductKey>();
-    // One retained state: its label, its terminal flag and its choices.
-    let entry = std::mem::size_of::<(
-        fsl_replay::ProbabilityProductKey,
-        (Option<bool>, Vec<Vec<Edge>>),
-    )>();
-    let root = key(&first, meter, storage)?;
-    reserve(
-        meter,
-        storage,
-        root.len()
-            .checked_mul(2)
-            .and_then(|bytes| bytes.checked_add(pair))
-            .and_then(|bytes| bytes.checked_add(label))
-            .ok_or_else(too_many)?,
-    )?;
-    let mut pending = VecDeque::from([(root.clone(), first)]);
-    let mut seen = BTreeSet::from([root]);
-    let mut graph = BTreeMap::new();
-    let mut edges = 0_usize;
-    while let Some((label_bytes, state)) = pending.pop_front() {
-        stopped(cancel)?;
-        tick(cancel, meter)?;
-        let actions = {
-            let mut admission =
-                ProbabilityKeyAdmission::new(meter, storage, ceilings.storage_bytes, cancel);
-            system
-                .actions_with_budget(&state, identity, &mut admission, cancel)
-                .map_err(|error| Stop::Refused(admission.expansion_refusal(error)))?
-                .map_err(|_| {
-                    Stop::Refused(ProbabilityDocumentError::Build(Box::new(
-                        ExactProbBuildIssue::UndecidedSuccessor,
-                    )))
-                })?
-        };
-        let mut distributions = Vec::with_capacity(actions.len());
-        for action in actions {
-            stopped(cancel)?;
-            let mut distribution = Vec::with_capacity(action.draws.len());
-            for draw in action.draws {
-                stopped(cancel)?;
-                if draw.probability.is_zero() {
-                    continue;
-                }
-                let [(_, successor)] =
-                    <[_; 1]>::try_from(draw.successors).map_err(|_| Stop::NotNative)?;
-                distribution.push((draw.probability, successor));
-            }
-            distributions.push(distribution);
-        }
-        if distributions.is_empty() {
-            reserve(meter, storage, entry)?;
-            graph.insert(
-                label_bytes,
-                Node {
-                    successors: Vec::new(),
-                },
-            );
-            continue;
-        }
-        reserve(
-            meter,
-            storage,
-            distributions
-                .len()
-                .checked_mul(std::mem::size_of::<Vec<Edge>>())
-                .ok_or_else(too_many)?,
-        )?;
-        let mut successors = Vec::with_capacity(distributions.len());
-        for distribution in distributions {
-            stopped(cancel)?;
-            let mut choice = Vec::new();
-            for (probability, successor) in distribution {
-                stopped(cancel)?;
-                let target = key(&successor, meter, storage)?;
-                edges = edges.checked_add(1).ok_or_else(too_many)?;
-                if edges > ceilings.edges {
-                    return Err(limit(ProbabilityDocumentLimit::Edges, ceilings.edges));
-                }
-                reserve(
-                    meter,
-                    storage,
-                    target
-                        .len()
-                        .checked_add(std::mem::size_of::<Edge>())
-                        .ok_or_else(too_many)?,
-                )?;
-                if !seen.contains(&target) {
-                    if seen.len() >= ceilings.states {
-                        return Err(limit(ProbabilityDocumentLimit::States, ceilings.states));
-                    }
-                    reserve(
-                        meter,
-                        storage,
-                        target
-                            .len()
-                            .checked_add(label)
-                            .and_then(|bytes| bytes.checked_add(pair))
-                            .ok_or_else(too_many)?,
-                    )?;
-                    seen.insert(target.clone());
-                    pending.push_back((target.clone(), successor));
-                }
-                choice.push(Edge {
-                    target,
-                    probability,
-                });
-            }
-            successors.push(choice);
-        }
-        reserve(meter, storage, entry)?;
-        // The scheduled action of each choice, retained beside the state.
-        let hints = successors
-            .len()
-            .saturating_mul(std::mem::size_of::<Option<fsl_replay::Schedule>>())
-            .saturating_add(std::mem::size_of::<(
-                fsl_replay::ProbabilityProductKey,
-                Vec<Option<fsl_replay::Schedule>>,
-            )>())
-            .saturating_add(label_bytes.len());
-        reserve(meter, storage, hints)?;
-        graph.insert(label_bytes, Node { successors });
-    }
-    Ok(graph)
+    storage_bytes: u64,
+    cancel: &'a Cancel,
 }
 
-/// Kahn's order over positive-probability edges: `true` when every state is
-/// ordered, `false` when a cycle leaves some unordered.
-fn has_topological_order(
-    graph: &BTreeMap<Vec<u8>, Node>,
-    cancel: &Cancel,
-) -> Result<bool, ProbabilityDocumentError> {
-    let mut indegree: BTreeMap<&[u8], usize> = BTreeMap::new();
-    for key in graph.keys() {
-        stopped(cancel)?;
-        indegree.insert(key, 0);
+impl Reading for RawKeys<'_, '_> {
+    fn key(
+        &mut self,
+        scope: &mut Scope<'_>,
+        state: &ModelSimState,
+    ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+        let mut admission = ProbabilityKeyAdmission::new(
+            scope.meter,
+            scope.storage,
+            self.storage_bytes,
+            self.cancel,
+        );
+        self.system
+            .state_key_bytes_with_budget(state, self.identity, &mut admission, self.cancel)
+            .map_err(|error: ModelKeyError| admission.refusal(error))
     }
-    for node in graph.values() {
-        for edge in node.successors.iter().flatten() {
-            stopped(cancel)?;
-            let count = indegree
-                .get_mut(edge.target.as_slice())
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            *count = count
-                .checked_add(1)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-        }
+
+    fn reserve(
+        &mut self,
+        scope: &mut Scope<'_>,
+        bytes: usize,
+    ) -> Result<(), ProbabilityDocumentError> {
+        let mut admission = ProbabilityKeyAdmission::new(
+            scope.meter,
+            scope.storage,
+            self.storage_bytes,
+            self.cancel,
+        );
+        filament_exact::Reservation::reserve(&mut admission, bytes)
+            .map_err(|_| admission.refusal(ModelKeyError::Denied))
     }
-    let mut ready: VecDeque<&[u8]> = indegree
-        .iter()
-        .filter(|(_, degree)| **degree == 0)
-        .map(|(key, _)| *key)
-        .collect();
-    let mut ordered = 0_usize;
-    while let Some(key) = ready.pop_front() {
-        stopped(cancel)?;
-        ordered += 1;
-        let node = graph.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-        for edge in node.successors.iter().flatten() {
-            stopped(cancel)?;
-            let count = indegree
-                .get_mut(edge.target.as_slice())
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            *count = count
-                .checked_sub(1)
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            if *count == 0 {
-                ready.push_back(edge.target.as_slice());
-            }
-        }
+
+    fn visit(
+        &mut self,
+        scope: &mut Scope<'_>,
+        _: &[u8],
+        _: &ModelSimState,
+        _: Option<bool>,
+    ) -> Result<(), ProbabilityDocumentError> {
+        tick(self.cancel, scope.meter)
     }
-    Ok(ordered == graph.len())
 }

@@ -73,6 +73,28 @@ pub(super) fn claim_binding(
     }))
 }
 
+/// The workload a claim's scheduler names in `system`, or `None` for every
+/// scheduler.
+///
+/// # Errors
+/// `UnsupportedClaimForm` when the named workload is not declared on the
+/// claim's model.
+pub(super) fn claim_workload<'a>(
+    system: &ModelSystem<'a>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<Option<&'a fsl_semantics::check::Workload>, ExactProbabilityGraphError> {
+    match &claim.scheduler {
+        fsl_semantics::check::ProbScheduler::Every => Ok(None),
+        fsl_semantics::check::ProbScheduler::Workload(name) => system
+            .input()
+            .probabilistic
+            .workload(name)
+            .filter(|workload| workload.model() == claim.subject.alias)
+            .map(Some)
+            .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
+    }
+}
+
 /// FR-338's monitor context for the claim read under `binding`: the claim
 /// occurrence as root, its temporal profile, origin activation, and the
 /// `over` parameter bound to the instance's key.
