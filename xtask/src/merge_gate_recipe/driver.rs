@@ -18,6 +18,7 @@ use std::time::Instant;
 #[derive(Default)]
 pub(super) struct Options {
     pub(super) affected: bool,
+    pub(super) requirement_tests: bool,
     execute: bool,
     jobs: Option<usize>,
     owner: Option<String>,
@@ -26,7 +27,7 @@ pub(super) struct Options {
 }
 
 impl Options {
-    #[implements("NFR-142-AC-11")]
+    #[implements("NFR-142-AC-11", "NFR-142-AC-14")]
     #[ix_trace_rs::string_edge]
     pub(super) fn parse(operands: &[OsString]) -> Result<(Self, Vec<OsString>)> {
         let mut options = Self::default();
@@ -36,6 +37,7 @@ impl Options {
             match operand.to_str() {
                 Some("--run") => options.execute = true,
                 Some("--affected") => options.affected = true,
+                Some("--requirement-tests") => options.requirement_tests = true,
                 Some("--jobs") => {
                     let jobs = iter
                         .next()
@@ -76,6 +78,9 @@ impl Options {
                     "run --preflight separately; --run executes the recipe",
                 ));
             }
+        }
+        if options.requirement_tests && !options.affected {
+            return Err(refusal("--requirement-tests requires --affected"));
         }
         Ok((options, paths))
     }
@@ -834,6 +839,17 @@ mod tests {
         assert_eq!(submission_jobs(3, 5).expect("requested cap"), 3);
         assert_eq!(submission_jobs(8, 20).expect("eight jobs"), 8);
         assert!(submission_jobs(8, 0).is_err());
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-14")]
+    fn requirement_test_selection_requires_affected_mode() {
+        let (options, paths) = Options::parse(&os_args(&["--affected", "--requirement-tests", "src/lib.rs"]))
+            .expect("requirement test selection options");
+        assert!(options.affected);
+        assert!(options.requirement_tests);
+        assert_eq!(paths, os_args(&["src/lib.rs"]));
+        assert!(Options::parse(&os_args(&["--requirement-tests"])).is_err());
     }
 
     #[test]
