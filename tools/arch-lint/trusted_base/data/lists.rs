@@ -48,6 +48,8 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::not_digitisable::NotDigitisable::of_state_graph",
     "fsl_replay::outcome::counterexample::state_key_wire",
     "fsl_replay::outcome::counterexample::task_source_transition_wire",
+    "fsl_replay::outcome::OutcomeDocumentRead",
+    "fsl_replay::outcome::OutcomeReadError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentPathSegment",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentWireLocus",
@@ -352,6 +354,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_replay::outcome::read_outcome_document", "C-1"),
     ("fsl_replay::probability_certificate::ProbabilityProductKey::from_canonical_bytes", "C-1"),
     ("fsl_replay::probability_certificate::document::read_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_probability_certificate", "C-1"),

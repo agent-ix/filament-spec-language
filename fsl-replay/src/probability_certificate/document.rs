@@ -3432,6 +3432,91 @@ mod tests {
         );
     }
 
+    #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_policy_hints_round_trip_with_canonical_transition_identity() {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let mut wire: Value = serde_json::from_slice(
+            &write_value_bounds_certificate(
+                &document(),
+                SubsystemBoundKind::Lower,
+                limits,
+                &cancel,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let state = wire["values"][0]["state"].clone();
+        let choice = json!({
+            "type": "transition",
+            "operation": "tick",
+            "receiver": null,
+            "arguments": []
+        });
+        wire["policy"] = json!([{"state": state, "choice": choice}]);
+        let bytes = canonical(&wire, limits.bytes).unwrap();
+
+        let read = read_value_bounds_probability_certificate(&bytes, limits, &cancel).unwrap();
+
+        assert_eq!(
+            read.policy,
+            Some(vec![ValueBoundsPolicyHint {
+                state: wire["policy"][0]["state"].as_str().unwrap().to_owned(),
+                choice: String::from_utf8(
+                    canonical(&wire["policy"][0]["choice"], limits.bytes).unwrap(),
+                )
+                .unwrap(),
+            }])
+        );
+    }
+
+    #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_policy_reader_refuses_invalid_product_key() {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let mut wire: Value = serde_json::from_slice(
+            &write_value_bounds_certificate(
+                &document(),
+                SubsystemBoundKind::Lower,
+                limits,
+                &cancel,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        wire["policy"] = json!([{
+            "state": "not-a-canonical-product-key",
+            "choice": {"type":"transition","operation":"tick","receiver":null,"arguments":[]}
+        }]);
+        let bytes = canonical(&wire, limits.bytes).unwrap();
+
+        assert!(read_value_bounds_probability_certificate(&bytes, limits, &cancel).is_err());
+    }
+
+    #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_policy_reader_refuses_non_transition_choice() {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let mut wire: Value = serde_json::from_slice(
+            &write_value_bounds_certificate(
+                &document(),
+                SubsystemBoundKind::Lower,
+                limits,
+                &cancel,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let state = wire["values"][0]["state"].clone();
+        wire["policy"] = json!([{"state": state, "choice": {"type":"not-a-transition"}}]);
+        let bytes = canonical(&wire, limits.bytes).unwrap();
+
+        assert!(read_value_bounds_probability_certificate(&bytes, limits, &cancel).is_err());
+    }
+
     #[trace("FR-201-AC-9")]
     #[test]
     fn policy_omitted_document_roundtrips_without_noncanonical_refusal() {

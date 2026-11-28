@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::*;
+use crate::shared_wire::TransitionIdentity;
 
 /// The base profiles a wrapper may carry: bounded reachability, which FR-197's
 /// backward induction rounds into an interval, unbounded eventual
@@ -175,6 +176,7 @@ fn read_policy_hints(
         ));
     }
     let mut output = Vec::with_capacity(rows.len());
+    let mut states = Vec::with_capacity(rows.len());
     let policy_path = [ProbabilityDocumentPathSegment::Member("policy".to_owned())];
     for (index, value) in rows.iter().enumerate() {
         poll(cancel)?;
@@ -187,11 +189,17 @@ fn read_policy_hints(
             .as_str()
             .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?
             .to_owned();
+        states.push(decode_key(&state, limits)?);
         let choice = require_member(row, &row_path, "choice")?;
-        let choice = serde_json::to_string(choice)
+        TransitionIdentity::read_within(choice, quire_canonical::Limits::new(limits.bytes))
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        let choice = quire_canonical::to_vec(choice, quire_canonical::Limits::new(limits.bytes))
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        let choice = String::from_utf8(choice)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
         output.push(ValueBoundsPolicyHint { state, choice });
     }
+    ordered(states.into_iter()).map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
     Ok(output)
 }
 
