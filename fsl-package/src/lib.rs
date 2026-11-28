@@ -309,52 +309,9 @@ pub mod test_support {
         pub retained_identity_selection_us: u128,
     }
 
-    /// Test-only write-index rewrite work report.
-    #[derive(Clone, Copy, Debug, Default)]
-    pub struct WriteIndexDiagnostics {
-        /// Linear mapping build, one-pass slot visits/lookups and sidecars.
-        pub linear_work_units: usize,
-        /// Slot visits and path allowances for the repeated replacement scans.
-        pub repeated_scan_work_units: usize,
-        /// ID slots visited by the simulated one-pass node traversal.
-        pub one_pass_id_slots: usize,
-        /// Number of structural ID rewrites collected.
-        pub changed_ids: usize,
-        /// Structural-key lookups in the linear mapping and sidecar passes.
-        pub structural_key_lookups: usize,
-    }
-
-    /// Test-only work report for document-node operand restoration.
-    #[derive(Clone, Copy, Debug, Default)]
-    pub struct DocumentNodeDiagnostics {
-        /// Linear slot visits, path inspections, and operand-row lookups.
-        pub linear_work_units: usize,
-        /// Slot visits and path allowances for repeated replacement scans.
-        pub repeated_scan_work_units: usize,
-        /// ID slots visited by one pass over document nodes.
-        pub one_pass_id_slots: usize,
-        /// Number of structural ID replacements collected.
-        pub changed_ids: usize,
-        /// Operand-row lookups performed while restoring index segments.
-        pub operand_row_lookups: usize,
-    }
-
-    /// Retained-path counts for interpreting the S4 subphase timings.
-    #[derive(Clone, Copy, Debug, Default)]
-    pub struct S4RetainedCounts {
-        /// Number of nodes in the typed semantic graph before disposition.
-        pub graph_node_count: usize,
-        /// Selected exact declaration rows.
-        pub exact_declaration_count: usize,
-        /// Selected exact field rows.
-        pub exact_field_count: usize,
-        /// Whether the caller requested typed nodes to be retained.
-        pub keep_nodes: bool,
-        /// Number of document nodes produced after disposition.
-        pub document_node_count: usize,
-    }
-
-    pub use crate::emit::{EmitProbeEvent, S4Phase};
+    pub use crate::emit::{
+        DocumentNodeDiagnostics, EmitProbeEvent, S4Phase, S4RetainedCounts, WriteIndexDiagnostics,
+    };
 
     /// Configuration and event forwarding for one emission. The observer
     /// closure belongs to the caller, which owns all counters and timing.
@@ -374,16 +331,30 @@ pub mod test_support {
                 observer,
             }
         }
-        pub fn force_repeated_operand_rewrite(&mut self) { self.repeated_operand_rewrite = true; }
-        pub fn force_repeated_read_index_rewrite(&mut self) { self.repeated_read_index_rewrite = true; }
-        pub fn force_repeated_compile_index_rewrites(&mut self) { self.repeated_compile_index_rewrites = true; }
+        pub fn force_repeated_operand_rewrite(&mut self) {
+            self.repeated_operand_rewrite = true;
+        }
+        pub fn force_repeated_read_index_rewrite(&mut self) {
+            self.repeated_read_index_rewrite = true;
+        }
+        pub fn force_repeated_compile_index_rewrites(&mut self) {
+            self.repeated_compile_index_rewrites = true;
+        }
     }
 
     impl crate::emit::EmitProbe for EmissionProbe<'_> {
-        fn repeated_operand_rewrite(&self) -> bool { self.repeated_operand_rewrite }
-        fn repeated_read_index_rewrite(&self) -> bool { self.repeated_read_index_rewrite }
-        fn repeated_compile_index_rewrites(&self) -> bool { self.repeated_compile_index_rewrites }
-        fn event(&mut self, event: crate::emit::EmitProbeEvent<'_>) { (self.observer)(event); }
+        fn repeated_operand_rewrite(&self) -> bool {
+            self.repeated_operand_rewrite
+        }
+        fn repeated_read_index_rewrite(&self) -> bool {
+            self.repeated_read_index_rewrite
+        }
+        fn repeated_compile_index_rewrites(&self) -> bool {
+            self.repeated_compile_index_rewrites
+        }
+        fn event(&mut self, event: crate::emit::EmitProbeEvent<'_>) {
+            (self.observer)(event);
+        }
     }
 }
 
@@ -548,9 +519,76 @@ mod package_admission;
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
+    admit_checked_package_with_catalog, checked_package_evidence, PackageAdmissionReaderFailure,
+    PackageAdmissionRefusal,
+};
+#[cfg(all(feature = "std", feature = "test-support"))]
+mod package_admission_test_api {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use filament_contract_model::NativeJoinBudget;
+
+    use crate::{CheckedPackageV2, PackageAdmissionRefusal, V2ReadLimits};
+    use filament_contract_model::CheckedPackageEvidence;
+
+    /// Admit a fixture package without an extension catalog. Test-only.
+    pub fn admit_checked_package(
+        bytes: &[u8],
+        documents: &BTreeMap<String, Vec<u8>>,
+        limits: V2ReadLimits,
+    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+        crate::package_admission::admit_checked_package(bytes, documents, limits)
+    }
+
+    /// Admit a fixture package with dependency evidence. Test-only.
+    pub fn admit_checked_package_with_dependencies(
+        bytes: &[u8],
+        documents: &BTreeMap<String, Vec<u8>>,
+        dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+        limits: V2ReadLimits,
+    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+        crate::package_admission::admit_checked_package_with_dependencies(
+            bytes,
+            documents,
+            dependencies,
+            limits,
+        )
+    }
+
+    /// Admit a fixture package against evidence and a shared read budget. Test-only.
+    pub fn admit_checked_package_with_budget(
+        bytes: &[u8],
+        documents: &BTreeMap<String, Vec<u8>>,
+        dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
+        limits: V2ReadLimits,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+        crate::package_admission::admit_checked_package_with_budget(
+            bytes,
+            documents,
+            dependencies,
+            limits,
+            budget,
+        )
+    }
+
+    /// Admit fixture bytes against supplied evidence and a shared read budget. Test-only.
+    pub fn admit_checked_package_with_evidence(
+        bytes: &[u8],
+        evidence: &CheckedPackageEvidence,
+        limits: V2ReadLimits,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+        crate::package_admission::admit_checked_package_with_evidence(
+            bytes, evidence, limits, budget,
+        )
+    }
+}
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use package_admission_test_api::{
     admit_checked_package, admit_checked_package_with_budget,
     admit_checked_package_with_dependencies, admit_checked_package_with_evidence,
-    checked_package_evidence, PackageAdmissionRefusal,
 };
 #[cfg(feature = "std")]
 mod native_join_failure;

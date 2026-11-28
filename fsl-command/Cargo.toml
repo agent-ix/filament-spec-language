@@ -61,6 +61,16 @@ filament-checked = { workspace = true, features = ["test-support"] }
 name = "it"
 path = "tests/it/main.rs"
 
+[[test]]
+name = "replay_size_matrix"
+path = "tests/replay_size_matrix.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "size_route_matrix"
+path = "tests/size_route_matrix.rs"
+required-features = ["test-support"]
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

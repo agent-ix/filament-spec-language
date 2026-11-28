@@ -4,23 +4,23 @@
 //! reader with the request's supplied domain package documents as evidence,
 //! with no fallback to source compilation.
 
-use ix_trace_rs::implements;
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
+    CheckedArtifactRef, CheckedPackageEvidence, CheckedPackageRefusal,
+    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
 };
+#[cfg(any(test, feature = "test-support"))]
+use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_semantics::value::DefinitionRole;
+use ix_trace_rs::implements;
 
 use crate::checked_v2::{ImportViewRefusal, V2ReadLimits, V2ReadRefusal};
 
 /// A package the strict reader refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[implements("FR-110-AC-16")]
 pub struct PackageAdmissionRefusal {
     /// Original cumulative read-budget denial, when admission exhausted it.
     pub limit: Option<Box<fsl_foundation::diagnostic::LimitExceeded>>,
@@ -35,11 +35,24 @@ pub struct PackageAdmissionRefusal {
     pub pointer: Option<String>,
     /// The domain or library identity a `missing-selection` refusal names.
     pub identity: Option<String>,
-    /// A boxed host allocation failure the strict reader admitted before the
-    /// host refused. This is a tool failure and carries no package refusal
-    /// data; boxing keeps the common package-refusal representation small.
-    pub host_allocation_failure:
-        Option<Box<filament_contract_model::CheckedPackageHostAllocationFailed>>,
+    /// The reader outcome that was not an input judgement, retained as a
+    /// typed failure through request and replay routing.
+    pub reader_failure: Option<Box<PackageAdmissionReaderFailure>>,
+}
+
+/// A non-refusal outcome from the checked-package reader.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PackageAdmissionReaderFailure {
+    /// The authoritative operation catalog could not be read.
+    CatalogUnavailable(filament_contract_model::CatalogReadError),
+    /// A reader ceiling stopped the read before a conclusion.
+    Incomplete(filament_contract_model::CheckedPackageIncomplete),
+    /// The shared work budget stopped the read before a conclusion.
+    BudgetIncomplete(filament_contract_model::CheckedPackageBudgetIncomplete),
+    /// The shared budget could not fund the reader's own diagnostic.
+    Exhausted(filament_contract_model::CheckedPackageReadExhausted),
+    /// The host refused an allocation admitted by the reader.
+    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
 }
 
 /// Read `bytes` as a `filament.checked-package/v2` artifact, with `documents`
@@ -51,7 +64,8 @@ pub struct PackageAdmissionRefusal {
 /// [`PackageAdmissionRefusal`] for bytes the reader refuses, an unsupplied
 /// selected domain package, a supplied document its selection does not admit,
 /// or a read ceiling reached.
-pub fn admit_checked_package(
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn admit_checked_package(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     limits: V2ReadLimits,
@@ -64,7 +78,8 @@ pub fn admit_checked_package(
 ///
 /// # Errors
 /// Returns the original strict reader refusal or a conflicting evidence refusal.
-pub fn admit_checked_package_with_dependencies(
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn admit_checked_package_with_dependencies(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -85,14 +100,9 @@ pub fn admit_checked_package_with_dependencies(
         CheckedPackageDispatchResult::Incomplete(incomplete) => {
             Err(reader_ceiling_refusal(incomplete))
         }
-        CheckedPackageDispatchResult::CatalogUnavailable(_) => Err(PackageAdmissionRefusal {
-            limit: None,
-            code: Code::InvalidPackage,
-            cause: None,
-            pointer: None,
-            identity: None,
-            host_allocation_failure: None,
-        }),
+        CheckedPackageDispatchResult::CatalogUnavailable(error) => {
+            Err(unavailable_catalog_refusal(error))
+        }
         CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
             Err(host_allocation_failed(failure))
         }
@@ -113,9 +123,14 @@ fn reader_ceiling_refusal(
         ))),
         code: Code::ResourceExhausted,
         cause: None,
-        pointer: incomplete.path.map(|path| path.as_str().to_owned()),
+        pointer: incomplete
+            .path
+            .as_ref()
+            .map(|path| path.as_str().to_owned()),
         identity: None,
-        host_allocation_failure: None,
+        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::Incomplete(
+            incomplete,
+        ))),
     }
 }
 
@@ -130,7 +145,9 @@ fn host_allocation_failed(
         cause: None,
         pointer: None,
         identity: None,
-        host_allocation_failure: Some(Box::new(failure)),
+        reader_failure: Some(Box::new(
+            PackageAdmissionReaderFailure::HostAllocationFailed(failure),
+        )),
     }
 }
 
@@ -138,7 +155,8 @@ fn host_allocation_failed(
 ///
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
-pub fn admit_checked_package_with_budget(
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn admit_checked_package_with_budget(
     bytes: &[u8],
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -155,26 +173,14 @@ pub fn admit_checked_package_with_budget(
 ///
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
-#[implements("FR-110-AC-16")]
-pub fn admit_checked_package_with_evidence(
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn admit_checked_package_with_evidence(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
     use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
-    let denial = |limit, actual, pointer| PackageAdmissionRefusal {
-        limit: Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            fsl_foundation::Setting::I2WorkUnits,
-            limit,
-            actual,
-        ))),
-        code: Code::StageLimitExceeded,
-        cause: Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-        pointer,
-        identity: None,
-        host_allocation_failure: None,
-    };
     match filament_contract_model::read_checked_package_with_budget(
         bytes,
         limits.for_ir(),
@@ -191,26 +197,145 @@ pub fn admit_checked_package_with_evidence(
             crate::bare_synthesis::locate_plan_candidate_refusal(bytes, &mut refusal);
             Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
         }
-        Read::BudgetIncomplete(incomplete) => Err(denial(
+        Read::BudgetIncomplete(incomplete) => Err(budget_incomplete_refusal(incomplete)),
+        Read::Exhausted(exhausted) => {
+            Err(budget_exhausted_refusal(exhausted, budget.consumed().work))
+        }
+        Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
+        Read::CatalogUnavailable(error) => Err(unavailable_catalog_refusal(error)),
+        Read::HostAllocationFailed(failure) => Err(host_allocation_failed(failure)),
+    }
+}
+
+/// Strict admission against invocation-owned evidence and an extension
+/// catalog, charging the catalog fallback to the caller-owned budget.
+#[implements("FR-110-AC-16")]
+pub fn admit_checked_package_with_catalog(
+    bytes: &[u8],
+    evidence: &CheckedPackageEvidence,
+    extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
+    limits: V2ReadLimits,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+    let catalog = checked_package_definition_catalog(extensions);
+    match filament_contract_model::read_checked_package_with_catalog_and_budget(
+        bytes,
+        limits.for_ir(),
+        evidence,
+        &catalog,
+        budget,
+    ) {
+        Read::AdmittedV2(package) => {
+            if let Some(refusal) = crate::bare_synthesis::plan_candidate_refusal(&package) {
+                return Err(of_reader_refusal(&refusal));
+            }
+            Ok(*package)
+        }
+        Read::Refused(mut refusal) => {
+            crate::bare_synthesis::locate_plan_candidate_refusal(bytes, &mut refusal);
+            Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
+        }
+        Read::BudgetIncomplete(incomplete) => Err(budget_incomplete_refusal(incomplete)),
+        Read::Exhausted(exhausted) => {
+            Err(budget_exhausted_refusal(exhausted, budget.consumed().work))
+        }
+        Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
+        Read::CatalogUnavailable(error) => Err(unavailable_catalog_refusal(error)),
+        Read::HostAllocationFailed(failure) => Err(host_allocation_failed(failure)),
+    }
+}
+
+#[implements("FR-110-AC-16")]
+fn checked_package_definition_catalog(
+    extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
+) -> filament_contract_model::DefinitionCatalog {
+    let mut catalog = filament_contract_model::DefinitionCatalog::new();
+    // These built-in selections are already classified by FSL's header and
+    // qualification rules. Keep them out of IR's unknown/profile law check;
+    // operation-specific value laws are admitted from the checked graph.
+    for layer in fsl_semantics::value::layer::HeaderLayer::ALL {
+        catalog.insert_selection(CheckedArtifactRef {
+            authority: "agent-ix".into(),
+            identity: layer.identity().into(),
+        });
+    }
+    for role in fsl_semantics::value::always_roles()
+        .into_iter()
+        .chain([DefinitionRole::TextProfile, DefinitionRole::IeeeProfile])
+    {
+        catalog.insert_selection(CheckedArtifactRef {
+            authority: "agent-ix".into(),
+            identity: role.identity().into(),
+        });
+    }
+    for definition in extensions.iter() {
+        if !definition.is_extension() {
+            continue;
+        }
+        let reference = CheckedArtifactRef {
+            authority: definition.exact().authority().into(),
+            identity: definition.exact().identity().into(),
+        };
+        catalog.insert_extension(reference);
+    }
+    catalog
+}
+
+fn unavailable_catalog_refusal(
+    error: filament_contract_model::CatalogReadError,
+) -> PackageAdmissionRefusal {
+    PackageAdmissionRefusal {
+        limit: None,
+        code: Code::RuntimeInvariant,
+        cause: None,
+        pointer: None,
+        identity: None,
+        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::CatalogUnavailable(
+            error,
+        ))),
+    }
+}
+
+fn budget_incomplete_refusal(
+    incomplete: filament_contract_model::CheckedPackageBudgetIncomplete,
+) -> PackageAdmissionRefusal {
+    PackageAdmissionRefusal {
+        limit: Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
+            fsl_foundation::Setting::I2WorkUnits,
             incomplete.limit,
             u128::from(incomplete.consumed),
-            incomplete.path.map(|path| path.as_str().to_owned()),
-        )),
-        Read::Exhausted(exhausted) => Err(denial(
+        ))),
+        code: Code::StageLimitExceeded,
+        cause: Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+        pointer: incomplete
+            .path
+            .as_ref()
+            .map(|path| path.as_str().to_owned()),
+        identity: None,
+        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::BudgetIncomplete(
+            incomplete,
+        ))),
+    }
+}
+
+fn budget_exhausted_refusal(
+    exhausted: filament_contract_model::CheckedPackageReadExhausted,
+    consumed: u64,
+) -> PackageAdmissionRefusal {
+    PackageAdmissionRefusal {
+        limit: Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
+            fsl_foundation::Setting::I2WorkUnits,
             exhausted.configured_bound,
-            u128::from(budget.consumed().work).saturating_add(exhausted.denied.amount),
-            None,
-        )),
-        Read::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
-        Read::CatalogUnavailable(_) => Err(PackageAdmissionRefusal {
-            limit: None,
-            code: Code::InvalidPackage,
-            cause: None,
-            pointer: None,
-            identity: None,
-            host_allocation_failure: None,
-        }),
-        Read::HostAllocationFailed(failure) => Err(host_allocation_failed(failure)),
+            u128::from(consumed).saturating_add(exhausted.denied.amount),
+        ))),
+        code: Code::StageLimitExceeded,
+        cause: Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+        pointer: None,
+        identity: None,
+        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::Exhausted(
+            exhausted,
+        ))),
     }
 }
 
@@ -220,7 +345,6 @@ pub fn admit_checked_package_with_evidence(
 ///
 /// # Errors
 /// Refuses conflicting documents or library identities through IR's insertion API.
-#[implements("FR-110-AC-16")]
 pub fn checked_package_evidence(
     documents: &BTreeMap<String, Vec<u8>>,
     dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
@@ -240,7 +364,7 @@ pub fn checked_package_evidence(
                 cause: Some(CheckedPackageRefusalCause::ConflictingDefinition),
                 pointer: None,
                 identity: Some(identity.clone()),
-                host_allocation_failure: None,
+                reader_failure: None,
             });
         }
     }
@@ -253,7 +377,7 @@ pub fn checked_package_evidence(
                 cause: Some(CheckedPackageRefusalCause::ConflictingDefinition),
                 pointer: None,
                 identity: Some(identity.clone()),
-                host_allocation_failure: None,
+                reader_failure: None,
             })?;
     }
     Ok(evidence)
@@ -280,6 +404,8 @@ fn of_reader_refusal(refusal: &CheckedPackageRefusal) -> PackageAdmissionRefusal
             .is_some_and(|pointer| pointer.starts_with("/claim_names/"));
     let code = if refusal.code == CheckedPackageRefusalCode::MissingImport {
         Code::MissingImport
+    } else if refusal.code == CheckedPackageRefusalCode::UnknownProfile {
+        Code::UnknownProfile
     } else if ambiguous_claim {
         Code::AmbiguousDeclaration
     } else {
@@ -291,7 +417,7 @@ fn of_reader_refusal(refusal: &CheckedPackageRefusal) -> PackageAdmissionRefusal
         cause,
         pointer,
         identity: None,
-        host_allocation_failure: None,
+        reader_failure: None,
     }
 }
 
@@ -300,7 +426,15 @@ impl PackageAdmissionRefusal {
     #[must_use]
     #[implements("FR-110-AC-16")]
     pub fn reader_cause(&self) -> Option<&'static str> {
-        self.cause.and_then(|cause| cause_spelling(cause).ok())
+        self.cause
+            .and_then(|cause| cause_spelling(cause).ok())
+            .or_else(|| {
+                matches!(
+                    self.reader_failure.as_deref(),
+                    Some(PackageAdmissionReaderFailure::CatalogUnavailable(_))
+                )
+                .then_some("operation-catalog-unavailable")
+            })
     }
 
     /// The refusal spelled `code/cause for identity at pointer`, each part
@@ -308,11 +442,18 @@ impl PackageAdmissionRefusal {
     #[must_use]
     #[implements("FR-110-AC-16")]
     pub fn label(&self) -> String {
-        if let Some(failure) = self.host_allocation_failure.as_deref() {
+        if let Some(PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
+            self.reader_failure.as_deref()
+        {
             return format!(
                 "host allocation failed at {:?}, requested {} bytes (consumed {})",
                 failure.stage, failure.requested, failure.consumed
             );
+        }
+        if let Some(PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
+            self.reader_failure.as_deref()
+        {
+            return format!("operation-catalog-unavailable: {error}");
         }
         let mut label = self.code.as_str().to_owned();
         if let Some(cause) = self.cause {
@@ -366,21 +507,23 @@ impl PackageAdmissionRefusal {
                 cause: None,
                 pointer: None,
                 identity: None,
-                host_allocation_failure: None,
+                reader_failure: None,
             }),
         };
-        let exhausted = || Self {
-            limit: None,
+        let exhausted = |limit: &fsl_foundation::diagnostic::LimitExceeded| Self {
+            limit: Some(Box::new(limit.clone())),
             code: Code::ResourceExhausted,
             cause: None,
             pointer: None,
             identity: None,
-            host_allocation_failure: None,
+            reader_failure: None,
         };
         let found = match refusal.as_ref() {
             StageFailure::Refused(refusal) => reader(refusal),
             StageFailure::RefusedWithPayload(refusal, _) => reader(refusal),
-            StageFailure::Limit(_) | StageFailure::LimitWithPayload(_, _) => Some(exhausted()),
+            StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
+                Some(exhausted(limit))
+            }
             StageFailure::Cancelled(_) | StageFailure::Fault(_) => None,
         };
         found.map(|found| found.naming_identity_in(bytes))
@@ -400,7 +543,6 @@ impl PackageAdmissionRefusal {
     }
 }
 
-#[implements("FR-110-AC-16")]
 pub(crate) struct CauseSpellingSerializer;
 
 macro_rules! reject_non_unit_variant_methods {
@@ -460,7 +602,6 @@ impl serde::Serializer for CauseSpellingSerializer {
         Err(serde::ser::Error::custom("expected a unit variant"))
     }
 
-    #[implements("FR-110-AC-16")]
     fn serialize_unit_variant(
         self,
         _name: &'static str,
@@ -537,7 +678,6 @@ impl serde::Serializer for CauseSpellingSerializer {
     }
 }
 
-#[implements("FR-110-AC-16")]
 pub(crate) fn cause_spelling(
     cause: CheckedPackageRefusalCause,
 ) -> Result<&'static str, serde_json::Error> {
@@ -583,7 +723,12 @@ mod host_allocation_tests {
         assert_eq!(refusal.cause, None);
         assert_eq!(refusal.pointer, None);
         assert_eq!(refusal.identity, None);
-        assert_eq!(refusal.host_allocation_failure, Some(Box::new(failure)));
+        assert_eq!(
+            refusal.reader_failure,
+            Some(Box::new(
+                PackageAdmissionReaderFailure::HostAllocationFailed(failure)
+            ))
+        );
         assert!(refusal.label().contains("Envelope"));
         assert!(refusal.label().contains("32 bytes"));
     }

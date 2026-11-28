@@ -94,9 +94,9 @@ pub(crate) enum Vault {
     /// [`Self::Busy`] whose `step` leaks as [`Self::Leaky`] does:
     /// `l = (i + h) mod 2`.
     BusyLeaky,
-    /// [`Self::Busy`] whose `step` also requires `quotient(1 - self.l + self.h)
-    /// >= 0`, which has no value at `(h, l) = (0, 1)` (needs the `quotient`
-    /// function of a Kernel world).
+    /// [`Self::Busy`] whose `step` also requires
+    /// `quotient(1 - self.l + self.h) >= 0`, which has no value at
+    /// `(h, l) = (0, 1)` (needs the `quotient` function of a Kernel world).
     BusyUndefined,
 }
 
@@ -344,7 +344,8 @@ pub(crate) fn other_document(document: &[u8]) -> Vec<u8> {
 pub(crate) fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input(documents.iter().copied()).unwrap();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "hyper"),
         "hyper.native",
         text.as_bytes(),

@@ -32,10 +32,12 @@ mod fair_interval;
 mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
+mod region;
 mod reward_interval;
 mod route;
 mod rows;
 mod settle;
+mod tail;
 mod unbounded;
 mod witness;
 
@@ -486,6 +488,9 @@ pub enum ProductAction {
     /// A positive delay committing a quiescent running state to TS-5's idle
     /// tail (FR-196 `EnterIdleDelay`).
     EnterIdleDelay,
+    /// A region product's quiescent state entering its decided tail-entry
+    /// state (FR-196 `EnterIdleTail`).
+    EnterIdleTail,
     /// A positive delay already in the idle tail (FR-196 `IdleDelay`).
     IdleDelay,
     /// The idle tail's clock-valued observation, which advances no clock
@@ -717,9 +722,10 @@ pub enum ProductRefusal {
     /// (ADR-024 PM-3).
     #[error("not a Markov chain: {0:?}")]
     NotMarkov(Box<NotMarkov>),
-    /// A contract conjunction was undecided at a state (FR-187).
+    /// A contract conjunction was undecided at a state (FR-187). Boxed to
+    /// keep `ProductRefusal`, and every `Result` carrying it, small.
     #[error("a successor is undecided: {0:?}")]
-    UndecidedSuccessor(UndecidedSuccessor),
+    UndecidedSuccessor(Box<UndecidedSuccessor>),
     /// A claim predicate's evaluation was refused with no value undefined.
     #[error("a predicate was refused: {0:?}")]
     PredicateRefused(ClauseOutcome),

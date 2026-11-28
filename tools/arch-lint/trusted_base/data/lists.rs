@@ -17,6 +17,7 @@ pub(super) const B9: &[&str] = &[
     "fsl_eval::automaton::timed_window::WindowClaim::new",
     "fsl_eval::automaton::timed_window::WindowRefusal",
 ];
+pub(super) const B10: &[&str] = &["fsl_eval::probabilistic::MonitorVerdict"];
 pub(super) const B11: &[&str] = &[
     "fsl_replay::bounds::BoundExceeded::check",
     "fsl_replay::execute::recompile",
@@ -32,18 +33,37 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::request::package::ReplayPackage::read",
     "fsl_replay::request::ReplayRequest::decode",
     "fsl_replay::request::ReplayRequest::decode_package_route",
+    "fsl_replay::spine::call::default_accounting",
     "fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT",
     "fsl_replay::spine::identity_form::is_effective_form",
     "fsl_replay::spine::lifecycle::check",
     "fsl_replay::spine::lifecycle::package",
     "fsl_replay::spine::lifecycle::parse",
+    "fsl_replay::spine::lifecycle::parse_with_context",
     "fsl_replay::spine::lifecycle::select",
 ];
 pub(super) const B12: &[&str] = &[
+    "fsl_replay::model_check::counterexample::UndefinedEvaluation::of_contract",
+    "fsl_replay::model_check::hyper_counterexample::HyperUndefined::of_closed",
+    "fsl_replay::not_digitisable::NotDigitisable::of_state_graph",
     "fsl_replay::outcome::counterexample::state_key_wire",
     "fsl_replay::outcome::counterexample::task_source_transition_wire",
+    "fsl_replay::outcome::OutcomeDocumentRead",
+    "fsl_replay::outcome::OutcomeReadError",
+    "fsl_replay::probability_certificate::document::ProbabilityDocumentError",
+    "fsl_replay::probability_certificate::document::ProbabilityDocumentPathSegment",
+    "fsl_replay::probability_certificate::document::ProbabilityDocumentWireLocus",
+    "fsl_replay::probability_certificate::document::value_bounds::ValueBoundsMeasureCertificate",
+    "fsl_replay::probability_certificate::document::value_bounds::ValueBoundsPolicyHint",
+    "fsl_replay::probability_certificate::document::value_bounds::ValueBoundsProbabilityCertificate",
+    "fsl_replay::probability_certificate::document::value_bounds::ValueBoundsProbabilityProofDocument",
     "fsl_replay::result::Verdict::from_category",
     "fsl_replay::result::wire::ProtocolWitnessWire::of",
+    "fsl_replay::shared_wire::dbm::DbmBound::MEMBERS",
+    "fsl_replay::shared_wire::dbm::DbmBound::read",
+    "fsl_replay::shared_wire::rational::RationalObject::MEMBERS",
+    "fsl_replay::shared_wire::rational::RationalObject::read",
+    "fsl_replay::shared_wire::rational::RationalObject::value",
     "fsl_replay::shared_wire::state::state_key_from_text",
     "fsl_replay::shared_wire::state::state_key_text",
     "fsl_replay::shared_wire::state::StateLocus::from",
@@ -79,6 +99,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ),
     (
         "fsl_replay::probability_certificate::document::check_probability_certificate_document_as",
+        EN5,
+    ),
+    (
+        "fsl_replay::probability_certificate::document::check_probability_certificate_document_as_with_work_scope",
         EN5,
     ),
     (
@@ -122,6 +146,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-19"],
     ),
     (
+        "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_with_work_scope",
+        &["R-19"],
+    ),
+    (
         "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_observing",
         &["R-19"],
     ),
@@ -130,7 +158,15 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-19"],
     ),
     (
+        "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_from_package_with_work_scope",
+        &["R-19"],
+    ),
+    (
         "fsl_replay::probability_certificate::witness::undefined::replay_probabilistic_undefined",
+        &["R-20"],
+    ),
+    (
+        "fsl_replay::probability_certificate::witness::undefined::replay_probabilistic_undefined_with_work_scope",
         &["R-20"],
     ),
     (
@@ -138,8 +174,16 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-21"],
     ),
     (
+        "fsl_replay::probability_certificate::document::instances::replay_on_each_witness_with_work_scope",
+        &["R-21"],
+    ),
+    (
         "fsl_replay::certificate::zone_certificate::check_zone_certificate",
         ZONE,
+    ),
+    (
+        "fsl_replay::certificate::zone_certificate::check_state_graph_certificate",
+        &["R-26", "R-27", "R-28"],
     ),
     (
         "fsl_replay::certificate::zone_certificate::check_free_delay_zone_certificate",
@@ -291,6 +335,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-58"],
     ),
     (
+        "fsl_replay::model_check::refinement_replay::replay_refinement_trace_retained",
+        &["R-58"],
+    ),
+    (
         "fsl_replay::model_check::refinement_replay::replay_timed_refinement_trace",
         &["R-59"],
     ),
@@ -306,16 +354,21 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_replay::outcome::read_outcome_document", "C-1"),
     ("fsl_replay::probability_certificate::ProbabilityProductKey::from_canonical_bytes", "C-1"),
     ("fsl_replay::probability_certificate::document::read_probability_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::write_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::read_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::read_weighted_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::write_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::write_weighted_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::mdp::read_probability_proof_document", "C-1"),
+    ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_probability_proof_document", "C-1"),
     ("fsl_replay::probability_certificate::document::mdp::write_probability_proof_document", "C-1"),
+    ("fsl_replay::probability_certificate::document::mdp::write_probability_proof_document_with_work_scope", "C-1"),
     ("fsl_replay::probability_certificate::document::measure::read_measure_probability_certificate", "C-1"),
+    ("fsl_replay::probability_certificate::document::value_bounds::read_value_bounds_measure_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::measure::write_measure_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_document", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_long_run", "C-1"),
@@ -331,13 +384,14 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire", "C-1"),
     ("fsl_replay::certificate::zone_certificate::ZoneCertificate::from_wire_with_source", "C-1"),
     ("fsl_replay::certificate::zone_certificate::CertificateCheckLimits::default", "C-4"),
+    ("fsl_replay::certificate::zone_certificate::UNDEFINED_POSITION_STATE", "C-1"),
     ("fsl_replay::certificate::task_product::wire::ACTIONS", "C-1"),
     ("fsl_replay::certificate::task_product::wire::action_name", "C-1"),
     ("fsl_replay::certificate::task_product::wire::rational", "C-1"),
-    ("fsl_replay::certificate::task_product::wire::rational_wire", "C-1"),
     ("fsl_replay::hybrid_replay::certificate::wire::read_certificate", "C-1"),
     ("fsl_replay::hybrid_replay::trace::ExactInterval::new", "C-2"),
     ("fsl_replay::hybrid_replay::trace::ExactInterval::point", "C-2"),
     ("fsl_replay::hybrid_replay::HybridReplayMeter::new", "C-4"),
     ("fsl_replay::model_check::identity::node_occurrence", "C-3"),
+    ("fsl_replay::refinement::read::RefinementRead::name", "C-3"),
 ];

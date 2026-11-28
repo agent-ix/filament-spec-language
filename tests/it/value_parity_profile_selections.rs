@@ -70,6 +70,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
     let source = uc();
     let located = call_site(
+        &fsl_cst::ParserContext::new(),
         source_identity(),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "uc.native", source.as_bytes()),
         [document],

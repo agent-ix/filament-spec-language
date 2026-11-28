@@ -51,21 +51,20 @@ fn probability_work_scope_accumulates_real_expansions_on_source_and_package_rout
         let ample = filament_exact::WorkScope::new(system.meter_limits());
         system.probability_work = Some(ample.clone());
         let start = initial(&system);
-        let first = system
-            .actions(&start)
-            .unwrap_or_else(|stop| {
-                panic!(
-                    "{route}: initial ample expansion stopped: {stop:?}; work={}/{}",
-                    ample.consumed_work(),
-                    system.meter_limits().work_units
-                )
-            })
-            .unwrap_or_else(|undecided| {
-                panic!(
-                    "{route}: initial ample expansion undecided: {undecided:?}; work={}",
-                    ample.consumed_work()
-                )
-            });
+        let first = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: initial ample expansion stopped: {stop:?}; work={}/{}",
+                ample.consumed_work(),
+                system.meter_limits().work_units
+            ),
+        }
+        .unwrap_or_else(|undecided| {
+            panic!(
+                "{route}: initial ample expansion undecided: {undecided:?}; work={}",
+                ample.consumed_work()
+            )
+        });
         assert_eq!(first.len(), 2);
         let work = ample.consumed_work();
         assert!(work > 1);
@@ -73,7 +72,15 @@ fn probability_work_scope_accumulates_real_expansions_on_source_and_package_rout
         limits.work_units = work * 2 - 1;
         let scope = filament_exact::WorkScope::new(limits);
         system.probability_work = Some(scope.clone());
-        let paid = system.actions(&start).unwrap_or_else(|stop| panic!("{route}: first bounded expansion stopped: {stop:?}; work={}/{}, ample_expansion={work}", scope.consumed_work(), limits.work_units)).unwrap_or_else(|undecided| panic!("{route}: first bounded expansion undecided: {undecided:?}; work={}", scope.consumed_work()));
+        let paid = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: first bounded expansion stopped: {stop:?}; work={}/{}, ample_expansion={work}",
+                scope.consumed_work(),
+                limits.work_units
+            ),
+        }
+        .unwrap_or_else(|undecided| panic!("{route}: first bounded expansion undecided: {undecided:?}; work={}", scope.consumed_work()));
         assert_eq!(paid.len(), 2);
         let stopped = system.actions(&start).expect_err(&format!(
             "{route}: second expansion must stop; work={}/{}, ample_expansion={work}",
@@ -298,21 +305,20 @@ fn probability_candidate_then_claim_predicate_and_reward_use_the_same_allowance(
         let start = initial(&system);
         let scope = WorkScope::new(system.meter_limits());
         system.probability_work = Some(scope.clone());
-        system
-            .actions(&start)
-            .unwrap_or_else(|stop| {
-                panic!(
-                    "{route}: initial ample expansion stopped: {stop:?}; work={}/{}",
-                    scope.consumed_work(),
-                    system.meter_limits().work_units
-                )
-            })
-            .unwrap_or_else(|undecided| {
-                panic!(
-                    "{route}: initial ample expansion undecided: {undecided:?}; work={}",
-                    scope.consumed_work()
-                )
-            });
+        let _ = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: initial ample expansion stopped: {stop:?}; work={}/{}",
+                scope.consumed_work(),
+                system.meter_limits().work_units
+            ),
+        }
+        .unwrap_or_else(|undecided| {
+            panic!(
+                "{route}: initial ample expansion undecided: {undecided:?}; work={}",
+                scope.consumed_work()
+            )
+        });
         let expansion = scope.consumed_work();
         let walk = super::super::walk::walk_of(&system, &start, None).unwrap();
         let binding = walk.rows[0].reference.clone();
@@ -328,20 +334,19 @@ fn probability_candidate_then_claim_predicate_and_reward_use_the_same_allowance(
         limits.work_units = expansion;
         let stopped = WorkScope::new(limits);
         system.probability_work = Some(stopped.clone());
-        system
-            .actions(&start)
-            .unwrap_or_else(|stop| {
-                panic!(
-                    "{route}: repeated bounded expansion stopped: {stop:?}; work={}/{expansion}",
-                    stopped.consumed_work()
-                )
-            })
-            .unwrap_or_else(|undecided| {
-                panic!(
-                    "{route}: repeated bounded expansion undecided: {undecided:?}; work={}",
-                    stopped.consumed_work()
-                )
-            });
+        let _ = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: repeated bounded expansion stopped: {stop:?}; work={}/{expansion}",
+                stopped.consumed_work()
+            ),
+        }
+        .unwrap_or_else(|undecided| {
+            panic!(
+                "{route}: repeated bounded expansion undecided: {undecided:?}; work={}",
+                stopped.consumed_work()
+            )
+        });
         assert_eq!(stopped.consumed_work(), expansion);
         assert_eq!(
             system
@@ -379,15 +384,14 @@ fn probability_candidate_then_current_clause_and_reward_share_scope_on_both_rout
         let start = initial(&system);
         let ample = WorkScope::new(system.meter_limits());
         system.probability_work = Some(ample.clone());
-        let actions = system
-            .actions(&start)
-            .unwrap_or_else(|stop| {
-                panic!(
-                    "{route}: paid candidate expansion stopped: {stop:?}; work={}",
-                    ample.consumed_work()
-                )
-            })
-            .expect("the actual clauses decide");
+        let actions = match system.actions(&start) {
+            Ok(decided) => decided,
+            Err(stop) => panic!(
+                "{route}: paid candidate expansion stopped: {stop:?}; work={}",
+                ample.consumed_work()
+            ),
+        }
+        .expect("the actual clauses decide");
         assert_eq!(actions.len(), 2);
         let expansion = ample.consumed_work();
         let (name, observation) = {

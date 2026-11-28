@@ -570,7 +570,11 @@ pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&fsl_cst::ParserContext::new(), text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("the operation clauses parse");
     let mut refusals = PackageDeclarations::assemble(

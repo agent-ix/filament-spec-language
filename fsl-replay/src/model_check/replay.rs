@@ -897,6 +897,8 @@ pub struct HandoffSupply<'s> {
     pub identities: &'s [u8],
     /// The bytes of `equality.json`, when present.
     pub equality: Option<&'s [u8]>,
+    /// Request-owned definition catalog used for strict package admission.
+    pub definition_catalog: &'s fsl_semantics::library::bundle::DefinitionCatalog,
 }
 
 impl HandoffSupply<'_> {
@@ -913,13 +915,20 @@ impl HandoffSupply<'_> {
         ),
         ReplayRefusal,
     > {
+        let definition_catalog = self.definition_catalog;
         self.admit_package_with_reader(
             bytes,
             documents,
             limits,
             budget,
-            |bytes, evidence, limits, budget| {
-                fsl_package::admit_checked_package_with_evidence(bytes, evidence, limits, budget)
+            move |bytes, evidence, limits, budget| {
+                fsl_package::admit_checked_package_with_catalog(
+                    bytes,
+                    evidence,
+                    definition_catalog,
+                    limits,
+                    budget,
+                )
             },
         )
     }
@@ -1000,16 +1009,28 @@ impl HandoffSupply<'_> {
     }
 }
 
+#[implements("FR-110-AC-16")]
 fn admission_replay_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> ReplayRefusal {
-    if let Some(failure) = refusal.host_allocation_failure {
-        return ReplayRefusal::HostAllocationFailed(*failure);
+    match refusal.reader_failure.as_deref() {
+        Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
+            return ReplayRefusal::HostAllocationFailed(*failure);
+        }
+        Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) => {
+            return ReplayRefusal::CatalogUnavailable(error.clone());
+        }
+        Some(
+            fsl_package::PackageAdmissionReaderFailure::Incomplete(_)
+            | fsl_package::PackageAdmissionReaderFailure::BudgetIncomplete(_)
+            | fsl_package::PackageAdmissionReaderFailure::Exhausted(_),
+        )
+        | None => {}
     }
     match refusal.limit {
         Some(limit) => ReplayRefusal::Recompile {
             refusal: Box::new(crate::spine::CompileRefusal::Limit(*limit)),
             pointer: refusal.pointer,
         },
-        None => ReplayRefusal::PackageRead(crate::execute::PackageReadRefusal::Malformed),
+        None => ReplayRefusal::CatalogPackage(refusal),
     }
 }
 
@@ -1073,10 +1094,12 @@ fn native_join_refusal(
 
 #[cfg(test)]
 mod host_allocation_admission_tests {
-    use super::{HandoffSupply, ReplayRefusal};
+    use super::{admission_replay_refusal, HandoffSupply, ReplayRefusal};
     use filament_contract_model::{
-        CheckedPackageHostAllocationFailed, NativeJoinLocus, NativeJoinLocusSource,
-        PackageReadStage,
+        CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
+        CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
+        CheckedPackageRefusalCause, NativeJoinLocus, NativeJoinLocusSource,
+        PackageReadDeniedCharge, PackageReadResource, PackageReadStage,
     };
     use fsl_foundation::diagnostic::Code;
     use ix_trace_rs::trace;
@@ -1086,6 +1109,7 @@ mod host_allocation_admission_tests {
     #[trace("FR-096-AC-24")]
     #[test]
     fn model_check_admission_does_not_turn_host_allocation_into_package_refusal() {
+        let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
         let failure = CheckedPackageHostAllocationFailed {
             stage: PackageReadStage::Envelope,
             locus: NativeJoinLocus {
@@ -1099,6 +1123,7 @@ mod host_allocation_admission_tests {
             dependencies: &[],
             identities: &[],
             equality: None,
+            definition_catalog: &definition_catalog,
         };
         let mut budget = filament_contract_model::NativeJoinBudget::new(100, 100);
         let refusal = supply
@@ -1114,7 +1139,11 @@ mod host_allocation_admission_tests {
                         cause: None,
                         pointer: None,
                         identity: None,
-                        host_allocation_failure: Some(Box::new(failure)),
+                        reader_failure: Some(Box::new(
+                            fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(
+                                failure,
+                            ),
+                        )),
                     })
                 },
             )
@@ -1126,6 +1155,136 @@ mod host_allocation_admission_tests {
         assert_eq!(refusal.pointer(), None);
         assert!(refusal.to_string().contains("Envelope"));
         assert!(refusal.to_string().contains("32 bytes"));
+    }
+
+    /// The replay adapter keeps catalog skew distinct and maps the four typed
+    /// resource outcomes through their existing internal/incomplete paths.
+    #[trace("FR-110-AC-16")]
+    #[test]
+    fn replay_preserves_all_typed_reader_failure_classes() {
+        use fsl_package::{PackageAdmissionReaderFailure as Failure, PackageAdmissionRefusal};
+
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
+            form: "package_bytes",
+        };
+        let denied = PackageReadDeniedCharge {
+            resource: PackageReadResource::Work,
+            amount: 1,
+        };
+        let limit = || {
+            Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::I2WorkUnits,
+                0,
+                1,
+            )))
+        };
+        let make = |reader_failure, code, cause, limit| PackageAdmissionRefusal {
+            limit,
+            code,
+            cause,
+            pointer: None,
+            identity: None,
+            reader_failure: Some(Box::new(reader_failure)),
+        };
+        let cases = [
+            (
+                "catalog unavailable",
+                make(
+                    Failure::CatalogUnavailable(CatalogReadError::new(
+                        "operations[0].kind",
+                        "injected catalog failure",
+                    )),
+                    Code::RuntimeInvariant,
+                    None,
+                    None,
+                ),
+                0,
+            ),
+            (
+                "reader incomplete",
+                make(
+                    Failure::Incomplete(CheckedPackageIncomplete {
+                        limit_kind: CheckedPackageLimit::Bytes,
+                        limit: 1,
+                        consumed: 1,
+                        path: None,
+                    }),
+                    Code::ResourceExhausted,
+                    None,
+                    limit(),
+                ),
+                1,
+            ),
+            (
+                "budget incomplete",
+                make(
+                    Failure::BudgetIncomplete(CheckedPackageBudgetIncomplete {
+                        denied,
+                        limit: 0,
+                        consumed: 0,
+                        path: None,
+                    }),
+                    Code::StageLimitExceeded,
+                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+                    limit(),
+                ),
+                1,
+            ),
+            (
+                "diagnostic budget exhausted",
+                make(
+                    Failure::Exhausted(CheckedPackageReadExhausted {
+                        denied,
+                        configured_bound: 0,
+                        locus,
+                        pending: None,
+                    }),
+                    Code::StageLimitExceeded,
+                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+                    limit(),
+                ),
+                1,
+            ),
+            (
+                "host allocation failed",
+                make(
+                    Failure::HostAllocationFailed(CheckedPackageHostAllocationFailed {
+                        stage: PackageReadStage::Envelope,
+                        locus,
+                        requested: 32,
+                        consumed: 64,
+                    }),
+                    Code::RuntimeInvariant,
+                    None,
+                    None,
+                ),
+                2,
+            ),
+        ];
+
+        for (kind, refusal, expected) in cases {
+            let mapped = admission_replay_refusal(refusal);
+            match expected {
+                0 => {
+                    assert!(
+                        matches!(mapped, ReplayRefusal::CatalogUnavailable(_)),
+                        "{kind}"
+                    );
+                    assert_eq!(mapped.code(), Code::RuntimeInvariant, "{kind}");
+                    assert_eq!(
+                        mapped.cause(),
+                        Some("operation-catalog-unavailable"),
+                        "{kind}"
+                    );
+                }
+                1 => assert!(matches!(mapped, ReplayRefusal::Recompile { .. }), "{kind}"),
+                _ => assert!(
+                    matches!(mapped, ReplayRefusal::HostAllocationFailed(_)),
+                    "{kind}"
+                ),
+            }
+        }
     }
 }
 
@@ -1167,8 +1326,8 @@ pub fn replay_model_trace_from_package(
     let packages =
         fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
             .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
-    let read_limits =
-        fsl_package::V2ReadLimits::bounded(crate::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+    // The request's own `i2.*` stage limits bound this read (FR-255).
+    let read_limits = limits.spine.imports;
     let mut budget = read_limits
         .native_join_limits()
         .budget()
@@ -1664,8 +1823,8 @@ pub fn replay_protocol_trace_from_package(
     let packages =
         fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
             .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
-    let read_limits =
-        fsl_package::V2ReadLimits::bounded(crate::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+    // The request's own `i2.*` stage limits bound this read (FR-255).
+    let read_limits = limits.spine.imports;
     let mut budget = read_limits
         .native_join_limits()
         .budget()

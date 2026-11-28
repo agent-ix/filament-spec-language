@@ -40,7 +40,9 @@ pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
 mod witness;
 pub use witness::*;
+mod region_key;
 mod timed_axes;
+pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
 
 /// A complete canonical product-state key, encoded by the checker.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -199,6 +201,9 @@ pub enum DigitalTail {
     IdleReady,
     /// A selected idle tail after a positive delay.
     IdleDelayed,
+    /// A tail-entry state of a region product (FR-196 "Idle tail"): decided,
+    /// valued from its key alone, with no successor.
+    IdleEntry,
 }
 
 impl DigitalTail {
@@ -207,6 +212,7 @@ impl DigitalTail {
             Self::Running => "running",
             Self::IdleReady => "idle-ready",
             Self::IdleDelayed => "idle-delayed",
+            Self::IdleEntry => "idle-entry",
         }
     }
 }
@@ -229,69 +235,6 @@ pub struct DigitalDeadlineKey {
     pub limit: u64,
     /// The current non-resetting deadline clock value.
     pub elapsed: u64,
-}
-
-/// One timed clock in a region or boundary-region product key.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RegionClockKey {
-    /// The checked declaring type, field and receiver tuple.
-    pub identity: Value,
-    /// The clock value in refined integer units.
-    pub value: u64,
-    /// The checker-derived saturation cap in refined integer units.
-    pub cap: u64,
-}
-
-/// The deadline clock in a region or boundary-region product key.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RegionDeadlineKey {
-    /// The deadline bound in refined integer units.
-    pub limit: u64,
-    /// The elapsed deadline value in refined integer units.
-    pub elapsed: u64,
-}
-
-/// Whether a region key names an interior valuation or its boundary corner.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RegionKeyKind {
-    /// The state is a canonical clock region.
-    Region,
-    /// The state is a corner of the region closure for elapsed-time evidence.
-    BoundaryRegion,
-}
-
-/// The checked semantic components used to encode one region ProductKey.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RegionProductKeyInput {
-    /// The checked claim's `over` binding, or `None` when there is no binding.
-    pub binding: Option<Value>,
-    /// The complete non-clock simulation-state form.
-    pub discrete: Value,
-    /// FR-196's closed time-unit form.
-    pub unit: Value,
-    /// The unrefined canonical time scale.
-    pub scale: u64,
-    /// The region representative's subdivision count.
-    pub subdivisions: u64,
-    /// Every admitted clock with its checked identity and refined value/cap.
-    pub clocks: Vec<RegionClockKey>,
-    /// The timed deadline clock, when the checked claim has a deadline.
-    pub deadline: Option<RegionDeadlineKey>,
-    /// TS-5 tail control for the state.
-    pub tail: DigitalTail,
-    /// The checked claim's monitor state, or `None` when it has no monitor.
-    pub monitor: Option<Value>,
-    /// The checked claim's exact measure accumulator, if present.
-    pub accumulator: Option<Value>,
-    /// The actual pending draw control, if present.
-    pub pending: Option<Value>,
-    /// An elapsed-time measure clock: its window and its value, `None` before
-    /// activation (FR-920). Exclusive with `deadline`.
-    pub elapsed: Option<(u64, Option<u64>)>,
-    /// Region encoding kind.
-    pub kind: RegionKeyKind,
-    /// The corner coordinates in clock-entry order, including the deadline.
-    pub corner: Option<Vec<String>>,
 }
 
 /// The checked semantic components used to encode one digital ProductKey.
@@ -415,195 +358,6 @@ pub fn digital_probability_product_key(
             tail.tag()
         ]
     ]);
-    let product = json!([
-        "filament.probability-product-key/v1",
-        binding,
-        null,
-        null,
-        model,
-        monitor,
-        accumulator,
-        pending
-    ]);
-    canonical_json(&product).map(ProbabilityProductKey)
-}
-
-/// Encode the FR-920 canonical ProductKey for a region or boundary-region state.
-pub fn region_probability_product_key(
-    input: RegionProductKeyInput,
-) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
-    let RegionProductKeyInput {
-        binding,
-        discrete,
-        unit,
-        scale,
-        subdivisions,
-        clocks,
-        deadline,
-        tail,
-        monitor,
-        accumulator,
-        pending,
-        elapsed,
-        kind,
-        corner,
-    } = input;
-    if scale == 0
-        || subdivisions < 2
-        || (deadline.is_some() && elapsed.is_some())
-        || (elapsed.is_some() && kind != RegionKeyKind::Region)
-    {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-    }
-    let mut keyed_clocks = clocks
-        .into_iter()
-        .map(|clock| {
-            if clock
-                .identity
-                .as_array()
-                .is_none_or(|parts| parts.len() != 3)
-                || clock.value > clock.cap
-            {
-                return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-            }
-            let identity_bytes = canonical_json(&clock.identity)?;
-            Ok((identity_bytes, clock.identity, clock.value, clock.cap))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    keyed_clocks.sort_by(|left, right| left.0.cmp(&right.0));
-    if keyed_clocks.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-    }
-    let clock_count = keyed_clocks.len();
-    let deadline_values = match deadline {
-        Some(deadline)
-            if deadline
-                .limit
-                .checked_add(subdivisions)
-                .is_some_and(|cap| deadline.elapsed <= cap) =>
-        {
-            Some((deadline.limit, deadline.elapsed))
-        }
-        Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
-        None => None,
-    };
-    // FR-920: an elapsed measure clock, `null` before activation.
-    let measure_values = match elapsed {
-        Some((limit, value))
-            if value.is_none_or(|value| {
-                limit
-                    .checked_add(subdivisions)
-                    .is_some_and(|cap| value <= cap)
-            }) =>
-        {
-            Some((limit, value))
-        }
-        Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
-        None => None,
-    };
-    let mut fractions = keyed_clocks
-        .iter()
-        .filter_map(|(_, _, value, cap)| {
-            (*value < *cap)
-                .then_some(*value % subdivisions)
-                .filter(|fraction| *fraction > 0)
-        })
-        .collect::<BTreeSet<_>>();
-    if let Some((limit, elapsed)) = deadline_values {
-        if elapsed < limit.saturating_add(subdivisions) {
-            let fraction = elapsed % subdivisions;
-            if fraction > 0 {
-                fractions.insert(fraction);
-            }
-        }
-    }
-    if let Some((limit, Some(elapsed))) = measure_values {
-        if elapsed < limit.saturating_add(subdivisions) {
-            let fraction = elapsed % subdivisions;
-            if fraction > 0 {
-                fractions.insert(fraction);
-            }
-        }
-    }
-    let fraction_rank = |value: u64, cap: u64| -> String {
-        if value >= cap {
-            return "0".to_owned();
-        }
-        let fraction = value % subdivisions;
-        if fraction == 0 {
-            return "0".to_owned();
-        }
-        fractions
-            .iter()
-            .position(|candidate| *candidate == fraction)
-            .and_then(|position| u64::try_from(position + 1).ok())
-            .map(|rank| rank.to_string())
-            .unwrap_or_else(|| "0".to_owned())
-    };
-    let clocks = keyed_clocks
-        .into_iter()
-        .map(|(_, identity, value, cap)| {
-            json!([
-                identity,
-                if value >= cap {
-                    value.div_ceil(subdivisions)
-                } else {
-                    value / subdivisions
-                }
-                .to_string(),
-                cap.div_ceil(subdivisions).to_string(),
-                fraction_rank(value, cap)
-            ])
-        })
-        .collect::<Vec<_>>();
-    let deadline = match deadline_values {
-        Some((limit, elapsed)) => json!([
-            "deadline",
-            (limit / subdivisions).to_string(),
-            (elapsed / subdivisions).to_string(),
-            fraction_rank(elapsed, limit.saturating_add(subdivisions))
-        ]),
-        None => match measure_values {
-            Some((limit, value)) => json!([
-                "elapsed",
-                (limit / subdivisions).to_string(),
-                value.map(|value| (value / subdivisions).to_string()),
-                value.map_or_else(
-                    || "0".to_owned(),
-                    |value| fraction_rank(value, limit.saturating_add(subdivisions))
-                )
-            ]),
-            None => Value::Null,
-        },
-    };
-    let tag = match kind {
-        RegionKeyKind::Region => "region",
-        RegionKeyKind::BoundaryRegion => "boundary-region",
-    };
-    let mut model = vec![
-        Value::String("filament.simulation.state-key/v1".to_owned()),
-        json!([
-            tag,
-            discrete,
-            unit,
-            scale.to_string(),
-            clocks,
-            deadline,
-            tail.tag()
-        ]),
-    ];
-    if kind == RegionKeyKind::BoundaryRegion {
-        let corner = corner.ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
-        if corner.len() != clock_count + usize::from(deadline_values.is_some()) {
-            return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-        }
-        model[1]
-            .as_array_mut()
-            .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?
-            .push(json!(corner));
-    } else if corner.is_some() {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-    }
     let product = json!([
         "filament.probability-product-key/v1",
         binding,
@@ -882,6 +636,13 @@ pub enum ExactProbabilityCertificateCheck {
     AcceptedInfinite(ProbabilityValueFreeAcceptance),
     /// The certificate fails a checked condition.
     Rejected(ProbabilityCertificateRejection),
+    /// The checked subject has an empty `initial` list (FR-201 "Instancing
+    /// outcomes", FR-125). Neither an acceptance, a rejection nor a refusal.
+    NoInitialState,
+    /// The checked subject has an initial state and no admitted key for the
+    /// claim's `over` parameter or `on each` activation type (FR-201
+    /// "Instancing outcomes", FR-125).
+    NoInstance,
 }
 
 /// Why the exact Bellman-check core could not check a graph.
@@ -1639,15 +1400,7 @@ pub fn claim_binding(
     };
     let mut instances = system
         .instances(&over.value_type)
-        .map_err(|error| match error {
-            fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
-                ExactProbabilityGraphError::RequiresBound
-            }
-            fsl_eval::simulation::NotSimulated::Extent(
-                fsl_semantics::family::ClassifyFailure::Limit(_),
-            ) => ExactProbabilityGraphError::ExtentLimit,
-            _ => ExactProbabilityGraphError::ExpansionRefused,
-        })?;
+        .map_err(instance_graph_error)?;
     let (Some(instance), None) = (instances.pop(), instances.pop()) else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
@@ -1658,6 +1411,68 @@ pub fn claim_binding(
         instance,
         reference,
     }))
+}
+
+/// The checker's refusal for an instance set the subject could not list.
+pub(crate) fn instance_graph_error(
+    error: fsl_eval::simulation::NotSimulated,
+) -> ExactProbabilityGraphError {
+    match error {
+        fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
+            ExactProbabilityGraphError::RequiresBound
+        }
+        fsl_eval::simulation::NotSimulated::Extent(
+            fsl_semantics::family::ClassifyFailure::Limit(_),
+        ) => ExactProbabilityGraphError::ExtentLimit,
+        _ => ExactProbabilityGraphError::ExpansionRefused,
+    }
+}
+
+/// FR-201 "Instancing outcomes": the zero-instance outcome of `claim` over
+/// `system`, `NoInitialState` or `NoInstance`, from the one
+/// [`ModelSystem::claim_instances`] every route shares, in FR-125's order
+/// (a missing universe first, then no initial state, then no instance), or
+/// `None` when the claim has instances to check.
+///
+/// # Errors
+///
+/// [`ExactProbabilityGraphError::RequiresBound`],
+/// [`ExactProbabilityGraphError::ExtentLimit`] or
+/// [`ExactProbabilityGraphError::ExpansionRefused`] when a claim's object
+/// type has no listable instance set.
+#[implements("FR-201-AC-85")]
+pub(crate) fn instancing_outcome(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<Option<ExactProbabilityCertificateCheck>, ExactProbabilityGraphError> {
+    use fsl_eval::simulation::model::NoClaimInstances;
+    let each = match &claim.activation {
+        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => Some(&**value_type),
+        _ => None,
+    };
+    let mut no_initial = false;
+    let mut no_instance = false;
+    let mut typed = false;
+    for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
+        typed = true;
+        match system.claim_instances(value_type) {
+            Ok(_) => {}
+            Err(NoClaimInstances::NotSimulated(error)) => return Err(instance_graph_error(error)),
+            Err(NoClaimInstances::NoInitialState) => no_initial = true,
+            Err(NoClaimInstances::NoInstance) => no_instance = true,
+        }
+    }
+    // A claim over no object type has no instance to miss, only an initial state.
+    if !typed {
+        no_initial = system.initial_iter().next().is_none();
+    }
+    Ok(if no_initial {
+        Some(ExactProbabilityCertificateCheck::NoInitialState)
+    } else if no_instance {
+        Some(ExactProbabilityCertificateCheck::NoInstance)
+    } else {
+        None
+    })
 }
 
 /// The scheduler objective the claim itself fixes (FR-198): a claim `under
@@ -3156,55 +2971,6 @@ mod tests {
         }
     }
 
-    #[trace("FSpec-FR-752-AC-1")]
-    #[test]
-    fn region_key_separates_largest_constant_from_saturated_clock() {
-        let key_at_constant = region_probability_product_key(RegionProductKeyInput {
-            binding: None,
-            discrete: json!("model"),
-            unit: json!("unit"),
-            scale: 1,
-            subdivisions: 3,
-            clocks: vec![RegionClockKey {
-                identity: json!(["type", "clock", "receiver"]),
-                value: 6,
-                cap: 7,
-            }],
-            deadline: None,
-            tail: DigitalTail::Running,
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            elapsed: None,
-            kind: RegionKeyKind::Region,
-            corner: None,
-        })
-        .expect("the exact largest constant encodes");
-        let key_saturated = region_probability_product_key(RegionProductKeyInput {
-            binding: None,
-            discrete: json!("model"),
-            unit: json!("unit"),
-            scale: 1,
-            subdivisions: 3,
-            clocks: vec![RegionClockKey {
-                identity: json!(["type", "clock", "receiver"]),
-                value: 7,
-                cap: 7,
-            }],
-            deadline: None,
-            tail: DigitalTail::Running,
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            elapsed: None,
-            kind: RegionKeyKind::Region,
-            corner: None,
-        })
-        .expect("the saturated clock encodes");
-
-        assert_ne!(key_at_constant, key_saturated);
-    }
-
     #[trace("TC-636")]
     #[test]
     fn the_claim_fixes_the_scheduler_objective() {
@@ -3635,52 +3401,6 @@ mod tests {
             }
             other => panic!("expected a rejection, got {other:?}"),
         }
-    }
-
-    #[trace("FR-920-AC-1")]
-    #[test]
-    fn region_elapsed_key_encodes_the_measure_clock_with_its_fraction() {
-        let key = |elapsed, kind| {
-            region_probability_product_key(RegionProductKeyInput {
-                binding: None,
-                discrete: json!([]),
-                unit: json!(["unit", "second"]),
-                scale: 1,
-                subdivisions: 3,
-                clocks: Vec::new(),
-                deadline: None,
-                tail: DigitalTail::Running,
-                monitor: Some(json!(["measure", null, "active"])),
-                accumulator: None,
-                pending: None,
-                elapsed,
-                kind,
-                corner: None,
-            })
-        };
-        let text = |key: Result<ProbabilityProductKey, _>| {
-            String::from_utf8_lossy(key.expect("encodes").as_bytes()).into_owned()
-        };
-        // W = 2 units of 3 subdivisions; a clock at 4/3 has unit part 1 and a
-        // first fraction rank, the inactive clock is null with rank 0.
-        assert!(text(key(Some((6, Some(4))), RegionKeyKind::Region))
-            .contains(r#"["elapsed","2","1","1"]"#));
-        assert!(text(key(Some((6, None)), RegionKeyKind::Region))
-            .contains(r#"["elapsed","2",null,"0"]"#));
-        assert_ne!(
-            text(key(Some((6, Some(3))), RegionKeyKind::Region)),
-            text(key(Some((6, Some(4))), RegionKeyKind::Region)),
-            "a whole clock differs from a fractional one"
-        );
-        assert_eq!(
-            key(Some((6, Some(10))), RegionKeyKind::Region),
-            Err(ExactProbabilityGraphError::InvalidDigitalKey),
-            "the clock is capped at W + 1"
-        );
-        assert_eq!(
-            key(Some((6, Some(0))), RegionKeyKind::BoundaryRegion),
-            Err(ExactProbabilityGraphError::InvalidDigitalKey)
-        );
     }
 
     #[trace("FR-196-AC-6")]

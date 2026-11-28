@@ -83,6 +83,8 @@ pub use relationships::{
     unknown_snapshot_relationship, ReadError as RelationshipReadError, RelationshipSelection,
 };
 mod subject;
+#[cfg(feature = "test-support")]
+pub use lifecycle::package_with_temporal_selections_and_probe;
 pub use lifecycle::{
     admit_parsed_unit_list, check, check_units, check_units_with_integer_division,
     check_units_with_refinement_internals, check_with_execution_points,
@@ -100,8 +102,6 @@ pub use lifecycle::{
     ProfileCheckInputs, ProtocolCheckSite, SourceInputs, TypeDeclaration, TypeReport,
     TypeRequirement,
 };
-#[cfg(feature = "test-support")]
-pub use lifecycle::package_with_temporal_selections_and_probe;
 pub(crate) use lifecycle::{
     check_for_continuation, check_units_with_options, parse_for_continuation, ContinuationInputs,
     ExternalPackageBytes, UnitCheckOptions,
@@ -234,6 +234,8 @@ mod call;
 mod identity_form;
 mod package_call;
 mod run_value;
+#[cfg(test)]
+pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
     default_accounting, run, run_with_integer_division, run_with_profile_catalog,
     run_with_profile_catalog_and_integer_division, Call, CallArgument, CallIncomplete, CallLocus,
@@ -247,9 +249,11 @@ pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
     run_package, run_package_with_snapshot_views, run_package_with_sources,
-    run_package_with_sources_and_budget, PackageCallResult, PackageSourceAttributionFailure,
+    run_package_with_sources_and_budget, DomainPackages, PackageCallResult,
+    PackageSourceAttributionFailure,
 };
-pub use run_value::ArgumentDefect;
+pub(crate) use run_value::unit_bound_defect;
+pub use run_value::{ArgumentDefect, UnitBoundDefect};
 
 pub(crate) mod clause;
 pub use clause::{
@@ -300,17 +304,18 @@ mod protocol_structure;
 pub(crate) use native_result::reencode_clause_document as native_result_reencode_for_tests;
 pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{
-    item_run_result_value, read_native_run_result, read_native_run_result_bounded,
-    read_outcome_diagnostics, temporal_disposition_json, write_clause_run_result,
-    write_clause_run_result_for, CallLocation, CallLocusRecord, CallOrigin, ClauseRunRecord,
-    ClosureRead, CommandErrorRecord, CounterexampleRead, DimensionRead, EffectiveIdRead,
-    FairnessGranularityRead, FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead,
-    IndeterminateReasonRead, ItemRunOutcome, Located, ModelBindingRead, ModelStepRead,
-    ModelTransitionRead, NativeRunLimits, NativeRunOutcome, NativeRunReadError, NativeRunResult,
-    NativeRunResultError, OutcomeDiagnosticRead, ProgressValueRead, ProtocolAnalysisKind,
-    ProtocolAnalysisRecord, ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis,
-    ProtocolRecordError, ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef,
-    TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
+    item_run_result_value, read_labelled, read_native_run_result, read_native_run_result_bounded,
+    read_outcome_diagnostics, read_route_result, temporal_disposition_json,
+    write_clause_run_result, write_clause_run_result_for, CallLocation, CallLocusRecord,
+    CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord, CounterexampleRead,
+    DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
+    FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome,
+    Located, ModelBindingRead, ModelStepRead, ModelTransitionRead, NativeRunLimits,
+    NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
+    OutcomeDiagnosticRead, ProgressValueRead, ProtocolAnalysisKind, ProtocolAnalysisRecord,
+    ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError,
+    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord,
+    UndefinedLocusRead, UnsupportedDiagnostic,
 };
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{
@@ -319,6 +324,7 @@ pub use native_result::{
     ExtractionRegion, ExtractionSegment, ExtractionSegments, ExtractionSpan, FieldValue,
     FieldsView, OperationClause,
 };
+pub use native_result::{FormatMarker, Label, Labelled, RouteResult};
 pub use protocol_proof::{
     ProtocolProofCause, ProtocolProofCorrespondence, ProtocolProofDisposition,
     ProtocolProofRequest, ProtocolProofResult,
@@ -789,6 +795,9 @@ impl CompileRefusal {
                 | Setting::ExactProbMaxRationalBits
                 | Setting::ExactProbMaxPolicyIterations
                 | Setting::ExactProbMaxWitnessPaths
+                | Setting::ExactProbMaxClocks
+                | Setting::ExactProbMaxClockScale
+                | Setting::ExactProbMaxClockCap
                 | Setting::StatisticalMaxSamples
                 | Setting::StatisticalMaxDraws
                 | Setting::StatisticalMaxCycleSteps

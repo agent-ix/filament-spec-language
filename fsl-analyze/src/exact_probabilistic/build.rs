@@ -468,6 +468,30 @@ mod tests {
         assert_eq!(completed.edges[2].from, ProbStateId(1));
         assert_eq!(completed.edges.len(), 3);
     }
+
+    /// The error types the exact build returns directly as `Err` stay under
+    /// clippy's `result_large_err` default threshold of 128 bytes, so a large
+    /// payload is boxed at its variant and not paid for by every `Result`.
+    #[test]
+    fn returned_error_types_stay_under_the_large_err_threshold() {
+        use std::mem::size_of;
+
+        for (name, bytes) in [
+            ("ProductRefusal", size_of::<ProductRefusal>()),
+            (
+                "BudgetedProductError",
+                size_of::<super::BudgetedProductError>(),
+            ),
+            ("build::Halt", size_of::<super::Halt>()),
+            ("SweptStop", size_of::<super::SweptStop>()),
+            ("digital::Halt", super::super::digital::HALT_BYTES),
+        ] {
+            assert!(
+                bytes < 128,
+                "{name} is {bytes} bytes; box the payload of its widest variant"
+            );
+        }
+    }
 }
 
 /// Why the exploration ended before it was exhausted.
@@ -632,8 +656,11 @@ struct Swept {
 /// Why reading a swept state's steps stopped.
 enum SweptStop {
     /// Its expansion found a contract conjunction with no value, at the state
-    /// with this key.
-    Undefined(fsl_eval::simulation::model::UndefinedContract, StateKey),
+    /// with this key. The contract is boxed to keep `SweptStop` small.
+    Undefined(
+        Box<fsl_eval::simulation::model::UndefinedContract>,
+        StateKey,
+    ),
     Halt(Halt),
 }
 
@@ -1244,7 +1271,7 @@ impl Builder<'_, '_, '_, '_> {
             .clone()
             .filter(|_| !matches!(self.plan, Plan::Bounded(_)));
         let Some(contract) = contract else {
-            return ProductRefusal::UndecidedSuccessor(undecided).into();
+            return ProductRefusal::UndecidedSuccessor(Box::new(undecided)).into();
         };
         if self.key_policy.is_some() {
             return Halt::UndefinedReading(contract.cause);
@@ -1368,7 +1395,7 @@ impl Builder<'_, '_, '_, '_> {
                         if self.key_policy.is_some() {
                             return Err(Halt::UndefinedReading(contract.cause));
                         }
-                        return Err(self.swept_path(root, &swept, next, contract, state));
+                        return Err(self.swept_path(root, &swept, next, *contract, state));
                     }
                     Err(SweptStop::Halt(halt)) => return Err(halt),
                 }
@@ -1501,7 +1528,7 @@ impl Builder<'_, '_, '_, '_> {
                     }
                     Err(Unsteppable::UndecidedSuccessor(undecided)) => {
                         if let Some(contract) = undecided.undefined {
-                            return Err(SweptStop::Undefined(contract, undecided.state));
+                            return Err(SweptStop::Undefined(Box::new(contract), undecided.state));
                         }
                     }
                     Err(Unsteppable::NotMarkov(_)) => {}
@@ -1543,7 +1570,7 @@ impl Builder<'_, '_, '_, '_> {
                     }
                     Err(undecided) => {
                         if let Some(contract) = undecided.undefined {
-                            return Err(SweptStop::Undefined(contract, undecided.state));
+                            return Err(SweptStop::Undefined(Box::new(contract), undecided.state));
                         }
                     }
                 }

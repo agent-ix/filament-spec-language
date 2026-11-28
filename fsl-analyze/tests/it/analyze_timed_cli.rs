@@ -432,7 +432,8 @@ fn package_retx_elapsed_quantile_matches_source_route() {
 }
 
 /// FR-940-AC-39, TC-633: fair timed Retx keeps package/source parity at the
-/// current unresolved-dynamics boundary while region support is pending.
+/// current typed-incomplete boundary. QSL-3496 adds region fairness support
+/// that will replace this current-parity expectation with the exact verdict.
 #[trace("FR-940-AC-39", "TC-633")]
 #[test]
 fn package_retx_fair_mean_time_matches_source_route() {

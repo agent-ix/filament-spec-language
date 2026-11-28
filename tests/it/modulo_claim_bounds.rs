@@ -114,6 +114,7 @@ fn graph_type(graph: &CheckedGraph, key: NodeKey) -> ValueType {
 #[test]
 fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
         "modulo.native",
         SOURCE.as_bytes(),

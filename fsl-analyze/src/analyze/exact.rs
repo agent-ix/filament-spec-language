@@ -13,6 +13,7 @@ mod elapsed;
 mod instances;
 mod long_run;
 mod measure;
+mod region_walk;
 mod subsystem;
 mod undefined;
 
@@ -48,7 +49,9 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
-use super::items::{BROKEN, NOT_YET, admission};
+use region_walk::initial_walk;
+
+use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
@@ -149,6 +152,8 @@ pub(crate) enum ExactReport {
     Refuted(Box<ReproducedProbabilityWitness>, Box<ProbabilityWire>),
     /// The `on each` claim has no instance to read (FR-875).
     NoInstance,
+    /// The subject has no initial state (FR-125, FR-201 "Instancing outcomes").
+    NoInitialState,
     /// A semantic replay disagreed with the produced path evidence.
     ReplayParity,
     /// Replay refused the witness's semantic content.
@@ -234,6 +239,10 @@ impl ExactReport {
             }
             Self::NoInstance => (
                 TerminalRecord::inconclusive(index, backend, InconclusiveCause::NoInstance),
+                None,
+            ),
+            Self::NoInitialState => (
+                TerminalRecord::inconclusive(index, backend, InconclusiveCause::NoInitialState),
                 None,
             ),
             Self::ReplayParity => (
@@ -1106,6 +1115,7 @@ fn same_mean_time_choice(
         | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
         | (ProductAction::UnitDelay, ProductAction::UnitDelay)
         | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
+        | (ProductAction::EnterIdleTail, ProductAction::EnterIdleTail)
         | (ProductAction::IdleDelay, ProductAction::IdleDelay)
         | (ProductAction::IdleObserve, ProductAction::IdleObserve) => true,
         (
@@ -1426,6 +1436,27 @@ pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) ->
     run(request, cancel, None, None)
 }
 
+/// The report of an `over` claim with no admitted instance, by the one
+/// mapping of [`ModelSystem::claim_instances`] (`instance_stop`); `None` when
+/// the claim has instances, has no `over`, or the subject does not admit (the
+/// route's own admission then reports it).
+#[implements("FR-203-AC-20", "FR-203-AC-34")]
+fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
+    let over = request.claim.over.as_ref()?;
+    let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
+    let failure = system.claim_instances(&over.value_type).err()?;
+    Some(match instance_stop(failure) {
+        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
+            EngineReport::Exact(Box::new(ExactReport::NoInstance))
+        }
+        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => {
+            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+        }
+        InstanceStop::Inconclusive(_) => broken(),
+        InstanceStop::Refused(refusal) => EngineReport::Refused(refusal),
+    })
+}
+
 #[implements(
     "FR-203-AC-29",
     "FR-203-AC-30",
@@ -1449,6 +1480,11 @@ fn run(
         fsl_semantics::check::ClaimActivation::Each { .. }
     ) {
         return instances::run(request, cancel, tamper_witness);
+    }
+    // FR-125 instancing precedes every form check and `Plan::of`, so a claim
+    // with no instance settles by its cause whatever its form.
+    if let Some(report) = instancing_stop(&request, cancel) {
+        return report;
     }
     if matches!(
         &request.claim.form,
@@ -2670,6 +2706,12 @@ fn checked_report(
                     evidence: None,
                 }))
             }
+            ExactProbabilityCertificateCheck::NoInitialState => {
+                EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+            }
+            ExactProbabilityCertificateCheck::NoInstance => {
+                EngineReport::Exact(Box::new(ExactReport::NoInstance))
+            }
             ExactProbabilityCertificateCheck::Rejected(rejection) => {
                 let rule = match rejection.rule {
                     ProbabilityCertificateRule::InequalityFails => CertificateRule::InequalityFails,
@@ -2787,6 +2829,8 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
         | ProbabilityDocumentError::MalformedMember(_)
         | ProbabilityDocumentError::Malformed
         | ProbabilityDocumentError::MissingMember(_)
+        | ProbabilityDocumentError::MissingMemberAt { .. }
+        | ProbabilityDocumentError::UnknownMember { .. }
         | ProbabilityDocumentError::Noncanonical
         | ProbabilityDocumentError::IdentityMismatch
         | ProbabilityDocumentError::ObjectiveMismatch
@@ -4036,6 +4080,7 @@ fn replay_produced_witness(
                             | fsl_replay::ProductAction::TerminalStutter
                             | fsl_replay::ProductAction::UnitDelay
                             | fsl_replay::ProductAction::EnterIdleDelay
+                            | fsl_replay::ProductAction::EnterIdleTail
                             | fsl_replay::ProductAction::IdleDelay
                             | fsl_replay::ProductAction::IdleObserve
                     ) {
@@ -4347,6 +4392,7 @@ fn canonical_action(
         AnalyzerAction::TerminalStutter => fsl_replay::ProductAction::TerminalStutter,
         AnalyzerAction::UnitDelay => fsl_replay::ProductAction::UnitDelay,
         AnalyzerAction::EnterIdleDelay => fsl_replay::ProductAction::EnterIdleDelay,
+        AnalyzerAction::EnterIdleTail => fsl_replay::ProductAction::EnterIdleTail,
         AnalyzerAction::IdleDelay => fsl_replay::ProductAction::IdleDelay,
         AnalyzerAction::IdleObserve => fsl_replay::ProductAction::IdleObserve,
         AnalyzerAction::WorkloadResolve { identity, delay } => {
@@ -4509,12 +4555,21 @@ fn replay_timed_paths(
         Ok(key) => key,
         Err(error) => return document_failure(error, subject),
     };
+    let region = region_walk::is_region_key(&initial_key);
     let mut paths = Vec::with_capacity(produced.paths.len());
     for path in produced.paths {
         let mut previous_key = initial_key.clone();
         let mut state = first.clone();
+        let mut walk = if region {
+            match initial_walk(system, claim) {
+                Some(walk) => Some(walk),
+                None => return not_yet(),
+            }
+        } else {
+            None
+        };
         let mut steps = Vec::with_capacity(path.steps.len());
-        for step in path.steps {
+        for mut step in path.steps {
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
                     return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
@@ -4527,6 +4582,15 @@ fn replay_timed_paths(
                 Ok(key) => key,
                 Err(error) => return document_failure(error, subject),
             };
+            // A region delay edge has no fixed delay: the realiser gives it the
+            // exact delay that puts the threaded valuation in the target region.
+            if let Some(walk) = walk.as_ref() {
+                match walk.elapsed_of(system, claim, &step.action, &post_key, &step.elapsed) {
+                    Some(elapsed) => step.elapsed = elapsed,
+                    None => return not_yet(),
+                }
+            }
+            let mut stepped = None;
             let choice = match canonical_action(system, product, &step.action, &key_of) {
                 Ok(choice) => choice,
                 Err(error) => return document_failure(error, subject),
@@ -4567,7 +4631,7 @@ fn replay_timed_paths(
                                     .then(|| (transition, draw.random.clone(), post))
                             })
                         });
-                    match found {
+                    match found.filter(|_| walk.is_none()) {
                         Some((transition, random, post)) => {
                             let resume = post.clone();
                             (
@@ -4582,11 +4646,12 @@ fn replay_timed_paths(
                             // A clock-guarded operation is not enabled at the bare
                             // model state; take its step from the timed state the
                             // previous key names.
-                            let (transition, post, resume) = match timed_step_for(
+                            let (transition, post, resume, clocks) = match timed_step_for(
                                 system,
                                 claim,
                                 &state,
                                 &previous_key,
+                                walk.as_ref().map(|walk| &walk.clocks),
                                 Some(identity),
                                 &step.elapsed,
                                 wanted.as_ref(),
@@ -4596,6 +4661,7 @@ fn replay_timed_paths(
                                     return timed_step_failure(failure, cancel, subject);
                                 }
                             };
+                            stepped = Some(clocks);
                             (
                                 Some(identity.clone()),
                                 transition,
@@ -4611,11 +4677,12 @@ fn replay_timed_paths(
                     // instant, so its model state may be several transitions
                     // beyond the source state's discrete value.
                     let wanted = timed_key_discrete(&post_key);
-                    let (_, post, resume) = match timed_step_for(
+                    let (_, post, resume, clocks) = match timed_step_for(
                         system,
                         claim,
                         &state,
                         &previous_key,
+                        walk.as_ref().map(|walk| &walk.clocks),
                         None,
                         &step.elapsed,
                         wanted.as_ref(),
@@ -4623,10 +4690,14 @@ fn replay_timed_paths(
                         Ok(found) => found,
                         Err(failure) => return timed_step_failure(failure, cancel, subject),
                     };
+                    stepped = Some(clocks);
                     (None, None, None, post, resume)
                 }
                 _ => (None, None, None, state.clone(), state.clone()),
             };
+            if let Some(walk) = walk.as_mut() {
+                walk.advance(&step.elapsed, stepped);
+            }
             let next_key = post_key.clone();
             steps.push(ProbabilityWitnessStep {
                 choice,
@@ -4706,17 +4777,20 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 /// chain (what the product key names, and where the next step starts).
 /// When a timed edge leaves the discrete state unchanged, it returns no
 /// transition.
-/// A previous key that is a region key, or a chain still open after `CHAIN`
-/// operations, is [`TimedStepFailure::Unbuilt`] (a region refutation through a
-/// clock-guarded step therefore settles not-yet); a step expansion or key
+/// A region key names a region, not a valuation (D-001): the caller threads the
+/// valuation itself through `threaded`, recomputed from the stated delays. A
+/// previous digital key is read as before. A chain still open after `CHAIN`
+/// operations is [`TimedStepFailure::Unbuilt`]; a step expansion or key
 /// encoding that stops names its stop; only a search that exhausted every
 /// chain without reaching the wanted state is a fault.
 #[implements("FR-204-AC-21")]
+#[allow(clippy::too_many_arguments)]
 fn timed_step_for(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     state: &fsl_eval::simulation::model::ModelSimState,
     previous: &ProbabilityProductKey,
+    threaded: Option<&fsl_eval::simulation::model::ClockValuation>,
     identity: Option<&fsl_eval::simulation::model::ScheduledIdentity>,
     elapsed: &Rational,
     wanted: Option<&serde_json::Value>,
@@ -4725,12 +4799,16 @@ fn timed_step_for(
         Option<filament_semantic_value::model_transition::ModelTransition>,
         fsl_eval::simulation::model::ModelSimState,
         fsl_eval::simulation::model::ModelSimState,
+        fsl_eval::simulation::model::ClockValuation,
     ),
     TimedStepFailure,
 > {
     use fsl_eval::simulation::model::{TimedState, TimedSystem};
-    let valuation =
-        fsl_replay::digital_key_clocks(system, claim, previous).ok_or(TimedStepFailure::Unbuilt)?;
+    let valuation = match threaded {
+        Some(threaded) => threaded.clone(),
+        None => fsl_replay::digital_key_clocks(system, claim, previous)
+            .ok_or(TimedStepFailure::Unbuilt)?,
+    };
     let timed = TimedSystem::new(system, claim.subject.alias.as_str())
         .map_err(TimedStepFailure::Subject)?;
     // A tie among the zero-time operations of one instant: the product never
@@ -4745,6 +4823,7 @@ fn timed_step_for(
         Option<filament_semantic_value::model_transition::ModelTransition>,
         fsl_eval::simulation::model::ModelSimState,
         fsl_eval::simulation::model::ModelSimState,
+        fsl_eval::simulation::model::ClockValuation,
     );
     // The chain found, or whether the search stopped with chains still open.
     let reaches = |from: TimedState| -> Result<Result<Found, bool>, TimedStepFailure> {
@@ -4766,7 +4845,7 @@ fn timed_step_for(
                         serde_json::from_slice(&key).map_err(|_| TimedStepFailure::Fault)?;
                     if Some(&discrete) == wanted {
                         let state = at.discrete().clone();
-                        return Ok(Ok((None, state.clone(), state)));
+                        return Ok(Ok((None, state.clone(), state, at.clocks().clone())));
                     }
                 }
                 let steps = timed.steps(&at).map_err(TimedStepFailure::Stopped)?;
@@ -4792,7 +4871,12 @@ fn timed_step_for(
                         serde_json::from_slice(&key).map_err(|_| TimedStepFailure::Fault)?;
                     if Some(&discrete) == wanted {
                         let (transition, after_first) = first.ok_or(TimedStepFailure::Fault)?;
-                        return Ok(Ok((Some(transition), after_first, post.discrete().clone())));
+                        return Ok(Ok((
+                            Some(transition),
+                            after_first,
+                            post.discrete().clone(),
+                            post.clocks().clone(),
+                        )));
                     }
                     next.push((post, first));
                 }

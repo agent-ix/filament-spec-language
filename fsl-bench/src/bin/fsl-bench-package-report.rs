@@ -1,19 +1,151 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Run and report the NFR-141 package A/B measurement session.
 
+use fsl_bench::package::ReplayProbeRow;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SIZES: [usize; 3] = [1, 10, 100];
-const AXES: [&str; 3] = ["package/emit", "package/read", "replay/request"];
+const AXES: [Axis; 3] = [Axis::PackageEmit, Axis::PackageRead, Axis::ReplayRequest];
 const ROUNDS: u8 = 5;
 const MARKER: &str = "package-run-start-nanos";
+
+/// One side of the A/B session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum Side {
+    A,
+    B,
+}
+
+impl fmt::Display for Side {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::A => "A",
+            Self::B => "B",
+        })
+    }
+}
+
+/// A timed package axis, named as its Criterion benchmark group.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+enum Axis {
+    #[serde(rename = "package/emit")]
+    PackageEmit,
+    #[serde(rename = "package/read")]
+    PackageRead,
+    #[serde(rename = "replay/request")]
+    ReplayRequest,
+}
+
+impl Axis {
+    fn name(self) -> &'static str {
+        match self {
+            Self::PackageEmit => "package/emit",
+            Self::PackageRead => "package/read",
+            Self::ReplayRequest => "replay/request",
+        }
+    }
+
+    /// The axis a command-line word names.
+    #[ix_trace_rs::string_edge]
+    fn parse(word: &str) -> Option<Self> {
+        AXES.into_iter().find(|axis| axis.name() == word)
+    }
+
+    /// The unit one estimate of this axis is measured in.
+    fn unit(self) -> &'static str {
+        match self {
+            Self::ReplayRequest => "ms/request",
+            Self::PackageEmit | Self::PackageRead => "ms/package",
+        }
+    }
+
+    /// Whether the report fits a M=1->10->100 scaling exponent to this axis.
+    fn has_scaling_exponent(self) -> bool {
+        matches!(self, Self::PackageEmit | Self::PackageRead)
+    }
+}
+
+impl fmt::Display for Axis {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// One per-cell A/B measurement: a timed axis, or the replay/request peak
+/// RSS probe.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Cell {
+    Timing(Axis),
+    Rss,
+}
+
+impl Cell {
+    /// The cell a command-line word names: an axis name, or `rss`.
+    #[ix_trace_rs::string_edge]
+    fn parse(word: &str) -> Option<Self> {
+        if word == "rss" {
+            Some(Self::Rss)
+        } else {
+            Axis::parse(word).map(Self::Timing)
+        }
+    }
+}
+
+impl fmt::Display for Cell {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Timing(axis) => axis.fmt(formatter),
+            Self::Rss => formatter.write_str("rss"),
+        }
+    }
+}
+
+/// The Cargo target kinds this report builds.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum TargetKind {
+    Bench,
+    Bin,
+    #[serde(other)]
+    Other,
+}
+
+impl fmt::Display for TargetKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Bench => "bench",
+            Self::Bin => "bin",
+            Self::Other => "other",
+        })
+    }
+}
+
+/// The Cargo `--message-format=json` messages this report reads. Cargo owns
+/// this extensible format; only the fields used here are read.
+#[derive(Deserialize)]
+#[serde(tag = "reason", rename_all = "kebab-case")]
+enum CargoMessage {
+    CompilerArtifact {
+        target: CargoTarget,
+        executable: Option<PathBuf>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+struct CargoTarget {
+    name: String,
+    kind: Vec<TargetKind>,
+}
 
 #[ix_trace_rs::string_edge]
 fn main() -> Result<(), Box<dyn Error>> {
@@ -45,10 +177,12 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
         }
         "report" => report_single(target, None),
         "report-axis" => {
-            let axis = arguments
+            let word = arguments
                 .next()
                 .ok_or_else(|| io::Error::other("report-axis requires one axis name"))?;
-            report_single(target, Some(&axis))
+            let axis = Axis::parse(&word)
+                .ok_or_else(|| io::Error::other(format!("unknown package axis: {word}")))?;
+            report_single(target, Some(axis))
         }
         "run-ab" => {
             let a_bench_target = required_path(&mut arguments, "A Criterion target directory")?;
@@ -71,9 +205,15 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             Ok(())
         }
         "run-ab-cell" => {
-            let axis = arguments
+            let word = arguments
                 .next()
                 .ok_or_else(|| io::Error::other("run-ab-cell requires an axis or rss"))?;
+            let cell = Cell::parse(&word).ok_or_else(|| {
+                io::Error::other(format!(
+                    "unknown package axis {word:?}; expected one of {:?} or rss",
+                    AXES.map(Axis::name)
+                ))
+            })?;
             let size = arguments
                 .next()
                 .ok_or_else(|| io::Error::other("run-ab-cell requires M"))?
@@ -85,14 +225,18 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             let a_results_dir = required_path(&mut arguments, "A results directory")?;
             let b_results_dir = required_path(&mut arguments, "B results directory")?;
             run_ab_cell(
-                &axis,
+                cell,
                 size,
-                &a_bench_target,
-                &b_bench_target,
-                &a_probe_target,
-                &b_probe_target,
-                &a_results_dir,
-                &b_results_dir,
+                &CellSide {
+                    bench_target: &a_bench_target,
+                    probe_target: &a_probe_target,
+                    results_dir: &a_results_dir,
+                },
+                &CellSide {
+                    bench_target: &b_bench_target,
+                    probe_target: &b_probe_target,
+                    results_dir: &b_results_dir,
+                },
                 target,
             )
             .map_err(io::Error::other)?;
@@ -104,7 +248,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
                 (
                     &["--release", "-p", "fsl-bench", "--bench", "package"][..],
                     "package",
-                    "bench",
+                    TargetKind::Bench,
                     "package-bench-executable",
                 )
             } else {
@@ -119,7 +263,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
                         "fsl-bench-probe",
                     ][..],
                     "fsl-bench-probe",
-                    "bin",
+                    TargetKind::Bin,
                     "package-probe-executable",
                 )
             };
@@ -160,9 +304,33 @@ fn required_path(
         .ok_or_else(|| io::Error::other(format!("missing {label}")))
 }
 
+/// One side's recorded build targets and the directory its per-cell results go to.
+struct CellSide<'a> {
+    bench_target: &'a Path,
+    probe_target: &'a Path,
+    results_dir: &'a Path,
+}
+
+/// The executables one side's round runs and the paths it writes.
+#[derive(Clone, Copy)]
+struct SideRoundPaths<'a> {
+    bench: &'a Path,
+    probe: &'a Path,
+    criterion_home: &'a Path,
+    result_path: &'a Path,
+}
+
+/// The Criterion filters and sizes a round measures, and whether it runs the replay RSS probes.
+#[derive(Clone, Copy)]
+struct RoundSelection<'a> {
+    axis_filters: &'a [(Axis, &'a str)],
+    sizes: &'a [usize],
+    include_replay_probes: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct SideResults {
-    side: String,
+    side: Side,
     session_id: String,
     rounds: Vec<RoundResult>,
 }
@@ -179,7 +347,7 @@ struct RoundResult {
     number: u8,
     load_before: Measurement<LoadAverage>,
     load_after: Measurement<LoadAverage>,
-    axes: BTreeMap<String, BTreeMap<usize, Measurement<CriterionEstimate>>>,
+    axes: BTreeMap<Axis, BTreeMap<usize, Measurement<CriterionEstimate>>>,
     probes: BTreeMap<usize, Measurement<ProbeEstimate>>,
 }
 
@@ -250,12 +418,12 @@ fn run_ab(
     let a_probe = recorded_artifact(a_probe_target, "package-probe-executable")?;
     let b_probe = recorded_artifact(b_probe_target, "package-probe-executable")?;
     let mut a_results = SideResults {
-        side: "A".to_owned(),
+        side: Side::A,
         session_id: session_id.to_owned(),
         rounds: Vec::new(),
     };
     let mut b_results = SideResults {
-        side: "B".to_owned(),
+        side: Side::B,
         session_id: session_id.to_owned(),
         rounds: Vec::new(),
     };
@@ -265,38 +433,38 @@ fn run_ab(
         .map_err(|error| format!("create A Criterion directory: {error}"))?;
     fs::create_dir_all(&b_criterion_home)
         .map_err(|error| format!("create B Criterion directory: {error}"))?;
-    let mut run_round = |side: &str, round: u8| match side {
-        "A" => run_side_round(
+    let axis_filters = AXES.map(|axis| (axis, axis.name()));
+    let mut run_round = |side: Side, round: u8| match side {
+        Side::A => run_side_round(
             side,
             round,
-            &a_bench,
-            &a_probe,
-            &a_criterion_home,
-            a_result_path,
-            &[
-                ("package/emit", "package/emit"),
-                ("package/read", "package/read"),
-                ("replay/request", "replay/request"),
-            ],
-            &SIZES,
-            true,
+            &SideRoundPaths {
+                bench: &a_bench,
+                probe: &a_probe,
+                criterion_home: &a_criterion_home,
+                result_path: a_result_path,
+            },
+            RoundSelection {
+                axis_filters: &axis_filters,
+                sizes: &SIZES,
+                include_replay_probes: true,
+            },
         ),
-        "B" => run_side_round(
+        Side::B => run_side_round(
             side,
             round,
-            &b_bench,
-            &b_probe,
-            &b_criterion_home,
-            b_result_path,
-            &[
-                ("package/emit", "package/emit"),
-                ("package/read", "package/read"),
-                ("replay/request", "replay/request"),
-            ],
-            &SIZES,
-            true,
+            &SideRoundPaths {
+                bench: &b_bench,
+                probe: &b_probe,
+                criterion_home: &b_criterion_home,
+                result_path: b_result_path,
+            },
+            RoundSelection {
+                axis_filters: &axis_filters,
+                sizes: &SIZES,
+                include_replay_probes: true,
+            },
         ),
-        _ => unreachable!("the scheduled sides are A and B"),
     };
     run_scheduled_rounds(
         a_result_path,
@@ -312,11 +480,10 @@ fn read_session_id(target: &Path) -> Result<String, String> {
         .map_err(|error| format!("read A/B session marker: {error}; run start first"))
 }
 
-fn cell_filename(axis: &str, size: usize) -> String {
-    let label = if axis == "rss" {
-        "replay-request-rss".to_owned()
-    } else {
-        axis.replace('/', "-")
+fn cell_filename(cell: Cell, size: usize) -> String {
+    let label = match cell {
+        Cell::Rss => "replay-request-rss".to_owned(),
+        Cell::Timing(axis) => axis.name().replace('/', "-"),
     };
     format!("{label}-m-{size}.json")
 }
@@ -329,30 +496,23 @@ fn cell_filename(axis: &str, size: usize) -> String {
     "NFR-141-AC-5"
 )]
 fn run_ab_cell(
-    axis: &str,
+    cell: Cell,
     size: usize,
-    a_bench_target: &Path,
-    b_bench_target: &Path,
-    a_probe_target: &Path,
-    b_probe_target: &Path,
-    a_results_dir: &Path,
-    b_results_dir: &Path,
+    a_side: &CellSide<'_>,
+    b_side: &CellSide<'_>,
     target: &Path,
 ) -> Result<(), String> {
     if !SIZES.contains(&size) {
         return Err(format!("unsupported M={size}; expected one of {SIZES:?}"));
     }
-    let (axis_filters, sizes, include_replay_probes) = if axis == "rss" {
-        (&[][..], &[size][..], true)
-    } else if AXES.contains(&axis) {
-        (&[(axis, axis)][..], &[size][..], false)
-    } else {
-        return Err(format!(
-            "unknown package axis {axis:?}; expected one of {AXES:?} or rss"
-        ));
+    let axis_filters = match cell {
+        Cell::Rss => Vec::new(),
+        Cell::Timing(axis) => vec![(axis, axis.name())],
     };
-    let a_path = a_results_dir.join(cell_filename(axis, size));
-    let b_path = b_results_dir.join(cell_filename(axis, size));
+    let sizes = [size];
+    let include_replay_probes = cell == Cell::Rss;
+    let a_path = a_side.results_dir.join(cell_filename(cell, size));
+    let b_path = b_side.results_dir.join(cell_filename(cell, size));
     if a_path.exists() || b_path.exists() {
         return Err(format!(
             "refusing to overwrite per-cell result files: {} and {}",
@@ -361,10 +521,10 @@ fn run_ab_cell(
         ));
     }
     let session_id = read_session_id(target)?;
-    let a_bench = recorded_artifact(a_bench_target, "package-bench-executable")?;
-    let b_bench = recorded_artifact(b_bench_target, "package-bench-executable")?;
-    let a_probe = recorded_artifact(a_probe_target, "package-probe-executable")?;
-    let b_probe = recorded_artifact(b_probe_target, "package-probe-executable")?;
+    let a_bench = recorded_artifact(a_side.bench_target, "package-bench-executable")?;
+    let b_bench = recorded_artifact(b_side.bench_target, "package-bench-executable")?;
+    let a_probe = recorded_artifact(a_side.probe_target, "package-probe-executable")?;
+    let b_probe = recorded_artifact(b_side.probe_target, "package-probe-executable")?;
     let a_criterion_home = a_path.with_extension("criterion");
     let b_criterion_home = b_path.with_extension("criterion");
     if !include_replay_probes {
@@ -374,50 +534,56 @@ fn run_ab_cell(
             .map_err(|error| format!("create B Criterion directory: {error}"))?;
     }
     let mut a_results = SideResults {
-        side: "A".to_owned(),
+        side: Side::A,
         session_id: session_id.clone(),
         rounds: Vec::new(),
     };
     let mut b_results = SideResults {
-        side: "B".to_owned(),
+        side: Side::B,
         session_id,
         rounds: Vec::new(),
     };
-    let run_round = |side: &str, round: u8| {
-        let (bench, probe, criterion_home, result_path) = if side == "A" {
-            (&a_bench, &a_probe, &a_criterion_home, &a_path)
-        } else {
-            (&b_bench, &b_probe, &b_criterion_home, &b_path)
+    let run_round = |side: Side, round: u8| {
+        let (bench, probe, criterion_home, result_path) = match side {
+            Side::A => (&a_bench, &a_probe, &a_criterion_home, &a_path),
+            Side::B => (&b_bench, &b_probe, &b_criterion_home, &b_path),
         };
         run_side_round(
             side,
             round,
-            bench,
-            probe,
-            criterion_home,
-            result_path,
-            axis_filters,
-            sizes,
-            include_replay_probes,
+            &SideRoundPaths {
+                bench,
+                probe,
+                criterion_home,
+                result_path,
+            },
+            RoundSelection {
+                axis_filters: &axis_filters,
+                sizes: &sizes,
+                include_replay_probes,
+            },
         )
     };
     reserve_results(&a_path, &a_results)?;
     reserve_results(&b_path, &b_results)?;
     for round in 1..=ROUNDS {
-        a_results.rounds.push(run_round("A", round));
+        a_results.rounds.push(run_round(Side::A, round));
         persist_results(&a_path, &a_results)?;
-        b_results.rounds.push(run_round("B", round));
+        b_results.rounds.push(run_round(Side::B, round));
         persist_results(&b_path, &b_results)?;
     }
-    validate_cell(&a_results, "A", axis, size)?;
-    validate_cell(&b_results, "B", axis, size)?;
+    validate_cell(&a_results, Side::A, cell, size)?;
+    validate_cell(&b_results, Side::B, cell, size)?;
     let mut failures = Vec::new();
-    if axis == "rss" {
-        probe_values(&a_results, size, &mut failures);
-        probe_values(&b_results, size, &mut failures);
-    } else {
-        metric_values(&a_results, axis, size, &mut failures);
-        metric_values(&b_results, axis, size, &mut failures);
+    match cell {
+        Cell::Rss => {
+            probe_values(&a_results, size, &mut failures);
+            probe_values(&b_results, size, &mut failures);
+        }
+        Cell::Timing(axis) => {
+            metric_values(&a_results, axis, size, &mut failures);
+            metric_values(&b_results, axis, size, &mut failures);
+        }
     }
     for results in [&a_results, &b_results] {
         for round in &results.rounds {
@@ -457,24 +623,32 @@ fn report_ab_aggregate(
     target: &Path,
 ) -> Result<(), String> {
     let active_session_id = read_session_id(target)?;
-    let mut a = empty_side("A", String::new());
-    let mut b = empty_side("B", String::new());
+    let mut a = empty_side(Side::A, String::new());
+    let mut b = empty_side(Side::B, String::new());
     let mut seen_a = BTreeMap::new();
     let mut seen_b = BTreeMap::new();
-    for (axis, size) in AXES
+    for (cell, size) in AXES
         .into_iter()
-        .flat_map(|axis| SIZES.into_iter().map(move |size| (axis, size)))
-        .chain(std::iter::once_with(|| ("rss", 0)))
+        .flat_map(|axis| {
+            SIZES
+                .into_iter()
+                .map(move |size| (Cell::Timing(axis), size))
+        })
+        .chain(std::iter::once_with(|| (Cell::Rss, 0)))
     {
-        let sizes: &[usize] = if axis == "rss" { &SIZES } else { &[size] };
+        let single = [size];
+        let sizes: &[usize] = match cell {
+            Cell::Rss => &SIZES,
+            Cell::Timing(_) => &single,
+        };
         for &size in sizes {
-            let filename = cell_filename(axis, size);
+            let filename = cell_filename(cell, size);
             let a_path = a_results_dir.join(&filename);
             let b_path = b_results_dir.join(&filename);
             let a_cell = read_results(&a_path)?;
             let b_cell = read_results(&b_path)?;
-            validate_cell(&a_cell, "A", axis, size)?;
-            validate_cell(&b_cell, "B", axis, size)?;
+            validate_cell(&a_cell, Side::A, cell, size)?;
+            validate_cell(&b_cell, Side::B, cell, size)?;
             if a_cell.session_id != b_cell.session_id {
                 return Err(format!("A/B session ids differ for {filename}"));
             }
@@ -486,7 +660,7 @@ fn report_ab_aggregate(
             }
             for round in 0..usize::from(ROUNDS) {
                 println!(
-                    "cell={axis} M={size} round={} A_load={:?}->{:?} B_load={:?}->{:?}",
+                    "cell={cell} M={size} round={} A_load={:?}->{:?} B_load={:?}->{:?}",
                     round + 1,
                     a_cell.rounds[round].load_before.value,
                     a_cell.rounds[round].load_after.value,
@@ -513,8 +687,8 @@ fn report_ab_aggregate(
                     "per-cell files belong to different sessions at {filename}"
                 ));
             }
-            merge_cell(&mut a, &a_cell, axis, size)?;
-            merge_cell(&mut b, &b_cell, axis, size)?;
+            merge_cell(&mut a, &a_cell, cell, size)?;
+            merge_cell(&mut b, &b_cell, cell, size)?;
             *seen_a.entry(filename.clone()).or_insert(0usize) += 1;
             *seen_b.entry(filename).or_insert(0usize) += 1;
         }
@@ -527,9 +701,9 @@ fn report_ab_aggregate(
     report_ab(&a, &b)
 }
 
-fn empty_side(side: &str, session_id: String) -> SideResults {
+fn empty_side(side: Side, session_id: String) -> SideResults {
     SideResults {
-        side: side.to_owned(),
+        side,
         session_id,
         rounds: (1..=ROUNDS)
             .map(|number| RoundResult {
@@ -543,34 +717,37 @@ fn empty_side(side: &str, session_id: String) -> SideResults {
     }
 }
 
-fn validate_cell(results: &SideResults, side: &str, axis: &str, size: usize) -> Result<(), String> {
+fn validate_cell(results: &SideResults, side: Side, cell: Cell, size: usize) -> Result<(), String> {
     if results.side != side {
         return Err(format!(
             "{} per-cell file identifies side {}",
-            axis, results.side
+            cell, results.side
         ));
     }
     validate_rounds(results)?;
     for round in &results.rounds {
         if round.load_before.value.is_none() || round.load_after.value.is_none() {
             return Err(format!(
-                "side {side} {axis} M={size} round {} has no load average record",
+                "side {side} {cell} M={size} round {} has no load average record",
                 round.number
             ));
         }
-        let valid = if axis == "rss" {
-            round.axes.is_empty() && round.probes.len() == 1 && round.probes.contains_key(&size)
-        } else {
-            round.probes.is_empty()
-                && round.axes.len() == 1
-                && round
-                    .axes
-                    .get(axis)
-                    .is_some_and(|sizes| sizes.len() == 1 && sizes.contains_key(&size))
+        let valid = match cell {
+            Cell::Rss => {
+                round.axes.is_empty() && round.probes.len() == 1 && round.probes.contains_key(&size)
+            }
+            Cell::Timing(axis) => {
+                round.probes.is_empty()
+                    && round.axes.len() == 1
+                    && round
+                        .axes
+                        .get(&axis)
+                        .is_some_and(|sizes| sizes.len() == 1 && sizes.contains_key(&size))
+            }
         };
         if !valid {
             return Err(format!(
-                "side {side} {axis} M={size} round {} is not one exact cell",
+                "side {side} {cell} M={size} round {} is not one exact cell",
                 round.number
             ));
         }
@@ -580,11 +757,11 @@ fn validate_cell(results: &SideResults, side: &str, axis: &str, size: usize) -> 
 
 fn merge_cell(
     aggregate: &mut SideResults,
-    cell: &SideResults,
-    axis: &str,
+    cell_results: &SideResults,
+    cell: Cell,
     size: usize,
 ) -> Result<(), String> {
-    for (destination, source) in aggregate.rounds.iter_mut().zip(&cell.rounds) {
+    for (destination, source) in aggregate.rounds.iter_mut().zip(&cell_results.rounds) {
         if destination.load_before.value.is_some() || destination.load_after.value.is_some() {
             // Every cell has its own load envelope; keep the envelope for each cell by
             // requiring matching values only when it is the first populated entry.
@@ -592,16 +769,19 @@ fn merge_cell(
             destination.load_before = source.load_before.clone();
             destination.load_after = source.load_after.clone();
         }
-        if axis == "rss" {
-            destination
-                .probes
-                .insert(size, source.probes[&size].clone());
-        } else {
-            destination
-                .axes
-                .entry(axis.to_owned())
-                .or_default()
-                .insert(size, source.axes[axis][&size].clone());
+        match cell {
+            Cell::Rss => {
+                destination
+                    .probes
+                    .insert(size, source.probes[&size].clone());
+            }
+            Cell::Timing(axis) => {
+                destination
+                    .axes
+                    .entry(axis)
+                    .or_default()
+                    .insert(size, source.axes[&axis][&size].clone());
+            }
         }
     }
     Ok(())
@@ -610,9 +790,28 @@ fn merge_cell(
 fn ensure_only_expected_cells(directory: &Path) -> Result<(), String> {
     let expected = AXES
         .into_iter()
-        .flat_map(|axis| SIZES.into_iter().map(move |size| cell_filename(axis, size)))
-        .chain(SIZES.into_iter().map(|size| cell_filename("rss", size)))
+        .flat_map(|axis| {
+            SIZES
+                .into_iter()
+                .map(move |size| cell_filename(Cell::Timing(axis), size))
+        })
+        .chain(SIZES.into_iter().map(|size| cell_filename(Cell::Rss, size)))
         .collect::<std::collections::BTreeSet<_>>();
+    let observed = result_files(directory)?;
+    if observed != expected {
+        return Err(format!(
+            "{} expected exact per-cell file set; missing={:?}, extra={:?}",
+            directory.display(),
+            expected.difference(&observed).collect::<Vec<_>>(),
+            observed.difference(&expected).collect::<Vec<_>>()
+        ));
+    }
+    Ok(())
+}
+
+/// The names of the JSON result files in `directory`.
+#[ix_trace_rs::string_edge]
+fn result_files(directory: &Path) -> Result<std::collections::BTreeSet<String>, String> {
     let mut observed = std::collections::BTreeSet::new();
     for entry in
         fs::read_dir(directory).map_err(|error| format!("read {}: {error}", directory.display()))?
@@ -629,15 +828,7 @@ fn ensure_only_expected_cells(directory: &Path) -> Result<(), String> {
             }
         }
     }
-    if observed != expected {
-        return Err(format!(
-            "{} expected exact per-cell file set; missing={:?}, extra={:?}",
-            directory.display(),
-            expected.difference(&observed).collect::<Vec<_>>(),
-            observed.difference(&expected).collect::<Vec<_>>()
-        ));
-    }
-    Ok(())
+    Ok(observed)
 }
 
 fn recorded_artifact(target: &Path, filename: &str) -> Result<PathBuf, String> {
@@ -659,14 +850,14 @@ fn run_scheduled_rounds(
     b_result_path: &Path,
     a_results: &mut SideResults,
     b_results: &mut SideResults,
-    run_round: &mut impl FnMut(&str, u8) -> RoundResult,
+    run_round: &mut impl FnMut(Side, u8) -> RoundResult,
 ) -> Result<(), String> {
     persist_results(a_result_path, a_results)?;
     persist_results(b_result_path, b_results)?;
     for round in 1..=ROUNDS {
-        a_results.rounds.push(run_round("A", round));
+        a_results.rounds.push(run_round(Side::A, round));
         persist_results(a_result_path, a_results)?;
-        b_results.rounds.push(run_round("B", round));
+        b_results.rounds.push(run_round(Side::B, round));
         persist_results(b_result_path, b_results)?;
     }
     report_ab(a_results, b_results)
@@ -680,16 +871,22 @@ fn run_scheduled_rounds(
     "NFR-141-AC-5"
 )]
 fn run_side_round(
-    side: &str,
+    side: Side,
     number: u8,
-    bench: &Path,
-    probe: &Path,
-    criterion_home: &Path,
-    result_path: &Path,
-    axis_filters: &[(&str, &str)],
-    sizes: &[usize],
-    include_replay_probes: bool,
+    paths: &SideRoundPaths<'_>,
+    selection: RoundSelection<'_>,
 ) -> RoundResult {
+    let SideRoundPaths {
+        bench,
+        probe,
+        criterion_home,
+        result_path,
+    } = *paths;
+    let RoundSelection {
+        axis_filters,
+        sizes,
+        include_replay_probes,
+    } = selection;
     let load_before = load_average()
         .map(Measurement::success)
         .unwrap_or_else(|error| Measurement::failure(error, ""));
@@ -699,7 +896,7 @@ fn run_side_round(
         for &size in sizes {
             let baseline = format!(
                 "package-{side}-round-{number}-{}-{size}",
-                axis.replace('/', "-")
+                axis.name().replace('/', "-")
             );
             let exact_filter = if filter.ends_with(&format!("/{size}")) {
                 filter.to_owned()
@@ -737,7 +934,7 @@ fn run_side_round(
             };
             estimates.insert(size, result);
         }
-        axes.insert((*axis).to_owned(), estimates);
+        axes.insert(axis, estimates);
     }
     let mut probes = BTreeMap::new();
     if include_replay_probes {
@@ -786,7 +983,7 @@ fn build_artifact(
     target: &Path,
     cargo_args: &[&str],
     expected_name: &str,
-    expected_kind: &str,
+    expected_kind: TargetKind,
 ) -> Result<PathBuf, String> {
     let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -814,17 +1011,14 @@ fn build_artifact(
     }
     let mut artifact = None;
     for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
+        let Ok(CargoMessage::CompilerArtifact { target, executable }) =
+            serde_json::from_str::<CargoMessage>(line)
+        else {
             continue;
         };
-        if message["reason"] == "compiler-artifact"
-            && message["target"]["name"] == expected_name
-            && message["target"]["kind"]
-                .as_array()
-                .is_some_and(|kinds| kinds.iter().any(|kind| kind == expected_kind))
-        {
-            if let Some(executable) = message["executable"].as_str() {
-                artifact = Some(PathBuf::from(executable));
+        if target.name == expected_name && target.kind.contains(&expected_kind) {
+            if let Some(executable) = executable {
+                artifact = Some(executable);
             }
         }
     }
@@ -835,12 +1029,12 @@ fn build_artifact(
 
 fn criterion_estimate(
     root: &Path,
-    axis: &str,
+    axis: Axis,
     size: usize,
     baseline: &str,
 ) -> Result<CriterionEstimate, String> {
     let path = root
-        .join(axis.replace('/', "_"))
+        .join(axis.name().replace('/', "_"))
         .join(size.to_string())
         .join(baseline)
         .join("estimates.json");
@@ -865,54 +1059,25 @@ fn criterion_estimate(
 }
 
 fn parse_probe_estimate(output: &str, size: usize) -> Result<ProbeEstimate, String> {
-    let row = output
-        .lines()
-        .find(|line| line.starts_with("axis=replay/request "))
-        .ok_or_else(|| "probe output has no replay/request row".to_owned())?;
-    let mut fields = BTreeMap::new();
-    for part in row.split_whitespace() {
-        if let Some((name, value)) = part.split_once('=') {
-            fields.insert(name, value);
-        }
-    }
-    let number = |name: &str| {
-        fields
-            .get(name)
-            .ok_or_else(|| format!("probe report is missing {name}"))?
-            .parse::<f64>()
-            .map_err(|error| format!("probe report {name} is invalid: {error}"))
-    };
-    let exact = |name: &str, expected: &str| fields.get(name).copied() == Some(expected);
-    let probe_size = fields
-        .get("M")
-        .ok_or_else(|| "probe report is missing M".to_owned())?
-        .parse::<usize>()
-        .map_err(|error| format!("probe report M is invalid: {error}"))?;
-    if probe_size != size || !exact("source_documents", "1") || !exact("succeeded", "true") {
+    let row = ReplayProbeRow::find(output)?;
+    if row.count != size || row.source_documents != 1 || !row.succeeded {
         return Err(format!(
             "probe report has wrong size or unsuccessful result: {row}"
         ));
     }
-    let peak_rss_kib = fields
-        .get("peak_rss_kib")
-        .ok_or_else(|| "probe report is missing peak_rss_kib".to_owned())?
-        .parse::<u64>()
-        .map_err(|error| format!("probe report peak_rss_kib is invalid: {error}"))?;
-    let parse_calls_per_source_document = fields
-        .get("parse_calls_per_source_document")
-        .ok_or_else(|| "probe report is missing parse_calls_per_source_document".to_owned())?
-        .parse::<u64>()
-        .map_err(|error| format!("probe report parse-call count is invalid: {error}"))?;
-    if peak_rss_kib == 0 || parse_calls_per_source_document == 0 {
+    let Some(peak_rss_kib) = row.peak_rss_kib else {
+        return Err(format!("probe report has no peak RSS measurement: {row}"));
+    };
+    if peak_rss_kib == 0 || row.parse_calls_per_source_document == 0 {
         return Err(format!(
             "probe report contains a zero RSS or parse-call value: {row}"
         ));
     }
     Ok(ProbeEstimate {
-        milliseconds: number("wall_ms")?,
+        milliseconds: row.wall_ms,
         peak_rss_kib,
-        parse_calls_per_source_document,
-        source_documents: 1,
+        parse_calls_per_source_document: row.parse_calls_per_source_document,
+        source_documents: row.source_documents,
     })
 }
 
@@ -999,7 +1164,7 @@ fn read_results(path: &Path) -> Result<SideResults, String> {
     "NFR-141-AC-5"
 )]
 fn report_ab(a: &SideResults, b: &SideResults) -> Result<(), String> {
-    if a.side != "A" || b.side != "B" {
+    if a.side != Side::A || b.side != Side::B {
         return Err("A/B result files must identify sides A and B".to_owned());
     }
     if a.session_id != b.session_id {
@@ -1064,7 +1229,7 @@ fn report_ab(a: &SideResults, b: &SideResults) -> Result<(), String> {
                 }
             }
         }
-        if axis == "package/emit" || axis == "package/read" {
+        if axis.has_scaling_exponent() {
             report_exponents(a, b, axis, &mut failures);
         }
     }
@@ -1155,13 +1320,13 @@ fn validate_rounds(results: &SideResults) -> Result<(), String> {
 
 fn metric_values<'a>(
     side: &'a SideResults,
-    axis: &str,
+    axis: Axis,
     size: usize,
     failures: &mut Vec<String>,
 ) -> Option<Vec<&'a CriterionEstimate>> {
     let mut values = Vec::new();
     for round in &side.rounds {
-        match round.axes.get(axis).and_then(|sizes| sizes.get(&size)) {
+        match round.axes.get(&axis).and_then(|sizes| sizes.get(&size)) {
             Some(Measurement {
                 value: Some(value),
                 error: None,
@@ -1218,28 +1383,20 @@ fn probe_values<'a>(
     (values.len() == usize::from(ROUNDS)).then_some(values)
 }
 
-fn print_round_values(axis: &str, size: usize, a: &[f64], b: &[f64]) {
+fn print_round_values(axis: Axis, size: usize, a: &[f64], b: &[f64]) {
     for round in 0..usize::from(ROUNDS) {
         println!(
             "{axis} M={size} round={} A={:.6} B={:.6} unit={}",
             round + 1,
             a[round],
             b[round],
-            estimate_unit(axis)
+            axis.unit()
         );
     }
 }
 
-fn estimate_unit(axis: &str) -> &'static str {
-    if axis == "replay/request" {
-        "ms/request"
-    } else {
-        "ms/package"
-    }
-}
-
 fn metric_summary_line(
-    axis: &str,
+    axis: Axis,
     size: usize,
     a_median: f64,
     b_median: f64,
@@ -1248,7 +1405,7 @@ fn metric_summary_line(
     let decision = within_noise(a_median, b_median, noise);
     format!(
         "{axis} M={size} A_median={a_median:.6} B_median={b_median:.6} unit={} noise={:.2}% {}",
-        estimate_unit(axis),
+        axis.unit(),
         noise * 100.0,
         if decision { "pass" } else { "fail" }
     )
@@ -1270,14 +1427,14 @@ fn rss_summary_line(a_median_kib: f64, b_median_kib: f64, noise: f64) -> String 
     )
 }
 
-fn report_exponents(a: &SideResults, b: &SideResults, axis: &str, failures: &mut Vec<String>) {
+fn report_exponents(a: &SideResults, b: &SideResults, axis: Axis, failures: &mut Vec<String>) {
     let mut a_exponents = Vec::new();
     let mut b_exponents = Vec::new();
     for round_index in 0..usize::from(ROUNDS) {
         let get = |side: &SideResults, size: usize| {
             side.rounds[round_index]
                 .axes
-                .get(axis)
+                .get(&axis)
                 .and_then(|sizes| sizes.get(&size))
                 .and_then(|measurement| measurement.value.as_ref())
                 .map(|estimate| estimate.milliseconds)
@@ -1324,7 +1481,7 @@ fn report_exponents(a: &SideResults, b: &SideResults, axis: &str, failures: &mut
     }
 }
 
-fn exponent_summary_line(axis: &str, a_exponent: f64, b_exponent: f64) -> String {
+fn exponent_summary_line(axis: Axis, a_exponent: f64, b_exponent: f64) -> String {
     format!("{axis} scaling exponent median M=1->10->100 A={a_exponent:.6} B={b_exponent:.6}")
 }
 
@@ -1350,7 +1507,7 @@ fn median(values: &[f64]) -> f64 {
     let mut sorted = values.to_vec();
     sorted.sort_by(f64::total_cmp);
     let middle = sorted.len() / 2;
-    if sorted.len() % 2 == 0 {
+    if sorted.len().is_multiple_of(2) {
         (sorted[middle - 1] + sorted[middle]) / 2.0
     } else {
         sorted[middle]
@@ -1378,13 +1535,8 @@ fn session_noise(a: &[f64], b: &[f64], ci_ratio: impl Fn(usize) -> f64) -> f64 {
     (mad(a) / a_median).max(mad(b) / b_median).max(ci)
 }
 
-fn report_single(target: &Path, only_axis: Option<&str>) -> Result<(), Box<dyn Error>> {
+fn report_single(target: &Path, only_axis: Option<Axis>) -> Result<(), Box<dyn Error>> {
     let marker = fs::read_to_string(target.join(MARKER))?.parse::<u128>()?;
-    if let Some(axis) = only_axis {
-        if !AXES.contains(&axis) {
-            return Err(io::Error::other(format!("unknown package axis: {axis}")).into());
-        }
-    }
     println!("NFR-141 live Criterion estimates");
     println!("axis M unit estimate");
     let mut missing = Vec::new();
@@ -1399,12 +1551,7 @@ fn report_single(target: &Path, only_axis: Option<&str>) -> Result<(), Box<dyn E
                 continue;
             };
             let millis = nanos / 1_000_000.0;
-            let unit = if axis == "replay/request" {
-                "ms/request"
-            } else {
-                "ms/package"
-            };
-            println!("{axis} {size} {unit} {millis:.6}");
+            println!("{axis} {size} {} {millis:.6}", axis.unit());
             rows.push((size, millis));
         }
         if rows.len() == SIZES.len() {
@@ -1436,13 +1583,13 @@ fn report_single(target: &Path, only_axis: Option<&str>) -> Result<(), Box<dyn E
 
 fn single_estimate(
     target: &Path,
-    axis: &str,
+    axis: Axis,
     size: usize,
     marker: u128,
 ) -> Result<Option<f64>, Box<dyn Error>> {
     let path = target
         .join("criterion")
-        .join(axis.replace('/', "_"))
+        .join(axis.name().replace('/', "_"))
         .join(size.to_string())
         .join("new/estimates.json");
     let Ok(metadata) = fs::metadata(&path) else {
@@ -1464,11 +1611,16 @@ fn single_estimate(
 }
 
 #[cfg(test)]
+fn complete_probe_report(report: &str) -> bool {
+    parse_probe_estimate(report, 1).is_ok()
+}
+
+#[cfg(test)]
 mod tests {
     use super::{
-        AXES, CriterionEstimate, LoadAverage, Measurement, ProbeEstimate, ROUNDS, RoundResult,
-        SIZES, SideResults, complete_probe_report, exponent_summary_line, median,
-        metric_summary_line, report_ab_files, scaling_exponent, session_noise,
+        complete_probe_report, exponent_summary_line, median, metric_summary_line, report_ab_files,
+        scaling_exponent, session_noise, Axis, Cell, CriterionEstimate, LoadAverage, Measurement,
+        ProbeEstimate, RoundResult, Side, SideResults, TargetKind, AXES, ROUNDS, SIZES,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
@@ -1510,7 +1662,7 @@ mod tests {
         assert!((noise - 0.02).abs() < 1e-12, "CI width determines noise");
         assert!(!super::within_noise(100.0, 103.0, noise));
         assert!(!super::within_noise(50_000.0, 51_500.0, noise));
-        assert!(metric_summary_line("package/emit", 1, 100.0, 103.0, noise).ends_with("fail"));
+        assert!(metric_summary_line(Axis::PackageEmit, 1, 100.0, 103.0, noise).ends_with("fail"));
         assert!(super::rss_summary_line(50_000.0, 51_500.0, noise).ends_with("fail"));
     }
 
@@ -1526,24 +1678,28 @@ mod tests {
             &target_dir,
             &["-p", "fsl-bench", "--bench", "package"],
             "package",
-            "bench",
+            TargetKind::Bench,
         )
         .expect("Cargo JSON output identifies the package Criterion executable");
         let (root, result_path, _) = result_paths();
         let criterion_home = root.join("criterion");
         std::fs::create_dir_all(&criterion_home).expect("Criterion result directory creates");
         let round = super::run_side_round(
-            "A",
+            Side::A,
             1,
-            &bench,
-            Path::new("unused-probe"),
-            &criterion_home,
-            &result_path,
-            &[("package/emit", "package/emit/1")],
-            &[1],
-            false,
+            &super::SideRoundPaths {
+                bench: &bench,
+                probe: Path::new("unused-probe"),
+                criterion_home: &criterion_home,
+                result_path: &result_path,
+            },
+            super::RoundSelection {
+                axis_filters: &[(Axis::PackageEmit, "package/emit/1")],
+                sizes: &[1],
+                include_replay_probes: false,
+            },
         );
-        let estimate = round.axes["package/emit"][&1]
+        let estimate = round.axes[&Axis::PackageEmit][&1]
             .value
             .as_ref()
             .expect("--bench run writes a Criterion estimate");
@@ -1574,8 +1730,8 @@ mod tests {
     #[test]
     fn report_ab_reads_complete_five_round_matrices_and_summarizes_them() {
         let (root, a_path, b_path) = result_paths();
-        let a = synthetic_side("A", 1.0);
-        let b = synthetic_side("B", 0.99);
+        let a = synthetic_side(Side::A, 1.0);
+        let b = synthetic_side(Side::B, 0.99);
         super::persist_results(&a_path, &a).expect("A result file writes");
         super::persist_results(&b_path, &b).expect("B result file writes");
 
@@ -1586,7 +1742,7 @@ mod tests {
             assert!(round.load_after.value.is_some());
             assert_eq!(round.axes.len(), AXES.len());
             for axis in AXES {
-                assert_eq!(round.axes[axis].len(), SIZES.len());
+                assert_eq!(round.axes[&axis].len(), SIZES.len());
             }
             assert_eq!(round.probes.len(), SIZES.len());
         }
@@ -1596,7 +1752,7 @@ mod tests {
             .rounds
             .iter()
             .map(|round| {
-                round.axes["package/emit"][&10]
+                round.axes[&Axis::PackageEmit][&10]
                     .value
                     .as_ref()
                     .unwrap()
@@ -1607,7 +1763,7 @@ mod tests {
             .rounds
             .iter()
             .map(|round| {
-                round.axes["package/emit"][&10]
+                round.axes[&Axis::PackageEmit][&10]
                     .value
                     .as_ref()
                     .unwrap()
@@ -1617,12 +1773,12 @@ mod tests {
         let a_estimates = a
             .rounds
             .iter()
-            .map(|round| round.axes["package/emit"][&10].value.as_ref().unwrap())
+            .map(|round| round.axes[&Axis::PackageEmit][&10].value.as_ref().unwrap())
             .collect::<Vec<_>>();
         let b_estimates = b
             .rounds
             .iter()
-            .map(|round| round.axes["package/emit"][&10].value.as_ref().unwrap())
+            .map(|round| round.axes[&Axis::PackageEmit][&10].value.as_ref().unwrap())
             .collect::<Vec<_>>();
         let expected_noise = session_noise(&a_emit_m10, &b_emit_m10, |index| {
             super::max_ci_ratio(a_estimates[index]).max(super::max_ci_ratio(b_estimates[index]))
@@ -1631,7 +1787,7 @@ mod tests {
         assert_eq!(median(&b_emit_m10), 9.9);
         assert_eq!(
             metric_summary_line(
-                "package/emit",
+                Axis::PackageEmit,
                 10,
                 median(&a_emit_m10),
                 median(&b_emit_m10),
@@ -1648,7 +1804,7 @@ mod tests {
             "the 1→10→100 workload has linear scaling"
         );
         assert_eq!(
-            exponent_summary_line("package/emit", 1.0, 1.0),
+            exponent_summary_line(Axis::PackageEmit, 1.0, 1.0),
             "package/emit scaling exponent median M=1->10->100 A=1.000000 B=1.000000"
         );
 
@@ -1669,28 +1825,31 @@ mod tests {
     #[test]
     fn report_ab_retains_a_failed_loaded_round_and_rejects_substitution() {
         let (root, a_path, b_path) = result_paths();
-        let a_base = synthetic_side("A", 1.0);
-        let b_base = synthetic_side("B", 1.0);
+        let a_base = synthetic_side(Side::A, 1.0);
+        let b_base = synthetic_side(Side::B, 1.0);
         let mut a = SideResults {
-            side: "A".to_owned(),
+            side: Side::A,
             session_id: "test-session".to_owned(),
             rounds: Vec::new(),
         };
         let mut b = SideResults {
-            side: "B".to_owned(),
+            side: Side::B,
             session_id: "test-session".to_owned(),
             rounds: Vec::new(),
         };
-        let mut run_round = |side: &str, number: u8| {
-            let base = if side == "A" { &a_base } else { &b_base };
+        let mut run_round = |side: Side, number: u8| {
+            let base = match side {
+                Side::A => &a_base,
+                Side::B => &b_base,
+            };
             let mut round = base.rounds[usize::from(number - 1)].clone();
-            if side == "A" && number == 3 {
+            if side == Side::A && number == 3 {
                 round.load_before = Measurement::success(LoadAverage {
                     one_minute: 97.0,
                     five_minutes: 88.0,
                     fifteen_minutes: 79.0,
                 });
-                round.axes.get_mut("package/emit").unwrap().insert(
+                round.axes.get_mut(&Axis::PackageEmit).unwrap().insert(
                     10,
                     Measurement::failure("loaded round failed", "load=97.0; preserve this failure"),
                 );
@@ -1711,7 +1870,7 @@ mod tests {
                 .one_minute,
             97.0
         );
-        let failed = &retained.rounds[2].axes["package/emit"][&10];
+        let failed = &retained.rounds[2].axes[&Axis::PackageEmit][&10];
         assert_eq!(failed.error.as_deref(), Some("loaded round failed"));
         assert_eq!(
             failed.output.as_deref(),
@@ -1728,8 +1887,8 @@ mod tests {
     #[test]
     fn report_ab_rejects_a_parse_call_regression() {
         let (root, a_path, b_path) = result_paths();
-        let a = synthetic_side("A", 1.0);
-        let mut b = synthetic_side("B", 1.0);
+        let a = synthetic_side(Side::A, 1.0);
+        let mut b = synthetic_side(Side::B, 1.0);
         b.rounds[0]
             .probes
             .get_mut(&10)
@@ -1759,8 +1918,8 @@ mod tests {
     #[test]
     fn report_ab_rejects_timing_and_rss_regressions_beyond_noise() {
         let (timing_root, timing_a_path, timing_b_path) = result_paths();
-        let timing_a = synthetic_side("A", 1.0);
-        let timing_b = synthetic_side("B", 1.1);
+        let timing_a = synthetic_side(Side::A, 1.0);
+        let timing_b = synthetic_side(Side::B, 1.1);
         super::persist_results(&timing_a_path, &timing_a).expect("timing A results write");
         super::persist_results(&timing_b_path, &timing_b).expect("timing B results write");
         let timing_error = report_ab_files(&timing_a_path, &timing_b_path)
@@ -1770,8 +1929,8 @@ mod tests {
         std::fs::remove_dir_all(timing_root).expect("timing results are removed");
 
         let (rss_root, rss_a_path, rss_b_path) = result_paths();
-        let rss_a = synthetic_side("A", 1.0);
-        let mut rss_b = synthetic_side("B", 0.99);
+        let rss_a = synthetic_side(Side::A, 1.0);
+        let mut rss_b = synthetic_side(Side::B, 0.99);
         for round in &mut rss_b.rounds {
             for probe in round.probes.values_mut() {
                 probe.value.as_mut().unwrap().peak_rss_kib += 10_000;
@@ -1796,11 +1955,11 @@ mod tests {
     #[test]
     fn report_ab_rejects_missing_rows_and_incomplete_rounds() {
         let (root, a_path, b_path) = result_paths();
-        let a = synthetic_side("A", 1.0);
-        let mut missing = synthetic_side("B", 1.0);
+        let a = synthetic_side(Side::A, 1.0);
+        let mut missing = synthetic_side(Side::B, 1.0);
         missing.rounds[3]
             .axes
-            .get_mut("package/read")
+            .get_mut(&Axis::PackageRead)
             .unwrap()
             .remove(&10);
         missing.rounds[3].probes.remove(&100);
@@ -1835,22 +1994,23 @@ mod tests {
         std::fs::write(target_dir.join(super::MARKER), "live-session").unwrap();
         for axis in AXES {
             for size in SIZES {
-                write_synthetic_cell(&a_dir, axis, size, "A", "live-session", 1.0);
-                write_synthetic_cell(&b_dir, axis, size, "B", "live-session", 0.99);
+                let cell = Cell::Timing(axis);
+                write_synthetic_cell(&a_dir, cell, size, Side::A, "live-session", 1.0);
+                write_synthetic_cell(&b_dir, cell, size, Side::B, "live-session", 0.99);
             }
         }
         for size in SIZES {
-            write_synthetic_cell(&a_dir, "rss", size, "A", "live-session", 1.0);
-            write_synthetic_cell(&b_dir, "rss", size, "B", "live-session", 0.99);
+            write_synthetic_cell(&a_dir, Cell::Rss, size, Side::A, "live-session", 1.0);
+            write_synthetic_cell(&b_dir, Cell::Rss, size, Side::B, "live-session", 0.99);
         }
         super::report_ab_aggregate(&a_dir, &b_dir, &target_dir)
             .expect("the complete same-session matrix reports successfully");
 
-        let duplicate = b_dir.join(super::cell_filename("rss", 100));
+        let duplicate = b_dir.join(super::cell_filename(Cell::Rss, 100));
         let mut b_results = super::read_results(&duplicate).unwrap();
         b_results.session_id = "older-session".to_owned();
         super::persist_results(&duplicate, &b_results).unwrap();
-        let stale_a_path = a_dir.join(super::cell_filename("rss", 100));
+        let stale_a_path = a_dir.join(super::cell_filename(Cell::Rss, 100));
         let mut stale_a = super::read_results(&stale_a_path).unwrap();
         stale_a.session_id = "older-session".to_owned();
         super::persist_results(&stale_a_path, &stale_a).unwrap();
@@ -1866,33 +2026,34 @@ mod tests {
 
     fn write_synthetic_cell(
         directory: &Path,
-        axis: &str,
+        cell: Cell,
         size: usize,
-        side: &str,
+        side: Side,
         session_id: &str,
         multiplier: f64,
     ) {
         let mut results = synthetic_side(side, multiplier);
         results.session_id = session_id.to_owned();
         for round in &mut results.rounds {
-            round.axes.retain(|name, _| name == axis);
-            for sizes in round.axes.values_mut() {
-                sizes.retain(|candidate, _| *candidate == size);
-            }
-            round
-                .probes
-                .retain(|candidate, _| axis == "rss" && *candidate == size);
-            if axis != "rss" {
-                round.probes.clear();
-            } else {
-                round.axes.clear();
+            match cell {
+                Cell::Timing(axis) => {
+                    round.axes.retain(|name, _| *name == axis);
+                    for sizes in round.axes.values_mut() {
+                        sizes.retain(|candidate, _| *candidate == size);
+                    }
+                    round.probes.clear();
+                }
+                Cell::Rss => {
+                    round.axes.clear();
+                    round.probes.retain(|candidate, _| *candidate == size);
+                }
             }
         }
-        let path = directory.join(super::cell_filename(axis, size));
+        let path = directory.join(super::cell_filename(cell, size));
         super::persist_results(&path, &results).expect("synthetic per-cell result writes");
     }
 
-    fn synthetic_side(side: &str, multiplier: f64) -> SideResults {
+    fn synthetic_side(side: Side, multiplier: f64) -> SideResults {
         let rounds = (1..=ROUNDS)
             .map(|number| {
                 let round_factor = 1.0 + (f64::from(number) - 3.0) * 0.01;
@@ -1900,10 +2061,9 @@ mod tests {
                     .into_iter()
                     .map(|axis| {
                         let axis_factor = match axis {
-                            "package/emit" => 1.0,
-                            "package/read" => 0.5,
-                            "replay/request" => 2.0,
-                            _ => unreachable!(),
+                            Axis::PackageEmit => 1.0,
+                            Axis::PackageRead => 0.5,
+                            Axis::ReplayRequest => 2.0,
                         };
                         let estimates = SIZES
                             .into_iter()
@@ -1920,7 +2080,7 @@ mod tests {
                                 )
                             })
                             .collect::<BTreeMap<_, _>>();
-                        (axis.to_owned(), estimates)
+                        (axis, estimates)
                     })
                     .collect::<BTreeMap<_, _>>();
                 let probes = SIZES
@@ -1955,7 +2115,7 @@ mod tests {
             })
             .collect();
         SideResults {
-            side: side.to_owned(),
+            side,
             session_id: "test-session".to_owned(),
             rounds,
         }
@@ -1973,9 +2133,4 @@ mod tests {
         std::fs::create_dir_all(&root).expect("temporary result directory creates");
         (root.clone(), root.join("a.json"), root.join("b.json"))
     }
-}
-
-#[cfg(test)]
-fn complete_probe_report(report: &str) -> bool {
-    parse_probe_estimate(report, 1).is_ok()
 }

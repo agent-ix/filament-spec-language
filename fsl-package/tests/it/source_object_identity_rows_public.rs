@@ -30,7 +30,8 @@ fn checked_source_object(
     source: &[u8],
 ) -> (CheckedPackage, filament_contract_model::CheckedPackageV2) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:public-source-object-rows"),
         "program.native",
         source,

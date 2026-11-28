@@ -45,7 +45,8 @@ fn package(clauses: &str) -> CheckedPackage {
          model M = {:?};\n{clauses}",
         fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:abstraction"),
         "program.native",
         unit.as_bytes(),
