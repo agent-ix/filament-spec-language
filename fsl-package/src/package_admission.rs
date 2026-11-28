@@ -269,11 +269,19 @@ fn checked_package_definition_catalog(
             identity: role.identity().into(),
         });
     }
-    // The model header emits its selected rule manifest as a lock selection.
-    catalog.insert_selection(CheckedArtifactRef {
-        authority: "agent-ix".into(),
-        identity: ModelRole::RuleManifest.identity().into(),
-    });
+    // The model header emits the closed model-role set as lock selections.
+    for role in ModelRole::ALL {
+        if fsl_semantics::value::layer::HeaderLayer::ALL
+            .into_iter()
+            .any(|layer| layer.identity() == role.identity())
+        {
+            continue;
+        }
+        catalog.insert_selection(CheckedArtifactRef {
+            authority: "agent-ix".into(),
+            identity: role.identity().into(),
+        });
+    }
     for definition in extensions.iter() {
         if !definition.is_extension() {
             continue;
