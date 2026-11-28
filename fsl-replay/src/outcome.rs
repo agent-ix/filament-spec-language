@@ -4668,6 +4668,126 @@ mod tests {
         );
     }
 
+    #[trace("TC-770", "FR-663-AC-1", "FR-663-AC-2")]
+    #[test]
+    fn filament_outcome_parsed_round_trips() {
+        let source = SourceIdentity::new("agent-ix", "test:outcome");
+        let limits = SpineLimits::default();
+        let request = ParseRequest {
+            source: &source,
+            path: "unit.native",
+            bytes: FIXTURE.as_bytes(),
+        };
+        let result = parse(&request, limits.source, &Cancel::new());
+        let staged = result.as_ref().expect("the fixture parses");
+        let source_ref = staged.value().source().reference();
+        let parsed = crate::spine::ParseReport {
+            source: source_ref.clone(),
+            path: staged.value().source().path().to_owned(),
+            bytes: staged.value().source().text().len(),
+            limits: staged.value().syntax().effective_limits(),
+            tokens: staged.value().syntax().cst().tokens().len(),
+            nodes: staged.value().syntax().cst().nodes().len(),
+            work_units: staged.work().s1,
+        };
+        let document = OutcomeDocument::from_parse(&result);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "parse",
+                "last_stage": "S2",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {
+                    "kind": "parsed",
+                    "source": source_ref,
+                    "path": "unit.native",
+                    "bytes": FIXTURE.len().to_string(),
+                    "usage": [
+                        {"setting": "s1.input_bytes", "bound": parsed.limits.source_bytes.to_string(), "used": parsed.bytes.to_string()},
+                        {"setting": "s1.tokens", "bound": parsed.limits.tokens.to_string(), "used": parsed.tokens.to_string()},
+                        {"setting": "s1.nodes", "bound": parsed.limits.nodes.to_string(), "used": parsed.nodes.to_string()},
+                        {"setting": "s1.work_units", "bound": parsed.limits.work_units.to_string(), "used": parsed.work_units.to_string()}
+                    ]
+                }
+            }),
+        );
+    }
+
+    #[trace("TC-2178", "FR-286-AC-16")]
+    #[test]
+    fn filament_outcome_formatted_round_trips() {
+        let text = "module Formatted\n".to_owned();
+        let formatted: Result<Staged<String>, FormatRefusal> = Ok(Staged::new(text.clone()));
+        let document = OutcomeDocument::from_format(&formatted);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "format",
+                "last_stage": "S2",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "formatted", "text": text}
+            }),
+        );
+    }
+
+    #[trace("TC-2994", "FR-286-AC-22")]
+    #[test]
+    fn filament_outcome_exported_round_trips() {
+        let export = json!({"format": "filament-export/1", "items": [{"name": "counter"}]});
+        let document =
+            OutcomeDocument::new(Operation::Export, Some(OutcomeStage::S4), Category::Success)
+                .with_export(export.clone());
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "export",
+                "last_stage": "S4",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "exported", "export": export}
+            }),
+        );
+    }
+
+    #[trace("TC-3203", "FR-286-AC-39")]
+    #[test]
+    fn filament_outcome_packaged_round_trips() {
+        let document = OutcomeDocument::new(
+            Operation::Package,
+            Some(OutcomeStage::S4),
+            Category::Success,
+        )
+        .with_packaged(17, Some("out/package.json".to_owned()), None);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "package",
+                "last_stage": "S4",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "packaged", "package": {
+                    "bytes": 17,
+                    "output": "out/package.json",
+                    "handoff": null
+                }}
+            }),
+        );
+    }
+
     fn text_of(document: &OutcomeDocument) -> String {
         String::from_utf8(document.to_bytes().expect("encodes")).expect("is UTF-8")
     }

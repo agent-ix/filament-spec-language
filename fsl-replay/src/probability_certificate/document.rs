@@ -3196,6 +3196,48 @@ mod tests {
             accounting: crate::AccountingLimits::default().0,
         }
     }
+
+    pub(super) fn assert_backend_provider_schema(bytes: &[u8]) {
+        let provider_schema: Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/backend-provider-v1/schema.json")
+                .expect("the published backend-provider schema exists"),
+        )
+        .expect("the published provider schema is JSON");
+        let checked_package_schema: Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/checked-package-v2/schema.json")
+                .expect("the published checked-package schema exists"),
+        )
+        .expect("the published package schema is JSON");
+        let mut options = jsonschema::JSONSchema::options();
+        options
+            .with_draft(jsonschema::Draft::Draft202012)
+            .with_document(
+                "urn:filament:backend-provider:v1".to_owned(),
+                provider_schema,
+            )
+            .with_document(
+                "urn:filament:checked-package:v2".to_owned(),
+                checked_package_schema,
+            );
+        let schema = options
+            .compile(&json!({
+                "$ref": "urn:filament:backend-provider:v1#/$defs/ProbabilityCertificate"
+            }))
+            .expect("the published backend-provider schema compiles");
+        let wire: Value = serde_json::from_slice(bytes).expect("the certificate is JSON");
+        if let Err(errors) = schema.validate(&wire) {
+            let errors = errors
+                .map(|error| {
+                    format!(
+                        "{} at {}: {}",
+                        error.schema_path, error.instance_path, error
+                    )
+                })
+                .collect::<Vec<_>>();
+            panic!("certificate violates the published provider schema: {errors:?}");
+        };
+    }
+
     #[trace("TC-636", "FR-201-AC-21", "FR-201-AC-22")]
     #[test]
     fn reward_unit_descriptors_use_bounded_input_depth_parsing() {
@@ -3279,16 +3321,81 @@ mod tests {
         canonical(&value, limits().bytes).unwrap()
     }
 
-    #[trace("FR-201-AC-9")]
+    #[trace("FR-201-AC-9", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
     #[test]
-    fn closed_exact_document_preserves_every_component_and_canonical_bytes() {
-        let original = document();
+    fn exact_probability_certificate_round_trips() {
+        let mut original = document();
+        original.identity = ObligationIdentity::new(
+            crate::fixture_node(1),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            0,
+        );
         let bytes = write_probability_certificate(&original, limits(), &Cancel::new()).unwrap();
+        assert_backend_provider_schema(&bytes);
         let read = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
         assert_eq!(read, original);
         assert_eq!(
             write_probability_certificate(&read, limits(), &Cancel::new()).unwrap(),
             bytes
+        );
+    }
+
+    #[trace("FR-201-AC-9")]
+    #[test]
+    fn value_bounds_certificate_round_trips() {
+        let mut original = document();
+        original.identity = ObligationIdentity::new(
+            crate::fixture_node(1),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            0,
+        );
+        let cancel = Cancel::new();
+        let bytes =
+            write_value_bounds_certificate(&original, SubsystemBoundKind::Lower, limits(), &cancel)
+                .unwrap();
+        assert_backend_provider_schema(&bytes);
+        let decoded = read_value_bounds_probability_certificate(&bytes, limits(), &cancel).unwrap();
+        assert_eq!(
+            decoded,
+            ValueBoundsProbabilityCertificate {
+                document: original,
+                side: SubsystemBoundKind::Lower,
+                policy: None,
+            }
+        );
+    }
+
+    #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_probability_certificate_reader_refuses_unknown_and_missing_members_at_wire_locus(
+    ) {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let bytes =
+            write_value_bounds_certificate(&document(), SubsystemBoundKind::Lower, limits, &cancel)
+                .unwrap();
+        let mut unknown: Value = serde_json::from_slice(&bytes).unwrap();
+        unknown["unexpected"] = json!(true);
+        let unknown = canonical(&unknown, limits.bytes).unwrap();
+        assert_eq!(
+            read_value_bounds_probability_certificate(&unknown, limits, &cancel),
+            Err(ProbabilityDocumentError::UnknownMember {
+                locus: ProbabilityDocumentWireLocus {
+                    path: vec![ProbabilityDocumentPathSegment::Member("unexpected".into())],
+                },
+            })
+        );
+
+        let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
+        missing.as_object_mut().unwrap().remove("objective");
+        let missing = canonical(&missing, limits.bytes).unwrap();
+        assert_eq!(
+            read_value_bounds_probability_certificate(&missing, limits, &cancel),
+            Err(ProbabilityDocumentError::MissingMemberAt {
+                locus: ProbabilityDocumentWireLocus {
+                    path: vec![ProbabilityDocumentPathSegment::Member("objective".into())],
+                },
+            })
         );
     }
 
