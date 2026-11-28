@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-272-AC-6 to AC-9: the wire rules of `cargo xtask canonical-types`.
+//!
+//! One file's visit finds the string literals that equal a native format
+//! label, the `json!` objects that write a transition identity or a State
+//! locus by hand, and the strict `Deserialize` structs that a canonical wire
+//! type's member set repeats. Which file owns each wire type is decided by
+//! the caller, from the types.
+
+use std::collections::BTreeSet;
+
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use syn::visit::Visit;
+
+use super::{tagged, Rule, Site};
+
+/// One strict `Deserialize` struct, with its serde member names.
+pub(super) struct StructShape {
+    pub(super) ident: String,
+    pub(super) tagged: bool,
+    pub(super) strict: bool,
+    pub(super) flattened: bool,
+    pub(super) names: BTreeSet<String>,
+    pub(super) site: Site,
+}
+
+/// A type's `MEMBERS` const: the member names its owner writes.
+pub(super) struct MembersConst {
+    pub(super) ident: String,
+    pub(super) names: BTreeSet<String>,
+}
+
+/// A hit of the first three rules: the rule, what was written and where.
+pub(super) struct Hit {
+    pub(super) rule: Rule,
+    pub(super) written: String,
+    pub(super) site: Site,
+}
+
+/// What one file's visit holds.
+pub(super) struct WireVisit<'a> {
+    file: &'a str,
+    labels: &'a BTreeSet<&'a str>,
+    /// Whether the file is the label owner's, the transition owner's or the
+    /// State owner's, which the matching rule does not flag.
+    own_label: bool,
+    own_transition: bool,
+    own_state: bool,
+    pub(super) hits: Vec<Hit>,
+    pub(super) shapes: Vec<StructShape>,
+    pub(super) consts: Vec<MembersConst>,
+}
+
+impl<'a> WireVisit<'a> {
+    pub(super) fn new(
+        file: &'a str,
+        labels: &'a BTreeSet<&'a str>,
+        owned: (bool, bool, bool),
+    ) -> Self {
+        Self {
+            file,
+            labels,
+            own_label: owned.0,
+            own_transition: owned.1,
+            own_state: owned.2,
+            hits: Vec::new(),
+            shapes: Vec::new(),
+            consts: Vec::new(),
+        }
+    }
+
+    fn site(&self, line: usize) -> Site {
+        Site {
+            file: self.file.to_owned(),
+            line,
+        }
+    }
+
+    fn label(&mut self, text: &str, line: usize) {
+        if !self.own_label && self.labels.contains(text) {
+            let site = self.site(line);
+            self.hits.push(Hit {
+                rule: Rule::WireLabel,
+                written: text.to_owned(),
+                site,
+            });
+        }
+    }
+
+    /// The string literals and objects of a `json!` invocation's tokens.
+    fn json(&mut self, tokens: &TokenStream) {
+        for tree in tokens.clone() {
+            match tree {
+                TokenTree::Literal(literal) => {
+                    if let Ok(text) = syn::parse2::<syn::LitStr>(TokenStream::from(
+                        TokenTree::Literal(literal.clone()),
+                    )) {
+                        self.label(&text.value(), literal.span().start().line);
+                    }
+                }
+                TokenTree::Group(group) => {
+                    if group.delimiter() == Delimiter::Brace {
+                        self.object(&group.stream(), group.span().start().line);
+                    }
+                    self.json(&group.stream());
+                }
+                TokenTree::Ident(_) | TokenTree::Punct(_) => {}
+            }
+        }
+    }
+
+    /// One `json!` object: `"type": "transition"` among its members, or
+    /// `"key"` as its only member.
+    fn object(&mut self, body: &TokenStream, line: usize) {
+        let entries = entries(body);
+        let keys: Vec<Option<String>> = entries.iter().map(|entry| key(entry)).collect();
+        let transition = entries.iter().zip(&keys).any(|(entry, key)| {
+            key.as_deref() == Some("type") && value_literal(entry).as_deref() == Some("transition")
+        });
+        if transition && !self.own_transition {
+            let site = self.site(line);
+            self.hits.push(Hit {
+                rule: Rule::WireTransition,
+                written: "transition".to_owned(),
+                site,
+            });
+        }
+        if keys.len() == 1 && keys[0].as_deref() == Some("key") && !self.own_state {
+            let site = self.site(line);
+            self.hits.push(Hit {
+                rule: Rule::WireState,
+                written: "key".to_owned(),
+                site,
+            });
+        }
+    }
+}
+
+/// The comma-separated entries of an object body, empty ones dropped.
+fn entries(body: &TokenStream) -> Vec<Vec<TokenTree>> {
+    let mut entries = vec![Vec::new()];
+    for tree in body.clone() {
+        match &tree {
+            TokenTree::Punct(punct) if punct.as_char() == ',' => entries.push(Vec::new()),
+            _ => entries.last_mut().expect("one entry").push(tree),
+        }
+    }
+    entries.retain(|entry| !entry.is_empty());
+    entries
+}
+
+fn string_of(tree: &TokenTree) -> Option<String> {
+    let TokenTree::Literal(literal) = tree else {
+        return None;
+    };
+    syn::parse2::<syn::LitStr>(TokenStream::from(TokenTree::Literal(literal.clone())))
+        .ok()
+        .map(|text| text.value())
+}
+
+/// The string literal that opens an `"name": value` entry.
+fn key(entry: &[TokenTree]) -> Option<String> {
+    match entry {
+        [first, TokenTree::Punct(colon), ..] if colon.as_char() == ':' => string_of(first),
+        _ => None,
+    }
+}
+
+/// The value of an `"name": "literal"` entry, when it is one string literal.
+fn value_literal(entry: &[TokenTree]) -> Option<String> {
+    match entry {
+        [_, TokenTree::Punct(colon), value] if colon.as_char() == ':' => string_of(value),
+        _ => None,
+    }
+}
+
+/// Whether `attrs` hold `#[cfg(test)]`.
+fn cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .meta
+                .require_list()
+                .is_ok_and(|list| list.tokens.to_string() == "test")
+    })
+}
+
+impl<'ast> Visit<'ast> for WireVisit<'_> {
+    // Attributes hold doc text and serde names, not written documents.
+    fn visit_attribute(&mut self, _node: &'ast syn::Attribute) {}
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if !cfg_test(&node.attrs) {
+            syn::visit::visit_item_mod(self, node);
+        }
+    }
+
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        if !cfg_test(&node.attrs) {
+            syn::visit::visit_item_fn(self, node);
+        }
+    }
+
+    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        if cfg_test(&node.attrs) {
+            return;
+        }
+        if let syn::Type::Path(path) = &*node.self_ty {
+            if let Some(ident) = path.path.get_ident() {
+                for item in &node.items {
+                    if let syn::ImplItem::Const(constant) = item {
+                        if constant.ident == "MEMBERS" {
+                            if let Some(names) = string_array(&constant.expr) {
+                                self.consts.push(MembersConst {
+                                    ident: ident.to_string(),
+                                    names,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        syn::visit::visit_item_impl(self, node);
+    }
+
+    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
+        if cfg_test(&node.attrs) {
+            return;
+        }
+        if let Some(shape) = shape_of(node, self.file) {
+            self.shapes.push(shape);
+        }
+        syn::visit::visit_item_struct(self, node);
+    }
+
+    fn visit_expr_lit(&mut self, node: &'ast syn::ExprLit) {
+        if let syn::Lit::Str(text) = &node.lit {
+            self.label(&text.value(), text.span().start().line);
+        }
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        if node
+            .path
+            .segments
+            .last()
+            .is_some_and(|last| last.ident == "json")
+        {
+            self.json(&node.tokens);
+        }
+    }
+}
+
+fn string_array(expr: &syn::Expr) -> Option<BTreeSet<String>> {
+    let syn::Expr::Array(array) = expr else {
+        return None;
+    };
+    array
+        .elems
+        .iter()
+        .map(|elem| match elem {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(text),
+                ..
+            }) => Some(text.value()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The serde name of every member a `Deserialize` struct reads, when it
+/// derives `Deserialize` and has named fields.
+fn shape_of(node: &syn::ItemStruct, file: &str) -> Option<StructShape> {
+    let mut derives = false;
+    for attr in &node.attrs {
+        if attr.path().is_ident("derive") {
+            let _ = attr.parse_nested_meta(|meta| {
+                derives |= meta
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|last| last.ident == "Deserialize");
+                Ok(())
+            });
+        }
+    }
+    let syn::Fields::Named(fields) = &node.fields else {
+        return None;
+    };
+    if !derives {
+        return None;
+    }
+    let mut strict = false;
+    let mut rule = None;
+    for attr in node
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("serde"))
+    {
+        let _ = attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("deny_unknown_fields") {
+                strict = true;
+            } else if meta.path.is_ident("rename_all") {
+                rule = deserialize_name(&meta)?;
+            } else {
+                skip_value(&meta)?;
+            }
+            Ok(())
+        });
+    }
+    let mut flattened = false;
+    let mut names = BTreeSet::new();
+    for field in &fields.named {
+        let mut renamed = None;
+        let mut skipped = false;
+        for attr in field
+            .attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("serde"))
+        {
+            let _ = attr.parse_nested_meta(|meta| {
+                if meta.path.is_ident("flatten") {
+                    flattened = true;
+                } else if meta.path.is_ident("skip") || meta.path.is_ident("skip_deserializing") {
+                    skipped = true;
+                } else if meta.path.is_ident("rename") {
+                    renamed = deserialize_name(&meta)?;
+                } else {
+                    skip_value(&meta)?;
+                }
+                Ok(())
+            });
+        }
+        if skipped {
+            continue;
+        }
+        let ident = field.ident.as_ref()?.to_string();
+        let ident = ident.strip_prefix("r#").unwrap_or(&ident).to_owned();
+        names.insert(renamed.unwrap_or_else(|| match &rule {
+            Some(rule) => apply_case(rule, &ident),
+            None => ident,
+        }));
+    }
+    Some(StructShape {
+        ident: node.ident.to_string(),
+        tagged: tagged(&node.attrs),
+        strict,
+        flattened,
+        names,
+        site: Site {
+            file: file.to_owned(),
+            line: node.ident.span().start().line,
+        },
+    })
+}
+
+/// `= "name"` or `(deserialize = "name", ..)` after a serde key.
+fn deserialize_name(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<Option<String>> {
+    if meta.input.peek(syn::Token![=]) {
+        let text: syn::LitStr = meta.value()?.parse()?;
+        return Ok(Some(text.value()));
+    }
+    let mut name = None;
+    meta.parse_nested_meta(|inner| {
+        if inner.path.is_ident("deserialize") {
+            let text: syn::LitStr = inner.value()?.parse()?;
+            name = Some(text.value());
+        } else {
+            skip_value(&inner)?;
+        }
+        Ok(())
+    })?;
+    Ok(name)
+}
+
+/// Consume the value of a serde key the reader does not use.
+fn skip_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+    if meta.input.peek(syn::Token![=]) {
+        let _: syn::Expr = meta.value()?.parse()?;
+    } else if meta.input.peek(syn::token::Paren) {
+        let content;
+        syn::parenthesized!(content in meta.input);
+        let _: TokenStream = content.parse()?;
+    }
+    Ok(())
+}
+
+/// A serde `rename_all` rule applied to a snake-case field name.
+fn apply_case(rule: &str, name: &str) -> String {
+    let words: Vec<&str> = name.split('_').filter(|word| !word.is_empty()).collect();
+    let capital = |word: &str| {
+        let mut chars = word.chars();
+        chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        })
+    };
+    match rule {
+        "lowercase" => name.to_lowercase(),
+        "UPPERCASE" => name.to_uppercase(),
+        "PascalCase" => words.iter().map(|word| capital(word)).collect(),
+        "camelCase" => words
+            .iter()
+            .enumerate()
+            .map(|(index, word)| {
+                if index == 0 {
+                    (*word).to_owned()
+                } else {
+                    capital(word)
+                }
+            })
+            .collect(),
+        "SCREAMING_SNAKE_CASE" => name.to_uppercase(),
+        "kebab-case" => name.replace('_', "-"),
+        "SCREAMING-KEBAB-CASE" => name.to_uppercase().replace('_', "-"),
+        _ => name.to_owned(),
+    }
+}
