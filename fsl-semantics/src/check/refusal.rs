@@ -3984,10 +3984,13 @@ impl CheckCause {
                 Code::UnsupportedConstruct
             }
             Self::UntypedMember(_) => Code::IllTyped,
-            Self::StateModel(cause) => match &cause.cause {
-                Self::UnknownField { .. } => Code::MissingDeclaration,
-                inner => inner.code(),
-            },
+            Self::StateModel(cause) => {
+                if let Self::UnknownField { .. } = &cause.cause {
+                    Code::MissingDeclaration
+                } else {
+                    cause.cause.code()
+                }
+            }
             Self::TypeInvariant(cause) => cause.cause.code(),
             Self::Terminal(cause) => cause.cause.code(),
             Self::TerminalWithoutObjectType { .. }
@@ -4328,6 +4331,29 @@ impl SemanticCheckRefusal {
 mod tests {
     use super::{CheckCause, CheckingLimitKind, CheckingStage, KeyFault, Setting, StageLimitCause};
     use fsl_foundation::diagnostic::Code;
+    use ix_trace_rs::trace;
+
+    /// A state-model refusal reports the code of the cause it wraps, except
+    /// an unknown field, which is a missing declaration there.
+    #[test]
+    #[trace("FR-363-AC-9")]
+    fn state_model_refusal_maps_its_inner_cause() {
+        use crate::check::state_model::StateModelRefusal;
+
+        let wrap = |cause| {
+            CheckCause::StateModel(Box::new(StateModelRefusal {
+                cause,
+                receiver: None,
+            }))
+        };
+        let unknown_field = CheckCause::UnknownField {
+            owner: "Owner".into(),
+            field: "field".into(),
+            span: None,
+        };
+        assert_eq!(wrap(unknown_field).code(), Code::MissingDeclaration);
+        assert_eq!(wrap(CheckCause::NullExpression).code(), Code::IllTyped);
+    }
 
     /// Clippy's `result_large_err` default threshold: an `Err` type of this
     /// many bytes or more is reported at every function and closure that

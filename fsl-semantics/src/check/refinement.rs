@@ -91,6 +91,7 @@ use crate::model::operation::OperationLookup;
 use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
 use filament_checked::key::DeclarationKey;
+use ix_trace_rs::implements;
 
 /// One `refinement` declaration the assembler resolved: its form and the
 /// profile selection its `using` alias resolved to.
@@ -3456,6 +3457,7 @@ impl<'c, 'a> Checker<'c, 'a> {
     }
 
     /// One object row's fields, and the abstract fields it leaves hidden.
+    #[implements("FSpec-FR-154-AC-31")]
     fn object_row(
         &mut self,
         row: &fsl_forms::ObjectRowForm,
@@ -3525,9 +3527,16 @@ impl<'c, 'a> Checker<'c, 'a> {
             } else {
                 declared.value_type().clone()
             };
-            let expression = self.check_row(
+            let key = self.abstract_side.model.field_key(&attribute.identity());
+            // FSpec FR-154-AC-31: a constant written to a field typed by a
+            // bounded model alias satisfies the alias bounds.
+            let bounds = key
+                .map(|key| self.declarations.scope.field_bounds(&key.node).to_vec())
+                .unwrap_or_default();
+            let expression = self.check_row_with(
                 &field.value,
-                &required,
+                Some(&required),
+                &bounds,
                 RowContext {
                     parameters: vec![("self".to_owned(), ValueType::Reference(source.id.clone()))],
                     kind: fsl_forms::StateClauseKind::Invariant,
@@ -3537,7 +3546,6 @@ impl<'c, 'a> Checker<'c, 'a> {
                 },
                 cx,
             );
-            let key = self.abstract_side.model.field_key(&attribute.identity());
             match (expression, key) {
                 (Some(expression), Some(key)) => fields.push(FieldRow {
                     field: key.clone(),
