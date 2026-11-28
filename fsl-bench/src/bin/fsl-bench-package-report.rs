@@ -814,14 +814,14 @@ fn run_scheduled_rounds(
     b_result_path: &Path,
     a_results: &mut SideResults,
     b_results: &mut SideResults,
-    run_round: &mut impl FnMut(&str, u8) -> RoundResult,
+    run_round: &mut impl FnMut(Side, u8) -> RoundResult,
 ) -> Result<(), String> {
     persist_results(a_result_path, a_results)?;
     persist_results(b_result_path, b_results)?;
     for round in 1..=ROUNDS {
-        a_results.rounds.push(run_round("A", round));
+        a_results.rounds.push(run_round(Side::A, round));
         persist_results(a_result_path, a_results)?;
-        b_results.rounds.push(run_round("B", round));
+        b_results.rounds.push(run_round(Side::B, round));
         persist_results(b_result_path, b_results)?;
     }
     report_ab(a_results, b_results)
