@@ -77,7 +77,7 @@ fn the_nonneg_run_writes_exactly_the_spec_example_record() {
 /// FR-190-AC-24 and the retained member: `q <= 2` refutes at `q` = 3, with
 /// `retained` beside `counterexample`, no `cause` and FR-331 assignments.
 #[test]
-#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-24")]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-30")]
 fn the_refuted_nonneg_run_retains_a_one_minimal_assignment() {
     let (code, value) = nonneg("q <= 2");
     assert_eq!(code, 10, "{value}");
@@ -141,7 +141,7 @@ fn max_cases_above_a_count_refuses_and_a_large_seed_is_a_decimal_string() {
 /// `limits.max_trace_length` as a decimal string, `provenance.value_bound_cuts`
 /// `{count, first}`, `operations` and `coverage`, and no removed member.
 #[test]
-#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-25")]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-27")]
 fn a_state_model_record_carries_the_state_model_members() {
     let (code, value) = passing_model_based_run();
     assert_eq!(code, 0, "{value}");
@@ -204,7 +204,7 @@ fn a_value_clause_record_omits_the_state_model_members() {
 /// the table makes absent, `null` where it allows none, or a missing member,
 /// naming the member.
 #[test]
-#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-27")]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-24","FSpec-FR-190-AC-25","FSpec-FR-190-AC-26","FSpec-FR-190-AC-28")]
 fn the_strict_reader_refuses_a_record_that_deviates_from_the_table() {
     let (_, value) = nonneg("q >= 0");
     read_back::<ModelBasedTestDocument>(&value, read_model_based_test_result);

@@ -326,7 +326,7 @@ fn cause_record(
 /// # Errors
 ///
 /// A run entered below clause selection carries no clause node to write.
-#[implements("FR-190-AC-23", "FR-190-AC-24", "FR-190-AC-25", "FR-190-AC-26")]
+#[implements("FR-190-AC-23", "FR-190-AC-27", "FR-190-AC-28")]
 pub(super) fn result_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
     package: &str,
