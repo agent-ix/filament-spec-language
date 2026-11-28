@@ -177,11 +177,30 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
 }
 
 #[trace("TC-1406", "FR-201-AC-47")]
+#[trace("TC-3241", "FR-203-AC-34")]
 #[test]
 fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs() {
     let model = prob_world::link(CLAIM);
+    let empty = World::with_objects(&model, &[]);
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            empty.request("Likely", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    assert_eq!(
+        records[0]
+            .terminal()
+            .expect("no instance is a terminal record")
+            .value(),
+        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    );
+    assert!(records[0].exact_probabilistic.is_none());
+    assert!(records[0].counterexample().is_none());
     for world in [
-        World::with_objects(&model, &[]),
         World::with_objects(&model, &["a", "b"]),
         World::new(&prob_world::link(&CLAIM.replace("0.95", "0.97"))),
     ] {
