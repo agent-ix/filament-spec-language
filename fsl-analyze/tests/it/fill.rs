@@ -501,7 +501,8 @@ fn declarations_over(
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = unit_text_with(profiles, body);
     let packages = package_input([document.as_slice()]).unwrap();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),
@@ -542,7 +543,8 @@ pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedP
     let document = document();
     let text = unit_text_with(PROTOCOL_PROFILE, body);
     let packages = package_input([document.as_slice()]).unwrap();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "counter"),
         "counter.native",
         text.as_bytes(),

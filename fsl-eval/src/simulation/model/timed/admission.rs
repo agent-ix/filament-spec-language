@@ -59,6 +59,11 @@ pub enum ClaimForm {
     DelayWeightedFraction,
     /// Any other bounded-window or temporal formula.
     OtherFormula,
+    /// A timed `eventually` or `always` whose operand is its dual timed
+    /// operator, such as `always[0, 0] eventually[2, 2] P`. Its closed reading
+    /// is that of [`Self::OtherFormula`]; the strict grid walk does not serve
+    /// it (QSL-3324).
+    NestedWindow,
     /// An unweighted fraction over a time window.
     UnweightedTimeFraction,
     /// Any other `elapsed` form.
@@ -230,6 +235,10 @@ pub enum Admission {
 /// The strict claims whose second cause the grid walk decides, each with the
 /// dense-oracle rows that pin its verdict (FR-922 interim, QSL-3495). A strict
 /// claim with any other second cause takes that cause's outcome.
+/// A plain deadline event is not served by this walk: it takes the region
+/// product (`Region(Strict)` routes it to the producer, QSL-3495 6.3), so the
+/// walk stands only for the other forms.
+/// Its rows that name a deadline claim now run on the region product.
 pub const STRICT_GRID_WALK: [(RegionCause, &[&str]); 3] = [
     (
         RegionCause::TimeLock,
@@ -276,6 +285,11 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
             Admission::Region(RegionCause::Strict)
         }
         Admission::DigitalIfNoTimeLock => open,
+        // QSL-3324: the grid walk reads a nested window's monitor at every
+        // tick inside a delay, which FR-196 makes no predicate position, so
+        // a strict nested window keeps its closed outcome (no verdict) until
+        // the window monitor is built.
+        Admission::Region(_) if conditions.form == ClaimForm::NestedWindow => open,
         Admission::Region(cause) if walks(cause) => Admission::Region(RegionCause::Strict),
         Admission::Region(_) => open,
     }
@@ -307,6 +321,7 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
             ClaimForm::UnweightedTimeFraction => RegionCause::UnweightedTimeFraction,
             ClaimForm::OtherElapsed => RegionCause::OtherElapsed,
             ClaimForm::OtherFormula
+            | ClaimForm::NestedWindow
             | ClaimForm::Reachability
             | ClaimForm::ExpectedAccumulate
             | ClaimForm::DiscreteStepMeasure
@@ -456,6 +471,7 @@ mod tests {
             ),
             (F::DelayWeightedFraction, Later, Digital, weighted, weighted),
             (F::OtherFormula, Origin, other, other, other),
+            (F::NestedWindow, Origin, other, other, other),
             (
                 F::UnweightedTimeFraction,
                 Origin,
@@ -533,6 +549,14 @@ mod tests {
                 Region(RegionCause::Strict)
             );
         }
+        // QSL-3324: a nested window is no grid-walk form; strict, it keeps the
+        // closed outcome under either delay class.
+        for delays in [DelayClass::Given, DelayClass::Free] {
+            assert_eq!(
+                en5_admission(strict(closed(delays, F::NestedWindow, Origin))),
+                Region(RegionCause::OtherFormula)
+            );
+        }
         assert_eq!(
             en5_admission(strict(closed(
                 DelayClass::Free,
@@ -545,6 +569,21 @@ mod tests {
             en5_admission(strict(closed(DelayClass::Free, F::DeadlineEvent, Later))),
             Region(RegionCause::LaterPosition)
         );
+    }
+
+    /// A strict plain deadline event reads `Region(Strict)` under either delay
+    /// class, the route the producer serves, and never a grid-walk second
+    /// cause (QSL-3495 6.3).
+    #[trace("FSpec-FR-421-AC-10")]
+    #[test]
+    fn a_strict_deadline_event_reads_the_region_route() {
+        for delays in [DelayClass::Given, DelayClass::Free] {
+            let strict = RouteConditions {
+                closed: false,
+                ..closed(delays, F::DeadlineEvent, Origin)
+            };
+            assert_eq!(en5_admission(strict), Region(RegionCause::Strict));
+        }
     }
 
     /// Closedness, the delay class and fairness leave digital clocks for

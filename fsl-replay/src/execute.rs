@@ -200,6 +200,18 @@ pub enum ReplayRefusal {
     /// not allocate (`resource_exhausted`).
     #[error("the package bytes cannot be read: {0}")]
     PackageRead(PackageReadRefusal),
+    /// The catalog-bound package reader refused a lock selection and its
+    /// typed cause or pointer must survive replay's package route.
+    #[error(
+        "catalog-bound package admission refused: {cause} at {pointer}",
+        cause = .0.catalog_cause(),
+        pointer = .0.pointer.as_deref().unwrap_or("/package")
+    )]
+    CatalogPackage(fsl_package::PackageAdmissionRefusal),
+    /// The operation catalog itself could not be read; the package was not
+    /// judged and the reader failure must remain an internal outcome.
+    #[error("operation-catalog-unavailable: {0}")]
+    CatalogUnavailable(filament_contract_model::CatalogReadError),
     /// A package reader admitted storage that the host allocator could not
     /// provide; the package was not judged.
     #[error(
@@ -684,6 +696,8 @@ impl ReplayRefusal {
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Allocation) => Code::ResourceExhausted,
+            Self::CatalogPackage(refusal) => refusal.code,
+            Self::CatalogUnavailable(_) => Code::RuntimeInvariant,
             Self::HostAllocationFailed(_) => Code::RuntimeInvariant,
             Self::DependencySources { .. } => Code::InvalidPackage,
             Self::InvalidPackageName(_) => Code::InvalidRequest,
@@ -793,6 +807,8 @@ impl ReplayRefusal {
             Self::DependencySelections(_) => Some("invalid-value"),
             Self::PackageSources(_) => Some("invalid-value"),
             Self::PackageRead(_) | Self::HostAllocationFailed(_) => None,
+            Self::CatalogUnavailable(_) => Some("operation-catalog-unavailable"),
+            Self::CatalogPackage(refusal) => refusal.reader_cause(),
             Self::DependencySources { .. } => Some("invalid-value"),
             Self::DependencyInput(refusal) => refusal.cause(),
             Self::UnknownFunction { .. }
@@ -930,6 +946,11 @@ impl ReplayRefusal {
             }),
             Self::ObservedTemporalInput { pointer, .. } => Some(Cow::Borrowed(pointer)),
             Self::PackageSources(_) => Some(Cow::Borrowed("/package/lock/sources")),
+            Self::CatalogPackage(refusal) => refusal
+                .pointer
+                .as_deref()
+                .map(|pointer| Cow::Owned(pointer.to_owned())),
+            Self::CatalogUnavailable(_) => None,
             Self::DependencySelections(_) => Some(Cow::Borrowed("/dependencies")),
             Self::DependencySources { index, .. } => {
                 Some(Cow::Owned(format!("/dependencies/{index}/sources")))

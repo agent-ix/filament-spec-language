@@ -191,6 +191,7 @@ fn from_package(
             dependencies: &[],
             identities: &identities,
             equality: Some(&equality),
+            definition_catalog: fsl_replay::empty_definition_catalog(),
         },
         &subject,
         ReplayLimits::default(),
