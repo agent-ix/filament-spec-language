@@ -1127,14 +1127,14 @@ fn assert_alias_bound_at(accepted: &[String], refused: &[String]) {
         assert_eq!(
             refusal.cause.as_ref(),
             &CheckCause::UnitBound {
-                member: DeclarationKey {
+                member: Box::new(DeclarationKey {
                     package: "example/config-version".to_owned(),
                     node: node("D"),
-                },
-                constraint: DeclarationKey {
+                }),
+                constraint: Box::new(DeclarationKey {
                     package: "example/config-version".to_owned(),
                     node: node("D/max"),
-                },
+                }),
                 keyword: "max",
                 bound: "3".to_owned(),
             },

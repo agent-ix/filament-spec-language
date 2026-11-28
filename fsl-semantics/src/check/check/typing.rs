@@ -1356,8 +1356,8 @@ impl<'a> Typer<'a> {
                     return Err(refuse(
                         &held.location,
                         CheckCause::UnitBound {
-                            member: bound.member.clone(),
-                            constraint: bound.constraint.clone(),
+                            member: Box::new(bound.member.clone()),
+                            constraint: Box::new(bound.constraint.clone()),
                             keyword: bound.keyword(),
                             bound: bound.canonical_bound(),
                         },
