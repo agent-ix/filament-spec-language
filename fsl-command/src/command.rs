@@ -31,8 +31,8 @@ mod transfer;
 mod wire;
 
 pub use analyze::{
-    analyze, analyze_with_limits, analyze_with_providers, analyze_with_providers_and_limits,
-    prepare_analyze, AnalyzeInput, PreparedAnalyze,
+    AnalyzeInput, PreparedAnalyze, analyze, analyze_with_limits, analyze_with_providers,
+    analyze_with_providers_and_limits, prepare_analyze,
 };
 pub use flow::{FlowAnalyzeError, analyze_flow_report};
 pub use fsl_replay::spine::RouteResult;
@@ -41,8 +41,8 @@ pub use limits::{
     PreparationRefusal, SettingUnavailable,
 };
 pub use monitor::{
-    monitor, monitor_with_target_preparer, MonitorEvent, MonitorPreparation, MonitorProviders,
-    MonitorSummary, TargetPreparer,
+    MonitorEvent, MonitorPreparation, MonitorProviders, MonitorSummary, TargetPreparer, monitor,
+    monitor_with_target_preparer,
 };
 pub use output::NativeResult;
 pub use replay::replay_with_limits;
@@ -1524,15 +1524,17 @@ impl RunError {
                 Some(fsl_replay::OutcomeStage::I1),
                 self.category(),
             )
-            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                Some(refusal.cause.as_str()),
-                refusal.code.as_str(),
-                None,
-                refusal.detail.clone(),
-            )
-            .with_selection(
-                fsl_replay::outcome::hint::MissingSelection::of_model_refusal(refusal),
-            )]),
+            .with_diagnostics(vec![
+                OutcomeDiagnostic::new(
+                    Some(refusal.cause.as_str()),
+                    refusal.code.as_str(),
+                    None,
+                    refusal.detail.clone(),
+                )
+                .with_selection(
+                    fsl_replay::outcome::hint::MissingSelection::of_model_refusal(refusal),
+                ),
+            ]),
             RunCause::SynthesisSnapshot { file, record } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
@@ -3209,9 +3211,7 @@ fn compile_outcome_inner(
     run_limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     request_limit_is_configured: bool,
-    #[cfg(feature = "test-support")] mut probe: Option<
-        &mut dyn fsl_package::test_support::EmitProbe,
-    >,
+    #[cfg(feature = "test-support")] mut probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
     let result = with_request_limits(path, run_limits.request_bytes, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
@@ -3889,9 +3889,7 @@ fn complete_sources(
     unit_list: bool,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
-    #[cfg(feature = "test-support")] mut probe: Option<
-        &mut dyn fsl_package::test_support::EmitProbe,
-    >,
+    #[cfg(feature = "test-support")] mut probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<CompileOutcome> {
     check_sources(
         request,
@@ -5865,8 +5863,8 @@ mod tests {
     #[test]
     #[trace("TC-3154", "FR-621-AC-17")]
     fn a_package_without_a_graph_ends_the_run_with_the_typed_emission_cause() {
-        use fsl_analyze::analyze::document::HeldIdentityError;
         use fsl_analyze::analyze::GraphUnavailable;
+        use fsl_analyze::analyze::document::HeldIdentityError;
         let cause = identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
             Box::new(fsl_package::EmitRefusal::OutputLimit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
