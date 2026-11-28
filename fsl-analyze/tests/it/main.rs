@@ -56,6 +56,8 @@ mod package_enum;
 mod package_loop_invariant;
 mod package_model_relation;
 mod package_model_rule_manifest_admission;
+mod package_generated_contract_isolation;
+mod package_refinement_operation_contract;
 mod package_relation_operation_contract;
 mod package_recommendation_bridge;
 mod package_refusal_route;
