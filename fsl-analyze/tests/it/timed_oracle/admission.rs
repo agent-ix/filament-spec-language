@@ -10,9 +10,10 @@ use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::RegionCause;
 use fsl_foundation::RequestIndex;
+use fsl_replay::probability_certificate::timed_certificate_route;
 use fsl_replay::{
-    timed_certificate_route, IncompleteCause, ProbabilityDocumentError, ProbabilityDocumentLimits,
-    TerminalValue, TimedProbabilityRoute,
+    IncompleteCause, ProbabilityDocumentError, ProbabilityDocumentLimits, TerminalValue,
+    TimedProbabilityRoute,
 };
 use ix_trace_rs::trace;
 

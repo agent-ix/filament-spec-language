@@ -8,7 +8,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState};
 use fsl_replay::{
     check_initial, check_step, ConcreteStep, RefinementFailure, RefinementPosition, StepRejection,
-    StepVerdict, Taken, Undetermined,
+    StepVerdict, Taken, UndefinedLocus, Undetermined,
 };
 use ix_trace_rs::trace;
 
@@ -17,6 +17,11 @@ use crate::refinement_aux::{
 };
 
 const KERNEL_REMAINDER: &str = "function remainder using v(x: Integer): Integer pure { 1 mod x }\n";
+
+/// `refused(1 - 2 * side)` is 1 at `side` 0 and, at `side` 1, a `convert` the
+/// kernel refuses (not undefined): the contract conjunction is refused.
+const KERNEL_REFUSED: &str =
+    "function refused using v(x: Integer): Int[0, 1] pure { convert<Int[0, 1]>(x) }\n";
 
 /// The concrete state of the one coin `r`.
 fn coin(
@@ -282,11 +287,42 @@ fn an_any_row_keeps_the_candidates_with_a_matching_successor() {
 /// FR-141 (TC-546): a completion of the hidden `side` whose contracts do not
 /// decide may be a member of the set after the step, so the step is
 /// `Undetermined(UndecidedSuccessor)` and not a pass over the set without it.
-/// The abstract `toss` postcondition `1 mod self.side = 0` is undefined at
-/// `side` 0 and true at `side` 1.
+/// The abstract `toss` postcondition `refused(1 - 2 * self.side) = 1` holds at
+/// `side` 0 and is refused (not undefined, ADR-018 UE-6) at `side` 1.
 #[trace("TC-546", "FR-141-AC-12")]
 #[test]
 fn an_undecided_completion_leaves_the_candidate_set_unknown() {
+    let unit = Unit::coin_with_contracts(
+        "post SpecTossed using v on Spec::Coin::toss { self.tossed }",
+        "post SpecTossed using v on Spec::Coin::toss { self.tossed and refused(1 - 2 * self.side) = 1 }",
+    )
+    .kernel();
+    let world = unit.world(&format!("{KERNEL_REFUSED}{}", coin_refines("")));
+    let start = initial(&world);
+    let verdict = decide(
+        &world,
+        &unit,
+        &start,
+        ("toss", &coin(&world, true, false, 0)),
+        1,
+    )
+    .verdict;
+    assert!(
+        matches!(
+            verdict,
+            StepVerdict::Undetermined(Undetermined::UndecidedSuccessor)
+        ),
+        "{verdict:?}"
+    );
+}
+
+/// FR-141-AC-12 (TC-546): the same step whose completion's contract
+/// conjunction has no value, `remainder(self.side) = 0` at `side` 0 (the
+/// zero divisor is inside the checked body of `remainder`), is an undefined
+/// evaluation (ADR-018 UE-6, ADR-020 RE-5), not an undecided set.
+#[trace("TC-546", "FR-141-AC-12")]
+#[test]
+fn an_undefined_completion_refutes_the_step() {
     let unit = Unit::coin_with_contracts(
         "post SpecTossed using v on Spec::Coin::toss { self.tossed }",
         "post SpecTossed using v on Spec::Coin::toss { self.tossed and remainder(self.side) = 0 }",
@@ -302,11 +338,11 @@ fn an_undecided_completion_leaves_the_candidate_set_unknown() {
         1,
     )
     .verdict;
+    let StepVerdict::Undefined(evaluation) = &verdict else {
+        panic!("{verdict:?}");
+    };
     assert!(
-        matches!(
-            verdict,
-            StepVerdict::Undetermined(Undetermined::UndecidedSuccessor)
-        ),
+        matches!(&evaluation.site.locus, UndefinedLocus::Contract(clause) if clause == "SpecTossed"),
         "{verdict:?}"
     );
 }
@@ -468,21 +504,21 @@ fn an_undecided_successor_elsewhere_does_not_make_an_any_step_undetermined() {
 
 /// FR-141 (TC-546): in an `any` row an undecided successor whose visible part
 /// is the mapped one, beside an accepted one, leaves the set unknown. The
-/// abstract `show` postcondition `1 mod (1 - self.side) = 0 and ..` holds for the
-/// `side` 0 candidate and is undefined for `side` 1, and both complete the
-/// mapped `reveal` to `face` 0.
+/// abstract `show` postcondition `refused(1 - 2 * self.side) = 1 and ..` holds
+/// for the `side` 0 candidate and is refused (not undefined, ADR-018 UE-6) for
+/// `side` 1, and both complete the mapped `reveal` to `face` 0.
 #[trace("TC-546", "FR-141")]
 #[test]
 fn an_undecided_matching_successor_beside_an_accepted_one_is_undetermined() {
     let unit = Unit::coin_with_contracts(
         "post SpecShown using v on Spec::Coin::show { self.shown and self.face = self.side }",
-        "post SpecShown using v on Spec::Coin::show { remainder(1 - self.side) = 0 and self.shown and self.face = self.side }",
+        "post SpecShown using v on Spec::Coin::show { refused(1 - 2 * self.side) = 1 and self.shown and self.face = self.side }",
     ).kernel();
     let rows = coin_refines("").replace(
         "step Impl::Coin::reveal -> Spec::Coin::show(self);",
         "step Impl::Coin::reveal -> any;",
     );
-    let world = unit.world(&format!("{KERNEL_REMAINDER}{rows}"));
+    let world = unit.world(&format!("{KERNEL_REFUSED}{rows}"));
     let start = initial(&world);
     let (tossed, _) = passes(
         decide(

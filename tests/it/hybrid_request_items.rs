@@ -40,6 +40,7 @@ fn graph() -> CheckedGraph {
     let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
     let text = SOURCE.to_owned();
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:hybrid"),
         "program.native",
         text.as_bytes(),

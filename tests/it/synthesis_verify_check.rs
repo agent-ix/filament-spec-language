@@ -25,6 +25,7 @@ fn check(declarations: &str) -> Result<Vec<SemanticCheckRefusal>, String> {
     let packages = fsl_semantics::model::intake::package_input([document]).unwrap();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:synthesis-verify"),
         "program.native",
         text.as_bytes(),

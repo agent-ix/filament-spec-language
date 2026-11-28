@@ -101,6 +101,7 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
     }])
     .unwrap();
     let located = call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, PROGRAM_ID),
         fsl_replay::CallSiteUnit::new(name, "unit.native", PROGRAM.as_bytes()),
         std::iter::empty::<&[u8]>(),
