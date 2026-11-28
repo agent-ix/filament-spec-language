@@ -698,6 +698,7 @@ impl WorldHandoff {
             dependencies: &[],
             identities: &self.identity_bytes,
             equality: Some(&self.equality_bytes),
+            definition_catalog: fsl_replay::empty_definition_catalog(),
         }
     }
 }

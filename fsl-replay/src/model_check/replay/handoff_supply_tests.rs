@@ -17,6 +17,10 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 use std::sync::Arc;
 
+#[path = "../../../../tests/support/catalog_bound_mutations.rs"]
+mod catalog_bound_mutations;
+use catalog_bound_mutations::catalog_refusal_cases;
+
 fn read_limits() -> V2ReadLimits {
     let mut limits = V2ReadLimits::bounded(1 << 40);
     limits.work = 1 << 40;
@@ -156,10 +160,12 @@ fn admit(
     root: &DependencyArtifact,
     dependencies: &[DependencyArtifact],
 ) -> Result<usize, ReplayRefusal> {
+    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     HandoffSupply {
         dependencies,
         identities: &root.identity_bytes,
         equality: Some(&root.equality_bytes),
+        definition_catalog: &definition_catalog,
     }
     .admit_package(
         &root.bytes,
@@ -172,6 +178,87 @@ fn admit(
 
 fn wire(artifact: &DependencyArtifact) -> Value {
     serde_json::from_slice(&artifact.bytes).expect("the library wire")
+}
+
+/// FR-110-AC-16: the replay package route preserves a catalog-bound lock-row
+/// refusal instead of collapsing it to a malformed-package result.
+#[trace("FR-110-AC-16", "TC-3217")]
+#[test]
+fn replay_handoff_applies_the_supplied_definition_catalog() {
+    let root = artifact(
+        "root",
+        "profile d = \"filament.value.integer-division.floor/v1\";\n\
+         function q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\n",
+    );
+    let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    HandoffSupply {
+        dependencies: &[],
+        identities: &root.identity_bytes,
+        equality: Some(&root.equality_bytes),
+        definition_catalog: &catalog,
+    }
+    .admit_package(
+        &root.bytes,
+        &Default::default(),
+        read_limits(),
+        &mut join_budget(),
+    )
+    .expect("unchanged floor package admits on the replay route");
+    let package = wire(&root);
+    let selections = package["lock"]["definition_selections"]
+        .as_array()
+        .expect("definition selections");
+    let (index, _) = selections
+        .iter()
+        .enumerate()
+        .find(|(_, row)| {
+            row["identity"] == fsl_semantics::value::DefinitionRole::IntegerDivisionFloor.identity()
+        })
+        .expect("floor law row");
+    for case in catalog_refusal_cases(&wire(&root), index) {
+        let bytes = serde_json::to_vec(&case.package).expect("serialize catalog mutation");
+        let refusal = HandoffSupply {
+            dependencies: &[],
+            identities: &root.identity_bytes,
+            equality: Some(&root.equality_bytes),
+            definition_catalog: &catalog,
+        }
+        .admit_package(
+            &bytes,
+            &Default::default(),
+            read_limits(),
+            &mut join_budget(),
+        )
+        .expect_err("catalog mutation must be refused before replay");
+        let ReplayRefusal::CatalogPackage(refusal) = refusal else {
+            panic!("catalog refusal was collapsed: {refusal:?}");
+        };
+        let expected_code = match case.code {
+            "unknown_profile" => Code::UnknownProfile,
+            "invalid_package" => Code::InvalidPackage,
+            other => panic!("unexpected catalog refusal code: {other}"),
+        };
+        let expected_cause = match case.cause {
+            "unsupported-selection" => {
+                filament_contract_model::CheckedPackageRefusalCause::UnsupportedSelection
+            }
+            "wrong-selection-role" => {
+                filament_contract_model::CheckedPackageRefusalCause::WrongSelectionRole
+            }
+            "operation-law-mismatch" => {
+                filament_contract_model::CheckedPackageRefusalCause::OperationLawMismatch
+            }
+            other => panic!("unexpected catalog refusal cause: {other}"),
+        };
+        assert_eq!(refusal.code, expected_code);
+        assert_eq!(refusal.cause, Some(expected_cause));
+        let pointer = refusal.pointer.as_deref().expect("refusal pointer");
+        assert!(
+            pointer.ends_with(&case.path),
+            "expected {} in {pointer}",
+            case.path
+        );
+    }
 }
 
 /// Handoff admission refuses a second artifact under one library identity by

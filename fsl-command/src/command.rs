@@ -3908,6 +3908,7 @@ fn complete_sources(
          libraries,
          models,
          inventory,
+         _extension_catalog,
          failure| {
             let cancel = filament_exact::Cancel::new();
             #[cfg(feature = "test-support")]
@@ -4079,6 +4080,7 @@ fn check_sources<T>(
                 String,
             >,
         >,
+        &fsl_semantics::library::bundle::DefinitionCatalog,
         &dyn Fn(fsl_replay::spine::FrontEndFailure) -> RunCause,
     ) -> Result<T>,
 ) -> Result<T> {
@@ -4302,6 +4304,7 @@ fn check_sources<T>(
         handoff_libraries,
         handoff_models,
         handoff_inventory,
+        &extension_catalog,
         &failure,
     )
 }
@@ -5960,7 +5963,7 @@ mod tests {
                         ),
                         pointer: Some("/claim_names/2".to_owned()),
                         identity: None,
-                        host_allocation_failure: None,
+                        reader_failure: None,
                     },
                 ),
             )),
