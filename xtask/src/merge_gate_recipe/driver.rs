@@ -2,7 +2,7 @@
 //! Bounded lease submission, conservative affected selection and durable resume.
 
 use super::CommandRunner;
-use super::{os_args, parse_nul_paths, SystemCommandRunner};
+use super::{os_args, parse_nul_paths, SystemCommandRunner, TestTarget};
 use crate::error::{Error, Result};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -226,6 +226,7 @@ struct Dependency {
 pub(super) struct Target {
     pub(super) name: String,
     pub(super) kind: Vec<TargetKind>,
+    src_path: PathBuf,
     /// Cargo omits the key when the target requires no feature.
     #[serde(rename = "required-features", default)]
     pub(super) required_features: Vec<String>,
@@ -237,6 +238,166 @@ pub(super) enum TargetKind {
     Test,
     #[serde(other)]
     Other,
+}
+
+#[derive(Deserialize)]
+struct TraceReport {
+    claims: TraceClaims,
+}
+
+#[derive(Default, Deserialize)]
+struct TraceClaims {
+    #[serde(default)]
+    implements: Vec<TraceClaim>,
+    #[serde(default)]
+    verifies: Vec<TraceClaim>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct TraceClaim {
+    trace_id: String,
+    symbol: String,
+    path: String,
+}
+
+#[implements("NFR-142-AC-14")]
+fn parse_trace_report(json: &[u8]) -> Result<TraceReport> {
+    serde_json::from_slice(json)
+        .map_err(|error| refusal(format!("invalid quire trace JSON: {error}")))
+}
+
+fn quire_trace(root: &Path, query: &[OsString]) -> Result<TraceReport> {
+    let output = SystemCommandRunner
+        .run(root, OsStr::new("quire"), query)
+        .map_err(|error| Error::io(root, error))?;
+    if !output.success {
+        return Err(refusal(format!(
+            "quire trace failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    parse_trace_report(&output.stdout)
+}
+
+fn trace_args(root: &Path, query: &[&str]) -> Vec<OsString> {
+    let mut args = os_args(&["trace", "--scope"]);
+    args.push(root.as_os_str().to_owned());
+    args.extend(os_args(query));
+    args
+}
+
+fn verifier_target(
+    root: &Path,
+    path: &str,
+    packages: &[Package],
+) -> Option<(String, TestTarget)> {
+    let path = Path::new(path);
+    let path = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        root.join(path)
+    };
+    let mut candidates = packages
+        .iter()
+        .flat_map(|package| {
+            package.targets.iter().filter_map(|target| {
+                let parent = target.src_path.parent()?;
+                if !path.starts_with(parent) {
+                    return None;
+                }
+                let kind = if target.kind.contains(&TargetKind::Test) {
+                    TestTarget::Integration(target.name.clone())
+                } else if target.src_path.file_name().is_some_and(|name| name == "lib.rs") {
+                    TestTarget::Library
+                } else {
+                    return None;
+                };
+                Some((parent.components().count(), package.name.clone(), kind))
+            })
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    let best = candidates.first()?;
+    if candidates
+        .get(1)
+        .is_some_and(|next| next.0 == best.0 && (next.1 != best.1 || next.2 != best.2))
+    {
+        return None;
+    }
+    Some((best.1.clone(), best.2.clone()))
+}
+
+#[implements("NFR-142-AC-14")]
+fn requirement_tests(root: &Path, paths: &[String], base: &str) -> Result<Vec<VerifiedTest>> {
+    let mut ids = BTreeSet::new();
+    for path in paths.iter().filter(|path| path.ends_with(".rs")) {
+        if root.join(path).exists() {
+            let report = quire_trace(
+                root,
+                &trace_args(root, &["--file", path, "--format", "json"]),
+            )?;
+            ids.extend(
+                report
+                    .claims
+                    .implements
+                    .iter()
+                    .chain(&report.claims.verifies)
+                    .map(|claim| claim.trace_id.clone()),
+            );
+        }
+        let old = SystemCommandRunner
+            .run(
+                root,
+                OsStr::new("git"),
+                &os_args(&["show", &format!("{base}:{path}")]),
+            )
+            .map_err(|error| Error::io(root, error))?;
+        if old.success {
+            ids.extend(criteria(&String::from_utf8_lossy(&old.stdout))?);
+        }
+    }
+    if ids.is_empty() {
+        return Err(refusal("changed Rust paths provide no trace criteria"));
+    }
+
+    let metadata_output = SystemCommandRunner
+        .run(
+            root,
+            OsStr::new("cargo"),
+            &os_args(&["metadata", "--locked", "--no-deps", "--format-version", "1"]),
+        )
+        .map_err(|error| Error::io(root, error))?;
+    if !metadata_output.success {
+        return Err(refusal(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&metadata_output.stderr)
+        )));
+    }
+    let metadata: Metadata = serde_json::from_slice(&metadata_output.stdout)
+        .map_err(|error| refusal(format!("invalid cargo metadata: {error}")))?;
+
+    let mut tests = BTreeSet::new();
+    for id in ids {
+        let report = quire_trace(
+            root,
+            &trace_args(root, &["--id", &id, "--format", "json"]),
+        )?;
+        let before = tests.len();
+        for claim in report.claims.verifies.iter().filter(|claim| claim.trace_id == id) {
+            let (package, target) = verifier_target(root, &claim.path, &metadata.packages)
+                .ok_or_else(|| refusal(format!("cannot map verifier {} to a Cargo test target", claim.path)))?;
+            tests.insert(VerifiedTest {
+                trace_id: id.clone(),
+                package,
+                target,
+                symbol: claim.symbol.clone(),
+            });
+        }
+        if tests.len() == before {
+            return Err(refusal(format!("quire found no verifier tests for {id}")));
+        }
+    }
+    Ok(tests.into_iter().collect())
 }
 
 // ix-build owns this extensible status response.
@@ -272,6 +433,110 @@ fn admitted_jobs(root: &Path, requested: usize) -> Result<usize> {
 struct Impact {
     packages: BTreeSet<String>,
     all: bool,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct VerifiedTest {
+    trace_id: String,
+    package: String,
+    target: TestTarget,
+    symbol: String,
+}
+
+fn cargo_offset(command: &GateCommand) -> usize {
+    usize::from(command.program != "cargo") * 2
+}
+
+fn test_target(command: &GateCommand) -> Option<(String, TestTarget)> {
+    let offset = cargo_offset(command);
+    if command.arguments.get(offset).is_none_or(|value| value != "test") {
+        return None;
+    }
+    let package = command.package()?.to_owned();
+    let target = command.arguments[offset + 1..]
+        .windows(2)
+        .find(|pair| pair[0] == "--test")
+        .map(|pair| TestTarget::Integration(pair[1].clone()))
+        .or_else(|| {
+            command.arguments[offset + 1..]
+                .iter()
+                .any(|argument| argument == "--lib")
+                .then_some(TestTarget::Library)
+        })?;
+    Some((package, target))
+}
+
+fn is_compile_test(command: &GateCommand) -> bool {
+    let offset = cargo_offset(command);
+    command.arguments.get(offset).is_some_and(|value| value == "test")
+        && command.arguments.iter().any(|argument| argument == "--no-run")
+}
+
+fn set_test_filter(command: &mut GateCommand, filter: &str) {
+    if let Some(separator) = command.arguments.iter().position(|argument| argument == "--") {
+        if let Some(existing) = command.arguments.get_mut(separator + 1) {
+            *existing = filter.to_owned();
+        } else {
+            command.arguments.push(filter.to_owned());
+        }
+    } else {
+        command.arguments.push("--".to_owned());
+        command.arguments.push(filter.to_owned());
+    }
+}
+
+fn command_line(command: &GateCommand) -> String {
+    std::iter::once(command.program.as_str())
+        .chain(command.arguments.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[implements("NFR-142-AC-14")]
+fn select_requirement_recipe(recipe: &str, tests: &[VerifiedTest]) -> Result<String> {
+    if tests.is_empty() {
+        return Err(refusal("quire returned no verifier tests"));
+    }
+    let mut selected = BTreeMap::<(String, TestTarget), BTreeSet<VerifiedTest>>::new();
+    for test in tests {
+        selected
+            .entry((test.package.clone(), test.target.clone()))
+            .or_default()
+            .insert(test.clone());
+    }
+    let mut output = String::new();
+    for line in recipe.lines() {
+        let Some(command) = GateCommand::from_line(line) else {
+            output.push_str(line);
+            output.push('\n');
+            continue;
+        };
+        if is_compile_test(&command) {
+            output.push_str(line);
+            output.push('\n');
+            continue;
+        }
+        if let Some(key) = test_target(&command) {
+            if let Some(tests) = selected.remove(&key) {
+                for test in tests {
+                    let mut exact = command.clone();
+                    set_test_filter(&mut exact, &test.symbol);
+                    output.push_str(&command_line(&exact));
+                    output.push('\n');
+                }
+            }
+            continue;
+        }
+        output.push_str(line);
+        output.push('\n');
+    }
+    if !selected.is_empty() {
+        return Err(refusal(format!(
+            "recipe has no test selector for verified targets: {}",
+            selected.keys().map(|(package, _)| package.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
+        )));
+    }
+    Ok(output)
 }
 
 fn package_for_path<'a>(root: &Path, path: &str, packages: &'a [Package]) -> Option<&'a str> {
@@ -695,7 +960,7 @@ fn report(commands: &[GateCommand], state: &State, pending: &[usize]) -> String 
     output
 }
 
-#[implements("NFR-142-AC-11", "NFR-142-AC-12", "NFR-142-AC-13")]
+#[implements("NFR-142-AC-11", "NFR-142-AC-12", "NFR-142-AC-13", "NFR-142-AC-14")]
 pub(super) fn finish(
     root: &Path,
     paths: &[String],
@@ -713,13 +978,29 @@ pub(super) fn finish(
     {
         return Ok(recipe);
     }
-    let (impact, note) = if options.affected {
+    let (impact, mut note) = if options.affected {
         let (impact, note) = affected_or_full(impact(root, paths, base));
         (Some(impact), note)
     } else {
         (None, None)
     };
-    let (mut output, commands) = select_recipe(&recipe, impact.as_ref());
+    let (mut output, mut commands) = select_recipe(&recipe, impact.as_ref());
+    if options.requirement_tests && impact.as_ref().is_some_and(|impact| !impact.all) {
+        match requirement_tests(root, paths, base)
+            .and_then(|tests| select_requirement_recipe(&output, &tests))
+        {
+            Ok(selected) => {
+                (output, commands) = select_recipe(&selected, None);
+            }
+            Err(error) => {
+                (output, commands) = select_recipe(&recipe, None);
+                output.push_str(&format!(
+                    "NOTE: retaining full recipe: requirement selection unavailable: {error}\n"
+                ));
+                note = None;
+            }
+        }
+    }
     if let Some(note) = note {
         output.push_str(&note);
     }
@@ -850,6 +1131,35 @@ mod tests {
         assert!(options.requirement_tests);
         assert_eq!(paths, os_args(&["src/lib.rs"]));
         assert!(Options::parse(&os_args(&["--requirement-tests"])).is_err());
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-14")]
+    fn requirement_selection_narrows_to_verifying_tests_and_preserves_checks() {
+        let recipe = "cargo test --locked -p alpha --lib -- broad_filter\ncargo test --locked -p alpha --test it -- other_filter\ncargo fmt --all -- --check\n";
+        let tests = vec![VerifiedTest {
+            trace_id: "FR-001-AC-1".into(),
+            package: "alpha".into(),
+            target: TestTarget::Library,
+            symbol: "tests::required_behavior".into(),
+        }];
+        let selected = select_requirement_recipe(recipe, &tests).expect("selected tests");
+        assert!(selected.contains("-p alpha --lib -- tests::required_behavior"));
+        assert!(!selected.contains("other_filter"));
+        assert!(selected.contains("cargo fmt --all -- --check"));
+        assert!(select_requirement_recipe(recipe, &[]).is_err());
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-14")]
+    fn requirement_selection_reads_verifier_claims_from_quire_json() {
+        let report = parse_trace_report(
+            br#"{"claims":{"implements":[],"verifies":[{"trace_id":"FR-001-AC-1","symbol":"tests::required_behavior","path":"alpha/src/lib.rs"}]}}"#,
+        )
+        .expect("trace report");
+        assert_eq!(report.claims.verifies.len(), 1);
+        assert_eq!(report.claims.verifies[0].trace_id, "FR-001-AC-1");
+        assert_eq!(report.claims.verifies[0].symbol, "tests::required_behavior");
     }
 
     #[test]
