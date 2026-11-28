@@ -219,6 +219,7 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
                     Some(&BackendId::new(PLUGIN)),
                 ),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
+                read: fsl_package::V2ReadLimits::bounded(0),
                 selection: target,
             },
         )],
