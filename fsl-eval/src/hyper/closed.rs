@@ -350,7 +350,9 @@ pub fn shortest_undefined(
         let (key, _) = system
             .state_key(&state, fsl_foundation::IdentityLimits::default())
             .map_err(ClosedStop::Encoding)?;
-        levels.first_mut().map(|level| level.push(nodes.len()));
+        if let Some(level) = levels.first_mut() {
+            level.push(nodes.len());
+        }
         nodes.push(Reached {
             parent: None,
             step: None,
@@ -434,9 +436,9 @@ pub fn shortest_undefined(
                 while levels.len() <= into {
                     levels.push(Vec::new());
                 }
-                levels
-                    .get_mut(into)
-                    .map(|reached| reached.push(nodes.len()));
+                if let Some(reached) = levels.get_mut(into) {
+                    reached.push(nodes.len());
+                }
                 nodes.push(Reached {
                     parent: Some(index),
                     step: Some(ClosedStep {
@@ -909,7 +911,7 @@ pub fn search_partner(
             ClosedVerdict::Undefined(found) => {
                 if earliest
                     .as_ref()
-                    .map_or(true, |(best, _)| found.position < best.position)
+                    .is_none_or(|(best, _)| found.position < best.position)
                 {
                     earliest = Some((found, picked));
                 }
@@ -920,7 +922,7 @@ pub fn search_partner(
                 let at = stop_position(&stopped);
                 if undecided
                     .as_ref()
-                    .map_or(true, |best| at < stop_position(best))
+                    .is_none_or(|best| at < stop_position(best))
                 {
                     undecided = Some(stopped);
                 }

@@ -3299,14 +3299,12 @@ fn a_refused_contract_conjunction_is_not_an_undefined_contract() {
     let undefined = findings[0].undefined_contract().expect("undefined");
     assert_eq!(undefined.guard_of.as_ref(), Some(transition));
     assert!(!findings[0].is_refused_contract());
-    for refused in [ClauseOutcome::NotBoolean] {
-        let finding = ModelFinding::ContractUndetermined {
-            transition: transition.clone(),
-            candidate: candidate.clone(),
-            clause: clause.clone(),
-            evaluation: refused,
-        };
-        assert!(finding.undefined_contract().is_none(), "{finding:?}");
-        assert!(finding.is_refused_contract(), "{finding:?}");
-    }
+    let refused = ModelFinding::ContractUndetermined {
+        transition: transition.clone(),
+        candidate: candidate.clone(),
+        clause: clause.clone(),
+        evaluation: ClauseOutcome::NotBoolean,
+    };
+    assert!(refused.undefined_contract().is_none(), "{refused:?}");
+    assert!(refused.is_refused_contract(), "{refused:?}");
 }
