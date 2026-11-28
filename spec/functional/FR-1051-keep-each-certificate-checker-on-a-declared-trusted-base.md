@@ -276,9 +276,12 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   the block.
 - The check's data SHALL record, for each exception entry, the number of
   call sites it covers, and the check SHALL fail, naming the entry, when a
-  count rises. A count that falls is updated in the same change; an entry
+  count rises. A count that no longer equals the measured sites fails the check, so a count that falls is lowered in the same change; an entry
   whose count reaches zero is stale (AC-7). The recorded sharing therefore
-  only shrinks. The implementation is a later commit of the block.
+  only shrinks. A call site is a distinct file and line that names the item
+  from the code the entry concerns (checker code for shared semantics,
+  producer and settling code for a producer call, the check entry's
+  parameters for a producer object).
 
 ### Recorded exceptions
 
@@ -289,10 +292,8 @@ the row's entries, and the row when none is left, in the same change. No
 other exception is allowed.
 
 The check's data records items and, for each entry, a call-site count (see
-"Removal order and call-site counts"), not calling files. Until the count is
-implemented, a new caller of an item a row already records passes the check
-and the review of the change that adds the caller refuses it; from then on a
-new caller raises the count and fails the check.
+"Removal order and call-site counts"), not calling files. A new caller of an
+item a row already records raises the count and fails the check (AC-23).
 
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
@@ -506,11 +507,11 @@ part of the fragment:
 | FR-1051-AC-20 | For each rule that has a source route and a package route, one checker-side function implements the rule and both routes call it. Over fixture crates, the arch-lint check fails, naming the rule and both sites, when the two routes of a check entry each define or inline the rule, and a request that violates the rule is rejected by the source route and by the package route with the same rule. | Test |
 | FR-1051-AC-21 | A route admits a form only when the checker derives the admission from the theorem's conditions: for each admission rule, a request outside the theorem is rejected by the check entry with the rule's name, and a request inside it is accepted, on both routes, with expected values written by hand. | Test |
 | FR-1051-AC-22 | `digital_closed_refusal` and the checker's closed-subject rule are one checker-side function that the producer calls and the checker applies: over fixture crates, the check fails, naming the function and both sites, when the producer defines its own refusal of a form that a checker rule also refuses. The FR-243-AC-6 declining of `always possible` and `unique path` under `digital-clocks` is carried by the timed consolidation (cons-timed), not by this criterion. | Test |
-| FR-1051-AC-23 | The arch-lint check's data records a call-site count for each exception entry; the check fails, naming the entry and both counts, when the number of call sites on the repository exceeds the recorded count, and fails as stale when an entry's count is zero. | Test |
+| FR-1051-AC-23 | The arch-lint check's data records a call-site count for each exception entry; the check fails, naming the entry and both counts, when the number of call sites on the repository differs from the recorded count (a rise, or a fall the count does not follow), and fails as stale when an entry's count is zero. | Test |
 
 ## Status
 
-AC-1 to AC-10 and AC-15 are met by `tools/arch-lint` (`trusted-base`). AC-11
+AC-1 to AC-10, AC-15 and AC-23 are met by `tools/arch-lint` (`trusted-base`). AC-11
 to AC-14 and AC-16 to AC-19 were PLANNED when this requirement was written;
 the definitional reference (AC-18, AC-19), the certificate mutation harness
 (AC-11 to AC-14) and the first corpus (AC-16, AC-17) merged with PR #4054
@@ -518,8 +519,8 @@ the definitional reference (AC-18, AC-19), the certificate mutation harness
 Routes table; the routes marked "not yet" still carry hand-derived truth in
 the corpus, and the five timed, region and hyper reference procedures with
 their seeds and AC-16 route coverage are QSL-3550, a later commit of the
-block. AC-20 to AC-23 are PLANNED: route parity and admission (this block),
-and the call-site count of the exception rows (a later commit of the block).
+block. AC-20 to AC-22 are PLANNED: route parity and admission (this block).
+AC-23, the call-site count of the exception rows, is implemented.
 
 The exception rows record the sharing on origin/main as of this requirement.
 The restructuring that removes S-1 and S-3 to S-14, P-1 to P-14 and O-1 to O-9
