@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use filament_contract_model::{CheckedNodeId, CheckedNodeTag, CheckedOccurrenceRole};
+use filament_contract_model::{
+    CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, ValueForm,
+};
 use filament_exact::{Integer, Rational, ValueType};
 use fsl_semantics::check::{
     CheckedTimedPredicate, ClauseOperation, ClockConstraint, ClockGuard, ClockId, ClockOp,
@@ -14,14 +16,14 @@ use fsl_semantics::model::state::StateModel;
 use std::str::FromStr;
 
 use crate::{
+    BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
+    CheckedTimedModel, ClockComparison, ClockPathStep,
     bare_slot::BareSelectionFailure,
     bare_state_graph::BareStatePredicate,
     bare_term::{fault, walk_failure},
     protocol_selection::SlotSelectionFailure,
     protocol_view::{group_member, text},
     reader_protocol_projection::BareWalker,
-    BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
-    CheckedTimedModel, ClockComparison, ClockPathStep,
 };
 use ix_trace_rs::implements;
 
@@ -503,41 +505,83 @@ impl BarePackage<'_> {
                     return Err(bad());
                 }
                 let expression = self.node_key(&invariant.predicate).ok_or_else(bad)?;
-                // The invariant node does not carry a state-clause owner for
-                // its implicit `self` binder. Recover it from the admitted
-                // predicate instead of borrowing the first clause with this
-                // context; a different clause may use a different binder.
-                let mut candidates = Vec::new();
-                for declaration in state_clauses
+                // Resolve the invariant's implicit self binder from the
+                // predicate's own references. State-clause binders have
+                // unrelated identities and cannot stand in for this one.
+                let predicate = self
+                    .package()
+                    .resolved_graph()
+                    .nodes
                     .iter()
-                    .filter(|clause| clause.context == invariant_context)
-                {
-                    let Ok(state_clause) = self
-                        .project_state_clause(&declaration.identity, &declaration.name)
-                    else {
+                    .find(|node| node.node_id == invariant.predicate)
+                    .ok_or_else(bad)?;
+                let mut pending = predicate
+                    .body
+                    .reference_targets()
+                    .into_iter()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let mut visited = BTreeSet::new();
+                let mut referenced_parameters = Vec::new();
+                while let Some(reference) = pending.pop() {
+                    if !visited.insert(reference.clone()) {
                         continue;
-                    };
-                    let Some(self_binder) = state_clause.binders().first().cloned() else {
+                    }
+                    if self.package().node_kind(&reference)
+                        == Some(CheckedNodeKind::Value(ValueForm::Parameter))
+                    {
+                        referenced_parameters.push(reference);
                         continue;
-                    };
-                    if let Ok(data) = self.checked_timed_predicate(
-                        expression.clone(),
-                        vec![self_binder],
-                        vec![ValueType::Reference(invariant_context.clone())],
-                        None,
-                        None,
-                    ) {
-                        candidates.push(data);
+                    }
+                    if let Some(node) = self
+                        .package()
+                        .resolved_graph()
+                        .nodes
+                        .iter()
+                        .find(|node| node.node_id == reference)
+                    {
+                        pending.extend(node.body.reference_targets().into_iter().cloned());
                     }
                 }
-                let [data] = candidates.as_slice() else {
+                let mut self_binders = referenced_parameters
+                    .into_iter()
+                    .filter_map(|id| {
+                        let node = self
+                            .package()
+                            .resolved_graph()
+                            .nodes
+                            .iter()
+                            .find(|node| node.node_id == id)?;
+                        let name = group_member(&node.body, "name").and_then(text)?;
+                        if name != "self" {
+                            return None;
+                        }
+                        let parameter_type = self.protocol_parameter_type(&id).ok()?;
+                        let ValueType::Reference(context) = &parameter_type else {
+                            return None;
+                        };
+                        Some((id.clone(), context.clone()))
+                    })
+                    .collect::<Vec<_>>();
+                self_binders.sort_by(|left, right| left.0.cmp(&right.0));
+                self_binders.dedup_by(|left, right| left.0 == right.0);
+                let [(self_binder, context)] = self_binders.as_slice() else {
                     return Err(bad());
                 };
-                let data = data.clone();
-                let context = match data.parameters().first() {
-                    Some((_, ValueType::Reference(context))) => context.clone(),
-                    _ => return Err(bad()),
-                };
+                if context != &invariant_context {
+                    return Err(bad());
+                }
+                let context = context.clone();
+                let self_binder = self.node_key(self_binder).ok_or_else(bad)?;
+                let data = self
+                    .checked_timed_predicate(
+                        expression,
+                        vec![self_binder],
+                        vec![ValueType::Reference(context.clone())],
+                        None,
+                        None,
+                    )
+                    .map_err(|_| bad())?;
                 let bounds = invariant
                     .bounds
                     .iter()
