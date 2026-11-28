@@ -319,9 +319,9 @@ fn a_conformance_recording_settles_as_the_source_route() {
     assert_equal(&source, &package);
 }
 
-/// TC-2410 / FR-850-AC-2: seeded small source models settle alike after the
-/// source route and the checked-package route.
-#[trace("TC-2410", "FR-850-AC-2")]
+/// TC-2410: seeded source models settle alike after the source route and the
+/// checked-package route.
+#[trace("TC-2410")]
 #[test]
 fn generated_source_and_package_routes_agree() {
     const SEED: u64 = 0x5145_4C2D_3334_3534;
