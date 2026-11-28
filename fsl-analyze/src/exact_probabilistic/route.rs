@@ -157,6 +157,7 @@ fn claim_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
             } => (measure_form(measure, compared), false),
             Event::Formula { formula, .. } => match event_shape(formula) {
                 Some((form, always)) => (form, at_most(bound) != always),
+                None if nested_window(formula) => (ClaimForm::NestedWindow, false),
                 None => (untimed_or_other(formula), false),
             },
         },
@@ -226,6 +227,26 @@ fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
         } if holds(*left) && holds(*right) => Some((shape(interval)?, false)),
         _ => None,
     }
+}
+
+/// Whether the root is a timed `eventually` or `always` whose operand is its
+/// dual timed operator, the nested window the grid walk cannot read (QSL-3324).
+#[implements("FR-921-AC-5")]
+fn nested_window(formula: &CheckedTemporalFormula) -> bool {
+    let formula = formula.formula();
+    let nodes = formula.nodes();
+    let timed = |index: usize| match nodes.get(index) {
+        Some(FormulaNode::Unary {
+            operator: operator @ (UnaryTemporal::Eventually | UnaryTemporal::Always),
+            interval: Some(CheckedInterval::Timed(_)),
+            operand,
+        }) => Some((*operator, *operand)),
+        _ => None,
+    };
+    let Some((outer, operand)) = timed(formula.root().index()) else {
+        return false;
+    };
+    timed(operand.index()).is_some_and(|(inner, _)| inner != outer)
 }
 
 /// A formula that is no single event: a step-bounded one reads only the

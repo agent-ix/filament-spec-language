@@ -59,6 +59,11 @@ pub enum ClaimForm {
     DelayWeightedFraction,
     /// Any other bounded-window or temporal formula.
     OtherFormula,
+    /// A bounded `eventually` or `always` whose operand is its dual bounded
+    /// operator, such as `always[0, 0] eventually[2, 2] P`. Its closed reading
+    /// is that of [`Self::OtherFormula`]; the strict grid walk does not serve
+    /// it (QSL-3324).
+    NestedWindow,
     /// An unweighted fraction over a time window.
     UnweightedTimeFraction,
     /// Any other `elapsed` form.
@@ -280,6 +285,11 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
             Admission::Region(RegionCause::Strict)
         }
         Admission::DigitalIfNoTimeLock => open,
+        // QSL-3324: the grid walk reads a nested window's monitor at every
+        // tick inside a delay, which FR-196 makes no predicate position, so
+        // a strict nested window keeps its closed outcome (no verdict) until
+        // the window monitor is built.
+        Admission::Region(_) if conditions.form == ClaimForm::NestedWindow => open,
         Admission::Region(cause) if walks(cause) => Admission::Region(RegionCause::Strict),
         Admission::Region(_) => open,
     }
@@ -311,6 +321,7 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
             ClaimForm::UnweightedTimeFraction => RegionCause::UnweightedTimeFraction,
             ClaimForm::OtherElapsed => RegionCause::OtherElapsed,
             ClaimForm::OtherFormula
+            | ClaimForm::NestedWindow
             | ClaimForm::Reachability
             | ClaimForm::ExpectedAccumulate
             | ClaimForm::DiscreteStepMeasure
@@ -460,6 +471,7 @@ mod tests {
             ),
             (F::DelayWeightedFraction, Later, Digital, weighted, weighted),
             (F::OtherFormula, Origin, other, other, other),
+            (F::NestedWindow, Origin, other, other, other),
             (
                 F::UnweightedTimeFraction,
                 Origin,
@@ -535,6 +547,14 @@ mod tests {
             assert_eq!(
                 en5_admission(strict(closed(DelayClass::Given, form, Origin))),
                 Region(RegionCause::Strict)
+            );
+        }
+        // QSL-3324: a nested window is no grid-walk form; strict, it keeps the
+        // closed outcome under either delay class.
+        for delays in [DelayClass::Given, DelayClass::Free] {
+            assert_eq!(
+                en5_admission(strict(closed(delays, F::NestedWindow, Origin))),
+                Region(RegionCause::OtherFormula)
             );
         }
         assert_eq!(

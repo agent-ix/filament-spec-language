@@ -691,12 +691,15 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
 /// meaning"; FR-196: a delay is no predicate position).
 ///
 /// The grid walk reads the nested monitor at the 2 ms tick inside the delay,
-/// so it cannot give that value; until the window monitor is built both sides
-/// leave the claim off the walk, and EN-5 settles it `incomplete` with no
-/// verdict.
+/// so it cannot give that value (on main before the guard it proved `>= 0.99`
+/// with value 1 and a certificate the checker accepted). Until the window
+/// monitor is built both sides leave the claim off the walk
+/// (`ClaimForm::NestedWindow`), and EN-5 settles it `incomplete` with no
+/// verdict. Interim: the Block's wiring commit removes the guard and changes
+/// this test to `Low` refuted and `High` proved with value 0.
 #[trace("FR-921-AC-5")]
 #[test]
-fn a_strict_step_gives_a_nested_target_no_position() {
+fn qsl_3324_interim_guard_holds_a_strict_nested_window_off_the_grid_walk() {
     let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
     let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula)
         + &claim_under("High", "under every scheduler", "<= 0.01", formula);
