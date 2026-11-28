@@ -985,6 +985,7 @@ fn check_and_settle_state_graph_until(
 
 /// The run phase 0 stopped before any exploration: every instance and the
 /// deadlock-freedom item decide nothing.
+#[implements("FR-126-AC-26")]
 fn stopped_before_exploring(
     system: &ModelSystem<'_>,
     views: &[Vec<InstanceView<'_>>],
@@ -992,6 +993,15 @@ fn stopped_before_exploring(
     halt: Halt,
     seed: u64,
 ) -> StateGraphRun {
+    let mut graph = explore::empty(halt.end());
+    #[cfg(feature = "test-support")]
+    let graph_generated = system.generated_initial_count();
+    #[cfg(feature = "test-support")]
+    {
+        graph.stats.generated_model_initial_states = graph_generated;
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = (system, &mut graph);
     StateGraphRun {
         items: views
             .iter()
@@ -1013,21 +1023,16 @@ fn stopped_before_exploring(
                     .collect()
             })
             .collect(),
-        graph: {
-            let mut graph = explore::empty(halt.end());
-            // The initial states admitted before the stop were generated.
-            #[cfg(feature = "test-support")]
-            {
-                graph.stats.generated_model_initial_states = system.generated_initial_count();
-            }
-            #[cfg(not(feature = "test-support"))]
-            let _ = system;
-            graph
-        },
+        graph,
         deadlock: deadlock_freedom.then_some(ModelCheckOutcome::Stopped {
             cause: halt.cause,
             limit: halt.limit,
-            stats: fsl_replay::RunStats::default(),
+            stats: fsl_replay::RunStats {
+                // The initial states admitted before the stop were generated.
+                #[cfg(feature = "test-support")]
+                generated_model_initial_states: graph_generated,
+                ..fsl_replay::RunStats::default()
+            },
         }),
         seed,
     }
