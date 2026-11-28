@@ -56,6 +56,41 @@ CARGO_INCREMENTAL=0 cargo build --locked -p xtask
 target/debug/xtask merge-gate-recipe --workspace /path/to/this-pr-worktree --preflight <changed-path>...
 ```
 
+To execute a recipe, use `--run` and supply the admission identity:
+
+```text
+target/debug/xtask merge-gate-recipe --workspace /path/to/pr-worktree --run --jobs 8 --owner peter@draco:gate-driver --ticket QSL-3631 --class point <changed-path>...
+```
+
+Each command gets its own `ix-build run` lease. `--jobs` limits concurrent
+submissions (default 8; accepted range 1–148); ix-build still controls admission
+and memory. Results appear in recipe order with exit status, duration and log
+path. Execution uses `-j 4` and `--test-threads=4`, preserving stricter serial
+test controls. Timed controls use macOS `time -l` or Linux `time -v`.
+Run filter preflight separately from `--run`.
+
+The full recipe is the execution default, including for `must-fix`. Add
+`--affected` to restrict package commands to the PR's crate dependency and
+trace-criterion closure. This mode can obtain changed paths from the Git PR
+diff when none are supplied. It considers both current and removed Rust trace
+attributes and includes transitive workspace consumers. Every omitted command
+is printed as `SKIPPED` with its reason. Workspace checks always run; build
+input changes, root shared fixtures, unavailable selection data and empty
+affected sets retain every command with a reason.
+Selection is conservative at package granularity within the path recipe;
+trace tags can retain additional packages, and do not narrow test filters.
+
+Execution saves results after each completion under
+`<worktree-git-dir>/merge-gate-state/<head>/state.json`, beside command logs.
+Rerun the same invocation after a timeout: it starts with the first incomplete
+command and also reuses later successful completions. Failed commands are
+retried. A different head SHA, changed command or missing log forces execution;
+malformed state is refused. A head change during execution discards the run’s
+cached results and refuses success. A process-held lock prevents concurrent runs
+for the same head and is released automatically on process exit. State lives
+outside the source checkout and is never committed. To deliberately repeat
+successful commands, remove that head's state directory while no run is active.
+
 By default the command only prints the recipe and does not invoke Cargo. Add
 `--preflight` before the paths to build selected test targets once per package
 with Cargo JSON artifact output, then check each name filter by running its
