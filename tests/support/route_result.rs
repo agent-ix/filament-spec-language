@@ -100,7 +100,7 @@ pub fn assert_route_refusals<T: Labelled>(
     else {
         panic!("an unknown member is refused");
     };
-    assert_eq!(at, member);
+    assert_eq!(at, format!("{member}.x"));
     assert!(source.to_string().contains("unknown field `x`"), "{source}");
     // Each bound is enforced before the record is read.
     let length = u64::try_from(bytes.len()).expect("a length");
