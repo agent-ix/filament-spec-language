@@ -682,6 +682,77 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
     assert_window_refutations(&world);
 }
 
+/// QSL-3324: a strict guard `x > 2 ms` puts `step` at some `t` in (2, 3] ms,
+/// and nothing moves before it, so the positions are 0 (`late` false), `t`
+/// and the idle observations after `t` (`late` true). Only position 0 is
+/// stamped in [0, 0], and no position is stamped 2 ms, so `eventually[2 ms,
+/// 2 ms]` is false there and `always[0 ms, 0 ms] eventually[2 ms, 2 ms]
+/// holds(not c.late)` is 0 on every behaviour (FSpec FR-416 "Pointwise
+/// meaning"; FR-196: a delay is no predicate position).
+///
+/// The grid walk reads the nested monitor at the 2 ms tick inside the delay,
+/// so it cannot give that value; until the window monitor is built both sides
+/// leave the claim off the walk, and EN-5 settles it `incomplete` with no
+/// verdict.
+#[trace("FR-921-AC-5")]
+#[test]
+fn a_strict_step_gives_a_nested_target_no_position() {
+    let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
+    let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula)
+        + &claim_under("High", "under every scheduler", "<= 0.01", formula);
+    let world = one_step(" and self.x > 2 ms", "", &claims);
+    for claim in ["Low", "High"] {
+        let record = settle(&world, claim);
+        let checked = record
+            .terminal()
+            .and_then(|terminal| terminal.exact_certificate_document())
+            .map(|bytes| {
+                check(
+                    &world,
+                    claim,
+                    &serde_json::from_slice(bytes).expect("a JSON document"),
+                )
+            });
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(TerminalValue::Incomplete(
+                    IncompleteCause::UnresolvedDynamics
+                ))
+            ),
+            "{claim}: the true value is 0; checker on its certificate: {checked:?}; {record:#?}"
+        );
+        assert_eq!(
+            record.region_cause,
+            Some(fsl_eval::simulation::model::RegionCause::OtherFormula),
+            "{claim}"
+        );
+        assert!(record.exact_probabilistic.is_none(), "{claim}");
+        let route = fsl_replay::probability_certificate::timed_certificate_route(
+            &world.system(),
+            world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claim(claim)
+                .expect("the claim checks"),
+            fsl_replay::ProbabilityDocumentLimits {
+                bytes: 1_000_000,
+                storage_bytes: 16_000_000,
+                states: 4096,
+                edges: 65_536,
+                scalar_bits: 128,
+                accounting: fsl_replay::AccountingLimits::default().0,
+            },
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(route, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+            "{claim}: {route:?}"
+        );
+    }
+}
+
 /// A step at exactly a window's closed end is a position inside it.
 #[trace("FR-204-AC-21")]
 #[test]
