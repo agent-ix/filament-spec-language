@@ -21,6 +21,7 @@ mod differential_route_tests {
         AnalyzeInput, Cancellation, CaseInput, EngineItem, Input, MatrixCell, OutcomeKind, Verb,
     };
     use crate::{run_case, Report};
+    use filament_exact::{Integer, Rational};
     use filament_semantic_value::catalog::Category;
     use fsl_analyze::analyze::DeadlineSupply;
     use ix_trace_rs::trace;
@@ -52,7 +53,22 @@ mod differential_route_tests {
         })
     }
 
-    fn route(model: &GeneratedModel, item: EngineItem) -> RouteResult<bool, String> {
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    enum ProbabilityObservation {
+        Sampled { decision: bool, lower: Rational, upper: Rational },
+        Exact { decision: bool, value: Rational },
+    }
+
+    fn rational(value: &serde_json::Value) -> Option<Rational> {
+        let numerator = value["numerator"].as_str()?.parse::<Integer>().ok()?;
+        let denominator = value["denominator"].as_str()?.parse::<Integer>().ok()?;
+        Rational::new(numerator, denominator).ok()
+    }
+
+    fn route(
+        model: &GeneratedModel,
+        item: EngineItem,
+    ) -> RouteResult<ProbabilityObservation, String> {
         let source = Box::leak(model.source.clone().into_boxed_slice());
         let mut subject = LINK_SUBJECT;
         subject.unit = Input {
@@ -86,27 +102,39 @@ mod differential_route_tests {
             Err(error) => return RouteResult::NonDecision(format!("serialization:{error}")),
         };
         let item = &wire["items"][0];
-        let result = if item["result"] == "measured" {
-            item["verdict"]["decision"]["type"]
-                .as_str()
-                .unwrap_or_default()
+        let observation = if item["result"] == "measured" {
+            let decision = match item["verdict"]["decision"]["type"].as_str() {
+                Some("accepted") => true,
+                Some("rejected") => false,
+                _ => return RouteResult::NonDecision(format!("unclassified-sample:{item}")),
+            };
+            let Some(lower) = rational(&item["verdict"]["interval"]["lower"]) else {
+                return RouteResult::NonDecision(format!("sample-without-lower-bound:{item}"));
+            };
+            let Some(upper) = rational(&item["verdict"]["interval"]["upper"]) else {
+                return RouteResult::NonDecision(format!("sample-without-upper-bound:{item}"));
+            };
+            ProbabilityObservation::Sampled { decision, lower, upper }
         } else {
-            item["result"].as_str().unwrap_or_default()
+            let decision = match item["result"].as_str() {
+                Some("proved") => true,
+                Some("disproved") => false,
+                _ => return RouteResult::NonDecision(format!("unclassified-exact:{item}")),
+            };
+            let Some(value) = rational(&item["basis"]["entries"][0]["value"]["value"]) else {
+                return RouteResult::NonDecision(format!("exact-without-value:{item}"));
+            };
+            ProbabilityObservation::Exact { decision, value }
         };
-        match result {
-            "proved" | "accepted" => RouteResult::Decided(true),
-            "disproved" | "rejected" => RouteResult::Decided(false),
-            other => RouteResult::NonDecision(format!("unclassified:{other};item={item}")),
-        }
+        RouteResult::Decided(observation)
     }
 
-    /// FR-875-AC-5 / TC-3211: bounded generated models give matching complete
-    /// decisions through the sampler and exact engines; incomplete outcomes
-    /// stay exclusions in the shared differential report.
-    #[trace("TC-3211", "FR-875-AC-5")]
+    /// TC-3211: generated decided samples must contain the exact route value
+    /// within their reported confidence interval, with matching decisions.
+    #[trace("TC-3211", "FR-189-AC-9")]
     #[test]
     fn generated_sampler_and_exact_routes_agree() {
-        let report: DifferentialReport<bool, String> = run_differential(
+        let report: DifferentialReport<ProbabilityObservation, String> = run_differential(
             generated_link_models(),
             "sampler",
             |model| {
@@ -126,7 +154,13 @@ mod differential_route_tests {
                     },
                 )
             },
-            |sampled, exact| sampled == exact,
+            |sampled, exact| match (sampled, exact) {
+                (
+                    ProbabilityObservation::Sampled { decision: sampled_decision, lower, upper },
+                    ProbabilityObservation::Exact { decision: exact_decision, value },
+                ) => sampled_decision == exact_decision && lower <= value && value <= upper,
+                _ => false,
+            },
             6,
             6,
         );
@@ -155,8 +189,8 @@ mod differential_route_tests {
                     finding.model.seed,
                     finding.model.index,
                     String::from_utf8_lossy(&finding.model.source),
-                    finding.left,
-                    finding.right,
+                    &finding.left,
+                    &finding.right,
                 )
             })
             .collect();
