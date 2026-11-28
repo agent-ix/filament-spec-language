@@ -39,9 +39,9 @@ fn package_run(ws: &Workspace, members: &Value) -> crate::analyze_cli_support::R
     )
 }
 
-/// FR-110-AC-16: the generated model rule-manifest selection is admitted as
+/// FR-110-AC-7: the generated model rule-manifest selection is admitted as
 /// a built-in model selection, preserving an ordinary model item's result.
-#[trace("FR-110-AC-16")]
+#[trace("FR-110-AC-7")]
 #[test]
 fn an_ordinary_model_rule_manifest_is_admitted_for_source_package_parity() {
     let ws = Workspace::new("ordinary-model-rule-manifest-admission");
