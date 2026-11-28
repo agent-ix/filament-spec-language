@@ -2625,7 +2625,7 @@ fn an_ungenerated_operation_names_its_enabling_state_by_initial_state_and_prefix
     );
 }
 
-/// FSpec FR-190-AC-44: a work-limited coverage exploration writes `reset`
+/// FSpec FR-190-AC-44: a work-limited coverage exploration writes `jam`
 /// `{operation, status: "uncovered", reason: "undetermined", stopped_by}`,
 /// `stopped_by` a `limit-reached` cause naming the limit, its value and its
 /// setting (`max_states` 1, set by `explore.states`), and no `limit`, `value`
@@ -2649,20 +2649,20 @@ fn an_undetermined_operation_carries_stopped_by_alone() {
             .with_max_transitions(1_000),
     )
     .expect("the coverage limit leaves the run tested");
-    let reset = serde_json::to_value(
+    let jam = serde_json::to_value(
         result
             .operations
             .as_ref()
             .expect("operation coverage")
             .iter()
-            .find(|entry| entry.operation.name == "reset")
-            .expect("reset is declared"),
+            .find(|entry| entry.operation.name == "jam")
+            .expect("jam is declared"),
     )
     .expect("entries serialize");
     assert_eq!(
-        reset,
+        jam,
         json!({
-            "operation": reset["operation"],
+            "operation": jam["operation"],
             "status": "uncovered",
             "reason": "undetermined",
             "stopped_by": {"type": "limit-reached", "limit": "max_states",
@@ -2688,7 +2688,7 @@ fn the_first_value_bound_cut_names_its_prefix_and_application() {
     let amount = |text: &str| {
         let value: Json = serde_json::from_str(text).expect("a canonical transition identity");
         assert_eq!(value["type"], "transition");
-        assert!(value["operation"].as_str().unwrap().ends_with("/add"));
+        assert!(value["operation"].as_str().unwrap().contains("/add\""));
         value["arguments"][0]["value"]
             .as_str()
             .expect("exact integer")
@@ -2739,7 +2739,7 @@ fn a_state_clause_trace_names_its_initial_state_and_bound_object() {
 fn infinite_trace_world(formula: &str) -> World {
     let clauses = format!(
         "{INC}\n{RESET}\n{JAM}\n\
-         temporal Liveness using inf over (c: M::Counter) {{ {formula} }}"
+         temporal Liveness using inf over (c: M::Counter) on origin {{ {formula} }}"
     );
     let mut document: Json = serde_json::from_slice(&counters_document(
         vec![
@@ -2813,7 +2813,7 @@ fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
 fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
     let clauses = "pre CanInc using v on M::Counter::inc { self.value < 2 }\n\
          post Inc using v on M::Counter::inc { self.value = pre(self.value) + 1 }\n\
-         temporal Liveness using inf over (c: M::Counter) { eventually holds(c.value = 3) }";
+         temporal Liveness using inf over (c: M::Counter) on origin { eventually holds(c.value = 3) }";
     let mut document: Json = serde_json::from_slice(&counters_document(
         vec![operation("inc", &[], None, frame(&["value"], false, false))],
         false,
