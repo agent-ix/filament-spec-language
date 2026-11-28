@@ -92,13 +92,12 @@ impl BarePackage<'_> {
         let parameters = predicate
             .binders()
             .iter()
-            .map(|binder| {
+            .filter_map(|binder| {
                 projection
                     .local_slot(binder)
                     .map(|slot| (String::new(), slot))
-                    .ok_or_else(|| fault("timed-predicate-binder-has-a-local-slot"))
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Vec<_>>();
         if projection.frame_slots() < predicate.slots() {
             return Err(fault("timed-predicate-projection-has-all-slots"));
         }
@@ -129,6 +128,7 @@ impl BarePackage<'_> {
         }
         let projected = self.project_timed_predicate(&provisional)?;
         let mut parameters = Vec::with_capacity(binders.len());
+        let mut runtime_binders = Vec::with_capacity(binders.len());
         for (binder, value_type) in binders.iter().zip(parameter_types) {
             let node = self
                 .node_by_key(binder)?
@@ -137,17 +137,24 @@ impl BarePackage<'_> {
                 .and_then(text)
                 .ok_or_else(|| fault("timed-predicate-binder-has-a-name"))?
                 .to_owned();
-            if projected.projection().local_slot(binder).is_none() {
-                return Err(fault("timed-predicate-binder-has-a-local-slot"));
+            let Some(slot) = projected.projection().local_slot(binder) else {
+                continue;
+            };
+            // Timed evaluation supplies self and quantified element bindings,
+            // not unused operation parameters. Keep only locals the predicate
+            // actually reads in the runtime binding frame.
+            if projected.projection().reads_local(slot) {
+                parameters.push((name, value_type));
+                runtime_binders.push(binder.clone());
             }
-            parameters.push((name, value_type));
         }
-        let reads_self = projected
-            .parameters()
+        let reads_self = binders
             .first()
-            .is_some_and(|(_, slot)| projected.projection().reads_local(*slot));
-        let mut package = PackagePredicate::new(expression, projected.projection().frame_slots())
-            .with_binders(binders);
+            .and_then(|binder| projected.projection().local_slot(binder))
+            .is_some_and(|slot| projected.projection().reads_local(slot));
+        let runtime_slots = runtime_binders.len();
+        let mut package =
+            PackagePredicate::new(expression, runtime_slots).with_binders(runtime_binders);
         if let Some((clause, index)) = state_clause_owner {
             package = package.with_state_clause_owner(clause, index);
         }

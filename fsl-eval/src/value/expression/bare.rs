@@ -771,8 +771,10 @@ pub(crate) fn evaluate_state_graph_predicate(
     evaluate_projected_state_predicate(package, types, &predicate, objects, over, further, meter)
 }
 
+#[implements("FR-940-AC-39")]
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
     claim: &fsl_foundation::source::provenance::OccurrenceKey,
     objects: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
@@ -781,19 +783,8 @@ pub(crate) fn evaluate_probability_predicate(
     let predicate = package
         .project_probability_predicate(claim)
         .map_err(|_| InternalFault::new("FR-940", "probability-predicate-projects"))?;
-    let world = package
-        .world()
-        .map_err(|_| InternalFault::new("FR-940", "state-graph-predicate-world"))?;
     let over = over.map_or(StateGraphOver::None, StateGraphOver::Bound);
-    evaluate_projected_state_predicate(
-        package,
-        world.types(),
-        &predicate,
-        objects,
-        over,
-        Vec::new(),
-        meter,
-    )
+    evaluate_projected_state_predicate(package, types, &predicate, objects, over, Vec::new(), meter)
 }
 
 fn evaluate_projected_state_predicate(
@@ -1446,9 +1437,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         )],
         limits: filament_exact::ScalarLimits,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        let world = self
-            .world()
-            .map_err(|failure| refusal(self, failure))?;
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
         super::clause_set::evaluate(self, clauses, limits, world.types())
     }
 

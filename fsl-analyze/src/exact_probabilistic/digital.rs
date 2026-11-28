@@ -24,16 +24,16 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::probabilistic::TimedOperatorState;
-use fsl_eval::simulation::model::{
-    same_rewards, Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, NotMarkov,
-    PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
-    UndecidedSuccessor, LOCKED_RUN_TERMINAL,
-};
 use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::model::{
+    Action, ClockValuation, GuardedStep, LOCKED_RUN_TERMINAL, ModelSimState, ModelSystem,
+    NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
+    UndecidedSuccessor, same_rewards,
+};
 use fsl_replay::{
-    digital_probability_product_key, region_probability_product_key, DigitalClockKey,
-    DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
+    DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
     ProbabilityProductKey, RegionClockKey, RegionDeadlineKey, RegionKeyKind, RegionProductKeyInput,
+    digital_probability_product_key, region_probability_product_key,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
@@ -44,9 +44,9 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive, Zero};
-use serde_json::{json, Value as JsonValue};
+use serde_json::{Value as JsonValue, json};
 
-use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
+use super::unbounded::{Choice, Graph, maximal_end_components_from, same_action};
 use super::{
     DeadlineKind, DeadlinePhase, ExactProbLimits, FreeDelayRow, MeasurePhase, MonitorState,
     MonitorVerdict, PathStep, Pending, ProbBuild, ProbEdge, ProbKey, ProbProduct, ProbStateId,
@@ -64,6 +64,7 @@ pub(crate) const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 /// cancellation.
 #[implements("FR-204-AC-1")]
 #[implements("FR-125-AC-9")]
+#[implements("FR-940-AC-39")]
 pub(super) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
@@ -71,21 +72,17 @@ pub(super) fn build<'s, 'a>(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<ProbBuild, ProductRefusal> {
-    let package = system
-        .source_package()
-        .ok_or_else(|| fault("the-product-reads-source-forms"))?;
+    let probabilistic = system.input().probabilistic;
     let workload = match &claim.scheduler {
         ProbScheduler::Workload(name) => Some(
-            package
-                .graph()
-                .probabilistic_model()
+            probabilistic
                 .workload(name)
                 .ok_or_else(|| fault("claim-workload-is-declared"))?,
         ),
         ProbScheduler::Every => None,
     };
     let form = Form::of(claim)?;
-    admit(system, package, claim)?;
+    admit(system, claim)?;
     let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form)?;
     let scale = base_scale
         .checked_mul(subdivisions)
@@ -268,8 +265,10 @@ impl<'c> Form<'c> {
                             Some(FormulaNode::Holds { .. }) => (
                                 kind,
                                 interval,
-                                vec![holds(*operand)
-                                    .ok_or_else(|| shape_at(&[root_at, operand.index()]))?],
+                                vec![
+                                    holds(*operand)
+                                        .ok_or_else(|| shape_at(&[root_at, operand.index()]))?,
+                                ],
                             ),
                             Some(FormulaNode::Unary {
                                 operator: inner_operator,
@@ -419,12 +418,12 @@ pub(crate) fn model_constraints<'m>(
 }
 
 /// FR-204 "Admission": the delay distributions and the form shape.
+#[implements("FR-940-AC-39")]
 fn admit(
     system: &ModelSystem<'_>,
-    package: &fsl_package::CheckedPackage,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<(), ProductRefusal> {
-    let delays = package.graph().probabilistic_model().delays();
+    let delays = system.input().probabilistic.delays();
     for delay in delays
         .iter()
         .filter(|delay| delay.operation().model() == claim.subject.alias.as_str())

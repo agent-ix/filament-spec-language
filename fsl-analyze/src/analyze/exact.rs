@@ -17,29 +17,29 @@ mod subsystem;
 mod undefined;
 
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
-use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::SubjectLimits;
-use fsl_replay::{
-    check_probability_certificate_document_as_with_work_scope, claim_binding,
-    partial_lower_probability_proof_document_with_work_scope,
-    probability_proof_document_with_work_scope, write_probability_certificate,
-    write_probability_proof_document_with_work_scope, ExactProbBuildIssue, ExactProbBuildRecord,
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
-    ExactProbabilityValue, Extremum, ModelCheckLimit, ProbabilityBoundSide,
-    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimits,
-    ProbabilityObjective, ProbabilityProductKey, TerminalRecord, TimedProbabilityForm,
-    TimedProbabilityObjective, TimedProbabilityRoute,
-};
-use fsl_replay::{
-    replay_probabilistic_witness_from_package_with_work_scope,
-    replay_probabilistic_witness_with_work_scope, ProbabilisticCounterexample,
-    ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay,
-    ProbabilityWitnessStep, ReproducedProbabilityWitness,
-};
 use fsl_replay::{CertificateLocus, CertificateRule};
+use fsl_replay::{
+    ExactProbBuildIssue, ExactProbBuildRecord, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ExactProbabilityValue, Extremum,
+    ModelCheckLimit, ProbabilityBoundSide, ProbabilityCertificateDocument,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityObjective,
+    ProbabilityProductKey, TerminalRecord, TimedProbabilityForm, TimedProbabilityObjective,
+    TimedProbabilityRoute, check_probability_certificate_document_as_with_work_scope,
+    claim_binding, partial_lower_probability_proof_document_with_work_scope,
+    probability_proof_document_with_work_scope, write_probability_certificate,
+    write_probability_proof_document_with_work_scope,
+};
 use fsl_replay::{InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule};
+use fsl_replay::{
+    ProbabilisticCounterexample, ProbabilityWitnessError, ProbabilityWitnessPath,
+    ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
+    replay_probabilistic_witness_from_package_with_work_scope,
+    replay_probabilistic_witness_with_work_scope,
+};
 use fsl_route::Mode;
 use fsl_semantics::check::{
     Bound, Capability, CheckedInterval, DeclarationFamily, Event, FormulaNode, ProbForm,
@@ -48,14 +48,14 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
-use super::items::{admission, BROKEN, NOT_YET};
+use super::items::{BROKEN, NOT_YET, admission};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
-    admit_in_scope, build_retaining_monitor_in_scope, decide_always, decide_bounded_event,
-    decide_expected_reward, decide_reachability, decide_until, manifest as en5,
-    settle_product_refusal, timed_route, ExtRational, FhError, FhResult, ProbBuild, ProbProduct,
-    ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
+    ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal, ProductRequest,
+    ProductStop, TimedRoute, UnboundedError, UnboundedObjective, admit_in_scope,
+    build_retaining_monitor_in_scope, decide_always, decide_bounded_event, decide_expected_reward,
+    decide_reachability, decide_until, manifest as en5, settle_product_refusal, timed_route,
 };
 
 /// The certificate EN-5 produced and the core's checker accepted for a
@@ -1126,6 +1126,7 @@ fn same_mean_time_choice(
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
+#[implements("FR-940-AC-39")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -1144,9 +1145,7 @@ fn run_timed_mean(
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let Some(source_package) = simulation.source_package() else {
-        return not_yet();
-    };
+    let claims = simulation.input.probabilistic.claims();
     let limits = request.limits;
     let meter = simulation.meter;
     let subject = SubjectLimits {
@@ -1237,7 +1236,9 @@ fn run_timed_mean(
                 subject,
             );
         }
-        Err(UnboundedError::MaxWorkingBytes) => return working_bytes_limit(&limits, subject),
+        Err(UnboundedError::MaxWorkingBytes) => {
+            return working_bytes_limit(&limits, subject);
+        }
         Err(UnboundedError::Cancelled(cause)) => {
             return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
         }
@@ -1350,7 +1351,7 @@ fn run_timed_mean(
         let bytes = if fair {
             fsl_replay::write_timed_fair_probability_certificate(
                 &system,
-                source_package.graph().probabilistic_model().claims(),
+                claims,
                 &identity,
                 &document,
                 document_limits,
@@ -1361,7 +1362,7 @@ fn run_timed_mean(
         };
         fsl_replay::check_probability_certificate_document_as_with_work_scope(
             &system,
-            source_package.graph().probabilistic_model().claims(),
+            claims,
             &identity,
             &bytes,
             fsl_replay::CertificateRole::Claim,
@@ -1638,7 +1639,7 @@ fn run(
     record_work_checkpoint(ExactWorkPhase::Product, &work, false);
     let built = if let Some(budget) = candidate_budget.as_mut() {
         use crate::exact_probabilistic::{
-            build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
+            BudgetedProductError, build_retaining_monitor_with_budget_in_scope,
         };
         record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, &work, false);
         let identity = budget.identity;
@@ -3789,7 +3790,7 @@ fn replay_fair_refutation(
                             && rows[0].1
                                 == Rational::from_integer(filament_exact::Integer::from(1i64)) =>
                     {
-                        deterministic[state] = Some(rows[0].0 .0);
+                        deterministic[state] = Some(rows[0].0.0);
                     }
                     Some(crate::exact_probabilistic::SchedulerChoice::Randomized(_)) => {
                         return not_yet();
@@ -4401,7 +4402,7 @@ fn replay_timed_refutation(
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &WorkScope,
 ) -> EngineReport {
-    use crate::exact_probabilistic::{produce_witness_stopping, MonitorVerdict, WitnessScope};
+    use crate::exact_probabilistic::{MonitorVerdict, WitnessScope, produce_witness_stopping};
     let forbidden = match bound {
         Bound::AtMost(_) => MonitorVerdict::Accept,
         Bound::AtLeast(_) => MonitorVerdict::Reject,

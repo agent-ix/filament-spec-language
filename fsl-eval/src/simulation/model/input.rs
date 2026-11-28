@@ -1192,6 +1192,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn evaluate_probability_predicate(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
         meter: &mut Meter,
@@ -1916,6 +1917,7 @@ impl ModelEvaluator for CheckedPackage {
     fn evaluate_probability_predicate(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        _types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
         meter: &mut Meter,
@@ -2518,14 +2520,16 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
 };
 
 impl ModelEvaluator for BarePackage<'_> {
+    #[implements("FR-940-AC-39")]
     fn evaluate_probability_predicate(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         objects: &ObjectEnvironment,
         over: Option<ObjectReference>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
-        crate::value::evaluate_bare_probability_predicate(self, claim, objects, over, meter)
+        crate::value::evaluate_bare_probability_predicate(self, types, claim, objects, over, meter)
     }
 
     fn package_state_graph_form(

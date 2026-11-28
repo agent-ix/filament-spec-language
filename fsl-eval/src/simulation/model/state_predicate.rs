@@ -16,10 +16,11 @@ use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole, StatePredicate};
 use fsl_semantics::model::object_environment::PlacePresences;
+use ix_trace_rs::implements;
 
-use super::contracts::{verdict, Verdict};
+use super::contracts::{Verdict, verdict};
 use super::walk::{exhausted, stop, walk_of};
-use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
+use super::{BROKEN, ClauseOutcome, ModelSimState, ModelSystem};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::temporal::UndefinedCause;
 use crate::value::evaluate_state_predicate_with_reference_bindings;
@@ -208,6 +209,7 @@ impl ModelSystem<'_> {
         self.state_predicates_with_impl(state, predicates, presence, None)
     }
 
+    #[implements("FR-940-AC-39")]
     fn state_predicates_with_impl<P: StatePredicate>(
         &self,
         state: &ModelSimState,
@@ -259,6 +261,7 @@ impl ModelSystem<'_> {
                 self.evaluator()
                     .evaluate_probability_predicate(
                         claim,
+                        self.input().types,
                         &walk.observation.environment,
                         bound,
                         &mut meter,
