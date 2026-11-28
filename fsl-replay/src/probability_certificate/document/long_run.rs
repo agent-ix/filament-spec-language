@@ -753,16 +753,18 @@ mod wire_round_trip_tests {
     use ix_trace_rs::trace;
 
     fn key() -> ProbabilityProductKey {
-        ProbabilityProductKey::from_canonical_bytes(
-            b"[\"filament.probability-product-key/v1\",1,null,null,0,[0,0,0],[],0]".to_vec(),
-        )
+        super::super::tests::fixture_key(0)
     }
 
     fn document() -> LongRunProbabilityDocument {
         let state = key();
         let value = Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap();
         LongRunProbabilityDocument {
-            identity: ObligationIdentity::new(crate::fixture_node(1), None, 0),
+            identity: ObligationIdentity::new(
+                crate::fixture_node(1),
+                Some(crate::ModelIdentity::new("model".to_owned())),
+                0,
+            ),
             optimization: LongRunOptimization::Workload,
             fairness: Vec::new(),
             predicate_states: vec![state.clone()],
