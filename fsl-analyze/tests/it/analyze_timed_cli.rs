@@ -399,6 +399,7 @@ fn package_retx_expected_elapsed_matches_source_route() {
         "MeanLate",
         "expected elapsed until holds(c.late) <= 3 ms",
         "proved",
+        0,
     );
 }
 
@@ -414,6 +415,7 @@ fn package_retx_mean_time_timed_profile_matches_source_route() {
         "MeanLate",
         "expected elapsed until holds(c.late) <= 3 ms",
         "proved",
+        0,
     );
 }
 
@@ -428,6 +430,7 @@ fn package_retx_elapsed_quantile_matches_source_route() {
         "MedianLate",
         "quantile 0.5 of (elapsed from holds(not c.late) until holds(c.late) within 5 ms) <= 3 ms",
         "proved",
+        0,
     );
 }
 
@@ -444,6 +447,7 @@ fn package_retx_fair_mean_time_matches_source_route() {
         "MeanLow",
         "expected elapsed until holds(c.late) >= 1 ms",
         "incomplete",
+        22,
     );
 }
 
@@ -454,6 +458,7 @@ fn package_retx_claim_matches_source_route(
     name: &str,
     form: &str,
     expected_label: &str,
+    expected_exit: i32,
 ) {
     let ws = Workspace::new(workspace);
     let claim = format!(
@@ -514,7 +519,23 @@ fn package_retx_claim_matches_source_route(
         json!({"items": [{"claim": name}]}),
     );
     let source = analyze(&source_path);
-    assert_eq!(label(&source.item(0)), expected_label, "{}", source.document());
+    let source_item = source.item(0);
+    assert_eq!(source.exit, expected_exit, "{}", source.document());
+    assert_eq!(label(&source_item), expected_label, "{}", source.document());
+    if expected_label == "incomplete" {
+        assert_eq!(
+            source_item["record"]["cause"]["kind"],
+            "bounded-search-incomplete",
+            "{}",
+            source.document()
+        );
+        assert_eq!(
+            source_item["record"]["cause"]["reason"],
+            "unresolved-dynamics",
+            "{}",
+            source.document()
+        );
+    }
     let source_request: Value = serde_json::from_slice(
         &std::fs::read(&source_path).expect("the source request is readable"),
     )
@@ -527,8 +548,23 @@ fn package_retx_claim_matches_source_route(
             .as_bytes(),
     );
     let package = analyze(&package_path);
-    assert_eq!(package.exit, source.exit, "{}", package.document());
-    assert_eq!(label(&package.item(0)), expected_label, "{}", package.document());
+    let package_item = package.item(0);
+    assert_eq!(package.exit, expected_exit, "{}", package.document());
+    assert_eq!(label(&package_item), expected_label, "{}", package.document());
+    if expected_label == "incomplete" {
+        assert_eq!(
+            package_item["record"]["cause"]["kind"],
+            "bounded-search-incomplete",
+            "{}",
+            package.document()
+        );
+        assert_eq!(
+            package_item["record"]["cause"]["reason"],
+            "unresolved-dynamics",
+            "{}",
+            package.document()
+        );
+    }
     assert_eq!(package.item(0)["record"], source.item(0)["record"]);
     assert_eq!(
         package.item(0)["certificate"],
