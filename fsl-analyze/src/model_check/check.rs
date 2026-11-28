@@ -75,7 +75,6 @@
 use ix_trace_rs::implements;
 
 #[cfg(test)]
-
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[cfg(test)]
