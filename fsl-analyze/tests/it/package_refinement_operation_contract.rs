@@ -114,13 +114,14 @@ fn assert_generated_occurrences(
     refinement_node: &filament_exact::NodeKey,
     expected_ordinals: &[u64],
 ) {
-    let items = run.document()["items"]
+    let document = run.document();
+    let items = document["items"]
         .as_array()
         .expect("generated operation-contract items");
-    assert_eq!(items.len(), expected_ordinals.len(), "{}", run.document());
+    assert_eq!(items.len(), expected_ordinals.len(), "{document}");
     let mut actual_ordinals = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
-        assert_eq!(item["request_index"], json!(index), "{}", run.document());
+        assert_eq!(item["request_index"], json!(index), "{document}");
         let claim = &item["request"]["claim"];
         assert_eq!(claim["node"]["package"], refinement_node.package());
         assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
@@ -132,7 +133,7 @@ fn assert_generated_occurrences(
                 .expect("generated occurrence ordinal"),
         );
     }
-    assert_eq!(actual_ordinals, expected_ordinals, "{}", run.document());
+    assert_eq!(actual_ordinals, expected_ordinals, "{document}");
 }
 
 fn contract_refusal_reason(item: &Value) -> &str {
