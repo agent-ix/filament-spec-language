@@ -88,6 +88,7 @@ use crate::model::clause_observation::Observation;
 use crate::model::domain_package::{DomainPackageRef, PopulationRecord};
 use crate::model::intake::type_identity_segment;
 use crate::model::operation::OperationLookup;
+use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
 use filament_checked::key::DeclarationKey;
 
@@ -3597,7 +3598,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         context: RowContext,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
     ) -> Option<CheckedRow> {
-        self.check_row_as(expression, Some(required), context, cx)
+        self.check_row_with(expression, Some(required), &[], context, cx)
     }
 
     /// [`Self::check_row`] where the type the row defines is `required`, or
@@ -3606,6 +3607,19 @@ impl<'c, 'a> Checker<'c, 'a> {
         &mut self,
         expression: &ExpressionForm,
         required: Option<&ValueType>,
+        context: RowContext,
+        cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
+    ) -> Option<CheckedRow> {
+        self.check_row_with(expression, required, &[], context, cx)
+    }
+
+    /// [`Self::check_row_as`] where a constant the row ends in also
+    /// satisfies `bounds`, the unit bounds of the position it is written into.
+    fn check_row_with(
+        &mut self,
+        expression: &ExpressionForm,
+        required: Option<&ValueType>,
+        bounds: &[MemberBound],
         context: RowContext,
         cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
     ) -> Option<CheckedRow> {
@@ -3684,7 +3698,8 @@ impl<'c, 'a> Checker<'c, 'a> {
             let type_context = lifted
                 .as_ref()
                 .filter(|lifted| !requires_composite_pairing(lifted));
-            let body = typer.infer(&expression.expression, type_context, &location)?;
+            let body =
+                typer.infer_bounded(&expression.expression, type_context, bounds, &location)?;
             let uses = match required.zip(lifted.as_ref()) {
                 None => Vec::new(),
                 Some((required, _)) if requires_composite_pairing(required) => {
@@ -4245,14 +4260,27 @@ impl<'c, 'a> Checker<'c, 'a> {
         complete &= receiver.is_some();
         let mut checked = Vec::new();
         let mut open = Vec::new();
-        for (argument, (_, declared)) in arguments[1..].iter().zip(parameters) {
+        for (argument, (name, declared)) in arguments[1..].iter().zip(parameters) {
             match argument {
                 ArgumentForm::Open { .. } => {
                     checked.push(None);
                     open.push(lift(&self.lifting, declared));
                 }
                 ArgumentForm::Expression(expression) => {
-                    match self.check_row(expression, declared, context(&context_parameters), cx) {
+                    // FSpec FR-154-AC-31: a constant argument to a parameter
+                    // typed by a bounded model alias satisfies its bounds.
+                    let bounds = self
+                        .declarations
+                        .scope
+                        .parameter_bounds(&format!("{}/{name}", key.node))
+                        .to_vec();
+                    match self.check_row_with(
+                        expression,
+                        Some(declared),
+                        &bounds,
+                        context(&context_parameters),
+                        cx,
+                    ) {
                         Some(row) => checked.push(Some(row)),
                         None => complete = false,
                     }

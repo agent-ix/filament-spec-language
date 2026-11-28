@@ -1844,6 +1844,12 @@ impl Scope {
         self.unit_bounds.field_bounds(field)
     }
 
+    /// The unit bounds on the quantities the operation parameter `parameter`
+    /// holds.
+    pub(crate) fn parameter_bounds(&self, parameter: &str) -> &[MemberBound] {
+        self.unit_bounds.parameter_bounds(parameter)
+    }
+
     /// The unit bounds on the slots of the composite `declaration`.
     pub(crate) fn slot_bounds(&self, declaration: &filament_exact::NodeKey) -> &[MemberBound] {
         self.unit_bounds.slot_bounds(declaration)

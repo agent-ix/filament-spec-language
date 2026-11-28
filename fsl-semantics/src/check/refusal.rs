@@ -10,11 +10,12 @@ use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_forms::{AccessOrdering, BinaryOperator};
-use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::MemoryModelName;
 use fsl_foundation::Setting;
 use fsl_foundation::Span;
+use fsl_foundation::diagnostic::Code;
+use fsl_foundation::source::provenance::SourceRegion;
+use ix_trace_rs::implements;
 
 /// FR-113: why a protocol's `ProtocolClause` checker refused one scoped
 /// anchor, or a name it declares. Each variant's `span` is the refusal's
@@ -3206,8 +3207,9 @@ pub enum CheckCause {
         keyword: &'static str,
         /// The bound, spelled canonically.
         bound: String,
-        /// The bounded quantity type the position expects, `Quantity<u>[min,
-        /// max]` with `*` for an absent bound (FSpec FR-154-AC-31).
+        /// The bounded quantity type the position expects, as the model
+        /// spells it: `Quantity<ms>[0 ms, 10 ms]`, `*` for an absent bound
+        /// (FSpec FR-154-AC-31).
         expected: String,
     },
     /// `refused { code: ill_typed }` with its FR-272 cause.
@@ -3973,6 +3975,7 @@ impl CheckCause {
     /// checked-in `CheckCause::code` location) -- this is the one family
     /// `Cause` enum's `catalog_code()`-shaped mapping (ADR-012 §5.1 S4) FSL
     /// has today.
+    #[implements("FR-363-AC-9")]
     #[deny(clippy::wildcard_enum_match_arm)]
     #[deny(clippy::match_wildcard_for_single_variants)]
     pub fn code(&self) -> Code {
@@ -3981,7 +3984,10 @@ impl CheckCause {
                 Code::UnsupportedConstruct
             }
             Self::UntypedMember(_) => Code::IllTyped,
-            Self::StateModel(cause) => cause.cause.code(),
+            Self::StateModel(cause) => match &cause.cause {
+                Self::UnknownField { .. } => Code::MissingDeclaration,
+                inner => inner.code(),
+            },
             Self::TypeInvariant(cause) => cause.cause.code(),
             Self::Terminal(cause) => cause.cause.code(),
             Self::TerminalWithoutObjectType { .. }
@@ -4077,10 +4083,14 @@ impl CheckCause {
     }
 
     /// The closed cause tag, where the code has one.
+    #[implements("FR-363-AC-9")]
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Self::UntypedMember(_) => Some("operator-ineligible"),
-            Self::StateModel(cause) => cause.cause.cause(),
+            Self::StateModel(cause) => match &cause.cause {
+                Self::UnknownField { .. } => Some("missing-name"),
+                inner => inner.cause(),
+            },
             Self::TypeInvariant(cause) => cause.cause.cause(),
             Self::Terminal(cause) => cause.cause.cause(),
             Self::TerminalWithoutObjectType { .. } => Some("declaration-form"),
