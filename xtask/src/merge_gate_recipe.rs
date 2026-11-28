@@ -13,6 +13,8 @@ use ix_trace_rs::implements;
 
 use crate::error::{Error, Result};
 
+mod driver;
+
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
 const EMIT_SKIP: [&str; 2] = [
@@ -36,8 +38,7 @@ const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
         "fsl-analyze/tests/it_refinement_cx1.rs",
     ),
 ];
-const USAGE: &str =
-    "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] <changed-path>...";
+const USAGE: &str = "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] [--affected] [--run --jobs N --owner <owner> --ticket <ticket> --class <class>] <changed-path>...";
 const BUILD_INPUT_PATHS: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
@@ -1333,9 +1334,16 @@ impl CommandRunner for SystemCommandRunner {
 /// test binaries are built once, then each filter is checked with normal and
 /// ignored `--list` invocations. A filter that selects no non-ignored tests
 /// fails closed.
-#[implements("NFR-142-AC-1")]
+/// `--run` executes the recipe through bounded ix-build leases and resumes
+/// successful results for this head. `--affected` retains commands in the
+/// PR's dependency and trace closure; full selection remains the default.
+#[implements("NFR-142-AC-1", "NFR-142-AC-11", "NFR-142-AC-12", "NFR-142-AC-13")]
 pub fn run(workspace_root: &Path, operands: &[OsString]) -> Result<String> {
     let (selected_root, selected_operands) = select_workspace(workspace_root, operands)?;
+    let (options, mut selected_operands) = driver::Options::parse(&selected_operands)?;
+    if options.affected && selected_operands.is_empty() {
+        selected_operands = driver::diff_paths(&selected_root)?;
+    }
     let paths = changed_paths(&selected_operands)?;
     let mut recipe = plan_paths(&selected_root, &paths)?;
     augment_recipe(&selected_root, &paths, &mut recipe, &SystemCommandRunner)?;
@@ -1346,13 +1354,16 @@ pub fn run(workspace_root: &Path, operands: &[OsString]) -> Result<String> {
         &mut recipe,
         &SystemCommandRunner,
     )?;
-    run_with_verified_main(
+    let head = verification.head.clone();
+    let merge_base = verification.merge_base.clone();
+    let output = run_with_verified_main(
         &selected_root,
         &selected_operands,
         &SystemCommandRunner,
         recipe,
         verification,
-    )
+    )?;
+    driver::finish(&selected_root, &paths, &head, &merge_base, &options, output)
 }
 
 #[implements("NFR-142-AC-1")]
