@@ -217,6 +217,36 @@ struct Dependency {
     name: String,
 }
 
+// ix-build owns this extensible status response.
+#[derive(Deserialize)]
+struct AdmissionStatus {
+    max_queued_per_owner: usize,
+}
+
+#[implements("NFR-142-AC-11")]
+fn submission_jobs(requested: usize, queue_cap: usize) -> Result<usize> {
+    if queue_cap == 0 {
+        return Err(refusal("ix-build reports a zero per-owner queue limit"));
+    }
+    Ok(requested.min(queue_cap))
+}
+
+#[implements("NFR-142-AC-11")]
+fn admitted_jobs(root: &Path, requested: usize) -> Result<usize> {
+    let status = SystemCommandRunner
+        .run(root, OsStr::new("ix-build"), &os_args(&["status"]))
+        .map_err(|e| Error::io(root, e))?;
+    if !status.success {
+        return Err(refusal(format!(
+            "cannot inspect ix-build admission policy: {}",
+            String::from_utf8_lossy(&status.stderr)
+        )));
+    }
+    let status: AdmissionStatus = serde_json::from_slice(&status.stdout)
+        .map_err(|e| refusal(format!("invalid ix-build admission status: {e}")))?;
+    submission_jobs(requested, status.max_queued_per_owner)
+}
+
 struct Impact {
     packages: BTreeSet<String>,
     all: bool,
@@ -705,16 +735,23 @@ pub(super) fn finish(
     }
     state.save(&state_path)?;
     let started = Instant::now();
+    let requested_jobs = options.jobs.unwrap_or(8);
+    let jobs = if pending.is_empty() {
+        requested_jobs
+    } else {
+        admitted_jobs(root, requested_jobs)?
+    };
     eprintln!(
-        "merge-gate-recipe: submitting {} incomplete commands with {} jobs; state {}",
+        "merge-gate-recipe: submitting {} incomplete commands with {} jobs (requested {}, bounded by ix-build owner queue policy); state {}",
         pending.len(),
-        options.jobs.unwrap_or(8),
+        jobs,
+        requested_jobs,
         state_path.display()
     );
     let result = submit(
         &commands,
         &pending,
-        options.jobs.unwrap_or(8),
+        jobs,
         &mut state,
         &state_path,
         &|i, command| execute(root, options, &directory, i, command),
@@ -776,6 +813,10 @@ mod tests {
         assert!(options.affected);
         assert_eq!(paths, os_args(&["a.rs"]));
         assert!(Options::parse(&os_args(&["--run"])).is_err());
+        assert_eq!(submission_jobs(8, 5).expect("policy cap"), 5);
+        assert_eq!(submission_jobs(3, 5).expect("requested cap"), 3);
+        assert_eq!(submission_jobs(8, 20).expect("eight jobs"), 8);
+        assert!(submission_jobs(8, 0).is_err());
     }
 
     #[test]

@@ -64,7 +64,8 @@ target/debug/xtask merge-gate-recipe --workspace /path/to/pr-worktree --run --jo
 
 Each command gets its own `ix-build run` lease. `--jobs` limits concurrent
 submissions (default 8; accepted range 1–148); ix-build still controls admission
-and memory. Results appear in recipe order with exit status, duration and log
+and memory. The driver caps submissions at the host’s per-owner queue limit
+and reports the effective job count. Results appear in recipe order with exit status, duration and log
 path. Execution uses `-j 4` and `--test-threads=4`, preserving stricter serial
 test controls. Timed controls use macOS `time -l` or Linux `time -v`.
 Run filter preflight separately from `--run`.
