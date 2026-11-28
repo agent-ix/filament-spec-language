@@ -131,9 +131,13 @@ fn ue6_state_graph_refused_guard_stays_open() {
 // ---- safety (check.rs) ----
 
 fn safety(guard: &str) -> (World, ModelCheckOutcome) {
+    safety_with(&contract("M", guard))
+}
+
+fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
     let world = World::with_kernel_functions(
         model_world::counter(),
-        &contract("M", guard),
+        contract,
         FUNCTIONS,
         INFINITE,
         &[Clause {
@@ -209,7 +213,11 @@ fn ue6_safety_refused_guard_is_neither_refuted_nor_proved() {
 // ---- liveness (liveness.rs) ----
 
 fn liveness(guard: &str) -> (crate::liveness_support::Fixture, ModelCheckOutcome) {
-    let body = format!("{FUNCTIONS}{}", contract("M", guard));
+    liveness_with(&contract("M", guard))
+}
+
+fn liveness_with(contract: &str) -> (crate::liveness_support::Fixture, ModelCheckOutcome) {
+    let body = format!("{FUNCTIONS}{contract}");
     let fixture = fixture_in_mode(
         document(false),
         &body,
@@ -251,5 +259,243 @@ fn ue6_liveness_refused_guard_is_neither_refuted_nor_proved() {
             ModelCheckOutcome::Violated { .. } | ModelCheckOutcome::Holds { .. }
         ),
         "V-6: {outcome:?}"
+    );
+}
+
+// ---- undefined beats refused (both in one expansion) ----
+
+/// Two `post` clauses for one candidate: `undefined` has no value at the
+/// candidate value 3 of state value 2, `refused` is refused there. A
+/// postcondition's findings come in clause-name order, so the two names
+/// choose which comes first.
+fn both(alias: &str, undefined: &str, refused: &str) -> String {
+    let divide = if alias == "C" { "remainder" } else { "q" };
+    format!(
+        "post {undefined} using v on {alias}::Counter::inc {{ {divide}(3 - self.value) >= 0 }}\n\
+         post {refused} using v on {alias}::Counter::inc {{ narrow(self.value) >= 0 }}\n"
+    )
+}
+
+/// The clause names `(undefined, refused)` for each finding order.
+const ORDERS: [(&str, &str); 2] = [("PostA", "PostB"), ("PostB", "PostA")];
+
+/// FR-187-AC-7: state graph, an undefined and a refused postcondition
+/// conjunction at the same candidate, in either order, refute with the
+/// undefined one.
+#[trace("FR-187-AC-7")]
+#[test]
+fn ue6_state_graph_undefined_beats_refused_in_either_order() {
+    for (undefined, refused) in ORDERS {
+        let (world, result) = graph_run(&both("C", undefined, refused));
+        let StateGraphOutcome::Undefined {
+            stem,
+            undefined: site,
+        } = &result.items[0][0].outcome
+        else {
+            panic!(
+                "UE-6 ({undefined} first?): {:?}",
+                result.items[0][0].outcome
+            );
+        };
+        assert_eq!(stem.steps.len(), 2);
+        assert_eq!(site.transition, None);
+        assert_eq!(
+            site.locus,
+            crate::state_graph::system(&world, &["c"]).state_clause_locus(undefined)
+        );
+    }
+}
+
+/// FR-187-AC-7: safety, as the state graph.
+#[trace("FR-187-AC-7")]
+#[test]
+fn ue6_safety_undefined_beats_refused_in_either_order() {
+    for (undefined, refused) in ORDERS {
+        let (_world, outcome) = safety_with(&format!(
+            "{}{}",
+            contract("M", "true"),
+            both("M", undefined, refused)
+        ));
+        let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+            panic!("UE-6: {outcome:?}");
+        };
+        let CounterexampleKind::UndefinedEvaluation(evaluation) = &counterexample.kind else {
+            panic!("an undefined evaluation: {counterexample:?}");
+        };
+        assert_eq!(evaluation.site.position, 2);
+        assert_eq!(
+            evaluation.site.locus,
+            UndefinedLocus::Contract(undefined.to_owned())
+        );
+    }
+}
+
+/// FR-187-AC-7: liveness, as the state graph.
+#[trace("FR-187-AC-7")]
+#[test]
+fn ue6_liveness_undefined_beats_refused_in_either_order() {
+    for (undefined, refused) in ORDERS {
+        let (_fixture, outcome) = liveness_with(&format!(
+            "{}{}",
+            contract("M", "true"),
+            both("M", undefined, refused)
+        ));
+        let counterexample = crate::liveness_support::violated(&outcome);
+        let CounterexampleKind::UndefinedEvaluation(evaluation) = &counterexample.kind else {
+            panic!("an undefined evaluation: {counterexample:?}");
+        };
+        assert_eq!(evaluation.site.position, 2);
+        assert_eq!(
+            evaluation.site.locus,
+            UndefinedLocus::Contract(undefined.to_owned())
+        );
+    }
+}
+
+// ---- source scan ----
+
+/// The source files of fsl-eval, fsl-analyze and fsl-replay under `src/`.
+fn sources() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("a source directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for krate in ["fsl-eval", "fsl-analyze", "fsl-replay"] {
+        walk(&root.join(krate).join("src"), &mut files);
+    }
+    files.sort();
+    files
+        .into_iter()
+        .map(|path| {
+            let relative = path
+                .strip_prefix(&root)
+                .expect("under the workspace")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(&path).expect("a UTF-8 source file");
+            (relative, text)
+        })
+        .collect()
+}
+
+/// The functions of `text` that read an expansion's findings for both halves
+/// of the rule: each is `(name, body)`, a body running from its `fn` line to
+/// the next one. A function that names one of the undefined readers and
+/// `is_refused_contract` has re-derived the pair.
+fn pair_functions(text: &str) -> Vec<String> {
+    const UNDEFINED: [&str; 3] = [
+        // Named without the call parenthesis, so the path form
+        // `.find_map(ModelFinding::undefined_contract)` is caught too.
+        "undefined_contract",
+        "undefined_protocol_expression",
+        "undefined_finding",
+    ];
+    let mut found = Vec::new();
+    let mut name = String::new();
+    let mut body = String::new();
+    let mut flush = |name: &str, body: &str, found: &mut Vec<String>| {
+        if !name.is_empty()
+            && body.contains("is_refused_contract")
+            && UNDEFINED.iter().any(|reader| body.contains(reader))
+        {
+            found.push(name.to_owned());
+        }
+    };
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        let signature = trimmed
+            .split_once("fn ")
+            .filter(|(before, _)| {
+                before.split_whitespace().all(|word| {
+                    matches!(word, "pub" | "const" | "async" | "unsafe") || word.starts_with("pub(")
+                })
+            })
+            .map(|(_, rest)| {
+                rest.chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect::<String>()
+            });
+        if let Some(next) = signature.filter(|next| !next.is_empty()) {
+            flush(&name, &body, &mut found);
+            name = next;
+            body.clear();
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+    flush(&name, &body, &mut found);
+    found
+}
+
+/// Functions that name an undefined reader and `is_refused_contract` without
+/// being a second copy of the precedence: a union ("undefined or refused",
+/// no precedence), listed with the reason. Entries are `(file, function)`.
+const UNIONS: &[(&str, &str)] = &[
+    // Each of the six asks "is any conjunction undefined or refused", to
+    // decide whether successors are known; none picks between the two.
+    ("fsl-analyze/src/model_check/liveness.rs", "successors"),
+    ("fsl-analyze/src/model_check/hyper/single.rs", "witness"),
+    ("fsl-eval/src/hyper/product.rs", "leaves_successors_unknown"),
+    ("fsl-eval/src/hyper/joint.rs", "stepping"),
+    // Replay's own readers stay independent of the producers (FR-1051).
+    ("fsl-replay/src/certificate/state_graph.rs", "explore"),
+    (
+        "fsl-replay/src/model_check/hyper_replay.rs",
+        "drops_a_member",
+    ),
+];
+
+/// Pair sites of the rest of QSL-3579 that wait for PR #4165 (QSL-3601) to
+/// merge, as they are edited there. Each leaves this list in the commit that
+/// adopts `guard_stop` at it.
+const PENDING_ADOPTION: &[(&str, &str)] = &[
+    ("fsl-analyze/src/model_check/hyper.rs", "first_phase"),
+    ("fsl-analyze/src/model_check/check.rs", "contracts"),
+    ("fsl-analyze/src/model_check/liveness.rs", "first_phase"),
+    ("fsl-analyze/src/model_check/liveness.rs", "dead_walk"),
+];
+
+/// FR-187-AC-7, FR-187-AC-8: no function outside `guard.rs` re-derives the
+/// undefined-before-refused rule. A new copy of the pair, or a new route
+/// that re-derives it, fails here. The scan finds a re-derived pair; it
+/// cannot find a site that omits an arm (refused handled, undefined
+/// forgotten): the behaviour table above covers omission, one row per
+/// route.
+#[trace("FR-187-AC-7", "FR-187-AC-8")]
+#[test]
+fn ue6_routes_scan_no_site_re_derives_the_precedence() {
+    let mut copies = Vec::new();
+    for (file, text) in sources() {
+        if file.ends_with("simulation/model/guard.rs") {
+            continue;
+        }
+        for function in pair_functions(&text) {
+            let allowed =
+                UNIONS
+                    .iter()
+                    .chain(PENDING_ADOPTION)
+                    .any(|(allowed_file, allowed_function)| {
+                        file.ends_with(allowed_file) && function == *allowed_function
+                    });
+            if !allowed {
+                copies.push(format!("{file}::{function}"));
+            }
+        }
+    }
+    assert!(
+        copies.is_empty(),
+        "these functions re-derive undefined-before-refused; read the findings through \
+         `guard_stop` (or list a union with its reason): {copies:#?}"
     );
 }
