@@ -11,6 +11,7 @@
 mod candidate;
 mod elapsed;
 mod instances;
+mod keys;
 mod long_run;
 mod measure;
 mod subsystem;
@@ -3180,7 +3181,7 @@ fn bounded_certificate_of(
                 let key = bounded_monitor_key(state, monitor)?;
                 let identity = budget.identity;
                 let mut admission = budget.admission();
-                ProbabilityProductKey::for_formula_state_with_budget(
+                keys::formula_state_key_with_budget(
                     binding,
                     &state.model,
                     &key,
@@ -3222,7 +3223,7 @@ fn bounded_product_key(
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let key = bounded_monitor_key(state, monitor)?;
-    ProbabilityProductKey::for_formula_state(binding, &state.model, &key, io, cancel)
+    keys::formula_state_key(binding, &state.model, &key, io, cancel)
 }
 
 fn bounded_monitor_key(
@@ -3297,7 +3298,7 @@ fn certificate_of(
         };
         let key = match &state.certificate_state {
             Some(key) => key.clone(),
-            None => ProbabilityProductKey::for_model_state_with_limits(
+            None => keys::model_state_key(
                 binding,
                 &state.model,
                 fsl_replay::ProbabilityDocumentIoLimits {
@@ -3932,7 +3933,7 @@ fn replay_produced_witness(
         if let Some(monitor) = monitor {
             bounded_product_key(state, binding, monitor, limits.document, cancel)
         } else {
-            ProbabilityProductKey::for_model_state_with_limits(
+            keys::model_state_key(
                 binding,
                 &state.model,
                 limits.document,

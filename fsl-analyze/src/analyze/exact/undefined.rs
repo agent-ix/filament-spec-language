@@ -227,7 +227,7 @@ fn materialize_inner(
                 let (meter,storage)=&mut *scope;
                 fsl_replay::measure_probability_product_key(reference,&state.model,state.monitor.ok_or(ProbabilityWitnessError::Refused)?,state.accumulator.as_ref().ok_or(ProbabilityWitnessError::Refused)?,None,reward.as_ref(),document_limits,cancel,meter,storage).map_err(ProbabilityWitnessError::from)
             },
-            None => ProbabilityProductKey::for_model_state_with_limits(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
+            None => keys::model_state_key(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
         }
     };
     let initials = system.initial();
@@ -241,7 +241,7 @@ fn materialize_inner(
                 let control = monitor
                     .unread_key()
                     .map_err(ProbabilityWitnessError::from)?;
-                ProbabilityProductKey::for_formula_state(
+                keys::formula_state_key(
                     reference,
                     &path.key.model,
                     &control,
@@ -294,7 +294,7 @@ fn materialize_inner(
         let (raw, _) = system
             .state_key(initial, fsl_foundation::IdentityLimits::default())
             .map_err(|_| ProbabilityWitnessError::Refused)?;
-        ProbabilityProductKey::for_formula_state(reference, &raw, &control, limits.document, cancel)
+        keys::formula_state_key(reference, &raw, &control, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
     } else if measured {
         let mut scope = measure_scope.borrow_mut();
@@ -350,7 +350,7 @@ fn materialize_inner(
         let (raw, _) = system
             .state_key(initial, fsl_foundation::IdentityLimits::default())
             .map_err(|_| ProbabilityWitnessError::Refused)?;
-        ProbabilityProductKey::for_model_state_with_limits(reference, &raw, limits.document, cancel)
+        keys::model_state_key(reference, &raw, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
     };
     let mut state = initial.clone();

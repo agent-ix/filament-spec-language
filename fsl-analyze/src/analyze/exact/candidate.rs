@@ -64,7 +64,7 @@ impl<'a> CandidateBudget<'a> {
         let identity = self.identity;
         let cancel = self.cancel;
         let mut admission = self.admission();
-        ProbabilityProductKey::for_model_state_with_budget(
+        keys::model_state_key_with_budget(
             binding,
             raw,
             identity,
