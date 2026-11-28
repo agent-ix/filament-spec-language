@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::*;
+use crate::shared_wire::TransitionIdentity;
 
 /// The base profiles a wrapper may carry: bounded reachability, which FR-197's
 /// backward induction rounds into an interval, unbounded eventual
@@ -55,6 +56,358 @@ pub(super) struct BoundDocument {
     pub(super) side: SubsystemBoundKind,
     pub(super) exact: Vec<u8>,
     pub(super) policy: Option<Vec<PolicyHint>>,
+}
+
+/// One policy hint retained by a value-bounds wrapper reader.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValueBoundsPolicyHint {
+    /// Complete product-state key from the wrapper's policy row.
+    pub state: String,
+    /// Canonical JSON spelling of the selected transition identity.
+    pub choice: String,
+}
+
+/// A value-bounds probability certificate and its wrapper metadata.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValueBoundsProbabilityCertificate {
+    /// Strictly read base certificate document.
+    pub document: ProbabilityCertificateDocument,
+    /// Endpoint certified by the wrapper.
+    pub side: SubsystemBoundKind,
+    /// Policy hints, when present in the wrapper.
+    pub policy: Option<Vec<ValueBoundsPolicyHint>>,
+}
+
+/// A value-bounds finite-horizon measure certificate and its wrapper metadata.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValueBoundsMeasureCertificate {
+    /// Strictly read base measure document.
+    pub document: MeasureProbabilityDocument,
+    /// Endpoint certified by the wrapper.
+    pub side: SubsystemBoundKind,
+    /// Policy hints, when present in the wrapper.
+    pub policy: Option<Vec<ValueBoundsPolicyHint>>,
+}
+
+/// A value-bounds probability proof and its wrapper metadata.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValueBoundsProbabilityProofDocument {
+    /// Strictly read base proof document.
+    pub document: ProbabilityProofDocument,
+    /// Endpoint certified by the wrapper.
+    pub side: SubsystemBoundKind,
+    /// Policy hints, when present in the wrapper.
+    pub policy: Option<Vec<ValueBoundsPolicyHint>>,
+}
+
+struct ReaderProjection {
+    base_bytes: Vec<u8>,
+    side: SubsystemBoundKind,
+    policy: Option<Vec<ValueBoundsPolicyHint>>,
+}
+
+#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+fn child_locus(
+    parent: &[ProbabilityDocumentPathSegment],
+    segment: ProbabilityDocumentPathSegment,
+) -> ProbabilityDocumentWireLocus {
+    let mut path = parent.to_vec();
+    path.push(segment);
+    ProbabilityDocumentWireLocus { path }
+}
+
+#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+fn member_locus(
+    parent: &[ProbabilityDocumentPathSegment],
+    member: &str,
+) -> ProbabilityDocumentWireLocus {
+    child_locus(
+        parent,
+        ProbabilityDocumentPathSegment::Member(member.to_owned()),
+    )
+}
+
+#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+fn require_member<'a>(
+    object: &'a serde_json::Map<String, Value>,
+    path: &[ProbabilityDocumentPathSegment],
+    member: &str,
+) -> Result<&'a Value, ProbabilityDocumentError> {
+    object
+        .get(member)
+        .ok_or_else(|| ProbabilityDocumentError::MissingMemberAt {
+            locus: member_locus(path, member),
+        })
+}
+
+#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+fn reject_unknown_members(
+    object: &serde_json::Map<String, Value>,
+    allowed: &[&str],
+    path: &[ProbabilityDocumentPathSegment],
+) -> Result<(), ProbabilityDocumentError> {
+    if let Some(member) = object
+        .keys()
+        .find(|member| !allowed.contains(&member.as_str()))
+    {
+        return Err(ProbabilityDocumentError::UnknownMember {
+            locus: member_locus(path, member),
+        });
+    }
+    Ok(())
+}
+
+#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+fn read_policy_hints(
+    value: &Value,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<ValueBoundsPolicyHint>, ProbabilityDocumentError> {
+    let rows = value
+        .as_array()
+        .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?;
+    let row_count = u64::try_from(rows.len()).unwrap_or(u64::MAX);
+    let row_limit = u64::try_from(limits.states).unwrap_or(u64::MAX);
+    if row_count > row_limit {
+        return Err(exceeded(
+            ProbabilityDocumentLimit::States,
+            row_limit,
+            row_count,
+        ));
+    }
+    let mut output = Vec::with_capacity(rows.len());
+    let mut states = Vec::with_capacity(rows.len());
+    let policy_path = [ProbabilityDocumentPathSegment::Member("policy".to_owned())];
+    for (index, value) in rows.iter().enumerate() {
+        poll(cancel)?;
+        let row = value
+            .as_object()
+            .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?;
+        let row_path = child_locus(&policy_path, ProbabilityDocumentPathSegment::Index(index)).path;
+        reject_unknown_members(row, &["state", "choice"], &row_path)?;
+        let state = require_member(row, &row_path, "state")?
+            .as_str()
+            .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?
+            .to_owned();
+        states.push(decode_key(&state, limits)?);
+        let choice = require_member(row, &row_path, "choice")?;
+        TransitionIdentity::read_within(choice, quire_canonical::Limits::new(limits.bytes))
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        let choice = quire_canonical::to_vec(choice, quire_canonical::Limits::new(limits.bytes))
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        let choice = String::from_utf8(choice)
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        output.push(ValueBoundsPolicyHint { state, choice });
+    }
+    ordered(states.into_iter()).map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+    Ok(output)
+}
+
+#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+fn read_wrapper_projection(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ReaderProjection, ProbabilityDocumentError> {
+    poll(cancel)?;
+    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if size > limits.bytes {
+        return Err(exceeded(
+            ProbabilityDocumentLimit::Bytes,
+            limits.bytes,
+            size,
+        ));
+    }
+    let parsed = quire_canonical::read_bounded(bytes, limits.bytes, limits.storage_bytes).map_err(
+        |error| match error {
+            quire_canonical::ReadError::Limit(limit) => exceeded(
+                ProbabilityDocumentLimit::StorageBytes,
+                limit.bound,
+                limit.required,
+            ),
+            _ => ProbabilityDocumentError::Malformed,
+        },
+    )?;
+    let respelled = quire_canonical::to_vec(&parsed, quire_canonical::Limits::new(limits.bytes))
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    if respelled != bytes {
+        return Err(ProbabilityDocumentError::Noncanonical);
+    }
+
+    let mut document: Value =
+        serde_json::from_slice(bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let root = document
+        .as_object_mut()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let root_path: [ProbabilityDocumentPathSegment; 0] = [];
+    reject_unknown_members(
+        root,
+        &[
+            "conditional",
+            "event",
+            "failures",
+            "identity",
+            "kind",
+            "objective",
+            "policy",
+            "ranking",
+            "reward",
+            "targets",
+            "values",
+        ],
+        &root_path,
+    )?;
+    require_member(root, &root_path, "identity")?;
+    let kind = require_member(root, &root_path, "kind")?
+        .as_str()
+        .ok_or(ProbabilityDocumentError::MalformedMember("kind"))?;
+    let side = side_of(kind).ok_or(ProbabilityDocumentError::Unsupported)?;
+    let objective = require_member(root, &root_path, "objective")?.to_owned();
+    let objective_object = objective
+        .as_object()
+        .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
+    let objective_path = [ProbabilityDocumentPathSegment::Member(
+        "objective".to_owned(),
+    )];
+    let profile = require_member(objective_object, &objective_path, "profile")?
+        .as_str()
+        .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
+    let policy = root
+        .get("policy")
+        .map(|value| read_policy_hints(value, limits, cancel))
+        .transpose()?;
+    let mut fair = false;
+    let mut reward = false;
+
+    if profile == measure::bounds::PROFILE {
+        reject_unknown_members(objective_object, &["base", "profile"], &objective_path)?;
+        let base = require_member(objective_object, &objective_path, "base")?;
+        require_member(objective_object, &objective_path, "profile")?;
+        let base_object = base
+            .as_object()
+            .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
+        let base_path = member_locus(&objective_path, "base").path;
+        let base_profile = require_member(base_object, &base_path, "profile")?
+            .as_str()
+            .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
+        reward = is_reward_base(base_profile);
+        fair = is_fair_base(base_profile);
+        root.insert("objective".into(), base.to_owned());
+    } else if profile != TIMED_PROFILE {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+
+    root.insert("kind".into(), json!("exact"));
+    root.remove("policy");
+
+    if profile == measure::bounds::PROFILE {
+        let existential =
+            if fair {
+                let optimization = objective["base"]
+                    .get("optimization")
+                    .and_then(Value::as_str)
+                    .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
+                Some(match (optimization, side) {
+                    ("minimum", SubsystemBoundKind::Upper)
+                    | ("maximum", SubsystemBoundKind::Lower) => true,
+                    ("minimum", SubsystemBoundKind::Lower)
+                    | ("maximum", SubsystemBoundKind::Upper) => false,
+                    _ => return Err(ProbabilityDocumentError::Unsupported),
+                })
+            } else {
+                None
+            };
+        if fair && !existential.expect("fair profile has a role") {
+            if root.contains_key("ranking") || policy.is_some() {
+                return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+            }
+            root.insert("ranking".into(), json!([]));
+        }
+        match side {
+            SubsystemBoundKind::Upper if fair => {}
+            SubsystemBoundKind::Upper => {
+                if root.contains_key("ranking") && !reward {
+                    return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+                }
+                if !root.contains_key("ranking") {
+                    root.insert("ranking".into(), json!([]));
+                }
+            }
+            SubsystemBoundKind::Lower if reward => {
+                if root.contains_key("ranking") {
+                    return Err(ProbabilityDocumentError::MalformedMember("ranking"));
+                }
+                root.insert("ranking".into(), json!([]));
+            }
+            SubsystemBoundKind::Lower => {}
+        }
+    } else if profile == TIMED_PROFILE {
+        let quantile =
+            objective.pointer("/timed/form").and_then(Value::as_str) == Some("elapsed-quantile");
+        if quantile && side == SubsystemBoundKind::Upper {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+    }
+
+    // The base reader performs the complete profile-specific shape and value
+    // admission after this reader-only root projection. `canonical` only
+    // serializes the projected syntax; it does not derive wire members.
+    let base_bytes = super::canonical(&document, limits.bytes)?;
+    poll(cancel)?;
+    Ok(ReaderProjection {
+        base_bytes,
+        side,
+        policy,
+    })
+}
+
+/// Strictly read the proof-role wrapper and its exact probability document.
+#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+pub fn read_value_bounds_probability_certificate(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ValueBoundsProbabilityCertificate, ProbabilityDocumentError> {
+    let projected = read_wrapper_projection(bytes, limits, cancel)?;
+    let document = super::read_probability_certificate(&projected.base_bytes, limits, cancel)?;
+    Ok(ValueBoundsProbabilityCertificate {
+        document,
+        side: projected.side,
+        policy: projected.policy,
+    })
+}
+
+/// Strictly read the proof-role wrapper and its finite-horizon measure document.
+#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+pub fn read_value_bounds_measure_certificate(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ValueBoundsMeasureCertificate, ProbabilityDocumentError> {
+    let projected = read_wrapper_projection(bytes, limits, cancel)?;
+    let document =
+        super::read_measure_probability_certificate(&projected.base_bytes, limits, cancel)?;
+    Ok(ValueBoundsMeasureCertificate {
+        document,
+        side: projected.side,
+        policy: projected.policy,
+    })
+}
+
+/// Strictly read the proof-role wrapper and its probability-proof document.
+#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+pub fn read_value_bounds_probability_proof_document(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<ValueBoundsProbabilityProofDocument, ProbabilityDocumentError> {
+    let projected = read_wrapper_projection(bytes, limits, cancel)?;
+    let document = super::read_probability_proof_document(&projected.base_bytes, limits, cancel)?;
+    Ok(ValueBoundsProbabilityProofDocument {
+        document,
+        side: projected.side,
+        policy: projected.policy,
+    })
 }
 
 /// The `policy` member of canonical bound-document `bytes`, row shapes only.

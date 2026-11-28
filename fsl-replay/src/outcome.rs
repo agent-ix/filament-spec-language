@@ -51,8 +51,9 @@ use fsl_foundation::{LocatedSpan, RequestIndex};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::settle::ResultLabel;
@@ -102,7 +103,7 @@ pub const OUTCOME_FORMAT: &str = fsl_foundation::wire_format::WireFormat::Outcom
 pub const OUTCOME_SCHEMA_1: &str = include_str!("../schemas/filament-outcome-1.schema.json");
 
 /// The library operation that produced the document (ADR-029 LC-1).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     /// `parse`.
@@ -140,7 +141,7 @@ pub enum Operation {
 }
 
 /// An ADR-011 stage, the last one an operation reached.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum OutcomeStage {
     /// S0, source bytes.
     S0,
@@ -2962,6 +2963,159 @@ pub struct OutcomeDocument {
     empty_analyze_members: bool,
 }
 
+/// A complete, schema-validated `filament-outcome/1` document read from wire.
+/// Variable payloads retain their JSON values because their shapes are defined
+/// by the published outcome schema and their owning format readers.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutcomeDocumentRead {
+    format: String,
+    operation: Operation,
+    last_stage: Option<OutcomeStage>,
+    category: String,
+    items: Vec<serde_json::Value>,
+    diagnostics: Vec<serde_json::Value>,
+    artifacts: Vec<serde_json::Value>,
+    result: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registry: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aggregate: Option<serde_json::Value>,
+}
+
+impl OutcomeDocumentRead {
+    /// The wire format identifier.
+    pub fn format(&self) -> &str {
+        &self.format
+    }
+
+    /// The parsed operation.
+    pub fn operation(&self) -> Operation {
+        self.operation
+    }
+
+    /// The last entered stage, if known.
+    pub fn last_stage(&self) -> Option<OutcomeStage> {
+        self.last_stage
+    }
+
+    /// The outcome category spelling.
+    pub fn category(&self) -> &str {
+        &self.category
+    }
+
+    /// The complete item payloads in writer order.
+    pub fn items(&self) -> &[serde_json::Value] {
+        &self.items
+    }
+
+    /// The complete diagnostics in writer order.
+    pub fn diagnostics(&self) -> &[serde_json::Value] {
+        &self.diagnostics
+    }
+
+    /// The document's artifact payloads.
+    pub fn artifacts(&self) -> &[serde_json::Value] {
+        &self.artifacts
+    }
+
+    /// The operation result, absent only when the wire member is `null`.
+    pub fn result(&self) -> Option<&serde_json::Value> {
+        self.result.as_ref()
+    }
+
+    /// The optional analyze/execute registry.
+    pub fn registry(&self) -> Option<&[serde_json::Value]> {
+        self.registry.as_deref()
+    }
+
+    /// The optional analyze aggregate.
+    pub fn aggregate(&self) -> Option<&serde_json::Value> {
+        self.aggregate.as_ref()
+    }
+
+    /// The complete document as a JSON value, retaining every payload.
+    pub fn as_json(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("the outcome read model is JSON serializable")
+    }
+}
+
+/// Why a complete `filament-outcome/1` document could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum OutcomeReadError {
+    /// The canonical JSON reader refused the input.
+    #[error("invalid outcome JSON: {0}")]
+    Canonical(#[from] quire_canonical::ReadError),
+    /// The JSON value does not satisfy the published outcome schema.
+    #[error("outcome schema violation at {pointer}: {message}")]
+    Schema {
+        /// The JSON pointer of the first invalid instance.
+        pointer: String,
+        /// The schema validator's reason for rejection.
+        message: String,
+    },
+    /// The embedded published schema could not be compiled.
+    #[error("the published outcome schema could not be compiled: {0}")]
+    SchemaDefinition(String),
+    /// A typed document member could not be decoded.
+    #[error("invalid outcome member at {path}: {source}")]
+    Member {
+        /// The failing member path.
+        path: String,
+        /// The JSON decoder error.
+        #[source]
+        source: serde_json::Error,
+    },
+}
+
+/// Strict-read the complete `filament-outcome/1` document.
+///
+/// The exact bytes are parsed as canonical JSON, validated against the
+/// published draft 2020-12 schema, then decoded into the top-level read model.
+/// Items, diagnostics, artifacts and results retain their complete JSON forms.
+///
+/// # Errors
+/// Returns a canonical JSON error, the first schema violation with its JSON
+/// pointer, or a typed member decoding error. No partial document is returned.
+#[implements("FR-267-AC-33")]
+#[ix_trace_rs::string_edge]
+pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    let _canonical = quire_canonical::read(bytes, u64::MAX)?;
+    let wire: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|source| OutcomeReadError::Member {
+            path: String::new(),
+            source,
+        })?;
+
+    static SCHEMA: OnceLock<Result<jsonschema::JSONSchema, String>> = OnceLock::new();
+    let schema = SCHEMA.get_or_init(|| {
+        let schema: serde_json::Value =
+            serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;
+        jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .map_err(|error| error.to_string())
+    });
+    let schema = schema
+        .as_ref()
+        .map_err(|error| OutcomeReadError::SchemaDefinition(error.clone()))?;
+    if let Err(errors) = schema.validate(&wire) {
+        let error = errors
+            .into_iter()
+            .next()
+            .expect("a failed validation has at least one error");
+        return Err(OutcomeReadError::Schema {
+            pointer: error.instance_path.to_string(),
+            message: error.to_string(),
+        });
+    }
+
+    serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {
+        path: error.path().to_string(),
+        source: error.into_inner(),
+    })
+}
+
 /// The settled requirement items of an `execute` call (FR-963): one FR-621
 /// item entry per item, written in place of `items`, and FR-635's `registry`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -3921,6 +4075,7 @@ pub(crate) fn assert_diagnostic_valid(diagnostic: &OutcomeDiagnostic) -> serde_j
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::OnceLock;
 
     use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
     use ix_trace_rs::trace;
@@ -4265,7 +4420,372 @@ mod tests {
     }
 
     fn json_of(document: &OutcomeDocument) -> Value {
-        serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("is JSON")
+        let bytes = document.to_bytes().expect("encodes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("is JSON");
+        static SCHEMA: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
+        let schema = SCHEMA.get_or_init(|| {
+            let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+            jsonschema::JSONSchema::options()
+                .with_draft(jsonschema::Draft::Draft202012)
+                .compile(&schema)
+                .expect("the schema compiles")
+        });
+        assert!(schema.is_valid(&wire), "{wire}");
+        let decoded = read_outcome_document(&bytes).expect("the full outcome strict-reads");
+        assert_eq!(decoded.as_json(), wire);
+        wire
+    }
+
+    fn assert_outcome_round_trip(document: &OutcomeDocument, expected: Value) {
+        let bytes = document.to_bytes().expect("the outcome writes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("the schema compiles");
+        assert!(schema.is_valid(&wire), "{wire}");
+        assert_eq!(wire, expected);
+        let decoded = read_outcome_document(&bytes).expect("the complete document strict-reads");
+        assert_eq!(decoded.as_json(), expected);
+    }
+
+    #[trace("TC-770", "FR-286-AC-1", "FR-621-AC-1", "FR-267-AC-33")]
+    #[test]
+    fn filament_outcome_imported_diagnostic_locus_validates_against_published_schema() {
+        let mut expected = OutcomeDocument::new(
+            Operation::Analyze,
+            Some(OutcomeStage::S2),
+            Category::Refusal,
+        )
+        .with_diagnostics(vec![OutcomeDiagnostic::new(
+            Some("unbounded-parameter-origin"),
+            "unsupported-feature",
+            Some(OutcomeLocus::ImportedLocated {
+                file: "lib/source.fsl".to_owned(),
+                source_identity: "pkg:lib/source.fsl".to_owned(),
+                span: fsl_foundation::SourceCoordinates {
+                    start: fsl_foundation::SourcePoint {
+                        line: std::num::NonZeroU64::new(7).expect("nonzero line"),
+                        column: std::num::NonZeroU64::new(3).expect("nonzero column"),
+                    },
+                    end: fsl_foundation::SourcePoint {
+                        line: std::num::NonZeroU64::new(7).expect("nonzero line"),
+                        column: std::num::NonZeroU64::new(19).expect("nonzero column"),
+                    },
+                },
+            }),
+            "the imported declaration cannot be analyzed",
+        )]);
+        expected.empty_analyze_members = true;
+        let bytes = expected.to_bytes().expect("the outcome writes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("the schema compiles");
+        assert!(schema.is_valid(&wire), "{wire}");
+        assert_eq!(
+            wire["diagnostics"][0]["locus"],
+            json!({
+                "kind": "located",
+                "file": "lib/source.fsl",
+                "sourceIdentity": "pkg:lib/source.fsl",
+                "span": {
+                    "start": {"line": 7, "column": 3},
+                    "end": {"line": 7, "column": 19}
+                }
+            })
+        );
+        assert_eq!(wire["items"], json!([]));
+        assert_eq!(wire["artifacts"], json!([]));
+        assert_eq!(wire["result"], Value::Null);
+        assert_eq!(wire["registry"], json!([]));
+        assert_eq!(
+            wire["aggregate"],
+            json!({"status": "incomplete", "gaps": []})
+        );
+
+        let decoded = read_outcome_document(&bytes).expect("the full outcome is strict-read");
+        assert_eq!(decoded.format(), OUTCOME_FORMAT);
+        assert_eq!(decoded.operation(), Operation::Analyze);
+        assert_eq!(decoded.last_stage(), Some(OutcomeStage::S2));
+        assert_eq!(decoded.category(), "refusal");
+        assert!(decoded.items().is_empty());
+        assert_eq!(
+            decoded.diagnostics(),
+            wire["diagnostics"].as_array().unwrap()
+        );
+        assert!(decoded.artifacts().is_empty());
+        assert!(decoded.result().is_none());
+        assert_eq!(decoded.registry(), Some(&[][..]));
+        assert_eq!(decoded.aggregate(), Some(&wire["aggregate"]));
+        assert_eq!(decoded.as_json(), wire);
+
+        let mut unknown_member = wire;
+        unknown_member["unrecognized"] = json!(true);
+        let malformed = fsl_foundation::canonical_json::encode(&unknown_member)
+            .expect("the malformed document is canonical JSON");
+        assert!(matches!(
+            read_outcome_document(&malformed),
+            Err(OutcomeReadError::Schema { .. })
+        ));
+    }
+
+    #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-1")]
+    #[test]
+    fn filament_outcome_execute_completed_round_trips() {
+        let outcome = run_source(FIXTURE, "seven", &Cancel::new());
+        let document = OutcomeDocument::from_run(&outcome);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": "S6a",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "completed", "value": {"integer": "7"}}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-6", "FR-255-AC-7")]
+    #[test]
+    fn filament_outcome_execute_incomplete_limit_round_trips() {
+        let call = Call {
+            clocks: Default::default(),
+            wire_arguments: Vec::new(),
+            canonical_values: false,
+            snapshot: None,
+            function: "seven".to_owned(),
+            arguments: Vec::new(),
+            accounting: default_accounting(0),
+            supplied: Default::default(),
+            backend: filament_eval::ExecutionBackendChoice::Interpreter,
+            live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
+        };
+        let outcome = run(
+            SourceIdentity::new("agent-ix", "test:outcome"),
+            "fixture".to_owned(),
+            "unit.native",
+            FIXTURE.as_bytes(),
+            &BTreeMap::new(),
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &call,
+            &ObjectEnvironment::default(),
+            &Cancel::new(),
+        )
+        .expect("the bounded call returns an incomplete outcome");
+        let document = OutcomeDocument::from_call(&outcome);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": "S6a",
+                "category": "incomplete",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "incomplete", "limit": {
+                    "kind": "work_units",
+                    "bound": "0",
+                    "counter": "1",
+                    "field": "work_units",
+                    "setting": "accounting.work_units"
+                }}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-10")]
+    #[test]
+    fn filament_outcome_execute_undefined_round_trips() {
+        let document = OutcomeDocument::from_call(&CallOutcome::Undefined {
+            reason: "sum-out-of-domain",
+            location: None,
+        });
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": "S6a",
+                "category": "undefined",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "undefined", "reason": "sum-out-of-domain"}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-6", "FR-1045-AC-5")]
+    #[test]
+    fn filament_outcome_execute_incomplete_reasons_round_trips() {
+        let reasons = vec![json!({
+            "code": "missing-relationship",
+            "fields": {"required": "{\"declarationIdentity\":\"ix://test/R\"}"}
+        })];
+        let document =
+            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()));
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": null,
+                "category": "incomplete",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "incomplete", "reasons": reasons}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-6", "FR-1045-AC-5")]
+    #[test]
+    fn filament_outcome_execute_incomplete_named_limit_round_trips() {
+        let document = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"));
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": null,
+                "category": "incomplete",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "incomplete", "limit": "max_records"}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-663-AC-1", "FR-663-AC-2")]
+    #[test]
+    fn filament_outcome_parsed_round_trips() {
+        let source = SourceIdentity::new("agent-ix", "test:outcome");
+        let limits = SpineLimits::default();
+        let request = ParseRequest {
+            source: &source,
+            path: "unit.native",
+            bytes: FIXTURE.as_bytes(),
+        };
+        let result = parse(&request, limits.source, &Cancel::new());
+        let staged = result.as_ref().expect("the fixture parses");
+        let source_ref = staged.value().source().reference();
+        let parsed = crate::spine::ParseReport {
+            source: source_ref.clone(),
+            path: staged.value().source().path().to_owned(),
+            bytes: staged.value().source().text().len(),
+            limits: staged.value().syntax().effective_limits(),
+            tokens: staged.value().syntax().cst().tokens().len(),
+            nodes: staged.value().syntax().cst().nodes().len(),
+            work_units: staged.work().s1,
+        };
+        let document = OutcomeDocument::from_parse(&result);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "parse",
+                "last_stage": "S2",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {
+                    "kind": "parsed",
+                    "source": source_ref,
+                    "path": "unit.native",
+                    "bytes": FIXTURE.len().to_string(),
+                    "usage": [
+                        {"setting": "s1.input_bytes", "bound": parsed.limits.source_bytes.to_string(), "used": parsed.bytes.to_string()},
+                        {"setting": "s1.tokens", "bound": parsed.limits.tokens.to_string(), "used": parsed.tokens.to_string()},
+                        {"setting": "s1.nodes", "bound": parsed.limits.nodes.to_string(), "used": parsed.nodes.to_string()},
+                        {"setting": "s1.work_units", "bound": parsed.limits.work_units.to_string(), "used": parsed.work_units.to_string()}
+                    ]
+                }
+            }),
+        );
+    }
+
+    #[trace("TC-2178", "FR-286-AC-16")]
+    #[test]
+    fn filament_outcome_formatted_round_trips() {
+        let text = "module Formatted\n".to_owned();
+        let formatted: Result<Staged<String>, FormatRefusal> = Ok(Staged::new(text.clone()));
+        let document = OutcomeDocument::from_format(&formatted);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "format",
+                "last_stage": "S2",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "formatted", "text": text}
+            }),
+        );
+    }
+
+    #[trace("TC-2994", "FR-286-AC-22")]
+    #[test]
+    fn filament_outcome_exported_round_trips() {
+        let export = json!({"format": "filament-export/1", "items": [{"name": "counter"}]});
+        let document =
+            OutcomeDocument::new(Operation::Export, Some(OutcomeStage::S4), Category::Success)
+                .with_export(export.clone());
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "export",
+                "last_stage": "S4",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "exported", "export": export}
+            }),
+        );
+    }
+
+    #[trace("TC-3203", "FR-286-AC-39")]
+    #[test]
+    fn filament_outcome_packaged_round_trips() {
+        let document = OutcomeDocument::new(
+            Operation::Package,
+            Some(OutcomeStage::S4),
+            Category::Success,
+        )
+        .with_packaged(17, Some("out/package.json".to_owned()), None);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "package",
+                "last_stage": "S4",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "packaged", "package": {
+                    "bytes": 17,
+                    "output": "out/package.json",
+                    "handoff": null
+                }}
+            }),
+        );
     }
 
     fn text_of(document: &OutcomeDocument) -> String {
