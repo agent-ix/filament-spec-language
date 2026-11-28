@@ -4122,6 +4122,37 @@ mod tests {
     }
 
     #[test]
+    #[trace("NFR-142-AC-12")]
+    fn a_root_shared_file_included_by_a_library_test_does_not_fall_back_to_root_only() {
+        let workspace = tempfile::tempdir().expect("a temporary workspace");
+        write_files(
+            workspace.path(),
+            &[
+                ("tests/it/main.rs", "mod language;\n"),
+                ("tests/it/language.rs", "#[test]\nfn words() {}\n"),
+                ("tests/support/shared.rs", "#[test]\nfn fixture_test() {}\n"),
+                (
+                    "fsl-analyze/src/lib.rs",
+                    "#[cfg(test)]\n#[path = \"../../tests/support/shared.rs\"]\nmod shared;\n",
+                ),
+                (
+                    "fsl-analyze/tests/it/main.rs",
+                    "#[test]\nfn analyze() {}\n",
+                ),
+            ],
+        );
+
+        let recipe = plan(workspace.path(), &["tests/support/shared.rs"]);
+
+        assert!(
+            recipe.selectors.iter().any(|selector| {
+                selector.package == "fsl-analyze" && selector.target == TestTarget::Library
+            }),
+            "a root shared file included by a crate's library tests must select those tests"
+        );
+    }
+
+    #[test]
     fn a_live_root_support_file_selects_declaring_binaries_across_packages() {
         let recipe = plan(workspace_root(), &["tests/support/refinement_aux.rs"]);
         for (package, target) in [
