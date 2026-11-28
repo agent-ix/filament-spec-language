@@ -13,7 +13,9 @@ use filament_exact::Rational;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
-use fsl_eval::simulation::model::ModelFinding;
+use fsl_eval::simulation::model::{
+    guard_stop, GuardStop, ModelFinding, UndefinedSite as GuardSite,
+};
 use fsl_eval::simulation::protocol::{BlockedThread, ThreadPath, WaitCause};
 use fsl_eval::simulation::Location;
 use fsl_eval::simulation::StateKey;
@@ -335,18 +337,17 @@ pub struct TemporalCounterexample<T: SubjectTransition = ModelTransition> {
 pub fn undefined_finding(
     findings: &[ModelFinding],
 ) -> Option<(UndefinedLocus, Option<ModelTransition>, UndefinedCause)> {
-    findings.iter().find_map(|finding| {
-        if let Some(contract) = finding.undefined_contract() {
-            return Some((
-                UndefinedLocus::Contract(contract.clause),
-                contract.guard_of,
-                contract.cause,
-            ));
+    match guard_stop(findings)? {
+        GuardStop::Undefined(GuardSite::Contract(contract)) => Some((
+            UndefinedLocus::Contract(contract.clause),
+            contract.guard_of,
+            contract.cause,
+        )),
+        GuardStop::Undefined(GuardSite::Protocol { node, cause }) => {
+            Some((UndefinedLocus::Protocol(node), None, cause))
         }
-        finding
-            .undefined_protocol_expression()
-            .map(|(node, cause)| (UndefinedLocus::Protocol(node), None, cause))
-    })
+        GuardStop::Refused => None,
+    }
 }
 
 impl<T: SubjectTransition> TemporalCounterexample<T> {
@@ -676,5 +677,86 @@ mod tests {
         .expect("a nonzero denominator");
         let delayed = payload(vec![step(StepSite::Loop(0), Some(zero))]).measured_bytes();
         assert!(delayed > one, "{delayed} > {one}");
+    }
+
+    /// The rule `undefined_finding` had before `guard_stop` owned it: the
+    /// first finding that is a contract conjunction or a protocol expression
+    /// with no value.
+    fn first_undefined(
+        findings: &[ModelFinding],
+    ) -> Option<(UndefinedLocus, Option<ModelTransition>, UndefinedCause)> {
+        findings.iter().find_map(|finding| {
+            if let Some(contract) = finding.undefined_contract() {
+                return Some((
+                    UndefinedLocus::Contract(contract.clause),
+                    contract.guard_of,
+                    contract.cause,
+                ));
+            }
+            finding
+                .undefined_protocol_expression()
+                .map(|(node, cause)| (UndefinedLocus::Protocol(node), None, cause))
+        })
+    }
+
+    /// `undefined_finding` over `guard_stop` equals the earlier rule on every
+    /// order of an undefined and a refused contract and protocol finding.
+    #[test]
+    fn undefined_finding_is_unchanged_over_guard_stop() {
+        use fsl_eval::simulation::model::ClauseOutcome;
+        let transition = ModelTransition::new(
+            "\"inc\"".to_owned(),
+            None,
+            Vec::new(),
+            quire_canonical::Limits::new(1 << 16),
+        )
+        .expect("canonical identity");
+        let division = ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero);
+        let contract = |clause: &str, evaluation: ClauseOutcome, post: bool| {
+            ModelFinding::ContractUndetermined {
+                transition: transition.clone(),
+                candidate: post.then(|| StateKey::from_canonical_bytes(b"{}".to_vec())),
+                clause: clause.to_owned(),
+                evaluation,
+            }
+        };
+        let protocol =
+            |node: &str, evaluation: ClauseOutcome| ModelFinding::ProtocolExpressionUndetermined {
+                node: node.to_owned(),
+                evaluation,
+            };
+        let pool = [
+            contract("UG", division.clone(), false),
+            contract("UP", division.clone(), true),
+            contract("R", ClauseOutcome::NotBoolean, false),
+            protocol("pu", division),
+            protocol("pr", ClauseOutcome::NotBoolean),
+        ];
+        let mut compared = 0;
+        for mask in 0_u32..(1 << pool.len()) {
+            let chosen: Vec<ModelFinding> = (0..pool.len())
+                .filter(|at| mask & (1 << at) != 0)
+                .map(|at| pool[at].clone())
+                .collect();
+            // Every order of the chosen findings.
+            let mut orders = vec![chosen.clone()];
+            if chosen.len() > 1 {
+                let mut reversed = chosen.clone();
+                reversed.reverse();
+                orders.push(reversed);
+                let mut rotated = chosen;
+                rotated.rotate_left(1);
+                orders.push(rotated);
+            }
+            for findings in orders {
+                assert_eq!(
+                    undefined_finding(&findings),
+                    first_undefined(&findings),
+                    "{findings:?}"
+                );
+                compared += 1;
+            }
+        }
+        assert!(compared >= 32);
     }
 }
