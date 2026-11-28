@@ -91,7 +91,7 @@ fn assert_item_round_trip(settled: &SettledRun, item_index: usize) {
     assert_eq!(read_back.items()[item_index], settled.items[item_index]);
 }
 
-#[trace("FR-314-AC-23", "TC-774", "TC-1642", "FR-290-AC-16", "FR-290-AC-21")]
+#[trace("FR-314-AC-23", "TC-774", "TC-1642", "FR-290-AC-16")]
 #[test]
 fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let world = world(CONTRACT, &[("c", 0)]);
@@ -331,6 +331,33 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 TemporalSmtOutcomeRefusal::MultipleCrossCheckRuns { request_index }
             )
         ) if request_index == RequestIndex::new(0)
+    ));
+
+    let wrong_tool = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+        &bound_request,
+        Ok(&cg_settlement.outcome),
+        vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+            tool: "other-solver".to_owned(),
+            verdict: fsl_replay::CrossCheckVerdict::Proved,
+        })],
+        &CertificateCheckLimits::default(),
+        &cancel,
+    );
+    assert!(matches!(
+        settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[wrong_tool],
+        ),
+        Err(
+            fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
+                TemporalSmtOutcomeRefusal::UnexpectedCrossCheckTool {
+                    request_index,
+                    tool,
+                }
+            )
+        ) if request_index == RequestIndex::new(0) && tool == "other-solver"
     ));
 
     let mut unknown_item = claim_item.clone();

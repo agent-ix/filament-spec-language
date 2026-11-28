@@ -4061,7 +4061,7 @@ pub enum AnalyzeDocumentError {
 }
 
 /// Why a request-indexed temporal SMT outcome could not be applied.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalSmtOutcomeRefusal {
     /// More than one cvc5 outcome names the same request index.
     #[error("duplicate temporal SMT outcome for request {request_index:?}")]
@@ -4092,6 +4092,14 @@ pub enum TemporalSmtOutcomeRefusal {
     MultipleCrossCheckRuns {
         /// The request index with multiple runs.
         request_index: RequestIndex,
+    },
+    /// A temporal SMT outcome carries a cross-check from a tool other than Z3.
+    #[error("request {request_index:?} cross-check tool {tool:?} is not z3")]
+    UnexpectedCrossCheckTool {
+        /// The request index with the unexpected cross-check tool.
+        request_index: RequestIndex,
+        /// The tool name supplied by the cross-check evidence.
+        tool: String,
     },
     /// The optional FR-314 settlement is inconsistent with its temporal SMT result.
     #[error("request {request_index:?} has invalid SMT proof settlement evidence")]
@@ -4234,7 +4242,8 @@ pub fn settle_run(
 ///
 /// Returns [`AnalyzeDocumentError::TemporalSmtOutcome`] when the outcome
 /// collection is duplicated, does not bind to a temporal item, contains
-/// multiple Z3 runs for one item, or the FR-290 table refuses a run.
+/// multiple Z3 runs for one item, names a tool other than `z3`, or the FR-290
+/// table refuses a run.
 #[implements("FR-290-AC-16")]
 pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
@@ -4325,6 +4334,19 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 request_index: *index,
             }
             .into());
+        }
+        let tool = evidence.cross_check_runs().first().map(|run| match run {
+            CrossCheckRun::Ran(cross_check) => &cross_check.tool,
+            CrossCheckRun::Absent { tool } => tool,
+        });
+        if let Some(tool) = tool {
+            if tool != "z3" {
+                return Err(TemporalSmtOutcomeRefusal::UnexpectedCrossCheckTool {
+                    request_index: *index,
+                    tool: tool.clone(),
+                }
+                .into());
+            }
         }
     }
     // FR-1044: each component item runs over the checked package of its
