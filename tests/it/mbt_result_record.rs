@@ -320,7 +320,7 @@ fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
 fn an_undefined_precondition_retains_the_definedness_obligation() {
     use super::request_surface_s1_16::model_based_run_of;
     let (code, value) = model_based_run_of(
-        "pre Defined using v on Config::ConfigVersion::attemptUpdate { (10 mod convert<Integer>(self.versionNumber)) = 1 }\n",
+        "pre Defined using v on Config::ConfigVersion::attemptUpdate { self.parent.versionNumber = 1 }\n",
         "Defined",
     );
     assert_eq!(code, 10, "{value}");
@@ -343,7 +343,7 @@ fn an_undefined_precondition_retains_the_definedness_obligation() {
 fn an_undefined_postcondition_is_refused_naming_fr190() {
     use super::request_surface_s1_16::model_based_run_of;
     let (code, value) = model_based_run_of(
-        "post Undef using v on Config::ConfigVersion::attemptUpdate { (10 mod convert<Integer>(self.versionNumber)) = 1 }\n",
+        "post Undef using v on Config::ConfigVersion::attemptUpdate { self.parent.versionNumber = 1 }\n",
         "Undef",
     );
     assert_ne!(code, 0, "{value}");
