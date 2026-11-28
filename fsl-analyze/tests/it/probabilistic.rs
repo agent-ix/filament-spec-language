@@ -32,6 +32,7 @@ mod units;
 
 mod bounded_closure;
 mod bounded_fair_certificate;
+mod probability_identity_guard;
 mod bounded_probabilistic_replay;
 mod bounded_successors;
 mod cyclic_key_admission;
