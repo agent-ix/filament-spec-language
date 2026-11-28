@@ -505,10 +505,12 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
 fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
     use fsl_replay::{
         check_long_run_probability_certificate_observing, LongRunProbabilityPhase as Phase,
+        PhaseProbe,
     };
     let world = availability();
     let bytes = produce(&world, "Lower");
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let identity = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
     for phase in [
         Phase::Admission,
@@ -521,40 +523,36 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         Phase::Membership,
         Phase::Arithmetic,
     ] {
-        let mut reached = false;
+        let mut probe = PhaseProbe::watching();
         assert!(matches!(
-            check_long_run_probability_certificate_observing(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &identity,
-                &bytes,
-                limits(),
-                &Cancel::new(),
-                &mut |p| reached |= p == phase
-            )
-            .unwrap(),
+            subject
+                .check_long_run_observing(
+                    world.package.graph().probabilistic_model().claims(),
+                    &identity,
+                    &bytes,
+                    limits(),
+                    &Cancel::new(),
+                    &mut probe
+                )
+                .unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
-        assert!(reached, "{phase:?}");
+        assert!(probe.has_reached(phase), "{phase:?}");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut reached = false;
+            let mut probe = PhaseProbe::stopping_at(phase, cause);
             assert_eq!(
-                check_long_run_probability_certificate_observing(
-                    &system,
+                subject.check_long_run_observing(
                     world.package.graph().probabilistic_model().claims(),
                     &identity,
                     &bytes,
                     limits(),
                     &cancel,
-                    &mut |p| if p == phase {
-                        reached = true;
-                        cancel.cancel(cause);
-                    }
+                    &mut probe
                 ),
                 Err(ProbabilityDocumentError::Cancelled(cause))
             );
-            assert!(reached);
+            assert!(probe.has_reached(phase));
         }
     }
     // The row-sum phase must be observed after component membership, rather

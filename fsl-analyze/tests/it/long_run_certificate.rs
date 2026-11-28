@@ -519,12 +519,10 @@ fn long_run_control_stops_preserve_actual_causes_without_acceptance() {
 #[trace("TC-1401", "FR-201-AC-30")]
 #[test]
 fn phase_observed_cancellation_uses_the_actual_checker_control() {
-    use fsl_replay::{
-        check_long_run_probability_certificate_observing, LongRunProbabilityPhase as Phase,
-    };
+    use fsl_replay::{LongRunProbabilityPhase as Phase, PhaseProbe};
     let world = availability();
     let bytes = produce(&world, "Lower");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     for phase in [
@@ -536,44 +534,27 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
         Phase::Membership,
         Phase::Arithmetic,
     ] {
-        let mut reached = false;
-        let control = check_long_run_probability_certificate_observing(
-            &system,
-            claims,
-            &item,
-            &bytes,
-            limits(),
-            &Cancel::new(),
-            &mut |actual| {
-                if actual == phase {
-                    reached = true;
-                }
-            },
-        )
-        .unwrap();
-        assert!(reached, "phase {phase:?}");
+        let mut probe = PhaseProbe::watching();
+        let control = subject
+            .check_long_run_observing(claims, &item, &bytes, limits(), &Cancel::new(), &mut probe)
+            .unwrap();
+        assert!(probe.has_reached(phase), "phase {phase:?}");
         assert!(matches!(
             control,
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut reached = false;
-            let stopped = check_long_run_probability_certificate_observing(
-                &system,
+            let mut probe = PhaseProbe::stopping_at(phase, cause);
+            let stopped = subject.check_long_run_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
                 &cancel,
-                &mut |actual| {
-                    if actual == phase {
-                        reached = true;
-                        cancel.cancel(cause);
-                    }
-                },
+                &mut probe,
             );
-            assert!(reached, "phase {phase:?}");
+            assert!(probe.has_reached(phase), "phase {phase:?}");
             assert_eq!(stopped, Err(ProbabilityDocumentError::Cancelled(cause)));
         }
     }
@@ -786,9 +767,7 @@ fn missing_long_run_evidence_members_reject_at_their_public_member_locus() {
 #[trace("TC-1401", "FR-201-AC-29")]
 #[test]
 fn conflicting_long_run_identity_refuses_before_key_enumeration() {
-    use fsl_replay::{
-        check_long_run_probability_certificate_observing, LongRunProbabilityPhase as Phase,
-    };
+    use fsl_replay::{LongRunProbabilityPhase as Phase, PhaseProbe};
     let world = availability();
     let bytes = produce(&world, "Lower");
     let mut document =
@@ -796,45 +775,36 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
     document.identity = fsl_replay::probabilistic_claim_identity(world.claim("Upper")).unwrap();
     let foreign =
         write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
-    let mut entered = false;
+    let mut probe = PhaseProbe::watching();
     assert_eq!(
-        check_long_run_probability_certificate_observing(
-            &system,
+        subject.check_long_run_observing(
             world.package.graph().probabilistic_model().claims(),
             &item,
             &foreign,
             limits(),
             &Cancel::new(),
-            &mut |phase| {
-                if phase == Phase::Key {
-                    entered = true;
-                }
-            }
+            &mut probe
         ),
         Err(ProbabilityDocumentError::IdentityMismatch)
     );
     assert!(
-        !entered,
+        !probe.has_reached(Phase::Key),
         "foreign identity must stop before the first key is enumerated"
     );
-    let mut entered = false;
-    let control = check_long_run_probability_certificate_observing(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &item,
-        &bytes,
-        limits(),
-        &Cancel::new(),
-        &mut |phase| {
-            if phase == Phase::Key {
-                entered = true;
-            }
-        },
-    )
-    .unwrap();
-    assert!(entered);
+    let mut probe = PhaseProbe::watching();
+    let control = subject
+        .check_long_run_observing(
+            world.package.graph().probabilistic_model().claims(),
+            &item,
+            &bytes,
+            limits(),
+            &Cancel::new(),
+            &mut probe,
+        )
+        .unwrap();
+    assert!(probe.has_reached(Phase::Key));
     assert!(matches!(
         control,
         ExactProbabilityCertificateCheck::Accepted(_)

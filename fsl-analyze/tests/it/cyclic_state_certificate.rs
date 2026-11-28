@@ -12,13 +12,12 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_cyclic_mdp_probability_certificate_observing, probabilistic_claim_identity,
-    read_probability_proof_document, write_probability_proof_document, BoundsMethod,
-    CyclicMdpProbabilityPhase as P, ExactBound, ExactProbabilityCertificateCheck as Check,
-    IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProbabilityBoundSide,
-    ProbabilityCertificateLocus as Locus, ProbabilityCertificateRule as Rule,
-    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityObjective,
-    ProbabilityStateEvent, ProofBasis, TerminalValue,
+    probabilistic_claim_identity, read_probability_proof_document,
+    write_probability_proof_document, BoundsMethod, CyclicMdpProbabilityPhase as P, ExactBound,
+    ExactProbabilityCertificateCheck as Check, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
+    PhaseProbe, ProbabilityBoundSide, ProbabilityCertificateLocus as Locus,
+    ProbabilityCertificateRule as Rule, ProbabilityDocumentError, ProbabilityDocumentLimit,
+    ProbabilityObjective, ProbabilityStateEvent, ProofBasis, TerminalValue,
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -816,7 +815,6 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
     ] {
         let world = World::new(&model(with_b, &claim("Likely", bound, event)));
         let bytes = produce(&world, "Likely", ModelCheckLimits::default());
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
         let subject = world.checker();
         let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
         let claims = world.package.graph().probabilistic_model().claims();
@@ -840,22 +838,16 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
                 P::Progress,
             ] {
                 let cancel = Cancel::new();
-                let mut reached = false;
-                let result = check_cyclic_mdp_probability_certificate_observing(
-                    &system,
+                let mut probe = PhaseProbe::stopping_at(phase, cause);
+                let result = subject.check_cyclic_mdp_observing(
                     claims,
                     &item,
                     &bytes,
                     limits(),
                     &cancel,
-                    &mut |actual| {
-                        if actual == phase {
-                            reached = true;
-                            cancel.cancel(cause);
-                        }
-                    },
+                    &mut probe,
                 );
-                assert!(reached, "{phase:?}");
+                assert!(probe.has_reached(phase), "{phase:?}");
                 assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
             }
         }
@@ -1856,19 +1848,18 @@ fn run_with(
     if !mdp {
         return (check_with(world, "Ge", bytes, bound), None);
     }
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = probabilistic_claim_identity(world.claim("Ge")).unwrap();
-    let mut last = None;
-    let result = check_cyclic_mdp_probability_certificate_observing(
-        &system,
+    let mut probe = PhaseProbe::watching();
+    let result = subject.check_cyclic_mdp_observing(
         world.package.graph().probabilistic_model().claims(),
         &item,
         bytes,
         bound,
         &Cancel::new(),
-        &mut |phase| last = Some(phase),
+        &mut probe,
     );
-    (result, last)
+    (result, probe.reached().last().copied())
 }
 
 fn stages_of(world: &World, mdp: bool) -> Vec<(&'static str, Vec<String>)> {

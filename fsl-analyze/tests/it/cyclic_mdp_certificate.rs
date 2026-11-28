@@ -6,9 +6,8 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
-    check_cyclic_mdp_probability_certificate_observing, probabilistic_claim_identity,
-    read_probability_proof_document, CyclicMdpProbabilityPhase as P,
-    ExactProbabilityCertificateCheck, ProbabilityDocumentError,
+    probabilistic_claim_identity, read_probability_proof_document, CyclicMdpProbabilityPhase as P,
+    ExactProbabilityCertificateCheck, PhaseProbe, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
 fn produce(world: &World, name: &str) -> Vec<u8> {
@@ -97,7 +96,6 @@ fn first_hit_candidate_does_not_evaluate_query_after_target_and_original_model_s
 fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     let fixture = world(">=", "x.phase = 1");
     let bytes = produce(&fixture, "Likely");
-    let system = ModelSystem::new(fixture.subject().simulation).unwrap();
     let subject = fixture.checker();
     let item = probabilistic_claim_identity(fixture.claim("Likely")).unwrap();
     let claims = fixture.package.graph().probabilistic_model().claims();
@@ -110,22 +108,16 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     ] {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut reached = false;
-            let result = check_cyclic_mdp_probability_certificate_observing(
-                &system,
+            let mut probe = PhaseProbe::stopping_at(phase, cause);
+            let result = subject.check_cyclic_mdp_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
                 &cancel,
-                &mut |actual| {
-                    if actual == phase {
-                        reached = true;
-                        cancel.cancel(cause);
-                    }
-                },
+                &mut probe,
             );
-            assert!(reached, "{phase:?}");
+            assert!(probe.has_reached(phase), "{phase:?}");
             assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
         }
     }
@@ -138,7 +130,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     }
     let empty = world("<=", "false");
     let empty_bytes = produce(&empty, "Likely");
-    let empty_system = ModelSystem::new(empty.subject().simulation).unwrap();
+    let empty_subject = empty.checker();
     let empty_item = probabilistic_claim_identity(empty.claim("Likely")).unwrap();
     let empty_doc =
         read_probability_proof_document(&empty_bytes, limits(), &Cancel::new()).unwrap();
@@ -150,22 +142,16 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
         .all(|(_, rank)| *rank == 0));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
-        let mut reached = false;
-        let result = check_cyclic_mdp_probability_certificate_observing(
-            &empty_system,
+        let mut probe = PhaseProbe::stopping_at(P::ZeroSupport, cause);
+        let result = empty_subject.check_cyclic_mdp_observing(
             empty.package.graph().probabilistic_model().claims(),
             &empty_item,
             &empty_bytes,
             limits(),
             &cancel,
-            &mut |phase| {
-                if phase == P::ZeroSupport {
-                    reached = true;
-                    cancel.cancel(cause);
-                }
-            },
+            &mut probe,
         );
-        assert!(reached);
+        assert!(probe.has_reached(P::ZeroSupport));
         assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
     }
     let result = subject.check_cyclic_mdp_with_identity(

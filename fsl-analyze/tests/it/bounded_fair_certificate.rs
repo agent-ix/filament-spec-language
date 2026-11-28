@@ -11,9 +11,8 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_bounded_fair_probability_certificate_observing, probabilistic_claim_identity,
-    read_probability_proof_document, BoundedFairProbabilityPhase, ExactProbabilityCertificateCheck,
-    ModelCheckLimits, ProbabilityDocumentError,
+    probabilistic_claim_identity, read_probability_proof_document, BoundedFairProbabilityPhase,
+    ExactProbabilityCertificateCheck, ModelCheckLimits, PhaseProbe, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
 
@@ -93,7 +92,6 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
             .unwrap()
             .is_bounded_fair()
     );
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
     let subject = world.checker();
     let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
@@ -104,44 +102,34 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
         BoundedFairProbabilityPhase::Graph,
         BoundedFairProbabilityPhase::Equality,
     ] {
-        let mut reached = false;
-        let control = check_bounded_fair_probability_certificate_observing(
-            &system,
-            claims,
-            &item,
-            &bytes,
-            limits(),
-            &Cancel::new(),
-            &mut |actual| {
-                if actual == phase {
-                    reached = true;
-                }
-            },
-        )
-        .unwrap();
-        assert!(reached);
+        let mut probe = PhaseProbe::watching();
+        let control = subject
+            .check_bounded_fair_observing(
+                claims,
+                &item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                &mut probe,
+            )
+            .unwrap();
+        assert!(probe.has_reached(phase));
         assert!(matches!(
             control,
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut reached = false;
-            let stopped = check_bounded_fair_probability_certificate_observing(
-                &system,
+            let mut probe = PhaseProbe::stopping_at(phase, cause);
+            let stopped = subject.check_bounded_fair_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
                 &cancel,
-                &mut |actual| {
-                    if actual == phase {
-                        reached = true;
-                        cancel.cancel(cause);
-                    }
-                },
+                &mut probe,
             );
-            assert!(reached, "phase {phase:?}");
+            assert!(probe.has_reached(phase), "phase {phase:?}");
             assert_eq!(stopped, Err(ProbabilityDocumentError::Cancelled(cause)));
         }
     }

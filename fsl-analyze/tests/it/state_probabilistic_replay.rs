@@ -575,12 +575,7 @@ fn maximum_mass_equal_to_the_authored_threshold_yields_parity() {
 #[test]
 fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token() {
     use fsl_replay::{
-        replay_probabilistic_witness_observing, ExactProbabilityGraphError,
-        ProbabilityWitnessSemanticPhase as Phase,
-    };
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, OnceLock,
+        ExactProbabilityGraphError, PhaseProbe, ProbabilityWitnessSemanticPhase as Phase,
     };
     for event in [UNTIL, ALWAYS] {
         for scheduler in ["every scheduler", "Even"] {
@@ -594,63 +589,39 @@ fn cancellation_inside_qualified_expansion_step_and_predicate_returns_no_token()
             );
             let world = World::new(&fixture);
             let witness = evidence(&world);
-            let system = ModelSystem::new(world.subject().simulation).unwrap();
+            let subject = world.checker();
             for (entered, returned) in [
                 (Phase::ExpansionEntered, Phase::ExpansionReturned),
                 (Phase::PredicateEntered, Phase::PredicateReturned),
                 (Phase::StepEntered, Phase::StepReturned),
             ] {
-                let mut saw_entered = false;
-                let mut saw_returned = false;
-                let control = replay_probabilistic_witness_observing(
-                    system.source_package().expect("a source-route system"),
-                    &system,
-                    &witness.item,
-                    &witness,
-                    &ExactProbLimits::default(),
-                    &Cancel::new(),
-                    &mut |phase| {
-                        saw_entered |= phase == entered;
-                        saw_returned |= phase == returned;
-                    },
-                )
-                .unwrap();
+                let mut probe = PhaseProbe::watching();
+                let control = subject
+                    .replay_witness_observing(
+                        &witness.item,
+                        &witness,
+                        &ExactProbLimits::default(),
+                        &Cancel::new(),
+                        &mut probe,
+                    )
+                    .unwrap();
                 assert!(matches!(control, ProbabilityWitnessReplay::Reproduced(_)));
                 assert!(
-                    saw_entered && saw_returned,
+                    probe.has_reached(entered) && probe.has_reached(returned),
                     "uncancelled control traverses the same semantic call"
                 );
-                let armed = Arc::new(AtomicBool::new(false));
-                let observing = Arc::clone(&armed);
-                let slot = Arc::new(OnceLock::<Cancel>::new());
-                let weak = Arc::downgrade(&slot);
-                let cancel = Cancel::observing(move || {
-                    if observing.load(Ordering::Relaxed) {
-                        weak.upgrade()
-                            .unwrap()
-                            .get()
-                            .unwrap()
-                            .cancel(filament_exact::CancelCause::Deadline);
-                    }
-                });
-                slot.set(cancel.clone()).unwrap();
-                let mut completed = false;
-                let result = replay_probabilistic_witness_observing(
-                    system.source_package().expect("a source-route system"),
-                    &system,
+                let cancel = Cancel::new();
+                let mut probe =
+                    PhaseProbe::stopping_at(entered, filament_exact::CancelCause::Deadline);
+                let result = subject.replay_witness_observing(
                     &witness.item,
                     &witness,
                     &ExactProbLimits::default(),
                     &cancel,
-                    &mut |phase| {
-                        if phase == entered {
-                            armed.store(true, Ordering::Relaxed);
-                        }
-                        completed |= phase == returned;
-                    },
+                    &mut probe,
                 );
-                assert!(armed.load(Ordering::Relaxed));
-                assert!(!completed, "{scheduler} {entered:?}: cancellation must trip inside the qualified call, before it returns uncancelled");
+                assert!(probe.has_reached(entered));
+                assert!(!probe.has_reached(returned), "{scheduler} {entered:?}: cancellation must trip inside the qualified call, before it returns uncancelled");
                 assert!(matches!(
                     result,
                     Err(ProbabilityWitnessError::Graph(

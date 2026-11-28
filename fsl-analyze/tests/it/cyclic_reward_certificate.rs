@@ -313,9 +313,7 @@ fn actual_cyclic_reward_budget_and_cancellation_causes_remain_typed() {
 #[trace("TC-1403", "FR-201-AC-38")]
 #[test]
 fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
-    use fsl_replay::{
-        check_cyclic_reward_probability_certificate_observing, RewardProbabilityPhase as P,
-    };
+    use fsl_replay::{PhaseProbe, RewardProbabilityPhase as P};
     let world = World::new(&model(
         "if done then 3 else 1",
         0,
@@ -324,7 +322,7 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
         true,
     ));
     let (bytes, _) = doc(&world);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
     for phase in [
         P::Unit,
@@ -338,44 +336,37 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
         P::Progress,
         P::Arithmetic,
     ] {
-        let mut reached = false;
+        let mut probe = PhaseProbe::watching();
         let baseline = Cancel::new();
         assert!(matches!(
-            check_cyclic_reward_probability_certificate_observing(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &item,
-                &bytes,
-                limits(),
-                &baseline,
-                &mut |actual| {
-                    if actual == phase {
-                        reached = true;
-                    }
-                }
-            )
-            .unwrap(),
+            subject
+                .check_cyclic_reward_observing(
+                    world.package.graph().probabilistic_model().claims(),
+                    &item,
+                    &bytes,
+                    limits(),
+                    &baseline,
+                    &mut probe
+                )
+                .unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
-        assert!(reached, "baseline must reach {phase:?}");
+        assert!(probe.has_reached(phase), "baseline must reach {phase:?}");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            let mut reached = false;
-            let result = check_cyclic_reward_probability_certificate_observing(
-                &system,
+            let mut probe = PhaseProbe::stopping_at(phase, cause);
+            let result = subject.check_cyclic_reward_observing(
                 world.package.graph().probabilistic_model().claims(),
                 &item,
                 &bytes,
                 limits(),
                 &cancel,
-                &mut |actual| {
-                    if actual == phase {
-                        reached = true;
-                        cancel.cancel(cause);
-                    }
-                },
+                &mut probe,
             );
-            assert!(reached, "{phase:?} must be actual before {cause:?}");
+            assert!(
+                probe.has_reached(phase),
+                "{phase:?} must be actual before {cause:?}"
+            );
             assert_eq!(
                 result,
                 Err(ProbabilityDocumentError::Cancelled(cause)),
