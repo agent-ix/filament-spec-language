@@ -387,6 +387,85 @@ fn a_timed_state_graph_claim_is_decided_from_a_package_selection() {
     );
 }
 
+/// FR-940-AC-39, TC-2169: selected-package expected-elapsed analysis matches
+/// the source route for the timed Retx model and its operation effect.
+#[trace("FR-940-AC-39", "TC-2169")]
+#[test]
+fn package_retx_expected_elapsed_matches_source_route() {
+    let ws = Workspace::new("package-retx-2169");
+    let claim = "probabilistic MeanLate using inf on M over (c: M::Call) under every scheduler on origin \
+         { expected elapsed until holds(c.late) <= 3 ms }\n";
+    let profiles = "profile inf = \"filament.temporal.infinite-trace/v1\";\n";
+    let body = format!(
+        "dimension Time; unit ms : Time = rational(1, 1);\n\
+         time M dense unit ms;\n\
+         pre Send using v on M::Call::send {{ not self.late and self.x >= 1 ms }}\n\
+         post Sent using v on M::Call::send {{ self.late = not lost and self.x = 0 ms }}\n\
+         random M::Call::send(lost) ~ {{ true: 1, false: 9 }};\n\
+         time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n\
+         {claim}"
+    );
+    let unit = crate::timed_world::unit_text("test/timed", profiles, &body);
+    let mut model: Value = serde_json::from_slice(&crate::timed_world::document(
+        &["x"],
+        &[("send", &["late", "x"])],
+    ))
+    .expect("the Retx model is JSON");
+    let call = model["types"]
+        .as_array_mut()
+        .expect("the Retx model has types")
+        .iter_mut()
+        .find(|ty| ty["kind"]["name"] == "object_type")
+        .expect("the Retx model has Call");
+    call["operations"][0]["params"] = json!([{
+        "identity": format!("{}/lost", crate::timed_world::ident("Call/send")),
+        "name": "lost", "typeRef": "ix://filament/native/Boolean",
+        "presence": "required", "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": crate::timed_world::ident("spec"),
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}},
+    }]);
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "start"},
+        "observation": "current",
+        "model": {"identity": crate::timed_world::PACKAGE},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [{"population": crate::timed_world::ident("calls"), "complete": true,
+            "objects": [{"key": "c", "type": crate::timed_world::ident("Call"),
+                "fields": {"phase": {"integer": "0"}, "inflight": {"boolean": false},
+                    "late": {"boolean": false}, "retried": {"boolean": false}}}]}],
+    });
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &model.to_string().into_bytes(),
+        &[snapshot.to_string().into_bytes()],
+        json!({"items": [{"claim": "MeanLate"}]}),
+    );
+    let source = analyze(&source_path);
+    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+    let source_request: Value = serde_json::from_slice(
+        &std::fs::read(&source_path).expect("the source request is readable"),
+    )
+    .expect("the source request is JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "analyze-package.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(package.item(0)["record"], source.item(0)["record"]);
+    assert_eq!(
+        package.item(0)["certificate"],
+        source.item(0)["certificate"]
+    );
+}
+
 /// FR-940-AC-39: each package guard disjunct keeps its own data predicate,
 /// matching the source route on the same timed model.
 #[trace("FR-940-AC-39")]
