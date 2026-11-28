@@ -180,7 +180,7 @@ fn materialize_inner(
             ProbForm::MeanOfFraction { .. } => fsl_replay::MeasurePayoffKind::Fraction,
             _ => fsl_replay::MeasurePayoffKind::Event,
         };
-        fsl_replay::measure_probability_objective(
+        super::measure_document::measure_objective(
             system,
             claim,
             kind,
@@ -190,7 +190,8 @@ fn materialize_inner(
             &mut measure_storage,
         )
         .map_err(ProbabilityWitnessError::from)?
-        .1
+        .objective
+        .reward
     } else {
         None
     };
@@ -225,7 +226,7 @@ fn materialize_inner(
             None if measured => {
                 let mut scope=measure_scope.borrow_mut();
                 let (meter,storage)=&mut *scope;
-                fsl_replay::measure_probability_product_key(reference,&state.model,state.monitor.ok_or(ProbabilityWitnessError::Refused)?,state.accumulator.as_ref().ok_or(ProbabilityWitnessError::Refused)?,None,reward.as_ref(),document_limits,cancel,meter,storage).map_err(ProbabilityWitnessError::from)
+                super::measure_document::measure_product_key(reference,&state.model,state.monitor.ok_or(ProbabilityWitnessError::Refused)?,state.accumulator.as_ref().ok_or(ProbabilityWitnessError::Refused)?,None,reward.as_ref(),document_limits,cancel,meter,storage).map_err(ProbabilityWitnessError::from)
             },
             None => keys::model_state_key(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
         }
@@ -333,7 +334,7 @@ fn materialize_inner(
                 cancel,
             )
             .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
-        fsl_replay::measure_probability_product_key(
+        super::measure_document::measure_product_key(
             reference,
             &raw,
             control.ok_or(ProbabilityWitnessError::Refused)?,
@@ -457,7 +458,7 @@ fn materialize_inner(
                 )
                 .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
             drop(admission);
-            let pending = fsl_replay::measure_probability_product_key(
+            let pending = super::measure_document::measure_product_key(
                 reference,
                 &raw,
                 *control,

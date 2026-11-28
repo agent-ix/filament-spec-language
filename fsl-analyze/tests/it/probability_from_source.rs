@@ -22,7 +22,7 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    ActivationPhase, ExactOrBounds, ModelCheckLimits, OnEachOutcome, ProbabilityProductKey,
+    ActivationPhase, ExactOrBounds, ModelCheckLimits, ProbabilityProductKey,
     ProofBasis, TerminalValue,
 };
 
@@ -865,13 +865,14 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
         &ExactProbLimits::default(),
         system.meter_limits(),
     );
-    let OnEachOutcome::Holds { document } = fsl_replay::on_each_outcome(
+    let fsl_analyze::analyze::OnEach::Holds { document } = fsl_analyze::analyze::on_each_outcome(
         &system,
-        claims,
+        world.claim("E"),
         &item,
         limits,
         ExactProbLimits::default().max_witness_paths,
         &cancel,
+        &filament_exact::WorkScope::new(limits.accounting),
     )
     .expect("the checked on-each claim settles") else {
         panic!("the nonempty on-each proof holds");

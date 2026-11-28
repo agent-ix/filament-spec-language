@@ -111,11 +111,9 @@ fn read_on_each(
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
 ) -> OnEachRead {
-    let probabilistic = simulation.input.probabilistic;
-    let item = match crate::analyze::claim_identity(claim) {
-        Ok(item) => item,
-        Err(error) => return OnEachRead::Document(error.into()),
-    };
+    if let Err(error) = crate::analyze::claim_identity(claim) {
+        return OnEachRead::Document(error.into());
+    }
     let admitted = ModelSystem::new_with_cancel(simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return OnEachRead::Cancelled(cause);
@@ -124,7 +122,7 @@ fn read_on_each(
         Ok(system) => system,
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
-    match fsl_replay::on_each_has_instance(&system, probabilistic.claims(), &item, cancel) {
+    match crate::analyze::on_each_has_instance(&system, claim, cancel) {
         Ok(false) => OnEachRead::NoInstance,
         Ok(true) => OnEachRead::Unimplemented,
         Err(error) => OnEachRead::Document(error),

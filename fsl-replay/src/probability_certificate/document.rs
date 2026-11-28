@@ -11,22 +11,15 @@ use crate::ExactProbLimits;
 
 pub(super) mod measure;
 pub use measure::{
-    conditional_measure_probability_certificate, measure_probability_certificate_document,
-    measure_probability_certificate_document_with_work_scope, measure_probability_objective,
-    measure_probability_product_key, partial_lower_measure_probability_certificate_document,
-    partial_lower_measure_probability_certificate_document_with_work_scope,
-    read_measure_probability_certificate, vacuous_measure_probability_certificate_document,
-    vacuous_measure_probability_certificate_document_with_work_scope,
-    write_measure_probability_certificate, MeasurePayoffKind, MeasureProbabilityDocument,
+    assemble_measure_probability_document, conditional_measure_probability_certificate,
+    read_measure_probability_certificate, write_measure_probability_certificate,
+    MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
 };
 mod fairness;
 pub(super) mod instances;
 #[cfg(feature = "test-support")]
 pub use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
-pub use instances::{
-    on_each_has_instance, on_each_outcome, on_each_outcome_with_work_scope, OnEachOutcome,
-};
 pub(crate) use instances::{replay_on_each_witness, replay_on_each_witness_with_work_scope};
 mod key;
 mod mdp;

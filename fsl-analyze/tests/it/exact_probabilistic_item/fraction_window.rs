@@ -103,32 +103,62 @@ fn the_ten_step_fraction_mean_needs_exactly_the_measured_work_units() {
     );
 }
 
+/// The checker's reading of a value-free `fraction` document under an edge
+/// ceiling and a work allowance: its product enumeration runs before any
+/// value is compared.
 fn build_document(
     world: &World,
     edges: usize,
     work_units: u64,
 ) -> Result<(), fsl_replay::ProbabilityDocumentError> {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = claim_identity(world.claim("Up")).unwrap();
+    let claim = world.claim("Up");
+    let item = claim_identity(claim).unwrap();
     let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = work_units;
-    fsl_replay::measure_probability_certificate_document(
+    let wide = fsl_replay::ProbabilityDocumentLimits {
+        bytes: 1_000_000,
+        storage_bytes: 8_000_000,
+        states: 128,
+        edges: 1024,
+        scalar_bits: 128,
+        accounting,
+    };
+    let cancel = Cancel::new();
+    let mut meter = filament_exact::Meter::new(wide.accounting).with_cancel(cancel.clone());
+    let objective = fsl_analyze::analyze::measure_objective(
         &system,
-        world.package.graph().probabilistic_model().claims(),
-        &item,
-        &fsl_replay::ExactProbabilityCertificate { values: Vec::new() },
+        claim,
         fsl_replay::MeasurePayoffKind::Fraction,
-        fsl_replay::ProbabilityDocumentLimits {
-            bytes: 1_000_000,
-            storage_bytes: 8_000_000,
-            states: 128,
-            edges,
-            scalar_bits: 128,
-            accounting,
-        },
-        &Cancel::new(),
-    )
-    .map(|_| ())
+        wide,
+        &cancel,
+        &mut meter,
+        &mut 0,
+    )?
+    .objective;
+    let document = fsl_replay::assemble_measure_probability_document(
+        item.clone(),
+        fsl_replay::MeasurePayoffKind::Fraction,
+        Vec::new(),
+        Vec::new(),
+        objective,
+        false,
+    );
+    let bytes = fsl_replay::write_measure_probability_certificate(&document, wide, &cancel)?;
+    accounting.work_units = work_units;
+    world
+        .checker()
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &item,
+            &bytes,
+            fsl_replay::ProbabilityDocumentLimits {
+                edges,
+                accounting,
+                ..wide
+            },
+            &cancel,
+        )
+        .map(|_| ())
 }
 
 /// A successor's key is encoded only once its edge is admitted, so a transition

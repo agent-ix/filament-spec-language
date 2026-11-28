@@ -21,6 +21,8 @@ mod long_run;
 #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
 mod long_run_subject;
 mod measure;
+mod measure_document;
+mod on_each;
 mod model_graph;
 mod reward_admission;
 mod subject_shape;
@@ -66,6 +68,11 @@ pub use claim_subject::{claim_binding, claim_identity, monitor_context};
 pub use fairness_records::{admit_fair_profile, fairness_records};
 #[cfg(feature = "test-support")]
 pub use long_run_subject::{long_run_subject, LongRunSubject};
+pub(crate) use on_each::on_each_has_instance;
+#[cfg(feature = "test-support")]
+pub use on_each::{on_each_outcome, OnEach};
+#[cfg(feature = "test-support")]
+pub use measure_document::{measure_objective, measure_product_key, measure_rank, MeasureSelection};
 #[cfg(feature = "test-support")]
 pub use reward_admission::{admit_expected_reward_subject, admit_expected_reward_subject_with_identity};
 #[cfg(feature = "test-support")]

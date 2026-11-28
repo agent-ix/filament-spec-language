@@ -51,7 +51,7 @@ fn exact(optimization: ProbabilityObjective) -> MeasureProbabilityDocument {
             },
         ],
         ranking: vec![(key(1), 1), (key(2), 0)],
-        objective: Objective {
+        objective: MeasureObjective {
             kind: "steps",
             window: 4,
             reward: None,

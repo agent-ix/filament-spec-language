@@ -87,14 +87,21 @@ fn conditional_workload_has_literal_three_fifths_value() {
     let world = conditional_model();
     let (system, claim) = model_system(&world, "Workload");
     let item = claim_identity(claim).expect("claim identity");
-    let claims = world.package.graph().probabilistic_model().claims();
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,
     );
-    let outcome = fsl_replay::on_each_outcome(&system, claims, &item, limits, 64, &Cancel::new())
-        .expect("the finite workload model settles");
-    let fsl_replay::OnEachOutcome::Holds { document } = outcome else {
+    let outcome = fsl_analyze::analyze::on_each_outcome(
+        &system,
+        claim,
+        &item,
+        limits,
+        64,
+        &Cancel::new(),
+        &filament_exact::WorkScope::new(limits.accounting),
+    )
+    .expect("the finite workload model settles");
+    let fsl_analyze::analyze::OnEach::Holds { document } = outcome else {
         panic!("the independently calculated conditional value is 3/5");
     };
     let document: Value = serde_json::from_slice(&document).expect("canonical JSON");

@@ -62,6 +62,19 @@ fn check(
         &Cancel::new(),
     )
 }
+/// The producer's objective for `payoff`, for a hand-assembled document.
+fn objective(
+    system: &ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    payoff: fsl_replay::MeasurePayoffKind,
+) -> fsl_replay::MeasureObjective {
+    let limits = document_limits();
+    let cancel = Cancel::new();
+    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+    fsl_analyze::analyze::measure_objective(system, claim, payoff, limits, &cancel, &mut meter, &mut 0)
+        .unwrap()
+        .objective
+}
 fn key(row: &Value) -> Value {
     serde_json::from_slice(
         &URL_SAFE_NO_PAD
@@ -1003,27 +1016,23 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                 "{checked:?}"
             );
             let item = claim_identity(world.claim(name)).unwrap();
-            let claims = world.package.graph().probabilistic_model().claims();
+            // The numeric claim reads the same keys, so its accepted ranking
+            // is this product's.
             let zero_document = |payoff| {
-                let mut document = fsl_replay::measure_probability_certificate_document(
-                    &system,
-                    claims,
-                    &item,
-                    &seed,
+                fsl_replay::assemble_measure_probability_document(
+                    item.clone(),
                     payoff,
-                    document_limits(),
-                    &Cancel::new(),
+                    seed.values
+                        .iter()
+                        .map(|row| fsl_replay::ExactProbabilityValue {
+                            state: row.state.clone(),
+                            value: ratio(0, 1),
+                        })
+                        .collect(),
+                    numeric_document.ranking.clone(),
+                    objective(&system, world.claim(name), payoff),
+                    false,
                 )
-                .unwrap();
-                document.values = document
-                    .ranking
-                    .iter()
-                    .map(|(state, _)| fsl_replay::ExactProbabilityValue {
-                        state: state.clone(),
-                        value: ratio(0, 1),
-                    })
-                    .collect();
-                document
             };
             // These are complete, mathematically exact zero vectors. The
             // refusal must be the vacuity role, rather than invalid setup.
@@ -1087,14 +1096,18 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
         assert_ne!(numeric["conditional"]["mode"], "vacuous");
         let system = ModelSystem::new(activated.subject().simulation).unwrap();
         let item = claim_identity(activated.claim("Q")).unwrap();
-        let forged = fsl_replay::vacuous_measure_probability_certificate_document(
-            &system,
-            activated.package.graph().probabilistic_model().claims(),
-            &item,
-            document_limits(),
-            &Cancel::new(),
-        )
-        .unwrap();
+        let forged = fsl_replay::assemble_measure_probability_document(
+            item.clone(),
+            fsl_replay::MeasurePayoffKind::Satisfied,
+            Vec::new(),
+            Vec::new(),
+            objective(
+                &system,
+                activated.claim("Q"),
+                fsl_replay::MeasurePayoffKind::Satisfied,
+            ),
+            true,
+        );
         let forged: Value = serde_json::from_slice(
             &fsl_replay::write_measure_probability_certificate(
                 &forged,
@@ -3267,4 +3280,153 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
             "missing-required-artifact"
         )
     );
+}
+
+/// FR-1043 "Objective", read by hand for AC-3's `quantile 0.6 of (…) >= 2`
+/// under every scheduler: a `steps` measure over window 4, no reward, the
+/// `>= c` quantile's comparison `"lt"` at threshold 2, level `3/5` for the
+/// `shifted` payoff, the maximum, and no fairness record. The producer's
+/// objective is that one; the checker, deriving its own, accepts the
+/// settled proof carrying it and refuses objective mismatch when the
+/// comparison is flipped or the threshold moved.
+#[trace("TC-3152", "FR-1043-AC-3", "FR-1043-AC-7")]
+#[test]
+fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
+    use fsl_eval::probabilistic::MeasureComparison;
+    let world = World::new(&retry(&claim(
+        "Q",
+        "every scheduler",
+        &format!("quantile 0.6 of ({}) >= 2", steps()),
+    )));
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let produced = objective(
+        &system,
+        world.claim("Q"),
+        fsl_replay::MeasurePayoffKind::Shifted,
+    );
+    let expected = fsl_replay::MeasureObjective {
+        kind: "steps",
+        window: 4,
+        reward: None,
+        comparison: Some(MeasureComparison::Lt),
+        threshold: Some(ratio(2, 1)),
+        level: Some(ratio(3, 5)),
+        optimization: fsl_replay::ProbabilityObjective::Maximum,
+        fairness: Vec::new(),
+    };
+    assert_eq!(produced, expected);
+    // The satisfied and activated parts write no level; activated no
+    // comparison either.
+    let satisfied = objective(
+        &system,
+        world.claim("Q"),
+        fsl_replay::MeasurePayoffKind::Satisfied,
+    );
+    assert_eq!(
+        (satisfied.comparison, satisfied.level),
+        (Some(MeasureComparison::Lt), None)
+    );
+    let activated = objective(
+        &system,
+        world.claim("Q"),
+        fsl_replay::MeasurePayoffKind::Activated,
+    );
+    assert_eq!((activated.comparison, activated.threshold), (None, None));
+
+    let record = settle(&world, "Q", ModelCheckLimits::default());
+    let terminal = record.terminal().unwrap();
+    assert!(
+        matches!(terminal.value(), TerminalValue::Proved { .. }),
+        "{:?}",
+        terminal.value()
+    );
+    let bytes = terminal.exact_certificate_document().unwrap();
+    let accepted: Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(accepted["objective"]["payoff"], "shifted");
+    assert_eq!(accepted["objective"]["optimization"], "maximum");
+    assert_eq!(accepted["objective"]["measure"]["kind"], "steps");
+    assert_eq!(accepted["objective"]["measure"]["comparison"], "lt");
+    assert_eq!(accepted["objective"]["measure"]["window"], 4);
+    let document =
+        fsl_replay::read_measure_probability_certificate(bytes, document_limits(), &Cancel::new())
+            .unwrap();
+    let item = claim_identity(world.claim("Q")).unwrap();
+    for changed in [
+        fsl_replay::MeasureObjective {
+            comparison: Some(MeasureComparison::Ge),
+            ..expected.clone()
+        },
+        fsl_replay::MeasureObjective {
+            threshold: Some(ratio(3, 1)),
+            ..expected.clone()
+        },
+    ] {
+        let forged = fsl_replay::assemble_measure_probability_document(
+            item.clone(),
+            fsl_replay::MeasurePayoffKind::Shifted,
+            document.values.clone(),
+            document.ranking.clone(),
+            changed,
+            false,
+        );
+        let forged: Value = serde_json::from_slice(
+            &fsl_replay::write_measure_probability_certificate(
+                &forged,
+                document_limits(),
+                &Cancel::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let checked = check(&world, "Q", &forged);
+        assert!(
+            matches!(
+                checked,
+                Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)
+            ),
+            "{checked:?}"
+        );
+    }
+}
+
+/// FR-1043 "Product and payoff": every rank of AC-1's accepted workload
+/// numerator is its key's `remaining` count while the measure is
+/// `inactive` or `active`, and 0 once decided; the producer's rank of each
+/// key's control is that count too.
+#[trace("TC-3152", "FR-1043-AC-1")]
+#[test]
+fn every_accepted_rank_is_the_remaining_count_of_an_undecided_key() {
+    let world = World::new(&retry(&claim(
+        "Q",
+        "Steady",
+        &format!("quantile 0.5 of ({}) <= 2", steps()),
+    )));
+    let doc = proof(&world, "Q", ratio(3, 4));
+    let numerator = &doc["conditional"]["numerator"];
+    let rows = numerator["ranking"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    for row in rows {
+        let control = &key(row)[5];
+        let remaining: u64 = control[1].as_str().unwrap().parse().unwrap();
+        let hand = match control[2].as_str().unwrap() {
+            "inactive" | "active" => remaining,
+            _ => 0,
+        };
+        assert_eq!(row["rank"], hand, "{row}");
+        let phase = match control[2].as_str().unwrap() {
+            "inactive" => fsl_eval::probabilistic::MeasurePhase::Inactive,
+            "active" => fsl_eval::probabilistic::MeasurePhase::Active,
+            "complete" => fsl_eval::probabilistic::MeasurePhase::Complete,
+            "censored" => fsl_eval::probabilistic::MeasurePhase::Censored,
+            _ => fsl_eval::probabilistic::MeasurePhase::Unactivated,
+        };
+        assert_eq!(
+            fsl_analyze::analyze::measure_rank(fsl_eval::probabilistic::MonitorState::Measure {
+                remaining,
+                phase
+            })
+            .unwrap(),
+            hand
+        );
+    }
 }

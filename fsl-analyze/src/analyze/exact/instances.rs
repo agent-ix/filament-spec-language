@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-875: an `on each` probabilistic claim settled one instance at a time.
 //!
-//! The replay crate owns the per-instance phase graphs, the FR-201
-//! `conditional` ratio certificate and the instance refutation witness; this
-//! adapter runs them under the item's limits and settles through the same
-//! checked-report and replayed-refutation path as every exact item.
+//! The producer's own `on each` settlement (`super::on_each`) writes the
+//! per-instance FR-201 `conditional` ratio certificate or the instance
+//! refutation witness; this adapter runs it under the item's limits and
+//! settles through the same checked-report and replayed-refutation path as
+//! every exact item, the checker reading each with its own code.
 
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
-    on_each_outcome_with_work_scope, ExactProbBuildIssue, ExactProbabilityCertificate,
-    OnEachOutcome, ProbabilisticCounterexample, ProbabilityDocumentLimits,
+    ExactProbBuildIssue, ExactProbabilityCertificate, ProbabilisticCounterexample,
+    ProbabilityDocumentLimits,
 };
+
+use super::on_each::{on_each_outcome, OnEach};
 use ix_trace_rs::implements;
 
 use super::{
@@ -56,21 +59,21 @@ pub(super) fn run(
         None => return broken(),
     };
     let claims = probabilistic.claims();
-    let outcome = match on_each_outcome_with_work_scope(
+    let outcome = match on_each_outcome(
         &system,
-        claims,
+        claim,
         &item,
         document_limits,
         limits.max_witness_paths,
         cancel,
-        Some(&work),
+        &work,
     ) {
         Ok(outcome) => outcome,
         Err(error) => return failure(error, &limits, subject),
     };
     match outcome {
-        OnEachOutcome::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
-        OnEachOutcome::Holds { document } => {
+        OnEach::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
+        OnEach::Holds { document } => {
             let checked = checker.check_document_as_with_work_scope(
                 claims,
                 &item,
@@ -88,7 +91,7 @@ pub(super) fn run(
             };
             checked_report(checked, certificate, None, None, subject)
         }
-        OnEachOutcome::Fails { evidence } => {
+        OnEach::Fails { evidence } => {
             let mut witness = *evidence;
             if let Some(tamper) = tamper_witness {
                 tamper(&mut witness);

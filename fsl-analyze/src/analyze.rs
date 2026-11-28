@@ -109,6 +109,11 @@ pub use exact::{
     exact_work_checkpoints, reset_exact_work_checkpoints, settle_exact_engine_report,
     ExactWorkCheckpoint, ExactWorkPhase,
 };
+#[cfg(feature = "test-support")]
+pub use exact::{
+    measure_objective, measure_product_key, measure_rank, on_each_outcome, MeasureSelection, OnEach,
+};
+pub(crate) use exact::on_each_has_instance;
 pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use exact::claim_identity;

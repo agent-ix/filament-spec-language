@@ -102,9 +102,31 @@ pub(super) fn formula_state_key_with_budget(
     )
 }
 
+/// The key of an untimed model state of an `on each` instance's phase
+/// graph: FR-196's `instance` member the instance's written reference and
+/// its `activation` member the phase, `"waiting"` or `"active"` (FR-875
+/// "Instances").
+///
+/// # Errors
+/// As [`model_state_key`].
+#[implements("FR-196-AC-6", "FR-196-AC-9")]
+pub(super) fn on_each_state_key(
+    binding: Option<&ObjectReference>,
+    instance: &ObjectReference,
+    active: bool,
+    model_bytes: &[u8],
+    limits: ProbabilityDocumentIoLimits,
+    cancel: &Cancel,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let phase = if active { "active" } else { "waiting" };
+    activated_key(binding, Some((instance, phase)), model_bytes, limits, cancel)
+}
+
 /// The eight members of an untimed key, in FR-196 order.
 struct UntimedKey<'a> {
     binding: Option<&'a ObjectReference>,
+    /// An `on each` key's instance and activation phase.
+    activation: Option<(&'a ObjectReference, &'static str)>,
     model: NodeRef<'a>,
     monitor: Option<NodeRef<'a>>,
 }
@@ -121,9 +143,14 @@ impl Encode for UntimedKey<'_> {
         } else {
             out.null()?;
         }
-        // instance and activation: null for the `on origin` claims keyed here.
-        out.null()?;
-        out.null()?;
+        // instance and activation: null for an `on origin` claim.
+        if let Some((instance, phase)) = self.activation {
+            fsl_eval::simulation::model::encode_reference(instance, out)?;
+            out.string(phase)?;
+        } else {
+            out.null()?;
+            out.null()?;
+        }
         out.begin_array()?;
         out.string(STATE_KEY)?;
         self.model.encode_into(out)?;
@@ -270,6 +297,36 @@ fn limited_parse(
     Ok(document)
 }
 
+fn activated_key(
+    binding: Option<&ObjectReference>,
+    activation: Option<(&ObjectReference, &'static str)>,
+    model_bytes: &[u8],
+    limits: ProbabilityDocumentIoLimits,
+    cancel: &Cancel,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    if let Some(cause) = cancelled(cancel) {
+        return Err(ProbabilityDocumentError::Cancelled(cause));
+    }
+    let mut storage = Storage {
+        used: 0,
+        bound: limits.storage_bytes,
+        cancel,
+        stop: None,
+    };
+    let model = limited_parse(model_bytes, limits.bytes, &mut storage)?;
+    let key = UntimedKey {
+        binding,
+        activation,
+        model: model.root(),
+        monitor: None,
+    };
+    let bytes = limited_encode(&key, limits.bytes, &mut storage)?;
+    if let Some(cause) = cancelled(cancel) {
+        return Err(ProbabilityDocumentError::Cancelled(cause));
+    }
+    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+}
+
 fn limited_key(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
@@ -297,6 +354,7 @@ fn limited_key(
     };
     let key = UntimedKey {
         binding,
+        activation: None,
         model: model.root(),
         monitor: monitor.as_ref().map(Document::root),
     };
@@ -398,6 +456,7 @@ fn budgeted_key(
     };
     let key = UntimedKey {
         binding,
+        activation: None,
         model: model.root(),
         monitor: monitor.as_ref().map(Document::root),
     };
