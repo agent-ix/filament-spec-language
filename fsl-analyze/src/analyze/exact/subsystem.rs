@@ -316,7 +316,7 @@ pub(super) fn refute(
         }
         scheduler.sort_by(|a, b| a.0.cmp(&b.0));
     }
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, limits, subject),
     };

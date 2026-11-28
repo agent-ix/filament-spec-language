@@ -9,6 +9,7 @@
 //! native path set or subsystem certificate; a solved value alone never does.
 
 mod candidate;
+mod claim_subject;
 mod elapsed;
 mod instances;
 mod keys;
@@ -23,7 +24,7 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
-    claim_binding, ProbabilityCheckSubject, ProbabilitySubjectInput,
+    ProbabilityCheckSubject, ProbabilitySubjectInput,
     partial_lower_probability_proof_document_with_work_scope,
     probability_proof_document_with_work_scope, write_probability_certificate,
     write_probability_proof_document_with_work_scope, ExactProbBuildIssue, ExactProbBuildRecord,
@@ -48,6 +49,8 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
+use claim_subject::claim_binding;
+pub(crate) use claim_subject::claim_identity;
 use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
@@ -804,7 +807,7 @@ fn run_timed(
         .into_iter()
         .map(ExtRational::Finite)
         .collect::<Vec<_>>();
-    let identity = match fsl_replay::probabilistic_claim_identity(claim) {
+    let identity = match claim_subject::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -1283,7 +1286,7 @@ fn run_timed_mean(
     if !holds {
         return not_yet();
     }
-    let identity = match fsl_replay::probabilistic_claim_identity(claim) {
+    let identity = match claim_subject::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -1601,7 +1604,7 @@ fn run(
     let mut reward_subject_undefined = None;
     let mut reward_subject_stopped = None;
     let reward_system = if expected_reward {
-        let item = match fsl_replay::probabilistic_claim_identity(claim) {
+        let item = match claim_subject::claim_identity(claim) {
             Ok(item) => item,
             Err(error) => return graph_failure(error, &limits, subject),
         };
@@ -2186,7 +2189,7 @@ fn run(
     {
         return document_failure(ProbabilityDocumentError::MixedInfiniteCoverage, subject);
     }
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -2401,7 +2404,7 @@ fn run(
             let bounded_monitor = match (bounded_formula, monitor) {
                 (Some(formula), Some(monitor)) => {
                     let context =
-                        match fsl_replay::probabilistic_formula_monitor_context(claim, reference) {
+                        match claim_subject::monitor_context(claim, reference) {
                             Ok(context) => context,
                             Err(error) => return graph_failure(error, &limits, subject),
                         };
@@ -2477,7 +2480,7 @@ fn run(
         let bounded_monitor = match (bounded_formula, monitor) {
             (Some(formula), Some(monitor)) => {
                 let context =
-                    match fsl_replay::probabilistic_formula_monitor_context(claim, reference) {
+                    match claim_subject::monitor_context(claim, reference) {
                         Ok(context) => context,
                         Err(error) => return graph_failure(error, &limits, subject),
                     };
@@ -2515,7 +2518,7 @@ fn run(
         let qualified_monitor = match (bounded_formula, monitor) {
             (Some(formula), Some(monitor)) => {
                 let context =
-                    match fsl_replay::probabilistic_formula_monitor_context(claim, reference) {
+                    match claim_subject::monitor_context(claim, reference) {
                         Ok(context) => context,
                         Err(error) => return graph_failure(error, &limits, subject),
                     };
@@ -2574,7 +2577,7 @@ fn run(
     record_work_checkpoint(ExactWorkPhase::CertificateProduction, &work, false);
     let certificate = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
-            let context = match fsl_replay::probabilistic_formula_monitor_context(claim, reference)
+            let context = match claim_subject::monitor_context(claim, reference)
             {
                 Ok(context) => context,
                 Err(error) => return graph_failure(error, &limits, subject),
@@ -3918,7 +3921,7 @@ fn replay_produced_witness(
     let produced = produced.into();
     use crate::exact_probabilistic::ProductAction;
     let measure = claim.bounded_measure();
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, limits, subject),
     };
@@ -4545,7 +4548,7 @@ fn replay_timed_paths(
     work: &WorkScope,
 ) -> EngineReport {
     use crate::exact_probabilistic::ProductAction;
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, limits, subject),
     };

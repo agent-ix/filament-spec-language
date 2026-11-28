@@ -40,7 +40,7 @@ pub(super) fn run(
         return not_yet();
     };
     let claims = package.graph().probabilistic_model().claims();
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -972,7 +972,7 @@ fn refute_mean(
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &filament_exact::WorkScope,
 ) -> EngineReport {
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(_) => return broken(),
     };

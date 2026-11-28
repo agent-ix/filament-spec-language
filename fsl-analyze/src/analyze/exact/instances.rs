@@ -37,7 +37,7 @@ pub(super) fn run(
         meter: &meter,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match super::claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };

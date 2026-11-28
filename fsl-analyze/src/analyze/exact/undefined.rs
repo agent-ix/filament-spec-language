@@ -166,7 +166,7 @@ fn materialize_inner(
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProbabilityWitnessError> {
     let mut item_meter = work.meter().with_cancel(cancel.clone());
     charge_undefined_materialization(&mut item_meter, cancel)?;
-    let item = fsl_replay::probabilistic_claim_identity(claim)
+    let item = claim_subject::claim_identity(claim)
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let binding = claim_binding(system, claim)?;
     let reference = binding.as_ref().map(|binding| &binding.reference);
@@ -203,7 +203,7 @@ fn materialize_inner(
             },
             Some(monitor),
         ) => {
-            let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference)?;
+            let context = claim_subject::monitor_context(claim, reference)?;
             Some(
                 QualifiedBoundedMonitor::from_observation_monitor(
                     formula.formula(),
@@ -260,7 +260,7 @@ fn materialize_inner(
         else {
             return Err(ProbabilityWitnessError::Refused);
         };
-        let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference)?;
+        let context = claim_subject::monitor_context(claim, reference)?;
         let mut initial_monitor = QualifiedBoundedMonitor::for_observations(
             formula.formula(),
             &context,

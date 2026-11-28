@@ -112,7 +112,7 @@ fn read_on_each(
     cancel: &Cancel,
 ) -> OnEachRead {
     let probabilistic = simulation.input.probabilistic;
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match crate::analyze::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return OnEachRead::Document(error.into()),
     };
