@@ -30,7 +30,6 @@
 //! type is the chain's deepest type, so an `allInstances<C0>` query walks
 //! all `depth` generalization steps per member.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
@@ -44,7 +43,7 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
-    admit, meaning, read_domain_package, read_records, PackageDocument,
+    admit, meaning, read_domain_package, read_records, PackageDocument, PackageInput,
 };
 use fsl_semantics::model::normalize::{
     normalize_shared, EffectiveView, ModelRefusal, NormalizeOutcome,
@@ -294,7 +293,7 @@ pub struct Offer {
     /// The offered `{identity}` selection.
     pub selection: DomainPackageRef,
     /// The package bytes, keyed by the identity they declare.
-    pub packages: BTreeMap<String, Vec<u8>>,
+    pub packages: PackageInput,
 }
 
 /// Offer `document` under its own identity.
@@ -303,7 +302,7 @@ pub fn offer(document: Vec<u8>) -> Offer {
         selection: DomainPackageRef {
             identity: PACKAGE.to_owned(),
         },
-        packages: BTreeMap::from([(PACKAGE.to_owned(), document)]),
+        packages: PackageInput::from([(PACKAGE.to_owned(), document)]),
     }
 }
 

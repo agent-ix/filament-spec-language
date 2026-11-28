@@ -15,7 +15,6 @@
 //! `value_key_fifo_agrees`, `unproved_divisor_in_capture_is_refused_by_both`,
 //! `whole_model_role_agrees`) need protocol and model unit generators that QSL-2054 does not
 //! provide and are not written here.
-use std::collections::BTreeMap;
 
 #[path = "../../../tests/support/catalog_bound_mutations.rs"]
 #[allow(dead_code)]
@@ -48,7 +47,13 @@ fn emit(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
         &cancel,
     )?
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)?.into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )?
+    .into_value();
     let checked = spine::check(
         &parsed,
         "emit-admit".into(),
@@ -143,9 +148,14 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     )
     .expect("parse unit")
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
-        .expect("select models")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .expect("select models")
+    .into_value();
     let law = fsl_replay::admit_integer_division(
         &[fsl_replay::DefinitionRole::IntegerDivisionFloor.reference()],
         None,

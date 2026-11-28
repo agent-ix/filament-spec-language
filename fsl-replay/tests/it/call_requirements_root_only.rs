@@ -5,7 +5,6 @@
 //! item, so it stops compiling if the facade needs one. `SuppliedLimits`
 //! comes from its owner, `filament_semantic_value` (FR-403).
 
-use std::collections::BTreeMap;
 
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_replay::{
@@ -55,7 +54,7 @@ fn run(source: &str, cancel: &Cancel) -> Result<fsl_replay::RunWithRequirements,
         package_name: "fixture".to_owned(),
         path: "unit.native",
         bytes: source.as_bytes(),
-        packages: &BTreeMap::new(),
+        packages: &fsl_semantics::model::intake::PackageInput::new(),
         dependencies: &DependencyInput::default(),
         limits: SpineLimits::default(),
         call: &call,

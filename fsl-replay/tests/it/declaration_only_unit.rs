@@ -4,7 +4,6 @@
 //! node-bearing declaration is written when nothing names it; a package with
 //! no node refuses at check as `missing_declaration`/`empty-package`.
 
-use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
@@ -36,9 +35,14 @@ fn check(units: &[&str]) -> Result<spine::CheckedUnit, Box<CompileRefusal>> {
     )
     .map_err(refusal)?
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &cancel,
+    )
+    .map_err(refusal)?
+    .into_value();
     Ok(spine::check(
         &parsed,
         "fixture".to_owned(),
@@ -243,7 +247,7 @@ fn alias_only_unit_resolves_in_another_unit_and_refuses_alone() {
         let limits = SpineLimits::default();
         let models = spine::select_units(
             &admitted,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             limits.model,
             limits.source,
             &Cancel::new(),

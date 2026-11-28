@@ -45,7 +45,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use agent_ix_extraction_frontend::lift::{LiftOutcome, LiftRequest, lift};
+use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
 use agent_ix_extraction_frontend::{Diagnostic, Refusal};
 use serde_json::Value;
 
@@ -67,9 +67,9 @@ use filament_exact::{
     DecimalType, Integer, IntegerInterval, Presence, RationalDomain, RoundingMode, TextProfile,
     TextType, ValueType,
 };
-use fsl_foundation::IntakeLimits;
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 use fsl_foundation::source::{LocatedSpan, Position};
+use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 use quire_canonical::Node;
 
@@ -212,16 +212,16 @@ pub fn native_budget_setting(
 mod model_unit;
 mod unit;
 pub use model_unit::{
-    CompiledModelUnit, compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
-    package_input_from_sources,
+    compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
+    package_input_from_sources, CompiledModelUnit,
 };
 pub(crate) use unit::SelectedModelsParts;
 pub use unit::{
-    NormalizedModel, OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure,
-    UnitIntakeCause, UnitIntakeRefusal, admit_unit, admit_unit_with_cancel,
-    admit_units_with_cancel,
+    admit_unit, admit_unit_with_cancel, admit_units_with_cancel, NormalizedModel,
+    OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure, UnitIntakeCause,
+    UnitIntakeRefusal,
 };
-pub(crate) use unit::{NormalizedModelProvenance, normalize_model_with_provenance};
+pub(crate) use unit::{normalize_model_with_provenance, NormalizedModelProvenance};
 
 /// A Quire meaning id (FR-208): the sole legitimate way to determine what a
 /// construct or type definition IS. Kind names and modules are never
@@ -1139,11 +1139,18 @@ impl PackageInput {
     }
 
     fn cached(&self, identity: &str) -> Option<Arc<PackageDocument>> {
-        self.parsed.read().unwrap_or_else(std::sync::PoisonError::into_inner).get(identity).cloned()
+        self.parsed
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(identity)
+            .cloned()
     }
 
     fn cache(&self, identity: String, document: Arc<PackageDocument>) {
-        self.parsed.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(identity, document);
+        self.parsed
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(identity, document);
     }
 
     fn record_parse(&self) {
@@ -1152,13 +1159,23 @@ impl PackageInput {
 
     /// Appends documents from another input, refusing any duplicate identity.
     pub fn append(&mut self, other: Self) -> Result<(), String> {
-        if let Some(identity) = other.bytes.keys().find(|identity| self.bytes.contains_key(*identity)) {
+        if let Some(identity) = other
+            .bytes
+            .keys()
+            .find(|identity| self.bytes.contains_key(*identity))
+        {
             return Err(identity.clone());
         }
         let parse_count = other.parse_count();
         self.bytes.extend(other.bytes);
-        let parsed = other.parsed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.parsed.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).extend(parsed);
+        let parsed = other
+            .parsed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.parsed
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(parsed);
         self.parse_count.fetch_add(parse_count, Ordering::Relaxed);
         Ok(())
     }
@@ -1184,12 +1201,23 @@ impl Clone for PackageInput {
         Self {
             bytes: self.bytes.clone(),
             parsed: RwLock::new(
-                self.parsed.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+                self.parsed
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
             ),
             parse_count: AtomicUsize::new(self.parse_count()),
         }
     }
 }
+
+impl PartialEq for PackageInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Eq for PackageInput {}
 
 impl Deref for PackageInput {
     type Target = BTreeMap<String, Vec<u8>>;
@@ -1200,7 +1228,10 @@ impl Deref for PackageInput {
 
 impl DerefMut for PackageInput {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.parsed.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+        self.parsed
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         self.parse_count.store(0, Ordering::Relaxed);
         &mut self.bytes
     }
@@ -1208,6 +1239,14 @@ impl DerefMut for PackageInput {
 
 impl<const N: usize> From<[(String, Vec<u8>); N]> for PackageInput {
     fn from(entries: [(String, Vec<u8>); N]) -> Self {
+        let mut input = Self::new();
+        input.bytes.extend(entries);
+        input
+    }
+}
+
+impl FromIterator<(String, Vec<u8>)> for PackageInput {
+    fn from_iter<T: IntoIterator<Item = (String, Vec<u8>)>>(entries: T) -> Self {
         let mut input = Self::new();
         input.bytes.extend(entries);
         input
@@ -3305,17 +3344,18 @@ fn read_operation_parameter(
     // A `Clock` parameter is a place (FR-230 "Operation parameters").
     let value_type = read_member_value_type_ref(package, &ctx, type_ref, true)?;
     let multiplicity = ctx.multiplicity("multiplicity")?;
-    let presence =
-        match ctx.str_field("presence")? {
-            "required" => Presence::Required,
-            "optional" => Presence::Optional,
-            other => return Err(ctx.malformed_in(
+    let presence = match ctx.str_field("presence")? {
+        "required" => Presence::Required,
+        "optional" => Presence::Optional,
+        other => {
+            return Err(ctx.malformed_in(
                 "presence",
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            )),
-        };
+            ))
+        }
+    };
     Ok(OperationParameterRecord {
         key: declaration_key(package, node),
         value_type,
@@ -4279,17 +4319,18 @@ fn read_field_member(
     // lower bound; any other value is `malformed-declaration` per the
     // Presence row, refusing rather than aborting, so a future FCD pin
     // widening this enum degrades to a refusal, not a crash.
-    let presence =
-        match ctx.str_field("presence")? {
-            "required" => Presence::Required,
-            "optional" => Presence::Optional,
-            other => return Err(ctx.malformed_in(
+    let presence = match ctx.str_field("presence")? {
+        "required" => Presence::Required,
+        "optional" => Presence::Optional,
+        other => {
+            return Err(ctx.malformed_in(
                 "presence",
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            )),
-        };
+            ))
+        }
+    };
     let subsets = ctx.identity_keys(package, "subsets")?;
     let redefines = ctx
         .opt_str_field("redefines")
@@ -5010,12 +5051,7 @@ fn read_rational_value_type(
         bounds[index] = value;
     }
 
-    let [
-        numerator_min,
-        numerator_max,
-        denominator_min,
-        denominator_max,
-    ] = bounds;
+    let [numerator_min, numerator_max, denominator_min, denominator_max] = bounds;
     if numerator_min > numerator_max || denominator_min < 1 || denominator_min > denominator_max {
         return Err(unsupported_member(
             ctx.value,
@@ -8224,17 +8260,15 @@ mod tests {
             })
             .collect();
         let cyclic_cache = std::cell::RefCell::new(HashMap::new());
-        assert!(
-            decimal_type_for_identity(
-                package,
-                &types,
-                &cyclic_positions,
-                &cyclic_cache,
-                &identity(0),
-            )
-            .expect("a cycle is a non-Decimal result for the ordinary alias-cycle refusal")
-            .is_none()
-        );
+        assert!(decimal_type_for_identity(
+            package,
+            &types,
+            &cyclic_positions,
+            &cyclic_cache,
+            &identity(0),
+        )
+        .expect("a cycle is a non-Decimal result for the ordinary alias-cycle refusal")
+        .is_none());
     }
 
     #[trace("FSpec-FR-154-AC-39", "FSpec-FR-154-AC-40", "FSpec-FR-154-AC-41")]
@@ -11668,11 +11702,9 @@ mod tests {
             assert!(refusals[0].detail.contains(&format!(
                 "/ir/types/0/constraints/{position}/operands/value"
             )));
-            assert!(
-                refusals[0]
-                    .detail
-                    .contains("agent-ix.semantic-ir.INVALID_OPERAND")
-            );
+            assert!(refusals[0]
+                .detail
+                .contains("agent-ix.semantic-ir.INVALID_OPERAND"));
         }
     }
 

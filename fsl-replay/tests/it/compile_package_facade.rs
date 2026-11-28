@@ -3,8 +3,6 @@
 //! package bytes the spine emits, and refuses as the spine does. As an
 //! integration test it reaches only the crate's public API.
 
-use std::collections::BTreeMap;
-
 use filament_exact::Cancel;
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
@@ -93,7 +91,8 @@ fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::CompiledPackag
 fn recursive_records_compile_to_the_spine_bytes() {
     for record in [LIST, TREE] {
         let text = format!("{HEADER}{record}");
-        let bytes = spine_run(&text, &BTreeMap::new()).expect("the spine compiles the record");
+        let bytes = spine_run(&text, &fsl_semantics::model::intake::PackageInput::new())
+            .expect("the spine compiles the record");
         let compiled = compile(&text, limits(1 << 20)).expect("the facade compiles the record");
         assert!(!bytes.is_empty());
         assert_eq!(compiled.bytes(), bytes.as_slice());
@@ -108,7 +107,8 @@ fn recursive_records_compile_to_the_spine_bytes() {
 #[test]
 fn a_malformed_source_refuses_as_the_spine_does() {
     let text = format!("{HEADER}record {{ ");
-    let expected = spine_run(&text, &BTreeMap::new()).expect_err("the spine refuses the source");
+    let expected = spine_run(&text, &fsl_semantics::model::intake::PackageInput::new())
+        .expect_err("the spine refuses the source");
     let Err(ReplayRefusal::Recompile { refusal, .. }) = compile(&text, limits(1 << 20)) else {
         panic!("the facade refuses the source at the recompile");
     };
@@ -220,7 +220,8 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
     .expect("the facade compiles the unit");
     assert_eq!(compiled.bytes(), bytes.as_slice());
 
-    let expected = spine_run(&text, &BTreeMap::new()).expect_err("the spine refuses at I1");
+    let expected = spine_run(&text, &fsl_semantics::model::intake::PackageInput::new())
+        .expect_err("the spine refuses at I1");
     let Err(ReplayRefusal::Recompile { refusal, .. }) = compile(&text, limits(1 << 20)) else {
         panic!("the facade refuses the unit at the recompile");
     };

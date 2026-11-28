@@ -4,7 +4,6 @@
 //! the CLI calls, with and without a supplied library. As an integration
 //! test it reaches only the crate's public API.
 
-use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause, Integer, Value};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
@@ -70,9 +69,14 @@ fn check(text: &str, dependencies: &DependencyInput, cancel: &Cancel) -> Checked
     )
     .expect("the source parses")
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &Cancel::new())
-        .expect("no model is selected")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &Cancel::new(),
+    )
+    .expect("no model is selected")
+    .into_value();
     spine::check(
         &parsed,
         "fixture".to_owned(),
@@ -104,7 +108,7 @@ fn execute_p(text: &str, dependencies: &DependencyInput) -> Result<CallOutcome, 
         "fixture".to_owned(),
         "program.native",
         text.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         dependencies,
         SpineLimits::default(),
         &call,

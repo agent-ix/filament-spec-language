@@ -118,7 +118,9 @@ fn assemble_under(
         let input = package_input([document.as_slice()]).unwrap();
         assert_eq!(input.len(), 1, "one document");
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.append(input).expect("package identities are unique");
+        packages
+            .append(input)
+            .expect("package identities are unique");
     }
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -133,7 +135,8 @@ fn assemble_under(
         ModelNormalizationLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"));
-    let raw = fsl_cst::parse(&qsl3309_parser_context,
+    let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-597"),
         "unit.native",
         unit.as_bytes(),
