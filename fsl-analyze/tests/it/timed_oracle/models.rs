@@ -189,6 +189,28 @@ pub(super) fn two_clocks(bounded: bool, claims: &str) -> World {
     )
 }
 
+/// QSL-3444, FR-922-AC-4 subjects B and C: `first` runs after 0 ms and resets
+/// `x`; `third` needs `third_guard` and `y > 1 ms`. Time is bounded below 1 ms
+/// by `y` before `first` and by `phase_one` after it, so time diverges only
+/// through `third`.
+pub(super) fn forced_third(third_guard: &str, phase_one: &str, claims: &str) -> World {
+    model(
+        &timed_world::document(
+            &["x", "y"],
+            &[("first", &["phase", "x"]), ("third", &["phase", "late"])],
+        ),
+        &format!(
+            "pre First using v on M::Call::first {{ self.phase = 0 and self.x > 0 ms }}\n\
+             post FirstDone using v on M::Call::first {{ self.phase = 1 and self.x = 0 ms }}\n\
+             pre Third using v on M::Call::third {{ self.phase = 1 and {third_guard} and self.y > 1 ms }}\n\
+             post ThirdDone using v on M::Call::third {{ self.phase = 2 and self.late = true }}\n\
+             time invariant Zeroth when {{ self.phase = 0 }} {{ self.y < 1 ms }}\n\
+             time invariant Oneth when {{ self.phase = 1 }} {{ {phase_one} }}\n\
+             {claims}"
+        ),
+    )
+}
+
 /// QSL-3445: `first` runs at a time `t` in [0, 1] ms, resets `x` and draws
 /// `lost`. When lost, `inflight` holds from `t` and `late` from 2 ms; when
 /// not, `inflight` holds from 1 ms and `late` from `t + 2` ms.

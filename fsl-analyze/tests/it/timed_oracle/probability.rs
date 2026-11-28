@@ -642,6 +642,49 @@ fn row_3444_two_clock_regions_bounded_maximum_routes() {
     assert_routes(&two_clocks(true).only(&["Max", "Half"]));
 }
 
+/// FR-922-AC-4 subject B (`strict`, `x < 1 ms`) or its closed twin C
+/// (`x <= 1 ms`): time diverges only through `third`, so `late` is reached on
+/// every scheduler, value 1. There is no `_hand` test: the falsifier's grid
+/// cannot place a `first` at 1/n and a `third` between 2/3 and 1 off its grid,
+/// so a grid behaviour locks and reads 0; the value is FR-922-AC-4's, by hand.
+fn forced_third(strict: bool) -> Row {
+    let form = "eventually[0 ms, 4 ms] holds(c.late)";
+    let guard = if strict {
+        "self.x < 1 ms"
+    } else {
+        "self.x <= 1 ms"
+    };
+    let text = every("Reached", &format!("probability >= 0.5 [ {form} ]")) + &formula("F", form);
+    Row {
+        name: if strict {
+            "3444-subject-b"
+        } else {
+            "3444-subject-c"
+        },
+        world: models::forced_third(guard, guard, &text),
+        space: Space::new(3, Lock::Frozen),
+        claims: vec![claim(
+            "Reached",
+            Payoff::Holds("F"),
+            AtLeast(half()),
+            one(),
+            one(),
+        )],
+    }
+}
+
+#[trace("FR-922-AC-4")]
+#[test]
+fn row_3444_subject_b_strict_invariants_routes() {
+    assert_routes(&forced_third(true));
+}
+
+#[trace("FR-922-AC-4")]
+#[test]
+fn row_3444_subject_c_closed_twin_routes() {
+    assert_routes(&forced_third(false));
+}
+
 // --- QSL-3445: dense times below every integer-time value -------------------
 
 /// Lost (draw 1/2): `M = 2 - t`; kept: `M = t + 1`. A `t` strictly inside
