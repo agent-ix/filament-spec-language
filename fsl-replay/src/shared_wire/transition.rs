@@ -28,6 +28,8 @@ pub(crate) struct TransitionMembers<'v> {
 }
 
 /// A written source or model transition.
+///
+/// filament:canonical
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransitionIdentity<'a>(Cow<'a, ModelTransition>);
 
