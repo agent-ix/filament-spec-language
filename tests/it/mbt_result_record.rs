@@ -204,7 +204,7 @@ fn a_value_clause_record_omits_the_state_model_members() {
 /// the table makes absent, `null` where it allows none, or a missing member,
 /// naming the member.
 #[test]
-#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-24","FSpec-FR-190-AC-25","FSpec-FR-190-AC-26","FSpec-FR-190-AC-28")]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-25","FSpec-FR-190-AC-26","FSpec-FR-190-AC-28")]
 fn the_strict_reader_refuses_a_record_that_deviates_from_the_table() {
     let (_, value) = nonneg("q >= 0");
     read_back::<ModelBasedTestDocument>(&value, read_model_based_test_result);
