@@ -449,14 +449,19 @@ impl CommandLimits {
             ..CallerLimits::default()
         };
         caller.spine.model = limits.normalization;
+        caller.spine.imports = limits.read;
         self.apply(&mut caller);
         limits.accounting = caller.accounting.0;
         limits.observation = caller.observation;
         limits.normalization = caller.spine.model;
         limits.replay = caller.replay;
+        limits.read = caller.spine.imports;
         if let Some(bound) = self.stage.get(&Setting::EmitOutputBytes) {
-            limits.emit = fsl_package::EmitLimits::new(*bound);
+            limits.emit = limits.emit.with_output_bytes(*bound);
         }
+        // The model-check clause-root read-back runs under the caller's
+        // `i2.*` bounds, carried beside `emit.output_bytes` (FR-255-AC-24).
+        limits.emit = limits.emit.with_read(limits.read);
         for (setting, bound) in &self.stage {
             limits.engines.set(*setting, *bound);
             match setting {

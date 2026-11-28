@@ -1167,8 +1167,8 @@ pub fn replay_model_trace_from_package(
     let packages =
         fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
             .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
-    let read_limits =
-        fsl_package::V2ReadLimits::bounded(crate::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+    // The request's own `i2.*` stage limits bound this read (FR-255).
+    let read_limits = limits.spine.imports;
     let mut budget = read_limits
         .native_join_limits()
         .budget()
@@ -1664,8 +1664,8 @@ pub fn replay_protocol_trace_from_package(
     let packages =
         fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
             .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
-    let read_limits =
-        fsl_package::V2ReadLimits::bounded(crate::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+    // The request's own `i2.*` stage limits bound this read (FR-255).
+    let read_limits = limits.spine.imports;
     let mut budget = read_limits
         .native_join_limits()
         .budget()
