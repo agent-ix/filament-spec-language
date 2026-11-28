@@ -4358,6 +4358,11 @@ fn temporal_result(
                 }));
                 break;
             }
+            // FSpec FR-190 infinite-trace clause: a trace cut at a
+            // non-terminal state leaves the verdict unknown, never false,
+            // and the evaluated case passes.
+            Category::Pending | Category::Indeterminate | Category::Inconclusive
+                if infinite && !terminal => {}
             Category::Undefined
             | Category::Pending
             | Category::Indeterminate
