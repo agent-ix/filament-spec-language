@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Compile-route probes for the QSL-3457 route-by-size matrix.
 
-use std::{path::{Path, PathBuf}, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
@@ -29,30 +32,16 @@ impl ProbeStats {
         match event {
             E::NodeIdSlotVisited => self.node_id_slots += 1,
             E::ReadIndexWork(units) => self.read_work = self.read_work.saturating_add(units),
-            E::WriteIndexDiagnostics(value) => self.write = fsl_package::test_support::WriteIndexDiagnostics {
-                linear_work_units: value.linear_work_units,
-                repeated_scan_work_units: value.repeated_scan_work_units,
-                one_pass_id_slots: value.one_pass_id_slots,
-                changed_ids: value.changed_ids,
-                structural_key_lookups: value.structural_key_lookups,
-            },
-            E::DocumentNodeDiagnostics(value) => self.document = fsl_package::test_support::DocumentNodeDiagnostics {
-                linear_work_units: value.linear_work_units,
-                repeated_scan_work_units: value.repeated_scan_work_units,
-                one_pass_id_slots: value.one_pass_id_slots,
-                changed_ids: value.changed_ids,
-                operand_row_lookups: value.operand_row_lookups,
-            },
-            E::RetainedCounts(value) => self.retained = fsl_package::test_support::S4RetainedCounts {
-                graph_node_count: value.graph_node_count,
-                exact_declaration_count: value.exact_declaration_count,
-                exact_field_count: value.exact_field_count,
-                keep_nodes: value.keep_nodes,
-                document_node_count: value.document_node_count,
-            },
+            E::WriteIndexDiagnostics(value) => self.write = value,
+            E::DocumentNodeDiagnostics(value) => self.document = value,
+            E::RetainedCounts(value) => self.retained = value,
             E::PhaseStarted(phase) => self.starts.push((phase, Instant::now())),
             E::PhaseFinished(phase) => {
-                if let Some(at) = self.starts.iter().rposition(|(started, _)| *started == phase) {
+                if let Some(at) = self
+                    .starts
+                    .iter()
+                    .rposition(|(started, _)| *started == phase)
+                {
                     let (_, started) = self.starts.remove(at);
                     let elapsed = started.elapsed().as_micros();
                     let target = match phase {
@@ -60,14 +49,22 @@ impl ProbeStats {
                         P::Lock => &mut self.phases.lock_us,
                         P::Inspection => &mut self.phases.inspection_us,
                         P::Index => &mut self.phases.index_us,
-                        P::ProducerTemporalClaimTerm => &mut self.phases.producer_temporal_claim_term_us,
-                        P::SourceRequirementOperand => &mut self.phases.source_requirement_operand_us,
+                        P::ProducerTemporalClaimTerm => {
+                            &mut self.phases.producer_temporal_claim_term_us
+                        }
+                        P::SourceRequirementOperand => {
+                            &mut self.phases.source_requirement_operand_us
+                        }
                         P::FinalEncode => &mut self.phases.final_encode_us,
                         P::RetainedPostEncode => &mut self.phases.retained_post_encode_us,
                         P::RetainedSummary => &mut self.phases.retained_summary_us,
                         P::RetainedDisposition => &mut self.phases.retained_disposition_us,
-                        P::RetainedEmissionAssembly => &mut self.phases.retained_emission_assembly_us,
-                        P::RetainedIdentitySelection => &mut self.phases.retained_identity_selection_us,
+                        P::RetainedEmissionAssembly => {
+                            &mut self.phases.retained_emission_assembly_us
+                        }
+                        P::RetainedIdentitySelection => {
+                            &mut self.phases.retained_identity_selection_us
+                        }
                     };
                     *target = target.saturating_add(elapsed);
                 }
@@ -995,13 +992,9 @@ fn compile_has_bounded_operand_rewrite_candidates_at_ten_thousand() {
     let mut stats = ProbeStats::default();
     let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
     let mut probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
-    let outcome = command::compile_outcome_with_probe(
-        &path,
-        RunLimits::default(),
-        &overrides,
-        &mut probe,
-    )
-    .expect("the 10,000-value sequence compiles with the raised independent limits");
+    let outcome =
+        command::compile_outcome_with_probe(&path, RunLimits::default(), &overrides, &mut probe)
+            .expect("the 10,000-value sequence compiles with the raised independent limits");
     assert!(!outcome.package_bytes().is_empty());
 
     let slot_visits = stats.node_id_slots;
@@ -1060,7 +1053,8 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
 
     const MAX_WORK_UNITS: usize = N * 48;
     let mut repeated_stats = ProbeStats::default();
-    let mut repeated_observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| repeated_stats.record(event);
+    let mut repeated_observer =
+        |event: fsl_package::test_support::EmitProbeEvent<'_>| repeated_stats.record(event);
     let mut repeated_probe = fsl_package::test_support::EmissionProbe::new(&mut repeated_observer);
     repeated_probe.force_repeated_compile_index_rewrites();
     repeated_probe.force_repeated_read_index_rewrite();
@@ -1098,13 +1092,9 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
     let mut stats = ProbeStats::default();
     let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
     let mut probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
-    let outcome = command::compile_outcome_with_probe(
-        &path,
-        RunLimits::default(),
-        &overrides,
-        &mut probe,
-    )
-    .expect("the 12,000-value sequence compiles with the raised independent limits");
+    let outcome =
+        command::compile_outcome_with_probe(&path, RunLimits::default(), &overrides, &mut probe)
+            .expect("the 12,000-value sequence compiles with the raised independent limits");
     assert!(!outcome.package_bytes().is_empty());
     assert_eq!(outcome.package_bytes(), repeated_package_bytes);
     let write_index = stats.write;
