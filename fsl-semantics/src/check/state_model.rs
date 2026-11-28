@@ -38,10 +38,17 @@ impl StateModelRefusal {
     }
 
     /// The published code and cause, attributed only when rendered.
+    #[implements("FR-363-AC-9")]
     pub fn catalog_code(&self) -> Option<CatalogCode> {
+        let (code, cause) = match &self.cause {
+            CheckCause::UnknownField { .. } => (
+                fsl_foundation::diagnostic::Code::MissingDeclaration,
+                "missing-name",
+            ),
+            cause => (cause.code(), cause.cause()?),
+        };
         Some(
-            CatalogCode::new(self.cause.code().as_str(), self.cause.cause()?)
-                .with_prefix(self.family().catalog_code_prefix()),
+            CatalogCode::new(code.as_str(), cause).with_prefix(self.family().catalog_code_prefix()),
         )
     }
 }
@@ -302,10 +309,10 @@ impl FamilyContract for StateModelFamily {
                         }
                         (None, []) => {
                             // FR-056-AC-43: a field declared with no checked
-                            // type is refused where it is used. Any other
-                            // absent field, after `deref` or not, is
-                            // `ill_typed`/`type-mismatch` keeping its owner,
-                            // spelling and token span (FR-363).
+                            // type is refused where it is used. Preserve owner,
+                            // spelling and token span for an absent model field;
+                            // StateModel catalog attribution classifies it as a
+                            // missing declaration (FR-363-AC-9).
                             if let Some(untyped) =
                                 scope.untyped_member(object, field, UntypedKind::Field)
                             {

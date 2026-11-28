@@ -877,7 +877,7 @@ pub struct ModelSystem<'a> {
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record an initial state
     /// admits for each (universe, key); a key has one type across the subject.
-    admitted_types: BTreeMap<(UniverseId, String), DeclarationKey>,
+    admitted_types: AdmittedTypes,
     /// Conflicting identities are retained until the requested claim has
     /// passed extent and initial-state checks (FR-125).
     conflicting_identity: Option<crate::simulation::ConflictingIdentity>,
@@ -1102,6 +1102,10 @@ impl ModelSystem<'_> {
 /// holding it, the member, and the count's `min` and `max`.
 pub(crate) type ClockCount = (DeclarationKey, StateField, u64, Option<u64>);
 
+/// The admitted member-record type for each key of each bounded population's
+/// object universe.
+type AdmittedTypes = BTreeMap<(UniverseId, String), DeclarationKey>;
+
 /// The type of the member record an initial state admits for each key of each
 /// bounded population's object universe. FR-125 gives a universe key one type
 /// across the subject's initial states and every bounded population. Equal
@@ -1118,12 +1122,12 @@ fn admitted_types(
     initial: &[ModelSimState],
 ) -> Result<
     (
-        BTreeMap<(UniverseId, String), DeclarationKey>,
+        AdmittedTypes,
         Option<crate::simulation::ConflictingIdentity>,
     ),
     AdmissionFailure,
 > {
-    let mut admitted = BTreeMap::<(UniverseId, String), DeclarationKey>::new();
+    let mut admitted = AdmittedTypes::new();
     let mut conflicting_identity = None;
     for state in initial {
         for (population, objects) in &state.state().populations {
@@ -4600,7 +4604,7 @@ fn generated<'s>(
         .flat_map(move |state| through(state.clone(), stages));
     #[cfg(feature = "test-support")]
     let states = states.inspect(|_| {
-        let _ = generated_initial.fetch_update(
+        let _ = generated_initial.try_update(
             std::sync::atomic::Ordering::Relaxed,
             std::sync::atomic::Ordering::Relaxed,
             |count| Some(count.saturating_add(1)),

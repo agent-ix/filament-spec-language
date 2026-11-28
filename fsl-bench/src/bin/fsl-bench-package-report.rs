@@ -227,12 +227,16 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
             run_ab_cell(
                 cell,
                 size,
-                &a_bench_target,
-                &b_bench_target,
-                &a_probe_target,
-                &b_probe_target,
-                &a_results_dir,
-                &b_results_dir,
+                &CellSide {
+                    bench_target: &a_bench_target,
+                    probe_target: &a_probe_target,
+                    results_dir: &a_results_dir,
+                },
+                &CellSide {
+                    bench_target: &b_bench_target,
+                    probe_target: &b_probe_target,
+                    results_dir: &b_results_dir,
+                },
                 target,
             )
             .map_err(io::Error::other)?;
@@ -298,6 +302,30 @@ fn required_path(
         .next()
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other(format!("missing {label}")))
+}
+
+/// One side's recorded build targets and the directory its per-cell results go to.
+struct CellSide<'a> {
+    bench_target: &'a Path,
+    probe_target: &'a Path,
+    results_dir: &'a Path,
+}
+
+/// The executables one side's round runs and the paths it writes.
+#[derive(Clone, Copy)]
+struct SideRoundPaths<'a> {
+    bench: &'a Path,
+    probe: &'a Path,
+    criterion_home: &'a Path,
+    result_path: &'a Path,
+}
+
+/// The Criterion filters and sizes a round measures, and whether it runs the replay RSS probes.
+#[derive(Clone, Copy)]
+struct RoundSelection<'a> {
+    axis_filters: &'a [(Axis, &'a str)],
+    sizes: &'a [usize],
+    include_replay_probes: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -410,24 +438,32 @@ fn run_ab(
         Side::A => run_side_round(
             side,
             round,
-            &a_bench,
-            &a_probe,
-            &a_criterion_home,
-            a_result_path,
-            &axis_filters,
-            &SIZES,
-            true,
+            &SideRoundPaths {
+                bench: &a_bench,
+                probe: &a_probe,
+                criterion_home: &a_criterion_home,
+                result_path: a_result_path,
+            },
+            RoundSelection {
+                axis_filters: &axis_filters,
+                sizes: &SIZES,
+                include_replay_probes: true,
+            },
         ),
         Side::B => run_side_round(
             side,
             round,
-            &b_bench,
-            &b_probe,
-            &b_criterion_home,
-            b_result_path,
-            &axis_filters,
-            &SIZES,
-            true,
+            &SideRoundPaths {
+                bench: &b_bench,
+                probe: &b_probe,
+                criterion_home: &b_criterion_home,
+                result_path: b_result_path,
+            },
+            RoundSelection {
+                axis_filters: &axis_filters,
+                sizes: &SIZES,
+                include_replay_probes: true,
+            },
         ),
     };
     run_scheduled_rounds(
@@ -462,12 +498,8 @@ fn cell_filename(cell: Cell, size: usize) -> String {
 fn run_ab_cell(
     cell: Cell,
     size: usize,
-    a_bench_target: &Path,
-    b_bench_target: &Path,
-    a_probe_target: &Path,
-    b_probe_target: &Path,
-    a_results_dir: &Path,
-    b_results_dir: &Path,
+    a_side: &CellSide<'_>,
+    b_side: &CellSide<'_>,
     target: &Path,
 ) -> Result<(), String> {
     if !SIZES.contains(&size) {
@@ -479,8 +511,8 @@ fn run_ab_cell(
     };
     let sizes = [size];
     let include_replay_probes = cell == Cell::Rss;
-    let a_path = a_results_dir.join(cell_filename(cell, size));
-    let b_path = b_results_dir.join(cell_filename(cell, size));
+    let a_path = a_side.results_dir.join(cell_filename(cell, size));
+    let b_path = b_side.results_dir.join(cell_filename(cell, size));
     if a_path.exists() || b_path.exists() {
         return Err(format!(
             "refusing to overwrite per-cell result files: {} and {}",
@@ -489,10 +521,10 @@ fn run_ab_cell(
         ));
     }
     let session_id = read_session_id(target)?;
-    let a_bench = recorded_artifact(a_bench_target, "package-bench-executable")?;
-    let b_bench = recorded_artifact(b_bench_target, "package-bench-executable")?;
-    let a_probe = recorded_artifact(a_probe_target, "package-probe-executable")?;
-    let b_probe = recorded_artifact(b_probe_target, "package-probe-executable")?;
+    let a_bench = recorded_artifact(a_side.bench_target, "package-bench-executable")?;
+    let b_bench = recorded_artifact(b_side.bench_target, "package-bench-executable")?;
+    let a_probe = recorded_artifact(a_side.probe_target, "package-probe-executable")?;
+    let b_probe = recorded_artifact(b_side.probe_target, "package-probe-executable")?;
     let a_criterion_home = a_path.with_extension("criterion");
     let b_criterion_home = b_path.with_extension("criterion");
     if !include_replay_probes {
@@ -519,13 +551,17 @@ fn run_ab_cell(
         run_side_round(
             side,
             round,
-            bench,
-            probe,
-            criterion_home,
-            result_path,
-            &axis_filters,
-            &sizes,
-            include_replay_probes,
+            &SideRoundPaths {
+                bench,
+                probe,
+                criterion_home,
+                result_path,
+            },
+            RoundSelection {
+                axis_filters: &axis_filters,
+                sizes: &sizes,
+                include_replay_probes,
+            },
         )
     };
     reserve_results(&a_path, &a_results)?;
@@ -837,14 +873,20 @@ fn run_scheduled_rounds(
 fn run_side_round(
     side: Side,
     number: u8,
-    bench: &Path,
-    probe: &Path,
-    criterion_home: &Path,
-    result_path: &Path,
-    axis_filters: &[(Axis, &str)],
-    sizes: &[usize],
-    include_replay_probes: bool,
+    paths: &SideRoundPaths<'_>,
+    selection: RoundSelection<'_>,
 ) -> RoundResult {
+    let SideRoundPaths {
+        bench,
+        probe,
+        criterion_home,
+        result_path,
+    } = *paths;
+    let RoundSelection {
+        axis_filters,
+        sizes,
+        include_replay_probes,
+    } = selection;
     let load_before = load_average()
         .map(Measurement::success)
         .unwrap_or_else(|error| Measurement::failure(error, ""));
@@ -1465,7 +1507,7 @@ fn median(values: &[f64]) -> f64 {
     let mut sorted = values.to_vec();
     sorted.sort_by(f64::total_cmp);
     let middle = sorted.len() / 2;
-    if sorted.len() % 2 == 0 {
+    if sorted.len().is_multiple_of(2) {
         (sorted[middle - 1] + sorted[middle]) / 2.0
     } else {
         sorted[middle]
@@ -1569,6 +1611,11 @@ fn single_estimate(
 }
 
 #[cfg(test)]
+fn complete_probe_report(report: &str) -> bool {
+    parse_probe_estimate(report, 1).is_ok()
+}
+
+#[cfg(test)]
 mod tests {
     use super::{
         complete_probe_report, exponent_summary_line, median, metric_summary_line, report_ab_files,
@@ -1640,13 +1687,17 @@ mod tests {
         let round = super::run_side_round(
             Side::A,
             1,
-            &bench,
-            Path::new("unused-probe"),
-            &criterion_home,
-            &result_path,
-            &[(Axis::PackageEmit, "package/emit/1")],
-            &[1],
-            false,
+            &super::SideRoundPaths {
+                bench: &bench,
+                probe: Path::new("unused-probe"),
+                criterion_home: &criterion_home,
+                result_path: &result_path,
+            },
+            super::RoundSelection {
+                axis_filters: &[(Axis::PackageEmit, "package/emit/1")],
+                sizes: &[1],
+                include_replay_probes: false,
+            },
         );
         let estimate = round.axes[&Axis::PackageEmit][&1]
             .value
@@ -2082,9 +2133,4 @@ mod tests {
         std::fs::create_dir_all(&root).expect("temporary result directory creates");
         (root.clone(), root.join("a.json"), root.join("b.json"))
     }
-}
-
-#[cfg(test)]
-fn complete_probe_report(report: &str) -> bool {
-    parse_probe_estimate(report, 1).is_ok()
 }
