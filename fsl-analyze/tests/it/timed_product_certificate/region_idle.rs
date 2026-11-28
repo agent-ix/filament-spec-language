@@ -11,7 +11,7 @@ use fsl_analyze::analyze::AnalyzeRecord;
 use fsl_replay::{ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
 
-use super::{settle, PROFILES};
+use super::{settle, settle_witness_tampered, PROFILES};
 use crate::timed_world::{self, World};
 
 fn outcome(record: &AnalyzeRecord) -> String {
@@ -274,4 +274,76 @@ fn plain_and_non_plain_claims_are_certified_by_the_matching_checker_rule() {
             );
         }
     }
+}
+
+/// The witness of `High` rewritten as the one-step path through the idle
+/// tail: the scheduler takes `EnterIdleTail` at the initial state, whose
+/// post-key is the initial key at `tail` `"idle-entry"`.
+fn through_the_tail(witness: &mut fsl_replay::ProbabilisticCounterexample) {
+    let mut key: serde_json::Value =
+        serde_json::from_slice(witness.initial_key.as_bytes()).expect("a key");
+    key[4][1][6] = serde_json::json!("idle-entry");
+    let post_key = fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+        serde_json::to_vec(&key).expect("bytes"),
+    );
+    let mut step = witness.paths[0].steps[0].clone();
+    step.choice = fsl_replay::ProductAction::EnterIdleTail;
+    step.post = witness.initial.clone();
+    step.post_key = post_key;
+    step.elapsed = filament_exact::Rational::from_integer(0_i64.into());
+    witness.scheduler = vec![(
+        witness.initial_key.clone(),
+        fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+            fsl_replay::ProductAction::EnterIdleTail,
+        ),
+    )];
+    witness.paths = vec![fsl_replay::ProbabilityWitnessPath { steps: vec![step] }];
+}
+
+/// FR-196-AC-22, FR-202 "Region bounded-window replay": the maximum of a plain
+/// `always` over a quiescent strict subject is 1. A witness whose one path is
+/// the idle-tail entry from the quiescent initial state refutes `<= 0.5`: the
+/// reader accepts `EnterIdleTail` there and values its decided entry state.
+#[trace("FR-196-AC-22")]
+#[test]
+fn a_refutation_through_the_idle_tail_replays() {
+    let claims = [(
+        "High".to_owned(),
+        "<= 0.5".to_owned(),
+        "always[0 ms, 3 ms] holds(not c.late)",
+    )];
+    let world = one_step(UNFORCED, &claims);
+    let record = settle_witness_tampered(&world, "High", through_the_tail);
+    assert_eq!(outcome(&record), "refuted");
+    let witness = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the refutation carries its witness");
+    assert!(witness.evidence().paths.iter().any(|path| path
+        .steps
+        .iter()
+        .any(|step| matches!(step.choice, fsl_replay::ProductAction::EnterIdleTail))));
+}
+
+/// The same path with the entry's post-key not at `"idle-entry"` is not an
+/// idle-tail step and is refused: the claim is not reported refuted by it.
+#[trace("FR-196-AC-22")]
+#[test]
+fn a_tail_step_that_does_not_reach_the_idle_entry_key_is_refused() {
+    let claims = [(
+        "High".to_owned(),
+        "<= 0.5".to_owned(),
+        "always[0 ms, 3 ms] holds(not c.late)",
+    )];
+    let world = one_step(UNFORCED, &claims);
+    let record = settle_witness_tampered(&world, "High", |witness| {
+        through_the_tail(witness);
+        witness.paths[0].steps[0].post_key = witness.initial_key.clone();
+    });
+    assert_ne!(
+        record.probabilistic_counterexample.as_ref().map(|witness| witness.evidence().paths.len()),
+        Some(1),
+        "{}",
+        outcome(&record)
+    );
 }
