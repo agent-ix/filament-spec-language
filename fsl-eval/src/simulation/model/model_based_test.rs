@@ -28,7 +28,7 @@ use super::{
     model_operation_coverage, sample_model_with_omitted_clause,
     shrink_model_trace_with_omitted_clause, ModelBoundaryPartition, ModelCheckInput, ModelFinding,
     ModelOperation, ModelOperationCase, ModelOperationCoverageEntry, ModelOperationCoverageLimit,
-    ModelOperationCoverageLimits, ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
+    ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
     ModelOperationCoverageSummaryStatus, ModelPartitionStatus, ModelPartitionUncoveredReason,
     ModelSampleError, ModelShrinkError, ModelSimState, ModelSimulationRequest, ModelSystem,
     ModelTrace,

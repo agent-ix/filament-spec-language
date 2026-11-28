@@ -17,7 +17,6 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::LocatedSpan;
 use fsl_semantics::model::observation::{
     DocumentRef, FrameChange, FrameWitness, LinkDifference, SelectedObject,

@@ -1068,6 +1068,7 @@ fn cross_evaluate(
         for (position, outcome) in &positions.activations {
             let at = position.index();
             let tl = reading.verdict(at)?;
+            let at = usize::try_from(at).map_err(|error| error.to_string())?;
             let native = native_verdict(outcome);
             if native != NativeVerdict::Holds(tl) {
                 faults.push(CrossEvaluationFault {
@@ -1571,25 +1572,20 @@ fn package_interval(
 mod tests {
     use ix_trace_rs::trace;
 
-    /// FR-267-AC-8, FSpec FR-352-AC-8: the lowering document carries the
-    /// run-result label with no clause-run or command-error members, so the
-    /// strict reader refuses it at its unknown `tl_lowering` member (the
-    /// defect that it is no FR-352 form is tracked separately).
+    /// FR-267-AC-8, FR-931-AC-20: the lowering document carries its own
+    /// label, so the `native-run-result/2` reader refuses it at its format.
     #[trace("FR-267-AC-8")]
     #[test]
     fn the_lowering_document_is_refused_by_the_run_result_reader() {
-        let value = super::document(serde_json::json!({}));
+        let value = serde_json::json!({
+            "format": "native-tl-lowering-result/1",
+            "tl_lowering": {"disposition": "unsupported", "clause": "Low"}
+        });
         let bytes = fsl_foundation::canonical_json::encode(&value).expect("canonical bytes");
-        let Err(fsl_replay::spine::NativeRunReadError::MalformedMember { source, .. }) =
-            fsl_replay::spine::read_native_run_result(&bytes)
-        else {
-            panic!("expected a refusal at the unknown member");
-        };
-        assert!(
-            source
-                .to_string()
-                .starts_with("unknown field `tl_lowering`"),
-            "{source}"
-        );
+        assert!(matches!(
+            fsl_replay::spine::read_native_run_result(&bytes),
+            Err(fsl_replay::spine::NativeRunReadError::UnsupportedFormat(found))
+                if found == "native-tl-lowering-result/1"
+        ));
     }
 }
