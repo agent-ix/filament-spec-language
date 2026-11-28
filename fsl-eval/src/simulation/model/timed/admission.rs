@@ -59,7 +59,7 @@ pub enum ClaimForm {
     DelayWeightedFraction,
     /// Any other bounded-window or temporal formula.
     OtherFormula,
-    /// A bounded `eventually` or `always` whose operand is its dual bounded
+    /// A timed `eventually` or `always` whose operand is its dual timed
     /// operator, such as `always[0, 0] eventually[2, 2] P`. Its closed reading
     /// is that of [`Self::OtherFormula`]; the strict grid walk does not serve
     /// it (QSL-3324).
