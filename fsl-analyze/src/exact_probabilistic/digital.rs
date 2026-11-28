@@ -70,6 +70,7 @@ pub(super) fn build<'s, 'a>(
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    force_region: bool,
 ) -> Result<ProbBuild, ProductRefusal> {
     let package = system
         .source_package()
@@ -86,7 +87,7 @@ pub(super) fn build<'s, 'a>(
     };
     let form = Form::of(claim)?;
     admit(system, package, claim)?;
-    let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form)?;
+    let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form, force_region)?;
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
@@ -490,6 +491,7 @@ fn scale_of(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     form: &Form<'_>,
+    force_region: bool,
 ) -> Result<(u64, u64), ProductRefusal> {
     let mut denominators: Vec<BigInt> = Vec::new();
     let mut note = |value: &Rational| denominators.push(value.denominator().as_big().clone());
@@ -535,7 +537,7 @@ fn scale_of(
         .to_u64()
         .filter(|scale| *scale > 0)
         .ok_or_else(|| fault("digital-scale-fits-u64"))?;
-    if region_route(timed, claim) {
+    if force_region || region_route(timed, claim) {
         // For n model clocks plus the optional deadline clock, the standard
         // region partition has at most n+1 distinct fractional ranks. This
         // refinement gives each rank a representative on the integer grid,
@@ -595,7 +597,7 @@ pub(super) fn certificate_scale(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
-    let (base, subdivisions) = scale_of(system, timed, claim, &form)?;
+    let (base, subdivisions) = scale_of(system, timed, claim, &form, false)?;
     base.checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))
 }

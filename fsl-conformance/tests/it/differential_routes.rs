@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Generated comparisons for routes that build the same timed probability.
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::exact_probabilistic::ProductRefusal;
 use fsl_analyze::exact_probabilistic::{
-    build_product, decide_reachability, ExactProbLimits, ExtRational, ProbBuild, ProductRequest,
-    UnboundedObjective,
+    build_product, build_product_with_region_route, decide_reachability, ExactProbLimits,
+    ExtRational, ProbBuild, ProductRequest, UnboundedObjective,
 };
 use fsl_conformance::{run_differential, DifferentialReport, GeneratedModel, RouteResult};
 use fsl_eval::model_subject::ModelSubject;
 use ix_trace_rs::trace;
 use serde_json::json;
-
-fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
-}
 
 fn retx_document() -> Vec<u8> {
     let mut document: serde_json::Value = serde_json::from_slice(&crate::timed_world::document(
@@ -59,16 +55,15 @@ fn timed_models() -> impl Iterator<Item = GeneratedModel> {
     })
 }
 
-fn route(model: &GeneratedModel, guard: &str) -> RouteResult<(Rational, Rational), String> {
+fn route(model: &GeneratedModel, region: bool) -> RouteResult<(Rational, Rational), String> {
     let Ok(source) = std::str::from_utf8(&model.source) else {
         return RouteResult::NonDecision("generated-source-is-utf8".to_owned());
     };
-    let body = source.replace("self.x >= 1 ms", guard);
     let world = crate::timed_world::world(
         &retx_document(),
         "profile ev = \"filament.temporal.timed/v1\";\n\
          profile inf = \"filament.temporal.infinite-trace/v1\";\n",
-        &body,
+        source,
     );
     let Some(claim) = world
         .package
@@ -78,17 +73,19 @@ fn route(model: &GeneratedModel, guard: &str) -> RouteResult<(Rational, Rational
     else {
         return RouteResult::NonDecision("generated-claim-checks".to_owned());
     };
-    let build = build_product(
-        ProductRequest {
+    let request = ProductRequest {
             subject: ModelSubject {
                 simulation: world.request(),
                 proof_bounds: Vec::new(),
             },
             claim,
             limits: ExactProbLimits::default(),
-        },
-        &Cancel::new(),
-    );
+        };
+    let build = if region {
+        build_product_with_region_route(request, &Cancel::new())
+    } else {
+        build_product(request, &Cancel::new())
+    };
     let product = match build {
         Ok(ProbBuild::Built(product)) => product,
         Ok(other) => return RouteResult::NonDecision(format!("non-built:{other:?}")),
@@ -117,17 +114,17 @@ fn nondecision<T>(reason: ProductRefusal) -> RouteResult<T, String> {
     RouteResult::NonDecision(format!("{reason:?}"))
 }
 
-/// FR-204-AC-13 / TC-2172: equivalent generated retry models agree when
-/// dispatched through the digital-clock and clock-region constructions.
-#[trace("TC-2172", "FR-204-AC-13")]
+/// TC-2172: an unchanged generated retry model agrees through automatic
+/// digital dispatch and the region construction.
+#[trace("TC-2172")]
 #[test]
 fn generated_digital_and_region_routes_agree() {
     let report: DifferentialReport<(Rational, Rational), String> = run_differential(
         timed_models(),
         "digital",
-        |model| route(model, "self.x >= 1 ms"),
+        |model| route(model, false),
         "region",
-        |model| route(model, "self.x > 0 ms"),
+        |model| route(model, true),
         |digital, region| digital == region,
         6,
         6,
