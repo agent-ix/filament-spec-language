@@ -244,6 +244,7 @@ fn parse_and_format_take_the_two_source_labels() {
 
     let value_format = std::fs::read_to_string("tests/fixtures/value-format.native").unwrap();
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity,
         "tests/fixtures/value-format.native",
         value_format.as_bytes(),

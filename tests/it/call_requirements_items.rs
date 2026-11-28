@@ -68,6 +68,7 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
 
 fn check(text: &str, packages: &fsl_semantics::model::intake::PackageInput) -> CheckedGraph {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:call-requirements"),
         "program.native",
         text.as_bytes(),

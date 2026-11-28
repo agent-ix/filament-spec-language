@@ -176,6 +176,7 @@ impl Fixture {
         }])
         .unwrap();
         let site = call_site(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new(AUTHORITY, PROGRAM_ID),
             fsl_replay::CallSiteUnit::new(
                 self.package["name"].as_str().unwrap().to_owned(),
