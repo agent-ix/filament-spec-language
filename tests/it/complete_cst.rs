@@ -6,7 +6,6 @@ use ix_trace_rs::trace;
 use filament_spec_language::complete::{self, SourceEdit};
 use fsl_cst::{CompleteCause, CompleteCode, HostCause, Limits, SourceChange};
 use fsl_foundation::{SourceIdentity, Span};
-use ix_trace_rs::trace;
 
 const SOURCE: &str = concat!(
     "language \"ix:native\" edition \"1-draft\";\r\n",
@@ -41,6 +40,7 @@ fn identity() -> SourceIdentity {
 #[trace("NFR-141-AC-10")]
 fn incremental_edit_reuses_only_unchanged_byte_correspondent_nodes() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
@@ -97,6 +97,7 @@ fn incremental_edit_reuses_only_unchanged_byte_correspondent_nodes() {
 #[trace("NFR-141-AC-10")]
 fn stable_identity_survives_unrelated_preceding_sibling_insertion() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
@@ -161,6 +162,7 @@ fn stable_identity_survives_unrelated_preceding_sibling_insertion() {
 #[trace("NFR-141-AC-10")]
 fn stable_identity_survives_unrelated_whitespace_inside_one_ancestor() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
@@ -221,6 +223,7 @@ fn stable_identity_survives_unrelated_whitespace_inside_one_ancestor() {
 #[trace("NFR-141-AC-10")]
 fn stale_and_overlapping_incremental_changes_refuse_with_typed_codes() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
@@ -263,6 +266,7 @@ fn stale_and_overlapping_incremental_changes_refuse_with_typed_codes() {
 fn invalid_caller_edit_ranges_refuse_without_panicking() {
     let text = format!("{SOURCE}\r\n// 😀");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         text.as_bytes(),
@@ -319,6 +323,7 @@ fn invalid_caller_edit_ranges_refuse_without_panicking() {
 #[trace("NFR-141-AC-10")]
 fn oversized_single_and_aggregate_replacements_refuse_before_reparse() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
@@ -367,6 +372,7 @@ fn oversized_single_and_aggregate_replacements_refuse_before_reparse() {
 #[trace("NFR-141-AC-10")]
 fn insertion_inside_crlf_falls_back_to_full_lexing() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
@@ -389,6 +395,7 @@ fn insertion_inside_crlf_falls_back_to_full_lexing() {
     .unwrap();
     assert!(!edited.is_incremental_result());
     let full = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         edited.source().text().as_bytes(),
@@ -408,6 +415,7 @@ fn incremental_boundary_whitespace_keeps_the_root_on_the_full_document() {
         ("trailing", format!("{SOURCE}\n"), SOURCE.len() + 1, "\n"),
     ] {
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             identity(),
             "complete.native",
             source.as_bytes(),
@@ -426,6 +434,7 @@ fn incremental_boundary_whitespace_keeps_the_root_on_the_full_document() {
         .unwrap();
         assert!(edited.is_incremental_result(), "{case}");
         let full = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             identity(),
             "complete.native",
             edited.source().text().as_bytes(),
@@ -451,6 +460,7 @@ fn incremental_boundary_whitespace_keeps_the_root_on_the_full_document() {
 #[trace("NFR-141-AC-10")]
 fn adjacent_half_open_edits_are_not_overlaps() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
@@ -483,6 +493,7 @@ fn adjacent_half_open_edits_are_not_overlaps() {
 #[trace("NFR-141-AC-10")]
 fn an_edit_that_changes_a_source_label_refuses() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         SOURCE.as_bytes(),
@@ -533,6 +544,7 @@ fn an_edit_that_changes_a_source_label_refuses() {
 #[trace("NFR-141-AC-10")]
 fn a_stale_edit_predecessor_refuses_as_a_source_map_with_no_region() {
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "complete.native",
         SOURCE.as_bytes(),

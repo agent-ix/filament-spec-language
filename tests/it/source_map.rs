@@ -512,6 +512,7 @@ fn a_parse_refusal_maps_back_through_a_real_indented_body() {
     )
     .unwrap();
     let refusal = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         body.identity().clone(),
         "body.native",
         body.text().as_bytes(),

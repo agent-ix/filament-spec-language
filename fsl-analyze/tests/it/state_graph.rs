@@ -1534,6 +1534,7 @@ fn state_graph_symmetry_closure_respects_max_states_before_sampling() {
         vec![world.item("ReachesTwo")],
         max_states(ModelCheckLimits::default(), 1),
     );
+    request.deadlock_freedom = true;
     request
         .reductions
         .symmetry
@@ -1547,6 +1548,10 @@ fn state_graph_symmetry_closure_respects_max_states_before_sampling() {
     let result = run(request);
     assert_eq!(result.graph.end, stopped_at(ModelCheckLimit::MaxStates, 1));
     assert_eq!(result.graph.stats.generated_model_initial_states, 1);
+    let Some(ModelCheckOutcome::Stopped { stats, .. }) = &result.deadlock else {
+        panic!("a stopped deadlock item: {:?}", result.deadlock);
+    };
+    assert_eq!(stats.generated_model_initial_states, 1);
     assert!(result.items[0]
         .iter()
         .all(|instance| instance.sampled.is_empty()));

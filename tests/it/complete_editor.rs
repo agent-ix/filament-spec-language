@@ -100,6 +100,7 @@ fn formatting_is_idempotent_and_preserves_semantic_tokens() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -127,6 +128,7 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let ugly = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -142,6 +144,7 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
     ];
     for source in variants {
         let parsed = parse(
+            &fsl_cst::ParserContext::new(),
             identity(),
             "editor.native",
             source.as_bytes(),
@@ -168,6 +171,7 @@ fn incremental_and_full_reparse_publish_identical_language_outputs() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -190,6 +194,7 @@ fn incremental_and_full_reparse_publish_identical_language_outputs() {
     .unwrap();
     assert!(incremental.is_incremental_result());
     let full = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         incremental.source().text().as_bytes(),
@@ -227,6 +232,7 @@ fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -250,6 +256,7 @@ fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
         .unwrap();
         assert!(!edited.is_incremental_result());
         let full = parse(
+            &fsl_cst::ParserContext::new(),
             identity(),
             "editor.native",
             edited.source().text().as_bytes(),
@@ -269,6 +276,7 @@ fn lowered_parse_limits_force_full_incremental_validation() {
     let (_, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -302,7 +310,7 @@ fn lowered_parse_limits_force_full_incremental_validation() {
         let incremental = complete::apply_edit(&complete::CompleteParser::new(), &parsed, identity(), edit, limits).unwrap_err();
         let mut candidate = source.clone();
         candidate.insert(record - 1, ' ');
-        let full = parse(identity(), "editor.native", candidate.as_bytes(), limits).unwrap_err();
+        let full = parse(&fsl_cst::ParserContext::new(), identity(), "editor.native", candidate.as_bytes(), limits).unwrap_err();
         assert_eq!(incremental.code, full.code);
         assert_eq!(incremental.region, full.region);
     }
@@ -314,6 +322,7 @@ fn stale_profile_and_cancelled_editor_requests_are_typed() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -353,6 +362,7 @@ fn formatter_reparse_uses_the_callers_explicit_limits() {
     let (catalog, profile) = catalog();
     let source = ugly(&profile);
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -397,6 +407,7 @@ fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection()
         1,
     );
     let parsed = parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "editor.native",
         source.as_bytes(),
@@ -470,6 +481,7 @@ fn formatter_checks_trailing_comment_and_newline_capacity_before_append() {
         ),
     ] {
         let parsed = parse(
+            &fsl_cst::ParserContext::new(),
             identity(),
             "editor.native",
             source.as_bytes(),

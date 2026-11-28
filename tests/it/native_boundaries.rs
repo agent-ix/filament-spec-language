@@ -23,6 +23,7 @@ fn refuse_source(bytes: &[u8]) -> Result<Source, Box<Diagnostic>> {
 
 fn parse_complete(text: &str) -> ParsedSource {
     fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity {
             authority: "test".into(),
             identity: "test:boundary".into(),

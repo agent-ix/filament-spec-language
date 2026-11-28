@@ -108,6 +108,7 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     let source = fsl_foundation::SourceIdentity::new("test", "root");
     let selection = QualifiedName::new(vec![Identifier::new("entry").unwrap()]).unwrap();
     let located = fsl_replay::call_site(
+        &fsl_cst::ParserContext::new(),
         source.clone(),
         fsl_replay::CallSiteUnit::new(ROOT, "root.native", program.as_bytes()),
         documents.iter().map(Vec::as_slice),
