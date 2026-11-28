@@ -2397,3 +2397,71 @@ fn the_idle_entry_verdict_follows_the_tail_table() {
         }
     }
 }
+
+/// FR-196-AC-22 through the real key, for every monitor kind and both sides
+/// the claim's bound picks (`<=` maximises, `>=` minimises): the decided
+/// verdict of each tail entry follows the table. At a reachable pending state
+/// `B` is what the monitor just read, so a pending `eventually` or `until`
+/// rejects on either side and a pending `always` accepts on either side; a
+/// flipped `maximise` is caught where the table's two columns differ, in the
+/// 24 hand rows over the pure functions.
+#[trace("TC-631", "FR-196-AC-22")]
+#[test]
+fn every_tail_shape_decides_as_the_table_through_the_real_key() {
+    let claims: [(&str, &str, &str, MonitorVerdict); 6] = [
+        (
+            "EventuallyMax",
+            "<= 0.5",
+            "eventually[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+        (
+            "EventuallyMin",
+            ">= 0.5",
+            "eventually[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+        (
+            "AlwaysMax",
+            "<= 0.5",
+            "always[0 ms, 4 ms] holds(not c.late)",
+            MonitorVerdict::Accept,
+        ),
+        (
+            "AlwaysMin",
+            ">= 0.5",
+            "always[0 ms, 4 ms] holds(not c.late)",
+            MonitorVerdict::Accept,
+        ),
+        (
+            "UntilMax",
+            "<= 0.5",
+            "holds(not c.late) until[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+        (
+            "UntilMin",
+            ">= 0.5",
+            "holds(not c.late) until[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+    ];
+    let text = claims
+        .iter()
+        .map(|(name, bound, event, _)| claim_over(name, "under every scheduler", bound, event))
+        .collect::<String>();
+    let world = quiescent_strict_world(&text);
+    for (name, _, _, verdict) in claims {
+        let built = product(&world, name);
+        let entries = tail_entries(&built);
+        assert!(!entries.is_empty(), "{name} offers the tail");
+        for edge in entries {
+            let found = built
+                .decided
+                .iter()
+                .find(|(state, _)| *state == edge.to)
+                .map(|(_, verdict)| *verdict);
+            assert_eq!(found, Some(verdict), "{name}");
+        }
+    }
+}

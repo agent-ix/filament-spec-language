@@ -1042,6 +1042,8 @@ at `q` fails at every stutter.
 | `until[0, D](A, B)` | decided accepted: 1. Otherwise 1 when `B` holds at `q`, `A` holds at every earlier position and the window is reachable, else 0 | decided accepted: 1. Otherwise 0 |
 | `always[0, D] B` | decided violated: 0. Otherwise 1 | decided violated: 0. Otherwise 0 when `B` fails at `q` and the window is reachable, and 1 when `B` holds at `q` |
 
+The `until` row's "`A` holds at every earlier position" is carried by the monitor phase, not by an argument of the tail value: a pending `until` has read `A` true at every position so far, and a position where `A` fails has already moved the monitor to violated before the tail. The tail value therefore takes no `A` reading (FR-196-AC-22).
+
 The producer and the checker each compute the value from the key alone and do
 not share the function (FR-921).
 

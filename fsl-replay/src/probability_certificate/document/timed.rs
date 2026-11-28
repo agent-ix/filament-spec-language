@@ -190,7 +190,7 @@ pub(super) fn check(
             &mut storage,
             &mut BTreeMap::new(),
             &mut BTreeSet::new(),
-            matches!(&bound, Bound::AtMost(_)),
+            tail::tail_maximises(&bound),
         )?,
     };
     // A workload resolves a tie by its weights and leaves the scheduler only
@@ -5608,7 +5608,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
             &mut storage,
             &mut BTreeMap::new(),
             &mut BTreeSet::new(),
-            matches!(&bound, Bound::AtMost(_)),
+            tail::tail_maximises(&bound),
         ),
     }
     .map_err(from_document)?;

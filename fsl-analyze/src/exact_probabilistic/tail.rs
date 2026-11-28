@@ -8,11 +8,22 @@
 //! checker computes the same table itself and shares no code with this
 //! function (FR-921).
 
+use fsl_semantics::check::Bound;
 use ix_trace_rs::implements;
 
 use super::{DeadlineKind, DeadlinePhase};
 
+/// Whether the scheduler wants acceptance: the claim's bound reads the
+/// maximum (`<= c`), not the minimum (`>= c`) (design 6b, the table's
+/// objective column).
+pub(super) fn maximises(bound: &Bound) -> bool {
+    matches!(bound, Bound::AtMost(_))
+}
+
 /// Whether the tail-entry state of `kind`, read under `phase`, accepts.
+///
+/// For `until`, `A` holding at every earlier position is carried by `phase`
+/// (a pending monitor has read `A` true so far), so there is no `A` argument.
 ///
 /// `window_reachable` is `z <= D` at `q`; `body_holds` is the monitor's body
 /// (`B`) at `q`'s letter; `maximise` is true when the scheduler wants
@@ -47,6 +58,23 @@ pub(super) fn plain_deadline_tail_accepts(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    /// The objective column of the FR-196 tail table: `<= c` maximises and
+    /// `>= c` minimises, for every monitor kind.
+    #[trace("FR-196-AC-22")]
+    #[test]
+    fn the_bound_side_maps_to_the_table_objective() {
+        use filament_exact::{Integer, Rational};
+        let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).expect("nonzero");
+        for _kind in [
+            DeadlineKind::Eventually,
+            DeadlineKind::Always,
+            DeadlineKind::Until,
+        ] {
+            assert!(maximises(&Bound::AtMost(half.clone())));
+            assert!(!maximises(&Bound::AtLeast(half.clone())));
+        }
+    }
 
     /// FR-196's table, one row per case: kind, side, `z <= D`, `B` at `q`,
     /// the hand value. Three kinds, two sides, two window places, two letters.

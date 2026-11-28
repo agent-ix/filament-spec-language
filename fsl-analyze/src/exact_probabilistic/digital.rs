@@ -119,10 +119,7 @@ pub(super) fn build<'s, 'a>(
     let plain_tail = subdivisions > 1 && plain_form(&form);
     let maximise = matches!(
         &claim.form,
-        ProbForm::Probability {
-            bound: fsl_semantics::check::Bound::AtMost(_),
-            ..
-        }
+        ProbForm::Probability { bound, .. } if super::tail::maximises(bound)
     );
     let builder = Builder {
         system,
