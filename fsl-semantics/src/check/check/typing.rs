@@ -48,7 +48,7 @@ use filament_exact::{
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::declaration::{
-    CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration,
+    CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration, FieldRef,
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_forms::{
@@ -1213,7 +1213,7 @@ impl<'a> Typer<'a> {
         expression: &Expression,
         hint: Option<&ValueType>,
         location: &Location,
-        assigned: &[(String, Vec<MemberBound>)],
+        assigned: &[(FieldRef, Vec<MemberBound>)],
     ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Infer(
             expression.root(),
@@ -1245,9 +1245,8 @@ impl<'a> Typer<'a> {
                             self.body.get(*reference).map(|node| &node.kind),
                             Some(NodeKind::Local(slot)) if Some(*slot) == self_slot
                         );
-                        let Some((_, bounds)) = assigned
-                            .iter()
-                            .find(|(name, _)| *name == written_field.name)
+                        let Some((_, bounds)) =
+                            assigned.iter().find(|(field, _)| field == written_field)
                         else {
                             continue;
                         };
@@ -1458,6 +1457,7 @@ impl<'a> Typer<'a> {
     /// The bounded quantity type a position under `bounds` expects, spelled
     /// `Quantity<u>[min, max]` by the unit of `written` and the tightest
     /// bound of each keyword, `*` for an absent one (FSpec FR-154-AC-31).
+    #[implements("FSpec-FR-154-AC-31")]
     fn expected_type(&self, written: &ValueType, bounds: &[MemberBound]) -> String {
         let unit = match written {
             ValueType::Quantity(unit) => {

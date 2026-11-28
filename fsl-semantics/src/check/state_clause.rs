@@ -42,6 +42,7 @@ use crate::family::{
     FamilyContract, Requirements,
 };
 use crate::model::clause_observation::Observation;
+use crate::model::domain_package::DomainPackageRecord;
 use crate::model::operation::OperationDeclaration;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
@@ -1043,12 +1044,25 @@ fn check_clause_typed(
     if let (StateClauseKind::Postcondition, Some(operation)) = (form.kind, form.operation) {
         for key in operation.declaration.effect().written_fields() {
             let bounds = input.scope.field_bounds(&key.node);
-            let name = input
-                .models
-                .iter()
-                .find_map(|model| model.original_member_name(key));
-            if let (Some(name), false) = (name, bounds.is_empty()) {
-                assigned.push((name.to_owned(), bounds.to_vec()));
+            if bounds.is_empty() {
+                continue;
+            }
+            for model in input.models {
+                let (Some(name), Some(DomainPackageRecord::FieldMember(field))) = (
+                    model.original_member_name(key),
+                    model.declaration_record(key),
+                ) else {
+                    continue;
+                };
+                if let Some(owner) = model.object_type_id(&field.owner) {
+                    assigned.push((
+                        filament_semantic_value::declaration::FieldRef {
+                            owner,
+                            name: name.to_owned(),
+                        },
+                        bounds.to_vec(),
+                    ));
+                }
             }
         }
     }

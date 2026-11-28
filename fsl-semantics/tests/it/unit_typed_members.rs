@@ -1220,23 +1220,70 @@ fn level_document(constraints: &[(&str, &str)]) -> Vec<u8> {
         .iter()
         .map(|(keyword, value)| bound("D", keyword, value, &node("D")))
         .collect();
-    let mut document: Value =
-        serde_json::from_slice(&bounded_document(bounds, Vec::new())).expect("JSON");
+    level_document_over(bounded_document(bounds, Vec::new()))
+}
+
+/// [`level_document`] over an already bounded `document`: `d` and `a` required,
+/// a required `o` of `Option<D>`, and `measure` modifying `d`, `ds`, `o` and `a`.
+fn level_document_over(document: Vec<u8>) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(&document).expect("JSON");
     let owner = document["types"]
         .as_array_mut()
         .expect("types")
         .iter_mut()
         .find(|definition| definition["identity"] == node("ConfigVersion"))
         .expect("ConfigVersion");
-    owner["operations"][0]["frame"]["modifies"] = json!([node("ConfigVersion/d")]);
-    let field = owner["fields"]
+    owner["operations"][0]["frame"]["modifies"] = json!([
+        node("ConfigVersion/d"),
+        node("ConfigVersion/ds"),
+        node("ConfigVersion/o"),
+        node("ConfigVersion/a")
+    ]);
+    let fields = owner["fields"].as_array_mut().expect("fields");
+    for field in fields.iter_mut() {
+        if field["name"] == "d" || field["name"] == "a" {
+            field["presence"] = json!("required");
+            field["multiplicity"]["lower"] = json!(1);
+        }
+    }
+    let mut option = optional_field("ConfigVersion", "o", &node("OptD"));
+    option["presence"] = json!("required");
+    option["multiplicity"]["lower"] = json!(1);
+    fields.push(option);
+    let mut option_type =
+        crate::model_operations::wire_type(&node("OptD"), "unused", json!({"inner": node("D")}));
+    option_type["kind"] = json!("option");
+    document["types"]
         .as_array_mut()
-        .expect("fields")
+        .expect("types")
+        .push(option_type);
+    serde_json::to_vec(&document).expect("JSON")
+}
+
+/// [`level_document`] where `ConfigVersion.d` is a plain `ms` and a second
+/// type `Other` has the `D`-typed `d`; `measure` modifies only `Other.d`.
+fn other_owner_document() -> Vec<u8> {
+    let mut document: Value =
+        serde_json::from_slice(&level_document(&[("min", "0"), ("max", "10")])).expect("JSON");
+    let types = document["types"].as_array_mut().expect("types");
+    let owner = types
         .iter_mut()
-        .find(|field| field["name"] == "d")
-        .expect("d");
-    field["presence"] = json!("required");
-    field["multiplicity"]["lower"] = json!(1);
+        .find(|definition| definition["identity"] == node("ConfigVersion"))
+        .expect("ConfigVersion");
+    owner["operations"][0]["frame"]["modifies"] = json!([node("Other/d")]);
+    for field in owner["fields"].as_array_mut().expect("fields") {
+        if field["name"] == "d" {
+            field["typeRef"] = json!("ix://filament/unit/ms");
+        }
+    }
+    let mut other_d = optional_field("Other", "d", &node("D"));
+    other_d["presence"] = json!("required");
+    other_d["multiplicity"]["lower"] = json!(1);
+    types.push(crate::model_operations::wire_type(
+        &node("Other"),
+        "object_type",
+        json!({"supertypes": [], "fields": [other_d], "operations": [], "relationships": []}),
+    ));
     serde_json::to_vec(&document).expect("JSON")
 }
 
@@ -1406,4 +1453,196 @@ fn a_constant_beyond_a_parent_alias_bound_is_refused_at_a_child_alias_position()
     }
     let refused: Vec<_> = positions("Config::E", "4 ms").map(|f| (f, "4 ms")).into();
     assert_refused_at(&document, &refused, "max", "3");
+}
+
+/// FSpec FR-154-AC-31: a postcondition conjunct `self.d = 11 ms` is the
+/// assignment of the field its operation modifies, owner and name: `measure`
+/// modifies `Other.d`, bounded, so `ConfigVersion`'s own unbounded `d` takes
+/// `11 ms`.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_postcondition_assignment_binds_the_modified_field_of_its_own_owner() {
+    let document = other_owner_document();
+    let post = "post P using v on Config::ConfigVersion::measure { self.d = 11 ms }";
+    let held = check_over(&document, post);
+    assert!(held.is_none(), "{held:?}");
+}
+
+/// FSpec FR-154-AC-31: `self.d = 11 ms` is a comparison, not refused, where
+/// the operation's frame does not modify `d`, under `or`, `not` and
+/// `implies`, and as `self.d < 11 ms`; the same text as a conjunct of a
+/// frame that modifies `d` refuses.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_comparison_of_a_bounded_field_is_not_a_postcondition_assignment() {
+    let document = level_document(&[("min", "0"), ("max", "10")]);
+    let mut unmodified: Value = serde_json::from_slice(&document).expect("JSON");
+    let owner = unmodified["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|definition| definition["identity"] == node("ConfigVersion"))
+        .expect("ConfigVersion");
+    owner["operations"][0]["frame"]["modifies"] = json!([]);
+    let unmodified = serde_json::to_vec(&unmodified).expect("JSON");
+    let post =
+        |body: &str| format!("post P using v on Config::ConfigVersion::measure {{ {body} }}");
+    let held = check_over(&unmodified, &post("self.d = 11 ms"));
+    assert!(held.is_none(), "frame without d: {held:?}");
+    for body in [
+        "self.d = 11 ms or self.d = 5 ms",
+        "not (self.d = 11 ms)",
+        "true implies self.d = 11 ms",
+        "self.d < 11 ms",
+    ] {
+        let held = check_over(&document, &post(body));
+        assert!(held.is_none(), "{body}: {held:?}");
+    }
+    assert_refused_at(
+        &document,
+        &[(post("self.d = 11 ms and true"), "11 ms")],
+        "max",
+        "10",
+    );
+}
+
+/// FSpec FR-154-AC-31: a postcondition assignment of `sequence[5 ms, 11 ms]`
+/// to the `Sequence<Level>` field `ds` refuses at `11 ms`, and of
+/// `Some(11 ms)` to the `Option<Level>` field `o` at the payload; `5 ms`
+/// elements check; the plain `ms` field `a` takes `11 ms`.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_postcondition_assignment_checks_collection_option_and_plain_fields() {
+    let document = level_document(&[("min", "0"), ("max", "10")]);
+    let post =
+        |body: &str| format!("post P using v on Config::ConfigVersion::measure {{ {body} }}");
+    for ok in [
+        "self.ds = sequence[5 ms, 10 ms]",
+        "self.o = Some(10 ms)",
+        "self.a = 11 ms",
+    ] {
+        let held = check_over(&document, &post(ok));
+        assert!(held.is_none(), "{ok}: {held:?}");
+    }
+    assert_refused_at(
+        &document,
+        &[
+            (post("self.ds = sequence[5 ms, 11 ms]"), "11 ms"),
+            (post("self.o = Some(11 ms)"), "11 ms"),
+        ],
+        "max",
+        "10",
+    );
+}
+
+/// FSpec FR-154-AC-31: `5 s` at a `Level` position refuses as FR-142 refuses
+/// a unit mismatch, not as a bound.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_constant_of_another_unit_at_an_alias_position_is_a_unit_mismatch() {
+    let document = level_document(&[("min", "0"), ("max", "10")]);
+    for function in positions("Config::D", "5 s") {
+        let (refusal, _) = check_over(&document, &function)
+            .unwrap_or_else(|| panic!("{function}: a unit mismatch refuses"));
+        assert_eq!(refusal.cause.code(), Code::IllTyped, "{function}");
+        assert_eq!(refusal.cause.cause(), Some("type-mismatch"), "{function}");
+        assert!(
+            !matches!(*refusal.cause, CheckCause::UnitBound { .. }),
+            "{function}: refused as a unit mismatch, not as a bound"
+        );
+    }
+}
+
+/// FSpec FR-154-AC-31: a plain `Quantity<ms>` value at a `Level` position is
+/// admitted by the checker, as is a `Level` value at a position of the alias
+/// `F` of `ms` under `max` `20` (a wider bounded type); a `Level` value reads
+/// as `Quantity<ms>`: `self.d + 1 ms` and `convert<Quantity<s>>(self.d)`
+/// check.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_bounded_value_and_a_plain_quantity_flow_to_each_other_position() {
+    let mut document: Value =
+        serde_json::from_slice(&level_document(&[("min", "0"), ("max", "10")])).expect("JSON");
+    let mut wider = crate::model_operations::wire_type(
+        &node("F"),
+        "unused",
+        json!({"target": "ix://filament/unit/ms",
+            "constraints": [bound("F", "max", "20", &node("F"))]}),
+    );
+    wider["kind"] = json!("alias");
+    document["types"].as_array_mut().expect("types").push(wider);
+    let document = serde_json::to_vec(&document).expect("JSON");
+    for function in [
+        "function f using v(p: Quantity<ms>): Config::D pure { p }",
+        "function g using v(q: Config::D): Config::D pure { q }\n\
+         function f using v(p: Quantity<ms>): Config::D pure { g(p) }",
+        "function f using v(p: Config::D): Config::F pure { p }",
+        "function f using v(p: Config::D): Quantity<ms> pure { p + 1 ms }",
+        "function f using v(p: Config::D): Quantity<s> pure { convert<Quantity<s>>(p) }",
+        "invariant I using v on Config::ConfigVersion at current { self.d + 1 ms > 0 ms }",
+        "invariant I using v on Config::ConfigVersion at current \
+         { convert<Quantity<s>>(self.d) > 0 s }",
+    ] {
+        let held = check_over(&document, function);
+        assert!(held.is_none(), "{function}: {held:?}");
+    }
+}
+
+/// FSpec FR-154-AC-31: `min` `5` on `Level` with `max` `3` on `ms` is a
+/// conjunction no magnitude satisfies, so every literal at a `Level` position
+/// refuses.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn an_unsatisfiable_alias_bound_refuses_every_literal() {
+    let document = bounded_document(
+        vec![bound("D", "min", "5", &node("D"))],
+        vec![bound("ConfigVersion", "max", "3", "ix://filament/unit/ms")],
+    );
+    for written in ["0 ms", "3 ms", "5 ms", "10 ms"] {
+        for function in positions("Config::D", written) {
+            let (refusal, at) =
+                check_over(&document, &function).unwrap_or_else(|| panic!("{function}: refuses"));
+            assert_eq!(refusal.cause.code(), Code::IllTyped, "{function}");
+            assert_eq!(at, written, "{function}");
+        }
+    }
+}
+
+/// FSpec FR-154-AC-31: an alias `E` of `D` under `min` `1`, `D` under `max`
+/// `3`: at an `E` position `0 ms` refuses naming `E`'s `min`, `4 ms` `D`'s
+/// `max`, `2 ms` checks, and the expected type is `Quantity<ms>[1, 3]`.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_child_alias_position_holds_its_own_and_its_parents_bounds() {
+    let mut document: Value = serde_json::from_slice(&bounded_document(
+        vec![bound("D", "max", "3", &node("D"))],
+        Vec::new(),
+    ))
+    .expect("JSON");
+    let mut child = crate::model_operations::wire_type(
+        &node("E"),
+        "unused",
+        json!({"target": node("D"), "constraints": [bound("E", "min", "1", &node("E"))]}),
+    );
+    child["kind"] = json!("alias");
+    document["types"].as_array_mut().expect("types").push(child);
+    let document = serde_json::to_vec(&document).expect("JSON");
+    for function in positions("Config::E", "2 ms") {
+        assert!(check_over(&document, &function).is_none(), "{function}");
+    }
+    for (written, owner, keyword, value) in [("0 ms", "E", "min", "1"), ("4 ms", "D", "max", "3")] {
+        for function in positions("Config::E", written) {
+            let (refusal, at) = check_over(&document, &function).expect("refuses");
+            let named = format!("{:?}", refusal.cause);
+            assert_eq!(at, written, "{function}");
+            for expected in [
+                format!("ix://example/config-version/{owner}/{keyword}"),
+                format!("keyword: \"{keyword}\""),
+                format!("bound: \"{value}\""),
+                "expected: \"Quantity<ms>[1, 3]\"".to_owned(),
+            ] {
+                assert!(named.contains(&expected), "{function}: {expected}: {named}");
+            }
+        }
+    }
 }
