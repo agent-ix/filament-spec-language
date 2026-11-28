@@ -14,7 +14,7 @@ Verify FR-272's identifier, re-export and copy rules, its exclusions, a
 backend-workspace run and its reporting, over fixture workspaces and the FSL
 workspace.
 
-Scope: FR-272-AC-1 to FR-272-AC-5.
+Scope: FR-272-AC-1 to FR-272-AC-9.
 
 ## Test Procedure
 
@@ -48,6 +48,19 @@ Scope: FR-272-AC-1 to FR-272-AC-5.
    type the workspace tags. Then the same fixture with neither crate
    resolved.
 
+6. A fixture whose label owner file holds `native-run/1`: a member holds the
+   literal as an expression, as a `match` pattern, as an `if let` pattern and
+   in a `json!` object; then a substring, `native-run/9`, `as_str()`, a
+   `macro_rules!` body, a `#[cfg(test)]` module.
+7. A member holds `json!` objects with `"type": "transition"`, one in an
+   array, `"key"` alone, one nested; then `"kind": "transition"`,
+   `"type": "transitions"` and `{"key", "type"}`.
+8. A member holds strict `Deserialize` structs whose members equal a tagged
+   derived type's and a tagged `MEMBERS` type's, reordered and renamed; then
+   a one-member, a lenient, an extended and a `flatten` struct; the same through `cfg_attr`.
+9. Owners that resolve to no file of a scanned crate and to two files, and an owner in an unscanned crate;
+   then the FSL workspace's own owners and findings.
+
 Tag the tests `#[trace("TC-747", "FR-272-AC-n")]`.
 
 ## Expected Results
@@ -70,3 +83,11 @@ Tag the tests `#[trace("TC-747", "FR-272-AC-n")]`.
   finding for the other ecosystem package's; none for `filament-eval`'s second
   `Evaluation`; a `copy` finding for `filament-checked`'s struct. Without the
   two crates resolved, no finding names either.
+- Step 6: `wire-label` findings at the four plants, each naming the owner
+  file; none for the rest.
+- Step 7: `wire-transition` findings for the plain and the nested object;
+  `wire-state` findings for the sole-`key` objects; none for the rest.
+- Step 8: `wire-mirror` findings naming each canonical type; none for the
+  lenient, extended and `flatten` structs.
+- Step 9: an error naming the owner for a scanned crate's unresolved owner; none for the unscanned crate; for the FSL
+  workspace, owners read from the types and no wire finding.

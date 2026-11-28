@@ -814,7 +814,7 @@ fn drive(
         caller.spine(),
         integer_division,
         None,
-        |intake, checked, selections, _, packages, libraries, _, _, _, _| {
+        |intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
             // A missing integer-division selection refuses during compilation;
             // defer reading observations until that stage has succeeded.
             let inputs = read_inputs(

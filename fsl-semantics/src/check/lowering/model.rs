@@ -470,20 +470,6 @@ impl PackagePlace {
     }
 }
 
-/// A lazily built cache derived from a model's `records`: every cache is
-/// equal to every other, so two models with equal records stay equal whether
-/// or not either has been read.
-#[derive(Clone, Debug, Default)]
-struct FieldPositions(std::sync::OnceLock<BTreeMap<(DeclarationKey, String), usize>>);
-
-impl PartialEq for FieldPositions {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for FieldPositions {}
-
 /// One admitted domain package, as `check` keys its declarations (FR-094
 /// "Inputs"): its model selection, its records by declaration key, and
 /// its effective view's `type_identities`, read from `EffectiveId` to
@@ -524,9 +510,9 @@ pub struct AdmittedModel {
     places: Vec<PackagePlace>,
     source_places: BTreeMap<NodeKey, SourceClockLayout>,
     source_field_spans: BTreeMap<DeclarationKey, fsl_foundation::Span>,
-    /// Each field's declared position, by `(owner, field name)`, built once
-    /// from `records` on first use.
-    field_positions: FieldPositions,
+    /// Each field's declared position, by `(owner, field name)`, found once
+    /// from `records`.
+    field_positions: BTreeMap<(DeclarationKey, String), usize>,
     /// Every required single-valued field whose type is a package object
     /// type, `(owner, field name, target)`: [`Self::referenced_object`],
     /// found once from `records`.
@@ -1259,7 +1245,7 @@ impl AdmittedModel {
             places: Vec::new(),
             source_places: BTreeMap::new(),
             source_field_spans: BTreeMap::new(),
-            field_positions: FieldPositions::default(),
+            field_positions: BTreeMap::new(),
             references: Vec::new(),
             selection: domain_package.model_selection.clone(),
             records: domain_package
@@ -1282,6 +1268,7 @@ impl AdmittedModel {
     fn with_places(mut self) -> Self {
         self.places = self.find_places();
         self.references = self.find_references();
+        self.field_positions = self.find_field_positions();
         self
     }
 
@@ -1313,7 +1300,7 @@ impl AdmittedModel {
             places: Vec::new(),
             source_places: BTreeMap::new(),
             source_field_spans: BTreeMap::new(),
-            field_positions: FieldPositions::default(),
+            field_positions: BTreeMap::new(),
             references: Vec::new(),
             selection: domain_package.model_selection.clone(),
             records: domain_package
@@ -1354,7 +1341,7 @@ impl AdmittedModel {
         self.source_field_spans = field_spans;
         self.places = self.find_places();
         self.references = self.find_references();
-        self.field_positions = FieldPositions::default();
+        self.field_positions = self.find_field_positions();
     }
 
     /// The named source object's checked node, for the source model's time member.
@@ -1520,25 +1507,29 @@ impl AdmittedModel {
         self.population_bounds.get(population)
     }
 
-    /// The declared position of the field `name` of `owner`, from an index
-    /// of every field record built once per model.
+    /// The declared position of the field `name` of `owner`, from the index
+    /// of every field record found once per model.
     pub(crate) fn field_position(&self, owner: &DeclarationKey, name: &str) -> Option<usize> {
-        let positions = self.field_positions.0.get_or_init(|| {
-            self.records
-                .values()
-                .filter_map(|record| match record {
-                    DomainPackageRecord::FieldMember(field) => Some((
-                        (
-                            field.owner.clone(),
-                            field.key.node.rsplit('/').next()?.to_owned(),
-                        ),
-                        field.position,
-                    )),
-                    _ => None,
-                })
-                .collect()
-        });
-        positions.get(&(owner.clone(), name.to_owned())).copied()
+        self.field_positions
+            .get(&(owner.clone(), name.to_owned()))
+            .copied()
+    }
+
+    /// Each field record's declared position, by `(owner, field name)`.
+    fn find_field_positions(&self) -> BTreeMap<(DeclarationKey, String), usize> {
+        self.records
+            .values()
+            .filter_map(|record| match record {
+                DomainPackageRecord::FieldMember(field) => Some((
+                    (
+                        field.owner.clone(),
+                        field.key.node.rsplit('/').next()?.to_owned(),
+                    ),
+                    field.position,
+                )),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The effective identity of `key` when it declares an object type.
