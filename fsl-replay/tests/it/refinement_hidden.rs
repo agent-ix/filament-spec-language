@@ -8,7 +8,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState};
 use fsl_replay::{
     check_initial, check_step, ConcreteStep, RefinementFailure, RefinementPosition, StepRejection,
-    StepVerdict, Taken, Undetermined,
+    StepVerdict, Taken, UndefinedLocus, Undetermined,
 };
 use ix_trace_rs::trace;
 
@@ -316,11 +316,11 @@ fn an_undecided_completion_leaves_the_candidate_set_unknown() {
     );
 }
 
-/// FR-141, FR-142-AC-9 (TC-546): the same step whose completion's contract
+/// FR-141-AC-12 (TC-546): the same step whose completion's contract
 /// conjunction has no value, `remainder(self.side) = 0` at `side` 0 (the
 /// zero divisor is inside the checked body of `remainder`), is an undefined
 /// evaluation (ADR-018 UE-6, ADR-020 RE-5), not an undecided set.
-#[trace("TC-546", "FR-142-AC-9")]
+#[trace("TC-546", "FR-141-AC-12")]
 #[test]
 fn an_undefined_completion_refutes_the_step() {
     let unit = Unit::coin_with_contracts(
@@ -338,7 +338,13 @@ fn an_undefined_completion_refutes_the_step() {
         1,
     )
     .verdict;
-    assert!(matches!(verdict, StepVerdict::Undefined(_)), "{verdict:?}");
+    let StepVerdict::Undefined(evaluation) = &verdict else {
+        panic!("{verdict:?}");
+    };
+    assert!(
+        matches!(&evaluation.site.locus, UndefinedLocus::Contract(clause) if clause == "SpecTossed"),
+        "{verdict:?}"
+    );
 }
 
 /// FR-141, FSpec FR-378 (TC-546): a step after which the candidate set is
