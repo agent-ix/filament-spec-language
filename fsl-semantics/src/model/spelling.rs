@@ -329,7 +329,7 @@ fn effective_identity(key: &EffectiveId) -> String {
 }
 
 fn unit_spelling(unit: &UnitId, spellings: Option<&SourceSpellings>) -> String {
-    let name = |key: &NodeKey| {
+    unit_spelling_by(unit, &|key: &NodeKey| {
         spellings
             .and_then(|names| names.unit_name(key))
             .map_or_else(
@@ -342,7 +342,13 @@ fn unit_spelling(unit: &UnitId, spellings: Option<&SourceSpellings>) -> String {
                 },
                 str::to_owned,
             )
-    };
+    })
+}
+
+/// The spelling of `unit`, a declared unit by its name and a compound one by
+/// its terms, `name` spelling each unit node: the one unit spelling every
+/// type spelling uses.
+pub(crate) fn unit_spelling_by(unit: &UnitId, name: &dyn Fn(&NodeKey) -> String) -> String {
     match unit.domain() {
         UnitDomain::Declared => unit.declared_key().map(name).unwrap_or_default(),
         UnitDomain::Compound => unit

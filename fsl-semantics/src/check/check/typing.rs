@@ -1202,6 +1202,29 @@ impl<'a> Typer<'a> {
         Ok(std::mem::take(&mut self.body).finish(root))
     }
 
+    /// [`Self::infer`] where a constant the body ends in also satisfies
+    /// `bounds`, the unit bounds of the model alias the position is typed by
+    /// (FSpec FR-154-AC-31's argument to an abstract operation's parameter).
+    #[implements("FSpec-FR-154-AC-31")]
+    pub(crate) fn infer_bounded(
+        &mut self,
+        expression: &Expression,
+        hint: Option<&ValueType>,
+        bounds: &[MemberBound],
+        location: &Location,
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
+        let root = self.run(Goal::Infer(
+            expression.root(),
+            hint.map(Cow::Borrowed),
+            location.clone(),
+        ))?;
+        let root = self.push(root);
+        for bound in bounds {
+            self.admit_written(Some(root), bound, bounds)?;
+        }
+        Ok(std::mem::take(&mut self.body).finish_pushed())
+    }
+
     /// [`Self::infer`] where, in a postcondition, an equation `self.f = c` in
     /// a conjunct writes the field `f` of `assigned` (an operation's modified
     /// field with its unit bounds): a constant `c` satisfies them
@@ -1460,11 +1483,16 @@ impl<'a> Typer<'a> {
     /// absent one (FSpec FR-154-AC-31).
     #[implements("FSpec-FR-154-AC-31")]
     fn expected_type(&self, written: &ValueType, bounds: &[MemberBound]) -> String {
+        let types = self.scope.types();
+        let name = |key: &filament_exact::NodeKey| {
+            types.units().nominal_node(key).map_or_else(
+                || key.to_string(),
+                |node| node.declaration.qualified_declaration.join("::"),
+            )
+        };
         let unit = match written {
-            ValueType::Quantity(unit) => {
-                crate::model::observation::unit_name(self.scope.types(), unit.clone())
-            }
-            _ => None,
+            ValueType::Quantity(unit) => crate::model::spelling::unit_spelling_by(unit, &name),
+            _ => String::new(),
         };
         let tightest = |upper: bool| {
             bounds
@@ -1479,11 +1507,7 @@ impl<'a> Typer<'a> {
                 })
                 .map(|bound| &bound.bound)
         };
-        crate::model::spelling::bounded_quantity_spelling(
-            &unit.unwrap_or_default(),
-            tightest(false),
-            tightest(true),
-        )
+        crate::model::spelling::bounded_quantity_spelling(&unit, tightest(false), tightest(true))
     }
 
     /// The magnitude of an exact constant quantity expression: literals under
