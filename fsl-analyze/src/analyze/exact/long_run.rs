@@ -182,14 +182,21 @@ pub(super) fn run(
         .iter()
         .map(|labels| labels.first().copied().unwrap_or(false))
         .collect::<Vec<_>>();
+    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
+        None => return broken(),
+    };
     if every {
         let reference = binding.as_ref().map(|b| &b.reference);
         return every_scheduler(
             EveryScheduler {
                 system: &system,
+                checker: &checker,
                 claim,
                 claims,
                 item: &item,
@@ -341,7 +348,7 @@ pub(super) fn run(
             tamper(&mut witness);
         }
         return finish_replay(
-            replay_witness_with_work_scope(&system, &item, &witness, &limits, cancel, &work),
+            checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
             claim,
             &system,
             &witness,
@@ -388,8 +395,7 @@ pub(super) fn run(
         })
     };
     let checked = bytes.and_then(|bytes| {
-        fsl_replay::check_probability_certificate_document_as_with_work_scope(
-            &system,
+        checker.check_document_as_with_work_scope(
             claims,
             &item,
             &bytes,
@@ -405,6 +411,7 @@ pub(super) fn run(
 /// What an every-scheduler long-run solve reads (FR-411 "Long-run fractions").
 struct EveryScheduler<'a> {
     system: &'a ModelSystem<'a>,
+    checker: &'a ProbabilityCheckSubject<'a>,
     claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
     claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
     item: &'a fsl_package::ObligationIdentity,
@@ -435,6 +442,7 @@ fn every_scheduler(
     };
     let EveryScheduler {
         system,
+        checker,
         claim,
         claims,
         item,
@@ -564,8 +572,7 @@ fn every_scheduler(
             })
         };
         let checked = bytes.and_then(|bytes| {
-            fsl_replay::check_probability_certificate_document_as_with_work_scope(
-                system,
+            checker.check_document_as_with_work_scope(
                 claims,
                 item,
                 &bytes,
@@ -584,6 +591,7 @@ fn every_scheduler(
         if let Some(fair_witness) = fair_witness.as_ref() {
             return fair_randomized_refutation(
                 system,
+                checker,
                 claim,
                 claims,
                 item,
@@ -792,13 +800,12 @@ fn every_scheduler(
     if let Some(tamper) = tamper_witness {
         tamper(&mut witness);
     }
-    let replayed = replay_witness_with_work_scope(
-        system,
+    let replayed = checker.replay_witness_with_work_scope(
         item,
         &witness,
         limits,
         cancel,
-        candidate.work_scope(),
+        Some(candidate.work_scope()),
     );
     finish_replay(replayed, claim, system, &witness, &spelled, limits, subject)
 }
@@ -806,6 +813,7 @@ fn every_scheduler(
 #[allow(clippy::too_many_arguments)]
 fn fair_randomized_refutation(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
     item: &fsl_package::ObligationIdentity,
@@ -981,7 +989,13 @@ fn fair_randomized_refutation(
         tamper(&mut witness);
     }
     finish_replay(
-        replay_witness_with_work_scope(system, item, &witness, limits, cancel, budget.work_scope()),
+        checker.replay_witness_with_work_scope(
+            item,
+            &witness,
+            limits,
+            cancel,
+            Some(budget.work_scope()),
+        ),
         claim,
         system,
         &witness,

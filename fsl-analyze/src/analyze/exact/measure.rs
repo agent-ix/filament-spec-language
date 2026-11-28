@@ -108,6 +108,15 @@ pub(super) fn run(
             }
             Err(error) => return build_refusal(error, subject),
         };
+    let checker = check_subject(&simulation, cancel);
+    if let Some(cause) = cancel.tripped() {
+        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+    }
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        None => return broken(),
+    };
     let Some((_, _, initial)) = product.initial.first() else {
         return broken();
     };
@@ -140,8 +149,7 @@ pub(super) fn run(
                     Some(&work),
                 )?;
             let bytes = write_measure_probability_certificate(&document, document_limits, cancel)?;
-            fsl_replay::check_probability_certificate_document_as_with_work_scope(
-                &system,
+            checker.check_document_as_with_work_scope(
                 claims,
                 &item,
                 &bytes,
@@ -372,6 +380,7 @@ pub(super) fn run(
         return finish_measure_interval(
             &bound,
             &system,
+            &checker,
             claims,
             &item,
             &product,
@@ -411,8 +420,7 @@ pub(super) fn run(
                 document_limits,
                 cancel,
             )?;
-            fsl_replay::check_probability_certificate_document_as_with_work_scope(
-                &system,
+            checker.check_document_as_with_work_scope(
                 claims,
                 &item,
                 &bytes,
@@ -537,8 +545,7 @@ pub(super) fn run(
             numerator
         };
         let bytes = write_measure_probability_certificate(&document, document_limits, cancel)?;
-        fsl_replay::check_probability_certificate_document_as_with_work_scope(
-            &system,
+        checker.check_document_as_with_work_scope(
             claims,
             &item,
             &bytes,
@@ -553,6 +560,7 @@ pub(super) fn run(
         if matches!(claim.form, ProbForm::MeanOfFraction { .. }) {
             return refute_mean(
                 &system,
+                &checker,
                 claim,
                 &product,
                 &policy,
@@ -568,6 +576,7 @@ pub(super) fn run(
         }
         return refute(
             &system,
+            &checker,
             claim,
             &product,
             RefutationContext {
@@ -614,6 +623,7 @@ fn claim_side_bound(form: &ProbForm) -> Option<Bound> {
 fn finish_measure_interval(
     bound: &Bound,
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
     item: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
@@ -674,8 +684,7 @@ fn finish_measure_interval(
             interval_limits,
             cancel,
         )?;
-        fsl_replay::check_probability_certificate_document_as_with_work_scope(
-            system,
+        checker.check_document_as_with_work_scope(
             claims,
             item,
             &bytes,
@@ -747,6 +756,7 @@ struct RefutationContext<'a> {
 
 fn refute(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     context: RefutationContext<'_>,
@@ -912,8 +922,8 @@ fn refute(
         Err(report) => return *report,
     };
     replay_produced_witness(
-        system, claim, product, produced, initial, binding, None, limits, cancel, subject, tamper,
-        meter, storage, work,
+        system, checker, claim, product, produced, initial, binding, None, limits, cancel, subject,
+        tamper, meter, storage, work,
     )
 }
 
@@ -949,6 +959,7 @@ fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDoc
 #[allow(clippy::too_many_arguments)]
 fn refute_mean(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -1051,9 +1062,7 @@ fn refute_mean(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    match fsl_replay::replay_probabilistic_witness_with_work_scope(
-        package,
-        system,
+    match checker.replay_witness_with_work_scope(
         &item,
         &witness,
         limits,

@@ -5,7 +5,7 @@ use super::*;
 use crate::exact_probabilistic::{PredicateRole, UndefinedPath, UndefinedRead};
 use fsl_eval::automaton::{Monitor, PropertyAutomaton, QualifiedBoundedMonitor};
 use fsl_eval::simulation::model::{ModelSimulationRequest, PredicateReading};
-use fsl_replay::{replay_probabilistic_undefined_with_work_scope, ProbabilityUndefinedWitness};
+use fsl_replay::ProbabilityUndefinedWitness;
 use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]
@@ -34,9 +34,15 @@ pub(super) fn run(
     ) {
         return not_yet();
     }
+    let checker = check_subject(&simulation, cancel);
     let system = match ModelSystem::new_with_cancel(simulation, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+    };
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        None => return broken(),
     };
     record_work_checkpoint(ExactWorkPhase::UndefinedMaterialization, work, false);
     let built = materialize(&system, claim, &path, monitor, limits, cancel, work);
@@ -57,9 +63,7 @@ pub(super) fn run(
         return not_yet();
     };
     record_work_checkpoint(ExactWorkPhase::UndefinedReplay, work, false);
-    let replay = replay_probabilistic_undefined_with_work_scope(
-        package,
-        &system,
+    let replay = checker.replay_undefined_with_work_scope(
         &witness.path.item,
         &witness,
         limits,

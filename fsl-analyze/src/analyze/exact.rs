@@ -22,7 +22,7 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
-    check_probability_certificate_document_as_with_work_scope, claim_binding,
+    claim_binding, ProbabilityCheckSubject, ProbabilitySubjectInput,
     partial_lower_probability_proof_document_with_work_scope,
     probability_proof_document_with_work_scope, write_probability_certificate,
     write_probability_proof_document_with_work_scope, ExactProbBuildIssue, ExactProbBuildRecord,
@@ -33,11 +33,10 @@ use fsl_replay::{
     TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_replay::{
-    replay_probabilistic_witness_from_package_with_work_scope,
-    replay_probabilistic_witness_with_work_scope, ProbabilisticCounterexample,
-    ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay,
-    ProbabilityWitnessStep, ReproducedProbabilityWitness,
+    ProbabilisticCounterexample, ProbabilityWitnessError, ProbabilityWitnessPath,
+    ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
 };
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_replay::{CertificateLocus, CertificateRule};
 use fsl_replay::{InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule};
 use fsl_route::Mode;
@@ -717,12 +716,18 @@ fn run_timed(
     let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
     let work = WorkScope::new(meter);
     let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
+    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
+    };
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        None => return broken(),
     };
     let timed = match fsl_eval::simulation::model::TimedSystem::new(
         &system,
@@ -817,6 +822,7 @@ fn run_timed(
         }
         return replay_timed_refutation(
             &system,
+            &checker,
             claim,
             &product,
             &policy,
@@ -893,8 +899,7 @@ fn run_timed(
                     }
                     None => write_probability_certificate(&document, limits, cancel)?,
                 };
-                fsl_replay::check_probability_certificate_document_as_with_work_scope(
-                    &system,
+                checker.check_document_as_with_work_scope(
                     source_package.graph().probabilistic_model().claims(),
                     &identity,
                     &bytes,
@@ -1165,6 +1170,11 @@ fn run_timed_mean(
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
     };
+    let checker = match check_subject(&simulation, cancel) {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        None => return broken(),
+    };
     let timed = match fsl_eval::simulation::model::TimedSystem::new(
         &system,
         claim.subject.alias.as_str(),
@@ -1365,8 +1375,7 @@ fn run_timed_mean(
         } else {
             write_probability_certificate(&document, document_limits, cancel)?
         };
-        fsl_replay::check_probability_certificate_document_as_with_work_scope(
-            &system,
+        checker.check_document_as_with_work_scope(
             source_package.graph().probabilistic_model().claims(),
             &identity,
             &bytes,
@@ -2184,10 +2193,14 @@ fn run(
         Some(system) => Ok(system),
         None => ModelSystem::new_with_cancel(simulation.clone(), cancel),
     };
+    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let Ok(system) = admitted else {
+        return broken();
+    };
+    let Some(Ok(checker)) = checker else {
         return broken();
     };
     let binding = match claim_binding(&system, claim) {
@@ -2223,8 +2236,7 @@ fn run(
                     cancel,
                     &work,
                 )?;
-                let check = check_probability_certificate_document_as_with_work_scope(
-                    &system,
+                let check = checker.check_document_as_with_work_scope(
                     probabilistic.claims(),
                     &item,
                     &bytes,
@@ -2285,8 +2297,7 @@ fn run(
             )
         })
         .and_then(|bytes| {
-            fsl_replay::check_probability_certificate_document_as_with_work_scope(
-                &system,
+            checker.check_document_as_with_work_scope(
                 probabilistic.claims(),
                 &item,
                 &bytes,
@@ -2328,8 +2339,7 @@ fn run(
                 cancel,
                 &work,
             )?;
-            let check = check_probability_certificate_document_as_with_work_scope(
-                &system,
+            let check = checker.check_document_as_with_work_scope(
                 probabilistic.claims(),
                 &item,
                 &bytes,
@@ -2411,6 +2421,7 @@ fn run(
             // induced randomized chain, including cyclic subjects.
             return replay_fair_refutation(
                 &system,
+                &checker,
                 claim,
                 &product,
                 fair_policy,
@@ -2435,6 +2446,7 @@ fn run(
             };
             subsystem::refute(
                 &system,
+                &checker,
                 claim,
                 &product,
                 &policy,
@@ -2483,6 +2495,7 @@ fn run(
         };
         return replay_refutation(
             &system,
+            &checker,
             claim,
             &product,
             &policy,
@@ -2520,6 +2533,7 @@ fn run(
         };
         let subject_of = IntervalSubject {
             system: &system,
+            checker: &checker,
             claims: probabilistic.claims(),
             item: &item,
             product: &product,
@@ -2637,8 +2651,7 @@ fn run(
         )?;
         record_work_checkpoint(ExactWorkPhase::CertificateProduction, &work, true);
         record_work_checkpoint(ExactWorkPhase::CertificateCheck, &work, false);
-        let check = check_probability_certificate_document_as_with_work_scope(
-            &system,
+        let check = checker.check_document_as_with_work_scope(
             claims,
             &item,
             &bytes,
@@ -2853,6 +2866,7 @@ fn complement_dyadic(
 /// What a bounded interval's two documents are written and checked over.
 struct IntervalSubject<'a> {
     system: &'a ModelSystem<'a>,
+    checker: &'a ProbabilityCheckSubject<'a>,
     claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
     item: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
@@ -2975,8 +2989,7 @@ fn settle_interval(
                 cancel,
                 subject_of.work,
             )?;
-            let check = check_probability_certificate_document_as_with_work_scope(
-                subject_of.system,
+            let check = subject_of.checker.check_document_as_with_work_scope(
                 subject_of.claims,
                 subject_of.item,
                 &bytes,
@@ -3439,6 +3452,7 @@ fn witness_charge(
 #[implements("FR-203-AC-31")]
 fn replay_refutation(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -3699,6 +3713,7 @@ fn replay_refutation(
     record_work_checkpoint(ExactWorkPhase::WitnessReplay, work, false);
     let replayed = replay_produced_witness(
         system,
+        checker,
         claim,
         product,
         produced,
@@ -3758,6 +3773,7 @@ fn reach_accepting(product: &ProbProduct, bound: &Bound, target: &[bool]) -> (Ve
 #[implements("FR-203-AC-31")]
 fn replay_fair_refutation(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<crate::exact_probabilistic::SchedulerChoice>],
@@ -3841,6 +3857,7 @@ fn replay_fair_refutation(
             );
             return subsystem::refute(
                 system,
+                checker,
                 claim,
                 product,
                 &deterministic,
@@ -3861,6 +3878,7 @@ fn replay_fair_refutation(
     };
     replay_produced_witness(
         system,
+        checker,
         claim,
         product,
         produced,
@@ -3881,6 +3899,7 @@ fn replay_fair_refutation(
 #[implements("FR-203-AC-32")]
 fn replay_produced_witness(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     produced: impl Into<crate::exact_probabilistic::ProducedRandomizedWitness>,
@@ -4238,7 +4257,7 @@ fn replay_produced_witness(
         tamper(&mut witness);
     }
     finish_replay(
-        replay_witness_with_work_scope(system, &item, &witness, limits, cancel, work),
+        checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)),
         claim,
         system,
         &witness,
@@ -4248,38 +4267,35 @@ fn replay_produced_witness(
     )
 }
 
-fn replay_witness_with_work_scope(
-    system: &ModelSystem<'_>,
-    item: &fsl_package::ObligationIdentity,
-    witness: &ProbabilisticCounterexample,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
+/// The checker's own subject over the package `simulation` is over
+/// (FR-1051 "No producer objects"): the producer hands the checker the
+/// package and the request's inputs, and the checker builds its own
+/// `ModelSystem` from them. The source route builds from the checked package,
+/// the package route from the admitted package's owner; `None` when the
+/// request is over neither.
+///
+/// The build polls `cancel` as the producer's own admission does, and the
+/// caller settles its failure as it settles that admission's.
+pub(super) fn check_subject<'p>(
+    simulation: &ModelSimulationRequest<'p>,
     cancel: &Cancel,
-    work: &WorkScope,
-) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    if let Some(package) = system.source_package() {
-        return replay_probabilistic_witness_with_work_scope(
-            package,
-            system,
-            item,
-            witness,
-            limits,
-            cancel,
-            Some(work),
-        );
+) -> Option<Result<ProbabilityCheckSubject<'p>, AdmissionFailure>> {
+    let input = ProbabilitySubjectInput {
+        packages: simulation.packages,
+        normalization: simulation.normalization,
+        snapshots: simulation.snapshots,
+        initial: simulation.initial.clone(),
+        universes: simulation.universes.clone(),
+        observation: simulation.observation,
+        expansion: simulation.expansion,
+        meter: simulation.meter,
+        emit: simulation.emit,
+    };
+    if let Some(package) = simulation.source_package() {
+        return Some(ProbabilityCheckSubject::from_checked(package, input, cancel));
     }
-    let owner = system
-        .input()
-        .package_owner()
-        .ok_or(ProbabilityWitnessError::Refused)?;
-    replay_probabilistic_witness_from_package_with_work_scope(
-        owner,
-        system,
-        item,
-        witness,
-        limits,
-        cancel,
-        Some(work),
-    )
+    let owner = simulation.input.package_owner()?;
+    Some(ProbabilityCheckSubject::from_package(owner, input, cancel))
 }
 
 /// The report a witness replay settles: refuted on a reproduction, otherwise
@@ -4427,6 +4443,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
 #[allow(clippy::too_many_arguments)]
 fn replay_timed_refutation(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -4502,7 +4519,8 @@ fn replay_timed_refutation(
         Err(report) => return *report,
     };
     replay_timed_paths(
-        system, claim, product, produced, initial, binding, limits, cancel, subject, tamper, work,
+        system, checker, claim, product, produced, initial, binding, limits, cancel, subject,
+        tamper, work,
     )
 }
 
@@ -4513,6 +4531,7 @@ fn replay_timed_refutation(
 #[allow(clippy::too_many_arguments)]
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     produced: crate::exact_probabilistic::ProducedWitness,
@@ -4715,7 +4734,7 @@ fn replay_timed_paths(
         tamper(&mut witness);
     }
     finish_replay(
-        replay_witness_with_work_scope(system, &item, &witness, limits, cancel, work),
+        checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)),
         claim,
         system,
         &witness,

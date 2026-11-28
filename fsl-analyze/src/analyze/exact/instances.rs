@@ -10,15 +10,14 @@ use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
-    check_probability_certificate_document_as_with_work_scope, on_each_outcome_with_work_scope,
-    replay_on_each_witness_with_work_scope, ExactProbBuildIssue, ExactProbabilityCertificate,
+    on_each_outcome_with_work_scope, ExactProbBuildIssue, ExactProbabilityCertificate,
     OnEachOutcome, ProbabilisticCounterexample, ProbabilityDocumentLimits,
 };
 use ix_trace_rs::implements;
 
 use super::{
-    broken, build_refusal, checked_report, document_failure, finish_replay, graph_failure, settled,
-    EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
+    broken, build_refusal, check_subject, checked_report, document_failure, finish_replay,
+    graph_failure, settled, EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
 };
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
@@ -42,6 +41,7 @@ pub(super) fn run(
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
+    let checker = check_subject(&simulation, cancel);
     let admitted = ModelSystem::new_with_cancel(simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
@@ -49,6 +49,11 @@ pub(super) fn run(
     let system = match admitted {
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
+    };
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        None => return broken(),
     };
     let claims = probabilistic.claims();
     let outcome = match on_each_outcome_with_work_scope(
@@ -66,8 +71,7 @@ pub(super) fn run(
     match outcome {
         OnEachOutcome::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
         OnEachOutcome::Holds { document } => {
-            let checked = check_probability_certificate_document_as_with_work_scope(
-                &system,
+            let checked = checker.check_document_as_with_work_scope(
                 claims,
                 &item,
                 &document,
@@ -89,8 +93,7 @@ pub(super) fn run(
             if let Some(tamper) = tamper_witness {
                 tamper(&mut witness);
             }
-            let replayed = match replay_on_each_witness_with_work_scope(
-                &system,
+            let replayed = match checker.replay_on_each_witness_with_work_scope(
                 claims,
                 &item,
                 &witness,

@@ -35,6 +35,7 @@ struct Evidence {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn refute(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -362,7 +363,7 @@ pub(super) fn refute(
     record_work_checkpoint(ExactWorkPhase::WitnessProduction, &work, true);
     record_work_checkpoint(ExactWorkPhase::WitnessReplay, &work, false);
     let report = finish_replay(
-        replay_witness_with_work_scope(system, &item, &witness, limits, cancel, &work),
+        checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(&work)),
         claim,
         system,
         &witness,
