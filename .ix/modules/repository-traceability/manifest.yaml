@@ -2,28 +2,13 @@ manifest_version: 1.0.0
 version: 0.1.0
 name: filament-spec-language-traceability
 description: Repository traceability for the FSL compiler and evaluator
-# Selected automatically at the repository root. Documents live in spec/;
-# Rust source and tests are read from the repository, including tests/.
+# Discovered under .ix/modules alongside the installed artifact modules.
+# Documents live in spec/; source and tests are read from the repository.
 # Run `quire trace --id <criterion>` and `quire matrix` from this root.
 # Use Quoin 0.38.2 or newer for `quoin matrix --repo . --json`.
-# For document schema validation, select the installed artifact modules explicitly;
-# this local module supplies traceability, not the catalog's document schemas.
-artifact_types:
-  - name: FR
-    defaults:
-      id_pattern: FR-{next:03d}
-  - name: NFR
-    defaults:
-      id_pattern: NFR-{next:03d}
-  - name: TC
-    defaults:
-      id_pattern: TC-{next:03d}
-  - name: TestMatrix
-    defaults:
-      id_pattern: TM-{next:03d}
+# Artifact schemas remain owned by the installed catalog; this module only
+# supplies repository traceability declarations.
 traceability:
-  source_exclude:
-    - "**/fixtures/**"
   trace_targets:
     - name: acceptance-criterion
       archetype: FR
