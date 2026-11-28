@@ -695,20 +695,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         )],
     ),
     row(
-        "O-1",
-        Rule::ProducerObject,
-        &[
-            (
-                "probability_certificate.rs",
-                &["fsl-replay/src/probability_certificate.rs"],
-            ),
-            (
-                "probability_certificate/**",
-                &["fsl-replay/src/probability_certificate/**"],
-            ),
-        ],
-    ),
-    row(
         "O-2",
         Rule::ProducerObject,
         &[
@@ -765,28 +751,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         "O-6",
         Rule::ProducerObject,
         &[("contract_check.rs", &["fsl-replay/src/contract_check.rs"])],
-    ),
-    row(
-        "O-7",
-        Rule::ProducerObject,
-        &[
-            (
-                "probability_certificate/document.rs",
-                &["fsl-replay/src/probability_certificate/document.rs"],
-            ),
-            (
-                "probability_certificate/document/mdp.rs",
-                &["fsl-replay/src/probability_certificate/document/mdp.rs"],
-            ),
-            (
-                "probability_certificate/document/long_run.rs",
-                &["fsl-replay/src/probability_certificate/document/long_run.rs"],
-            ),
-            (
-                "probability_certificate/witness.rs",
-                &["fsl-replay/src/probability_certificate/witness.rs"],
-            ),
-        ],
     ),
     row(
         "O-8",
@@ -876,11 +840,11 @@ pub(crate) const FSL: Policy = Policy {
         constructors: &[
             (
                 "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::from_checked",
-                lists::EN5,
+                lists::SUBJECT_ROUTES,
             ),
             (
                 "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::from_package",
-                lists::EN5,
+                lists::SUBJECT_ROUTES,
             ),
         ],
     }],

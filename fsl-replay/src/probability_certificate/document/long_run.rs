@@ -1435,7 +1435,7 @@ pub(in crate::probability_certificate) fn admit(
 
 /// Check with a phase observer while retaining the original caller controls.
 #[cfg(feature = "test-support")]
-pub fn check_long_run_probability_certificate_observing(
+pub(crate) fn check_long_run_probability_certificate_observing(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -1451,7 +1451,7 @@ pub fn check_long_run_probability_certificate_observing(
 
 /// Check using an explicit raw/full identity byte ceiling for resource controls.
 #[cfg(feature = "test-support")]
-pub fn check_long_run_probability_certificate_with_identity(
+pub(crate) fn check_long_run_probability_certificate_with_identity(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,

@@ -24,15 +24,17 @@ pub(super) mod instances;
 #[cfg(feature = "test-support")]
 pub use fairness::BoundedFairProbabilityPhase;
 pub use instances::{
-    on_each_has_instance, on_each_outcome, on_each_outcome_with_work_scope, replay_on_each_witness,
-    replay_on_each_witness_with_work_scope, OnEachOutcome,
+    on_each_has_instance, on_each_outcome, on_each_outcome_with_work_scope, OnEachOutcome,
 };
+pub(crate) use instances::{replay_on_each_witness, replay_on_each_witness_with_work_scope};
 mod key;
 mod mdp;
 #[cfg(feature = "test-support")]
-pub use mdp::{
+pub use mdp::CyclicMdpProbabilityPhase;
+#[cfg(feature = "test-support")]
+pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_observing,
-    check_cyclic_mdp_probability_certificate_with_identity, CyclicMdpProbabilityPhase,
+    check_cyclic_mdp_probability_certificate_with_identity,
 };
 pub use mdp::{
     cyclic_mdp_probability_certificate_document,
@@ -52,9 +54,11 @@ pub use partial::{
 };
 pub(super) mod refutation;
 #[cfg(feature = "test-support")]
-pub use long_run::{
+pub use long_run::LongRunProbabilityPhase;
+#[cfg(feature = "test-support")]
+pub(crate) use long_run::{
     check_long_run_probability_certificate_observing,
-    check_long_run_probability_certificate_with_identity, LongRunProbabilityPhase,
+    check_long_run_probability_certificate_with_identity,
 };
 pub use long_run::{
     long_run_probability_certificate_document,
@@ -2197,7 +2201,7 @@ fn construct_document(
 /// ([`check_probability_certificate_document_as`] with
 /// [`CertificateRole::Claim`]).
 #[implements("FR-201-AC-1")]
-pub fn check_probability_certificate_document(
+pub(crate) fn check_probability_certificate_document(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2222,7 +2226,7 @@ pub fn check_probability_certificate_document(
 /// `kind`; a counterpart is a `lower` or `upper` document that meets its
 /// conditions and no threshold.
 #[implements("FR-1042-AC-1")]
-pub fn check_probability_certificate_document_as(
+pub(crate) fn check_probability_certificate_document_as(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2248,7 +2252,7 @@ pub fn check_probability_certificate_document_as(
 /// Check a document while debiting the item's shared work allowance.
 #[implements("FR-203-AC-30")]
 #[allow(clippy::too_many_arguments)]
-pub fn check_probability_certificate_document_as_with_work_scope(
+pub(crate) fn check_probability_certificate_document_as_with_work_scope(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2275,7 +2279,7 @@ pub fn check_probability_certificate_document_as_with_work_scope(
 /// Observe actual cyclic reward stages while retaining the caller's real control.
 #[cfg(feature = "test-support")]
 #[allow(clippy::too_many_arguments)]
-pub fn check_cyclic_reward_probability_certificate_observing(
+pub(crate) fn check_cyclic_reward_probability_certificate_observing(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2302,7 +2306,7 @@ pub fn check_cyclic_reward_probability_certificate_observing(
 /// Observe the actual bounded fairness checker with caller cancellation tokens.
 #[cfg(feature = "test-support")]
 #[allow(clippy::too_many_arguments)]
-pub fn check_bounded_fair_probability_certificate_observing(
+pub(crate) fn check_bounded_fair_probability_certificate_observing(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,

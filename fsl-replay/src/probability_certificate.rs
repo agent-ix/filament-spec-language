@@ -36,12 +36,12 @@ mod state_predicate;
 pub use bounded::probabilistic_formula_monitor_context;
 mod source;
 mod subject;
-#[cfg(feature = "test-support")]
-pub use subject::PhaseProbe;
-pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub use document::*;
 pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
+#[cfg(feature = "test-support")]
+pub use subject::PhaseProbe;
+pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
 mod timed_axes;
@@ -1545,7 +1545,7 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
 /// package identity is never bound.
 /// Cancellation is polled while binding, enumerating and validating the
 /// certificate; a stop retains the caller's cause and yields no acceptance.
-pub fn check_claim_exact_reachability(
+pub(crate) fn check_claim_exact_reachability(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -1595,7 +1595,11 @@ pub fn probabilistic_claim_identity(
     // ordinal that does not fit.
     let ordinal = u32::try_from(occurrence.origin().ordinal())
         .map_err(|_| ExactProbabilityGraphError::ClaimNotBound)?;
-    Ok(ObligationIdentity::new(occurrence.node().clone(), None, ordinal))
+    Ok(ObligationIdentity::new(
+        occurrence.node().clone(),
+        None,
+        ordinal,
+    ))
 }
 
 fn bind_claim<'a>(

@@ -2234,7 +2234,7 @@ fn fair_upper_bound_failure(
 /// Observe real MDP action, closure and progress work without replacing cancellation.
 #[cfg(feature = "test-support")]
 #[allow(clippy::too_many_arguments)]
-pub fn check_cyclic_mdp_probability_certificate_observing<'a>(
+pub(crate) fn check_cyclic_mdp_probability_certificate_observing<'a>(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -2249,7 +2249,7 @@ pub fn check_cyclic_mdp_probability_certificate_observing<'a>(
 /// Exercise this profile's real owner identity ceiling, without changing wire limits.
 #[cfg(feature = "test-support")]
 #[allow(clippy::too_many_arguments)]
-pub fn check_cyclic_mdp_probability_certificate_with_identity(
+pub(crate) fn check_cyclic_mdp_probability_certificate_with_identity(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,

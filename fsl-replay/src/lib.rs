@@ -499,17 +499,11 @@ pub use probability_certificate::PhaseProbe;
 pub use probability_certificate::{
     admit_acyclic_probabilistic_refutation_subject_with_identity,
     admit_cyclic_eventual_certificate_subject_with_identity,
-    check_bounded_fair_probability_certificate_observing,
-    check_cyclic_mdp_probability_certificate_observing,
-    check_cyclic_mdp_probability_certificate_with_identity,
-    check_cyclic_reward_probability_certificate_observing, BoundedFairProbabilityPhase,
+    BoundedFairProbabilityPhase,
     CyclicMdpProbabilityPhase, RewardProbabilityPhase,
 };
 pub use probability_certificate::{
-    admit_expected_reward_certificate_subject, check_claim_exact_reachability,
-    check_probability_certificate_document, check_probability_certificate_document_as,
-    check_probability_certificate_document_as_with_work_scope,
-    check_probability_certificate_package, check_probability_certificate_source, claim_binding,
+    admit_expected_reward_certificate_subject, check_probability_certificate_package, check_probability_certificate_source, claim_binding,
     conditional_measure_probability_certificate, cyclic_mdp_probability_certificate_document,
     cyclic_mdp_probability_certificate_document_with_work_scope,
     cyclic_mdp_reward_probability_certificate_document,
@@ -528,11 +522,6 @@ pub use probability_certificate::{
     read_long_run_probability_certificate, read_measure_probability_certificate,
     read_probability_certificate, read_probability_proof_document,
     read_weighted_long_run_probability_certificate, region_probability_product_key,
-    replay_on_each_witness, replay_on_each_witness_with_work_scope, replay_probabilistic_undefined,
-    replay_probabilistic_undefined_with_work_scope, replay_probabilistic_witness,
-    replay_probabilistic_witness_from_package,
-    replay_probabilistic_witness_from_package_with_work_scope,
-    replay_probabilistic_witness_with_work_scope,
     vacuous_measure_probability_certificate_document,
     vacuous_measure_probability_certificate_document_with_work_scope,
     weighted_long_run_probability_certificate_document,
@@ -565,8 +554,6 @@ pub use probability_certificate::{
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
     admit_expected_reward_certificate_subject_with_identity,
-    check_long_run_probability_certificate_observing,
-    check_long_run_probability_certificate_with_identity, replay_probabilistic_witness_observing,
     LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase,
 };
 pub use product_action::{
