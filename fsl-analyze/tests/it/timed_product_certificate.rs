@@ -109,7 +109,16 @@ fn retx_over_named(
     declarations: &str,
     claims: &str,
 ) -> World {
-    retx_over_named_bound(object, clocks, operations, guard, reset, declarations, claims, "2 ms")
+    retx_over_named_bound(
+        object,
+        clocks,
+        operations,
+        guard,
+        reset,
+        declarations,
+        claims,
+        "2 ms",
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2829,16 +2838,18 @@ fn a_given_draw_product_over_the_edge_limit_is_refused() {
 
 // --- FR-922 region limits (TC-2491, FR-255) ---------------------------------
 
-fn settle_limited(
-    world: &World,
-    claim: &str,
-    set: impl Fn(&mut ExactProbLimits),
-) -> AnalyzeRecord {
+fn settle_limited(world: &World, claim: &str, set: impl Fn(&mut ExactProbLimits)) -> AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let mut request = request(world, claim);
     set(&mut request.limits);
     let item = exact_probabilistic_item(RequestIndex::new(0), request);
-    analyze_items(&engines, vec![item], &Cancel::new()).remove(0)
+    analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
 }
 
 /// The resident set of this process, in bytes, as the kernel reports it.
@@ -2885,7 +2896,11 @@ fn a_region_subject_over_a_region_limit_settles_limit_reached_naming_the_setting
         let started = std::time::Instant::now();
         let record = settle_limited(&world, "Deadline", |limits| set(limits, admitted));
         let elapsed = started.elapsed();
-        assert_eq!(proved_value(&record), ratio(99, 100), "{limit:?} at {admitted}");
+        assert_eq!(
+            proved_value(&record),
+            ratio(99, 100),
+            "{limit:?} at {admitted}"
+        );
         let bytes = record
             .terminal()
             .and_then(|terminal| terminal.exact_certificate_document())
@@ -2934,6 +2949,7 @@ fn at_the_bound(label: &str, bound: &str, set: impl Fn(&mut ExactProbLimits)) {
         &engines,
         vec![exact_probabilistic_item(RequestIndex::new(0), request)],
         &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
     let elapsed = started.elapsed();
@@ -2975,7 +2991,11 @@ fn a_region_subject_at_the_clock_cap_builds() {
 #[test]
 #[ignore = "heavy: builds a model at the 1048576 clock scale; run alone under a memory cap"]
 fn a_region_subject_at_the_clock_scale_builds() {
-    at_the_bound("max_clock_scale=1048576", "0.00000095367431640625 ms", |limits| {
-        limits.max_clock_scale = 1_048_576;
-    });
+    at_the_bound(
+        "max_clock_scale=1048576",
+        "0.00000095367431640625 ms",
+        |limits| {
+            limits.max_clock_scale = 1_048_576;
+        },
+    );
 }

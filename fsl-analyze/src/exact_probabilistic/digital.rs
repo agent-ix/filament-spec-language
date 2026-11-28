@@ -31,9 +31,9 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_replay::{
-    digital_probability_product_key, DigitalClockKey,
+    digital_probability_product_key, ClaimClock, ClockPlace, Corner, DigitalClockKey,
     DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
-    ProbabilityProductKey, ClaimClock, ClockPlace, Corner, RegionClock, RegionKey,
+    ProbabilityProductKey, RegionClock, RegionKey,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
@@ -523,7 +523,11 @@ fn region_preflight(
         .max()
         .unwrap_or(0);
     for (limit, value, bound) in [
-        (ModelCheckLimit::ExactProbMaxClocks, clocks, limits.max_clocks),
+        (
+            ModelCheckLimit::ExactProbMaxClocks,
+            clocks,
+            limits.max_clocks,
+        ),
         (
             ModelCheckLimit::ExactProbMaxClockScale,
             base_scale,
@@ -2318,12 +2322,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// FR-196 item 1: the quiescent state's one move to its decided
     /// tail-entry state, probability 1, elapsed 0, the key of `state` with the
     /// tail `idle-entry`.
-    fn enter_idle_tail(
-        &mut self,
-        at: usize,
-        state: &DState,
-        planned: &[Planned],
-    ) -> Step<Planned> {
+    fn enter_idle_tail(&mut self, at: usize, state: &DState, planned: &[Planned]) -> Step<Planned> {
         let reached = DState {
             tail: Tail::IdleEntry,
             ..state.clone()
@@ -3547,8 +3546,13 @@ impl<'c> Builder<'_, '_, 'c> {
                 .zip(tail_bound)
                 .is_some_and(|(elapsed, bound)| elapsed <= bound);
             let body = node.truths.last().copied().unwrap_or(false);
-            let accepts =
-                super::tail::plain_deadline_tail_accepts(kind, phase, reachable, body, self.maximise);
+            let accepts = super::tail::plain_deadline_tail_accepts(
+                kind,
+                phase,
+                reachable,
+                body,
+                self.maximise,
+            );
             decided.push((
                 ProbStateId(index),
                 if accepts {

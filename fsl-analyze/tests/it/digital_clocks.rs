@@ -2310,7 +2310,12 @@ fn quiescent_strict_world(claims: &str) -> World {
 fn tail_claims() -> String {
     format!(
         "{}{}",
-        deadline_claim("Eventually", "under every scheduler", "<= 0.5", "eventually"),
+        deadline_claim(
+            "Eventually",
+            "under every scheduler",
+            "<= 0.5",
+            "eventually"
+        ),
         claim_over(
             "Always",
             "under every scheduler",

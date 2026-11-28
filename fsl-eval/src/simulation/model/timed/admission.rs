@@ -230,6 +230,10 @@ pub enum Admission {
 /// The strict claims whose second cause the grid walk decides, each with the
 /// dense-oracle rows that pin its verdict (FR-922 interim, QSL-3495). A strict
 /// claim with any other second cause takes that cause's outcome.
+/// A plain deadline event is not served by this walk: it takes the region
+/// product (`Region(Strict)` routes it to the producer, QSL-3495 6.3), so the
+/// walk stands only for the other forms.
+/// Its rows that name a deadline claim now run on the region product.
 pub const STRICT_GRID_WALK: [(RegionCause, &[&str]); 3] = [
     (
         RegionCause::TimeLock,
@@ -545,6 +549,21 @@ mod tests {
             en5_admission(strict(closed(DelayClass::Free, F::DeadlineEvent, Later))),
             Region(RegionCause::LaterPosition)
         );
+    }
+
+    /// A strict plain deadline event reads `Region(Strict)` under either delay
+    /// class, the route the producer serves, and never a grid-walk second
+    /// cause (QSL-3495 6.3).
+    #[trace("FSpec-FR-421-AC-10")]
+    #[test]
+    fn a_strict_deadline_event_reads_the_region_route() {
+        for delays in [DelayClass::Given, DelayClass::Free] {
+            let strict = RouteConditions {
+                closed: false,
+                ..closed(delays, F::DeadlineEvent, Origin)
+            };
+            assert_eq!(en5_admission(strict), Region(RegionCause::Strict));
+        }
     }
 
     /// Closedness, the delay class and fairness leave digital clocks for

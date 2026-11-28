@@ -7,8 +7,8 @@
 //! target region. Replay never reads it as authority: the checker recomputes
 //! the run from the stated delays (FR-921, ruling Q20).
 
-use filament_exact::{Integer, Rational};
 use crate::exact_probabilistic::ProductAction;
+use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, ModelSystem, TimedSystem};
 use fsl_replay::ClockPlace;
 use fsl_semantics::check::CheckedProbabilisticClaim;
@@ -214,9 +214,7 @@ pub(super) fn places_of(values: &[Rational], caps: &[u64]) -> Option<Vec<ClockPl
         .into_iter()
         .map(|part| match part {
             None => Some(ClockPlace::Saturated),
-            Some((integer, fraction)) if fraction == whole(0) => {
-                Some(ClockPlace::Integer(integer))
-            }
+            Some((integer, fraction)) if fraction == whole(0) => Some(ClockPlace::Integer(integer)),
             Some((integer, fraction)) => {
                 let class = fractions.iter().position(|known| *known == fraction)? + 1;
                 Some(ClockPlace::Open {
