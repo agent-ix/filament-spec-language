@@ -268,7 +268,7 @@ fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
         "post Never using v on Config::ConfigVersion::attemptUpdate { false }\n",
         "Never",
     );
-    assert_eq!(code, 1, "{value}");
+    assert_eq!(code, 10, "{value}");
     let record = &value["model_based_test"];
     assert_eq!(record["result"], "refuted", "{value}");
     assert_eq!(record["retained"]["disposition"], "model-check-failed", "{value}");
@@ -289,7 +289,10 @@ fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
     assert!(execution["operation"].is_object(), "{value}");
     assert_eq!(execution["arguments"], json!([]), "{value}");
     assert_eq!(execution["result"]["type"], "boolean", "{value}");
-    let name = json!("ix://example/config-version/ConfigVersion");
+    // The declaration identity text FR-120 writes for the object type.
+    let name = json!(
+        r#"{"node":"ix://example/config-version/ConfigVersion","package":"example/config-version"}"#
+    );
     for state in ["pre_state", "post_state"] {
         let state = &execution[state];
         assert_eq!(state["type"], "record", "{value}");
@@ -317,10 +320,10 @@ fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
 fn an_undefined_precondition_retains_the_definedness_obligation() {
     use super::request_surface_s1_16::model_based_run_of;
     let (code, value) = model_based_run_of(
-        "pre Defined using v on Config::ConfigVersion::attemptUpdate { 1 / 0 = 1 }\n",
+        "pre Defined using v on Config::ConfigVersion::attemptUpdate { (10 mod convert<Integer>(self.versionNumber)) = 1 }\n",
         "Defined",
     );
-    assert_eq!(code, 1, "{value}");
+    assert_eq!(code, 10, "{value}");
     let counterexample = &value["model_based_test"]["counterexample"];
     assert_eq!(counterexample["type"], "contract-counterexample", "{value}");
     assert_eq!(counterexample["obligation"], "definedness", "{value}");
@@ -340,7 +343,7 @@ fn an_undefined_precondition_retains_the_definedness_obligation() {
 fn an_undefined_postcondition_is_refused_naming_fr190() {
     use super::request_surface_s1_16::model_based_run_of;
     let (code, value) = model_based_run_of(
-        "post Undef using v on Config::ConfigVersion::attemptUpdate { 1 / 0 = 1 }\n",
+        "post Undef using v on Config::ConfigVersion::attemptUpdate { (10 mod convert<Integer>(self.versionNumber)) = 1 }\n",
         "Undef",
     );
     assert_ne!(code, 0, "{value}");
