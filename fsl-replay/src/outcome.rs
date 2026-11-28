@@ -4075,6 +4075,7 @@ pub(crate) fn assert_diagnostic_valid(diagnostic: &OutcomeDiagnostic) -> serde_j
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::OnceLock;
 
     use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
     use ix_trace_rs::trace;
@@ -4419,7 +4420,34 @@ mod tests {
     }
 
     fn json_of(document: &OutcomeDocument) -> Value {
-        serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("is JSON")
+        let bytes = document.to_bytes().expect("encodes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("is JSON");
+        static SCHEMA: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
+        let schema = SCHEMA.get_or_init(|| {
+            let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+            jsonschema::JSONSchema::options()
+                .with_draft(jsonschema::Draft::Draft202012)
+                .compile(&schema)
+                .expect("the schema compiles")
+        });
+        assert!(schema.is_valid(&wire), "{wire}");
+        let decoded = read_outcome_document(&bytes).expect("the full outcome strict-reads");
+        assert_eq!(decoded.as_json(), wire);
+        wire
+    }
+
+    fn assert_outcome_round_trip(document: &OutcomeDocument, expected: Value) {
+        let bytes = document.to_bytes().expect("the outcome writes");
+        let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("the schema compiles");
+        assert!(schema.is_valid(&wire), "{wire}");
+        assert_eq!(wire, expected);
+        let decoded = read_outcome_document(&bytes).expect("the complete document strict-reads");
+        assert_eq!(decoded.as_json(), expected);
     }
 
     #[trace("TC-770", "FR-286-AC-1", "FR-621-AC-1", "FR-267-AC-33")]
@@ -4503,6 +4531,141 @@ mod tests {
             read_outcome_document(&malformed),
             Err(OutcomeReadError::Schema { .. })
         ));
+    }
+
+    #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-1")]
+    #[test]
+    fn filament_outcome_execute_completed_round_trips() {
+        let outcome = run_source(FIXTURE, "seven", &Cancel::new());
+        let document = OutcomeDocument::from_run(&outcome);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": "S6a",
+                "category": "success",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "completed", "value": {"integer": "7"}}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-6", "FR-255-AC-7")]
+    #[test]
+    fn filament_outcome_execute_incomplete_limit_round_trips() {
+        let call = Call {
+            clocks: Default::default(),
+            wire_arguments: Vec::new(),
+            canonical_values: false,
+            snapshot: None,
+            function: "seven".to_owned(),
+            arguments: Vec::new(),
+            accounting: default_accounting(0),
+            supplied: Default::default(),
+            backend: filament_eval::ExecutionBackendChoice::Interpreter,
+            live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
+        };
+        let outcome = run(
+            SourceIdentity::new("agent-ix", "test:outcome"),
+            "fixture".to_owned(),
+            "unit.native",
+            FIXTURE.as_bytes(),
+            &BTreeMap::new(),
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &call,
+            &ObjectEnvironment::default(),
+            &Cancel::new(),
+        )
+        .expect("the bounded call returns an incomplete outcome");
+        let document = OutcomeDocument::from_call(&outcome);
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": "S6a",
+                "category": "incomplete",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "incomplete", "limit": {
+                    "kind": "work_units",
+                    "bound": "0",
+                    "counter": "1",
+                    "field": "work_units",
+                    "setting": "accounting.work_units"
+                }}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-10")]
+    #[test]
+    fn filament_outcome_execute_undefined_round_trips() {
+        let document = OutcomeDocument::from_call(&CallOutcome::Undefined {
+            reason: "sum-out-of-domain",
+            location: None,
+        });
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": "S6a",
+                "category": "undefined",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "undefined", "reason": "sum-out-of-domain"}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-6", "FR-1045-AC-5")]
+    #[test]
+    fn filament_outcome_execute_incomplete_reasons_round_trips() {
+        let reasons = vec![json!({
+            "code": "missing-relationship",
+            "fields": {"required": "{\"declarationIdentity\":\"ix://test/R\"}"}
+        })];
+        let document =
+            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()));
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": null,
+                "category": "incomplete",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "incomplete", "reasons": reasons}
+            }),
+        );
+    }
+
+    #[trace("TC-770", "FR-286-AC-6", "FR-1045-AC-5")]
+    #[test]
+    fn filament_outcome_execute_incomplete_named_limit_round_trips() {
+        let document = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"));
+        assert_outcome_round_trip(
+            &document,
+            json!({
+                "format": "filament-outcome/1",
+                "operation": "execute",
+                "last_stage": null,
+                "category": "incomplete",
+                "items": [],
+                "diagnostics": [],
+                "artifacts": [],
+                "result": {"kind": "incomplete", "limit": "max_records"}
+            }),
+        );
     }
 
     fn text_of(document: &OutcomeDocument) -> String {
