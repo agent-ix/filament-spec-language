@@ -11,8 +11,9 @@
 //! directly over the model's [`StateModel::population_index`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use ix_trace_rs::implements;
 use std::sync::{Arc, OnceLock};
+
+use ix_trace_rs::implements;
 
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
@@ -22,7 +23,6 @@ use filament_contract_model::{
 use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::RelationshipExtent;
-use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackageRecord, FieldMemberRecord, ValueTypeRef};
