@@ -2370,9 +2370,7 @@ fn a_step_for_step_refinement_transfers_previous_and_interval_clauses_proved() {
 #[trace("TC-2920", "FR-1030-AC-12")]
 fn a_refinement_transfer_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
-    use fsl_command::command::{
-        read_refinement_transfer_result, RefinementTransferDocument, RouteResult,
-    };
+    use fsl_command::command::{read_refinement_transfer_result, RefinementTransferDocument};
     use fsl_replay::planner::{StepArm, StepForStep, StepRow};
     use fsl_replay::spine::{NativeRunLimits, NativeRunReadError};
 
@@ -2438,7 +2436,8 @@ fn a_refinement_transfer_result_is_written_and_strictly_read() {
         })
     );
 
-    // A request that refuses at stage `select` is the command-error arm.
+    // A request that refuses at stage `select` is a `native-run-result/2`
+    // document, not a transfer record; the route reader names the format.
     let (_, refusal) = transfer_run_over(
         &[(
             "refinement_transfer",
@@ -2447,12 +2446,14 @@ fn a_refinement_transfer_result_is_written_and_strictly_read() {
         true,
         true,
     );
-    let Ok(RouteResult::CommandError(error)) =
-        read_refinement_transfer_result(&canonical(&refusal), NativeRunLimits::UNBOUNDED)
-    else {
-        panic!("expected the command-error form of {refusal}");
-    };
-    assert_eq!(error.stage(), "select");
+    assert_eq!(refusal["format"], "native-run-result/2");
+    assert!(matches!(
+        read_refinement_transfer_result(&canonical(&refusal), NativeRunLimits::UNBOUNDED),
+        Err(NativeRunReadError::Invalid {
+            member: "format",
+            ..
+        })
+    ));
 }
 
 /// FR-1030-AC-2, AC-5, FR-1020-AC-2: a step-for-step refinement decides its
