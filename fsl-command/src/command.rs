@@ -31,28 +31,28 @@ mod transfer;
 mod wire;
 
 pub use analyze::{
-    analyze, analyze_with_limits, analyze_with_providers, analyze_with_providers_and_limits,
-    prepare_analyze, AnalyzeInput, PreparedAnalyze,
+    AnalyzeInput, PreparedAnalyze, analyze, analyze_with_limits, analyze_with_providers,
+    analyze_with_providers_and_limits, prepare_analyze,
 };
-pub use flow::{analyze_flow_report, FlowAnalyzeError};
+pub use flow::{FlowAnalyzeError, analyze_flow_report};
 pub use fsl_replay::spine::RouteResult;
 pub use limits::{
     CommandLimits, LimitedOperation, MonitorPreparationLimits, OperationMismatch, PreparationBound,
     PreparationRefusal, SettingUnavailable,
 };
 pub use monitor::{
-    monitor, monitor_with_target_preparer, MonitorEvent, MonitorPreparation, MonitorProviders,
-    MonitorSummary, TargetPreparer,
+    MonitorEvent, MonitorPreparation, MonitorProviders, MonitorSummary, TargetPreparer, monitor,
+    monitor_with_target_preparer,
 };
 pub use output::NativeResult;
 pub use replay::replay_with_limits;
-pub use request_shape::{request_example, RequestExampleError};
-pub use tl::{record as tl_record, AtomMapping, TlRecord};
+pub use request_shape::{RequestExampleError, request_example};
+pub use tl::{AtomMapping, TlRecord, record as tl_record};
 pub use wire::{
-    model_based_test_result, read_model_based_test_result, read_refinement_transfer_result,
-    read_tl_lowering_result, refinement_transfer_result, tl_lowering_result,
     ModelBasedTestDocument, ModelBasedTestResultRecord, RefinementTransferDocument,
-    RefinementTransferRecord, TlLoweringDocument, TlLoweringRecord,
+    RefinementTransferRecord, TlLoweringDocument, TlLoweringRecord, model_based_test_result,
+    read_model_based_test_result, read_refinement_transfer_result, read_tl_lowering_result,
+    refinement_transfer_result, tl_lowering_result,
 };
 
 use crate::formal_source::FormalSource;
@@ -423,7 +423,7 @@ fn check_outcome_inner(
             check_source_read_ceiling(inputs.limits.source.source_bytes),
         )?;
         if fsl_semantics::model::intake::is_model_unit_source(source.source().text().as_bytes()) {
-            compile_formal_model_unit(&source)?;
+            compile_formal_model_unit(intake.parser_context(), &source)?;
             return Ok(fsl_replay::OutcomeDocument::new(
                 fsl_replay::Operation::Check,
                 Some(fsl_replay::OutcomeStage::I1),
@@ -432,7 +432,7 @@ fn check_outcome_inner(
         }
         let extension_catalog = extension_catalog(&extensions, &mut intake)?;
         let cancel = filament_exact::Cancel::new();
-        let parsed = match fsl_replay::spine::parse_selecting_extensions(
+        let parsed = match fsl_replay::spine::parse_selecting_extensions_context(
             &fsl_replay::spine::ParseRequest {
                 source: source.source().identity(),
                 path: source.source().path(),
@@ -444,6 +444,7 @@ fn check_outcome_inner(
             },
             inputs.limits.source,
             &cancel,
+            intake.parser_context(),
         ) {
             Ok(parsed) => parsed.into_value(),
             Err(failure) => {
@@ -1523,15 +1524,17 @@ impl RunError {
                 Some(fsl_replay::OutcomeStage::I1),
                 self.category(),
             )
-            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                Some(refusal.cause.as_str()),
-                refusal.code.as_str(),
-                None,
-                refusal.detail.clone(),
-            )
-            .with_selection(
-                fsl_replay::outcome::hint::MissingSelection::of_model_refusal(refusal),
-            )]),
+            .with_diagnostics(vec![
+                OutcomeDiagnostic::new(
+                    Some(refusal.cause.as_str()),
+                    refusal.code.as_str(),
+                    None,
+                    refusal.detail.clone(),
+                )
+                .with_selection(
+                    fsl_replay::outcome::hint::MissingSelection::of_model_refusal(refusal),
+                ),
+            ]),
             RunCause::SynthesisSnapshot { file, record } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
@@ -1887,6 +1890,7 @@ fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
 
 struct Intake<'a> {
     directory: &'a Path,
+    parser: fsl_cst::ParserContext,
     remaining: usize,
     maximum: usize,
     dependent_limit: Option<DependentLimit>,
@@ -1902,6 +1906,10 @@ enum DependentLimit {
 }
 
 impl Intake<'_> {
+    fn parser_context(&self) -> &fsl_cst::ParserContext {
+        &self.parser
+    }
+
     fn additional_file(&mut self) -> Result<()> {
         if self.additional_files == 0 {
             return Err(RunCause::Limit(LimitKind::SelectedFiles {
@@ -3140,6 +3148,8 @@ pub fn compile_outcome(path: &Path) -> std::result::Result<CompileOutcome, Box<R
         RunLimits::default(),
         &RequestOverrides::default(),
         false,
+        #[cfg(feature = "test-support")]
+        None,
     )
 }
 
@@ -3157,7 +3167,14 @@ pub fn compile_outcome_with_overrides(
     path: &Path,
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    compile_outcome_inner(path, RunLimits::default(), overrides, false)
+    compile_outcome_inner(
+        path,
+        RunLimits::default(),
+        overrides,
+        false,
+        #[cfg(feature = "test-support")]
+        None,
+    )
 }
 
 /// Compile with caller-configured request/dependent byte ceilings and request
@@ -3167,7 +3184,26 @@ pub fn compile_outcome_with_limits_and_overrides(
     run_limits: RunLimits,
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    compile_outcome_inner(path, run_limits, overrides, true)
+    compile_outcome_inner(
+        path,
+        run_limits,
+        overrides,
+        true,
+        #[cfg(feature = "test-support")]
+        None,
+    )
+}
+
+/// Compile with an explicit test observer passed through the complete emit route.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn compile_outcome_with_probe(
+    path: &Path,
+    run_limits: RunLimits,
+    overrides: &RequestOverrides<'_>,
+    probe: &mut dyn fsl_package::test_support::EmitProbe,
+) -> std::result::Result<CompileOutcome, Box<RunError>> {
+    compile_outcome_inner(path, run_limits, overrides, true, Some(probe))
 }
 
 fn compile_outcome_inner(
@@ -3175,8 +3211,9 @@ fn compile_outcome_inner(
     run_limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     request_limit_is_configured: bool,
+    #[cfg(feature = "test-support")] mut probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> std::result::Result<CompileOutcome, Box<RunError>> {
-    let result = with_request_limits(path, run_limits.request_bytes, |directory, bytes| {
+    let result = with_request_limits(path, run_limits.request_bytes, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
@@ -3285,7 +3322,7 @@ fn compile_outcome_inner(
                     });
                 }
             }
-            let compiled = compile_formal_model_unit(&sources[0])?;
+            let compiled = compile_formal_model_unit(intake.parser_context(), &sources[0])?;
             let document = fsl_replay::OutcomeDocument::new(
                 fsl_replay::Operation::Package,
                 Some(fsl_replay::OutcomeStage::I1),
@@ -3323,6 +3360,8 @@ fn compile_outcome_inner(
             &sources,
             overrides.limits.map(|_| overrides.spine_limits()).as_ref(),
             integer_division,
+            #[cfg(feature = "test-support")]
+            probe.take(),
         )?;
         outcome.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         if let Some(handoff) = &request.handoff {
@@ -3620,11 +3659,15 @@ fn model_unit_outcome_diagnostic(
 }
 
 fn compile_formal_model_unit(
+    context: &fsl_cst::ParserContext,
     source: &FormalSource,
 ) -> std::result::Result<fsl_semantics::model::intake::CompiledModelUnit, RunCause> {
-    let parsed =
-        fsl_forms::cst::parse_source(source.source().clone(), fsl_forms::cst::Limits::default())
-            .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
+    let parsed = fsl_forms::cst::parse_source(
+        context,
+        source.source().clone(),
+        fsl_forms::cst::Limits::default(),
+    )
+    .map_err(|diagnostic| model_unit_refusal(source.source(), *diagnostic))?;
     fsl_semantics::model::intake::compile_model_unit_with_causes(
         &parsed,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -3703,6 +3746,7 @@ fn package_input_from_formal_sources(
 
 #[ix_trace_rs::string_edge]
 fn package_input_from_selected_models(
+    context: &fsl_cst::ParserContext,
     models: &[wire::Model],
     sources: &[FormalSource],
 ) -> Result<fsl_semantics::model::intake::PackageInput> {
@@ -3719,7 +3763,8 @@ fn package_input_from_selected_models(
                             "native-model-unit/1 requires a model unit with a domain identity",
                         ));
                     }
-                    compile_formal_model_unit(source).map(|compiled| compiled.bytes().to_vec())
+                    compile_formal_model_unit(context, source)
+                        .map(|compiled| compiled.bytes().to_vec())
                 }
                 DOMAIN_PACKAGE_PROFILE => {
                     if fsl_semantics::model::intake::is_model_unit_source(bytes) {
@@ -3768,12 +3813,29 @@ fn complete(
     sources: &[FormalSource],
     supplied_limits: Option<&fsl_replay::spine::SpineLimits>,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<CompileOutcome> {
     let limits = supplied_limits.copied().unwrap_or_default();
     if sources.len() == 1 {
-        return complete_single(request, intake, &sources[0], limits, integer_division);
+        return complete_single(
+            request,
+            intake,
+            &sources[0],
+            limits,
+            integer_division,
+            #[cfg(feature = "test-support")]
+            probe,
+        );
     }
-    complete_units(request, intake, sources, limits, integer_division)
+    complete_units(
+        request,
+        intake,
+        sources,
+        limits,
+        integer_division,
+        #[cfg(feature = "test-support")]
+        probe,
+    )
 }
 
 fn complete_single(
@@ -3782,6 +3844,7 @@ fn complete_single(
     source: &FormalSource,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<CompileOutcome> {
     complete_sources(
         request,
@@ -3790,6 +3853,8 @@ fn complete_single(
         false,
         limits,
         integer_division,
+        #[cfg(feature = "test-support")]
+        probe,
     )
 }
 
@@ -3800,8 +3865,18 @@ fn complete_units(
     sources: &[FormalSource],
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<CompileOutcome> {
-    complete_sources(request, intake, sources, true, limits, integer_division)
+    complete_sources(
+        request,
+        intake,
+        sources,
+        true,
+        limits,
+        integer_division,
+        #[cfg(feature = "test-support")]
+        probe,
+    )
 }
 
 /// Shared request, dependency, parsing, and emission pipeline for one source
@@ -3814,6 +3889,7 @@ fn complete_sources(
     unit_list: bool,
     limits: fsl_replay::spine::SpineLimits,
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    #[cfg(feature = "test-support")] mut probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<CompileOutcome> {
     check_sources(
         request,
@@ -3834,6 +3910,24 @@ fn complete_sources(
          inventory,
          failure| {
             let cancel = filament_exact::Cancel::new();
+            #[cfg(feature = "test-support")]
+            let result = if let Some(probe) = probe.as_mut() {
+                fsl_replay::spine::package_with_temporal_selections_and_probe(
+                    &checked,
+                    selections,
+                    limits.package,
+                    &cancel,
+                    *probe,
+                )
+            } else {
+                fsl_replay::spine::package_with_temporal_selections(
+                    &checked,
+                    selections,
+                    limits.package,
+                    &cancel,
+                )
+            };
+            #[cfg(not(feature = "test-support"))]
             let result = fsl_replay::spine::package_with_temporal_selections(
                 &checked,
                 selections,
@@ -4000,7 +4094,8 @@ fn check_sources<T>(
         .enumerate()
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
-    let packages = package_input_from_selected_models(selected_models, &documents)?;
+    let packages =
+        package_input_from_selected_models(intake.parser_context(), selected_models, &documents)?;
     let libraries = library_sources(request, intake)?;
     // FR-660: read definitions after the program and library sources, under
     // the same aggregate dependent-file ceiling.
@@ -4093,7 +4188,7 @@ fn check_sources<T>(
     let parsed = parse_requests
         .iter()
         .map(|parse_request| {
-            fsl_replay::spine::parse_selecting_extensions(
+            fsl_replay::spine::parse_selecting_extensions_context(
                 parse_request,
                 fsl_replay::spine::ProfileCatalogInput {
                     catalog: &extension_catalog,
@@ -4101,6 +4196,7 @@ fn check_sources<T>(
                 },
                 limits.source,
                 &cancel,
+                intake.parser_context(),
             )
             .map(|stage| stage.into_value())
             .map_err(failure)
@@ -4533,6 +4629,7 @@ fn intake(directory: &Path, counts: FileCounts) -> Result<Intake<'_>> {
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
     Ok(Intake {
+        parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
         remaining: TOTAL_BYTES,
@@ -4548,6 +4645,7 @@ fn intake_with_bytes(directory: &Path, counts: FileCounts, maximum: usize) -> Re
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
     Ok(Intake {
+        parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
         remaining: maximum,
@@ -4567,6 +4665,7 @@ fn intake_with_fixed_bytes(
     let additional_files =
         FILES - counts.programs - counts.models - counts.observations - counts.extensions;
     Ok(Intake {
+        parser: fsl_cst::ParserContext::new(),
         additional_files,
         directory,
         remaining: maximum,
@@ -5140,7 +5239,8 @@ fn prepare_complete_run(
         .enumerate()
         .map(|(index, model)| intake.source(&model.source, &format!("models[{index}].source")))
         .collect::<Result<Vec<_>>>()?;
-    let packages = package_input_from_selected_models(&request.models, &documents)?;
+    let packages =
+        package_input_from_selected_models(intake.parser_context(), &request.models, &documents)?;
     let libraries = request
         .libraries
         .iter()
@@ -5186,7 +5286,7 @@ fn prepare_complete_run(
             bytes: source.source().text().as_bytes(),
         };
         let cancel = filament_exact::Cancel::new();
-        let parsed = fsl_replay::spine::parse_selecting_extensions(
+        let parsed = fsl_replay::spine::parse_selecting_extensions_context(
             &parse_request,
             fsl_replay::spine::ProfileCatalogInput {
                 catalog: &extension_catalog,
@@ -5194,6 +5294,7 @@ fn prepare_complete_run(
             },
             stage_limits.source,
             &cancel,
+            intake.parser_context(),
         )
         .map(|stage| stage.into_value())
         .map_err(
@@ -5347,7 +5448,7 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
         PreparedRun::Function(prepared) => prepared,
         PreparedRun::TlLowering(prepared) => return execute_lowering(*prepared),
         PreparedRun::Package(prepared) => {
-            return package_run::execute_with_settle(*prepared, settle)
+            return package_run::execute_with_settle(*prepared, settle);
         }
         PreparedRun::ModelBasedTest(prepared) => {
             return Ok(RunResult {
@@ -5734,6 +5835,7 @@ mod tests {
         assert!(blank_json["locus"].is_null(), "{blank_json}");
 
         let parsed = fsl_forms::cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("agent-ix", "test:model"),
             "model.fsl",
             b"@",
@@ -5758,8 +5860,8 @@ mod tests {
     #[test]
     #[trace("TC-3154", "FR-621-AC-17")]
     fn a_package_without_a_graph_ends_the_run_with_the_typed_emission_cause() {
-        use fsl_analyze::analyze::document::HeldIdentityError;
         use fsl_analyze::analyze::GraphUnavailable;
+        use fsl_analyze::analyze::document::HeldIdentityError;
         let cause = identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
             Box::new(fsl_package::EmitRefusal::OutputLimit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
@@ -5852,7 +5954,9 @@ mod tests {
                     fsl_package::PackageAdmissionRefusal {
                         limit: None,
                         code: Code::InvalidPackage,
-                        cause: Some("invalid-value".to_owned()),
+                        cause: Some(
+                            filament_contract_model::CheckedPackageRefusalCause::InvalidValue,
+                        ),
                         pointer: Some("/claim_names/2".to_owned()),
                         identity: None,
                         host_allocation_failure: None,

@@ -82,6 +82,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         EN5,
     ),
     (
+        "fsl_replay::probability_certificate::document::check_probability_certificate_document_as_with_work_scope",
+        EN5,
+    ),
+    (
         "fsl_replay::probability_certificate::source::check_probability_certificate_source",
         EN5,
     ),
@@ -122,6 +126,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-19"],
     ),
     (
+        "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_with_work_scope",
+        &["R-19"],
+    ),
+    (
         "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_observing",
         &["R-19"],
     ),
@@ -130,11 +138,23 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-19"],
     ),
     (
+        "fsl_replay::probability_certificate::witness::replay_probabilistic_witness_from_package_with_work_scope",
+        &["R-19"],
+    ),
+    (
         "fsl_replay::probability_certificate::witness::undefined::replay_probabilistic_undefined",
         &["R-20"],
     ),
     (
+        "fsl_replay::probability_certificate::witness::undefined::replay_probabilistic_undefined_with_work_scope",
+        &["R-20"],
+    ),
+    (
         "fsl_replay::probability_certificate::document::instances::replay_on_each_witness",
+        &["R-21"],
+    ),
+    (
+        "fsl_replay::probability_certificate::document::instances::replay_on_each_witness_with_work_scope",
         &["R-21"],
     ),
     (
@@ -315,6 +335,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::long_run::write_weighted_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::mdp::read_probability_proof_document", "C-1"),
     ("fsl_replay::probability_certificate::document::mdp::write_probability_proof_document", "C-1"),
+    ("fsl_replay::probability_certificate::document::mdp::write_probability_proof_document_with_work_scope", "C-1"),
     ("fsl_replay::probability_certificate::document::measure::read_measure_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::measure::write_measure_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_document", "C-1"),
