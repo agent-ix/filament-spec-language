@@ -12,6 +12,16 @@
 //! sums, completion, censoring, the value of a time-locked state and the
 //! terminal payoff from its own readings here. It names no shared monitor or
 //! accumulator type, and EN-5 does not call this code.
+//!
+//! [`WindowQuery::locked`] values a state only once the lock pre-pass has
+//! found it in a zero-time end component with no exit. That search reads
+//! zero-time edges through `timed_axes::edge_is_zero_time`, and it is sound
+//! for window products only because `timed_axes`' `shape()` reads the
+//! `["window", H, w]` slot as a time axis: with every model clock at its
+//! cap, a delay that advances only `w` would otherwise read as zero-time,
+//! and a positive-time closed class would be made a time-lock, valued, and
+//! then pass the absorption search. The absorption search does not make up
+//! for that reading; the `timed_axes` window-slot unit tests guard it.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use filament_exact::{Integer, Rational};
