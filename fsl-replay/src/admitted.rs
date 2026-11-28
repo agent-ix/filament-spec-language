@@ -677,6 +677,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::PackageSources(_)
             | ReplayRefusal::PackageRead(_)
             | ReplayRefusal::CatalogPackage(_)
+            | ReplayRefusal::CatalogUnavailable(_)
             | ReplayRefusal::HostAllocationFailed(_)
             | ReplayRefusal::DependencySources { .. }
             | ReplayRefusal::DependencySelections(_)

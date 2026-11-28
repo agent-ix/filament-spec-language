@@ -436,7 +436,6 @@ fn package_composition_cause(
 /// its admitted package, read through `AnalysisView`, never compiling
 /// source, with the caller's `negotiate` under `cancel` and its deadline.
 /// Each item reads the admitted package form its engine family supports.
-#[implements("FR-110-AC-16")]
 fn run_package(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,
@@ -502,7 +501,7 @@ fn run_package(
             dependencies: &dependencies,
             identities: &identity_bytes,
             equality: equality_bytes.as_deref(),
-            definition_catalog: Some(&definition_catalog),
+            definition_catalog: &definition_catalog,
         },
         subject,
         binding,
@@ -858,7 +857,6 @@ mod package_intake_tests {
 
 /// The request's inputs and the intake that read them, which still charges
 /// the libraries and domain packages compilation reads.
-#[implements("FR-110-AC-16")]
 fn read<'d>(
     directory: &'d Path,
     bytes: &[u8],
@@ -1139,7 +1137,7 @@ fn run_input(
         caller.spine(),
         integer_division,
         None,
-        |_intake, checked, selections, _, packages, libraries, _, _, _, _| {
+        |_intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
             let units = std::iter::once(&source).chain(libraries);
             let settled = settle_items(
                 checked.package(),

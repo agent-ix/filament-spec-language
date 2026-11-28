@@ -361,7 +361,7 @@ fn package_release_backing_admits_task_product_candidates() {
                 dependencies: &[],
                 identities: &identity_bytes,
                 equality: Some(&equality_bytes),
-                definition_catalog: None,
+                definition_catalog: fsl_replay::empty_definition_catalog(),
             },
             subject: fsl_analyze::analyze::document::SubjectSelection::default(),
             binding,

@@ -798,7 +798,7 @@ fn replay_both(
             dependencies: &[],
             identities: &identities,
             equality: Some(&equality),
-            definition_catalog: None,
+            definition_catalog: fsl_replay::empty_definition_catalog(),
         },
         &trace,
         &envelope,

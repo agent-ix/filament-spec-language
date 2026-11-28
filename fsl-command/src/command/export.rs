@@ -10,8 +10,6 @@ mod lower;
 mod map;
 mod request;
 
-use ix_trace_rs::implements;
-
 use super::{
     check_sources, intake_with_bytes, output::NativeResult, output_file, wire, ExportSelection,
     FileCounts, RequestOverrides, Result, RunCause, RunLimits, RunResult,
@@ -583,6 +581,7 @@ fn compile_and_map(
          _libraries,
          models,
          _inventory,
+         definition_catalog,
          failure| {
             let cancel = filament_exact::Cancel::new();
             let result = fsl_replay::spine::package_with_temporal_selections(
@@ -592,10 +591,18 @@ fn compile_and_map(
                 &cancel,
             );
             let emitted = result.map_err(failure)?.into_value();
-            let admitted = fsl_package::admit_checked_package(
-                emitted.package().bytes(),
+            let evidence = fsl_package::checked_package_evidence(
                 &packages,
+                &std::collections::BTreeMap::new(),
+            )
+            .map_err(admission_cause)?;
+            let mut budget = spine_limits.imports.native_join_limits().budget();
+            let admitted = fsl_package::admit_checked_package_with_catalog(
+                emitted.package().bytes(),
+                &evidence,
+                definition_catalog,
                 overrides.spine_limits().imports,
+                &mut budget,
             )
             .map_err(admission_cause)?;
             let graph = checked.package().graph();
@@ -823,9 +830,10 @@ fn assembled(
 
 /// The cause of an admission refusal of the compiled package: the refusal's
 /// own catalogued code, typed cause and pointer, and the identity at fault.
-#[implements("FR-110-AC-16")]
 fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
-    if let Some(failure) = refusal.host_allocation_failure {
+    if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
+        refusal.reader_failure.as_ref()
+    {
         return RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
             cause: None,
@@ -834,6 +842,16 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
                 "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
                 failure.stage, failure.requested, failure.consumed
             ),
+        };
+    }
+    if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
+        refusal.reader_failure.as_ref()
+    {
+        return RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::RuntimeInvariant,
+            cause: Some("operation-catalog-unavailable".to_owned()),
+            pointer: None,
+            message: format!("operation-catalog-unavailable: {error}"),
         };
     }
     let cause = refusal.reader_cause();
@@ -991,7 +1009,7 @@ mod tests {
                 cause: Some(filament_contract_model::CheckedPackageRefusalCause::InvalidValue),
                 pointer: Some("/claim_names/2".to_owned()),
                 identity: None,
-                host_allocation_failure: None,
+                reader_failure: None,
             });
             assert_eq!(cause.code(), code);
             let message = cause.to_string();

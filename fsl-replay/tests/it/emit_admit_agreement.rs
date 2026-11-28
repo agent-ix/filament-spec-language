@@ -61,6 +61,20 @@ fn emit(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
     Ok(spine::package(&checked, PackageLimits::default(), &cancel)?.into_value())
 }
 
+fn admit_with_catalog(
+    bytes: &[u8],
+    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    limits: fsl_package::V2ReadLimits,
+) -> Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal> {
+    let evidence = fsl_package::checked_package_evidence(&BTreeMap::new(), &BTreeMap::new())
+        .expect("empty evidence admits");
+    let mut budget = limits
+        .native_join_limits()
+        .budget()
+        .with_read_storage_limit(u64::MAX);
+    fsl_package::admit_checked_package_with_catalog(bytes, &evidence, catalog, limits, &mut budget)
+}
+
 fn read(emitted: &EmittedUnit) -> CheckedPackageDispatchResult {
     read_checked_package(
         emitted.package().bytes(),
@@ -232,9 +246,8 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         refusal.cause,
         Some(filament_contract_model::CheckedPackageRefusalCause::OperationLawMismatch)
     );
-    let catalog_refusal = fsl_package::admit_checked_package_with_catalog(
+    let catalog_refusal = admit_with_catalog(
         &unlisted_bytes,
-        &BTreeMap::new(),
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
@@ -283,9 +296,8 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
 fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile d = \"filament.value.integer-division.floor/v1\";\nfunction q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\n";
     let emitted = emit(SOURCE).expect("emit floor law package");
-    fsl_package::admit_checked_package_with_catalog(
+    admit_with_catalog(
         emitted.package().bytes(),
-        &BTreeMap::new(),
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
@@ -304,9 +316,8 @@ fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
         .expect("floor law row");
     row["identity"] = "filament.value.integer-division.ceiling/v1".into();
     let bytes = serde_json::to_vec(&value).expect("serialize lock-only mutation");
-    let refusal = fsl_package::admit_checked_package_with_catalog(
+    let refusal = admit_with_catalog(
         &bytes,
-        &BTreeMap::new(),
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
@@ -327,9 +338,8 @@ fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
         "test:uncatalogued-first-row".into();
     two_defects["lock"]["definition_selections"][index]["authority"] = "another-authority".into();
     let bytes = serde_json::to_vec(&two_defects).expect("serialize two defects");
-    let refusal = fsl_package::admit_checked_package_with_catalog(
+    let refusal = admit_with_catalog(
         &bytes,
-        &BTreeMap::new(),
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
@@ -348,9 +358,8 @@ fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
     wrong_authority["lock"]["definition_selections"][index]["authority"] =
         "another-authority".into();
     let bytes = serde_json::to_vec(&wrong_authority).expect("serialize authority mutation");
-    let refusal = fsl_package::admit_checked_package_with_catalog(
+    let refusal = admit_with_catalog(
         &bytes,
-        &BTreeMap::new(),
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )
@@ -371,9 +380,8 @@ fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
             .identity()
             .into();
     let bytes = serde_json::to_vec(&wrong_role).expect("serialize layer-role mutation");
-    let refusal = fsl_package::admit_checked_package_with_catalog(
+    let refusal = admit_with_catalog(
         &bytes,
-        &BTreeMap::new(),
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         fsl_package::V2ReadLimits::bounded(u64::MAX),
     )

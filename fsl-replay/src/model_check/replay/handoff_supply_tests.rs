@@ -164,7 +164,7 @@ fn admit(
         dependencies,
         identities: &root.identity_bytes,
         equality: Some(&root.equality_bytes),
-        definition_catalog: None,
+        definition_catalog: crate::empty_definition_catalog(),
     }
     .admit_package(
         &root.bytes,
@@ -194,7 +194,7 @@ fn replay_handoff_applies_the_supplied_definition_catalog() {
         dependencies: &[],
         identities: &root.identity_bytes,
         equality: Some(&root.equality_bytes),
-        definition_catalog: Some(&catalog),
+        definition_catalog: &catalog,
     }
     .admit_package(
         &root.bytes,
@@ -220,7 +220,7 @@ fn replay_handoff_applies_the_supplied_definition_catalog() {
             dependencies: &[],
             identities: &root.identity_bytes,
             equality: Some(&root.equality_bytes),
-            definition_catalog: Some(&catalog),
+            definition_catalog: &catalog,
         }
         .admit_package(
             &bytes,

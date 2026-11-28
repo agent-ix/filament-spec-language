@@ -373,16 +373,30 @@ pub mod test_support {
                 observer,
             }
         }
-        pub fn force_repeated_operand_rewrite(&mut self) { self.repeated_operand_rewrite = true; }
-        pub fn force_repeated_read_index_rewrite(&mut self) { self.repeated_read_index_rewrite = true; }
-        pub fn force_repeated_compile_index_rewrites(&mut self) { self.repeated_compile_index_rewrites = true; }
+        pub fn force_repeated_operand_rewrite(&mut self) {
+            self.repeated_operand_rewrite = true;
+        }
+        pub fn force_repeated_read_index_rewrite(&mut self) {
+            self.repeated_read_index_rewrite = true;
+        }
+        pub fn force_repeated_compile_index_rewrites(&mut self) {
+            self.repeated_compile_index_rewrites = true;
+        }
     }
 
     impl crate::emit::EmitProbe for EmissionProbe<'_> {
-        fn repeated_operand_rewrite(&self) -> bool { self.repeated_operand_rewrite }
-        fn repeated_read_index_rewrite(&self) -> bool { self.repeated_read_index_rewrite }
-        fn repeated_compile_index_rewrites(&self) -> bool { self.repeated_compile_index_rewrites }
-        fn event(&mut self, event: crate::emit::EmitProbeEvent<'_>) { (self.observer)(event); }
+        fn repeated_operand_rewrite(&self) -> bool {
+            self.repeated_operand_rewrite
+        }
+        fn repeated_read_index_rewrite(&self) -> bool {
+            self.repeated_read_index_rewrite
+        }
+        fn repeated_compile_index_rewrites(&self) -> bool {
+            self.repeated_compile_index_rewrites
+        }
+        fn event(&mut self, event: crate::emit::EmitProbeEvent<'_>) {
+            (self.observer)(event);
+        }
     }
 }
 
@@ -549,8 +563,7 @@ pub use dependency_artifact::DependencyArtifact;
 pub use package_admission::{
     admit_checked_package, admit_checked_package_with_budget, admit_checked_package_with_catalog,
     admit_checked_package_with_dependencies, admit_checked_package_with_evidence,
-    admit_checked_package_with_evidence_and_catalog, checked_package_evidence,
-    PackageAdmissionRefusal,
+    checked_package_evidence, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(feature = "std")]
 mod native_join_failure;

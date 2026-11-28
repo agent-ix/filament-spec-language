@@ -270,7 +270,7 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
             dependencies,
             identities: &root.identity_bytes,
             equality: Some(&root.equality_bytes),
-            definition_catalog: None,
+            definition_catalog: fsl_replay::empty_definition_catalog(),
         },
         &subject,
         ReplayLimits::default(),

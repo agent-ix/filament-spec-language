@@ -10,8 +10,6 @@
 //! [`fsl_package::BarePackage`] of the admitted package. No source is read or
 //! compiled, and no refusal falls back to source.
 
-use ix_trace_rs::implements;
-
 use std::path::Path;
 
 use fsl_replay::CertificationPolicy;
@@ -146,9 +144,10 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 /// The request-stage refusal of a package the strict reader refused, with
 /// the reader's pointer under `/request/package` (FR-1039).
 #[ix_trace_rs::string_edge]
-#[implements("FR-110-AC-16")]
 fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
-    if let Some(failure) = refusal.host_allocation_failure {
+    if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
+        refusal.reader_failure.as_ref()
+    {
         return RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
             cause: None,
@@ -157,6 +156,16 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
                 "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
                 failure.stage, failure.requested, failure.consumed
             ),
+        };
+    }
+    if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
+        refusal.reader_failure.as_ref()
+    {
+        return RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::RuntimeInvariant,
+            cause: Some("operation-catalog-unavailable".to_owned()),
+            pointer: None,
+            message: format!("operation-catalog-unavailable: {error}"),
         };
     }
     let cause = refusal.reader_cause();
@@ -594,6 +603,149 @@ fn execute_clause(
     output::clause_report(report, &work.selection)
 }
 
+#[cfg(test)]
+mod reader_failure_tests {
+    use super::{package_refusal, RunCause};
+    use filament_contract_model::{
+        CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
+        CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
+        CheckedPackageRefusalCause, NativeJoinLocus, NativeJoinLocusSource,
+        PackageReadDeniedCharge, PackageReadResource, PackageReadStage,
+    };
+    use fsl_foundation::Code;
+    use fsl_package::{
+        PackageAdmissionReaderFailure as Failure, PackageAdmissionRefusal as Refusal,
+    };
+    use ix_trace_rs::trace;
+
+    fn refusal(failure: Failure, code: Code, cause: Option<CheckedPackageRefusalCause>) -> Refusal {
+        Refusal {
+            limit: None,
+            code,
+            cause,
+            pointer: None,
+            identity: None,
+            reader_failure: Some(failure),
+        }
+    }
+
+    fn reader_failures() -> Vec<(&'static str, Refusal, Code, Option<&'static str>)> {
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
+            form: "package_bytes",
+        };
+        let denied = PackageReadDeniedCharge {
+            resource: PackageReadResource::Work,
+            amount: 1,
+        };
+        vec![
+            (
+                "catalog unavailable",
+                refusal(
+                    Failure::CatalogUnavailable(CatalogReadError::new(
+                        "operations[0].kind",
+                        "injected catalog failure",
+                    )),
+                    Code::RuntimeInvariant,
+                    None,
+                ),
+                Code::RuntimeInvariant,
+                Some("operation-catalog-unavailable"),
+            ),
+            (
+                "reader incomplete",
+                refusal(
+                    Failure::Incomplete(CheckedPackageIncomplete {
+                        limit_kind: CheckedPackageLimit::Bytes,
+                        limit: 1,
+                        consumed: 1,
+                        path: None,
+                    }),
+                    Code::ResourceExhausted,
+                    None,
+                ),
+                Code::ResourceExhausted,
+                None,
+            ),
+            (
+                "budget incomplete",
+                refusal(
+                    Failure::BudgetIncomplete(CheckedPackageBudgetIncomplete {
+                        denied: PackageReadDeniedCharge {
+                            resource: PackageReadResource::Work,
+                            amount: 1,
+                        },
+                        limit: 0,
+                        consumed: 0,
+                        path: None,
+                    }),
+                    Code::StageLimitExceeded,
+                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+                ),
+                Code::StageLimitExceeded,
+                Some("insufficient-next-charge"),
+            ),
+            (
+                "diagnostic budget exhausted",
+                refusal(
+                    Failure::Exhausted(CheckedPackageReadExhausted {
+                        denied,
+                        configured_bound: 0,
+                        locus,
+                        pending: None,
+                    }),
+                    Code::StageLimitExceeded,
+                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+                ),
+                Code::StageLimitExceeded,
+                Some("insufficient-next-charge"),
+            ),
+            (
+                "host allocation failed",
+                refusal(
+                    Failure::HostAllocationFailed(CheckedPackageHostAllocationFailed {
+                        stage: PackageReadStage::Envelope,
+                        locus,
+                        requested: 32,
+                        consumed: 64,
+                    }),
+                    Code::RuntimeInvariant,
+                    None,
+                ),
+                Code::RuntimeInvariant,
+                None,
+            ),
+        ]
+    }
+
+    /// The native-run file route preserves each typed reader outcome in its
+    /// request result, including the non-package catalog skew.
+    #[trace("FR-110-AC-16")]
+    #[test]
+    fn file_route_keeps_each_typed_reader_failure_class() {
+        for (kind, refusal, expected_code, expected_cause) in reader_failures() {
+            let cause = package_refusal(refusal);
+            let RunCause::AnalyzePackage {
+                code,
+                cause: actual_cause,
+                pointer,
+                message,
+            } = cause
+            else {
+                panic!("{kind} must remain a typed package outcome");
+            };
+            assert_eq!(code, expected_code, "{kind}");
+            assert_eq!(actual_cause.as_deref(), expected_cause, "{kind}");
+            assert_eq!(
+                pointer.is_some(),
+                expected_code != Code::RuntimeInvariant,
+                "{kind}"
+            );
+            assert!(!message.is_empty(), "{kind}");
+        }
+    }
+}
+
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
@@ -743,7 +895,6 @@ pub(super) fn admit(
 /// [`admit`] reading the observation files `files` beside the package, as the
 /// source route reads the observations of a `clause` request: each file once,
 /// counted against the same selected-file and byte ceilings.
-#[implements("FR-110-AC-16")]
 pub(super) fn admit_files(
     directory: &Path,
     request: &wire::Request,
@@ -862,11 +1013,18 @@ pub(super) fn admit_files(
             )
         }
         Selected::File(_) => {
+            let evidence = fsl_package::checked_package_evidence(
+                &supplied,
+                &std::collections::BTreeMap::new(),
+            )
+            .map_err(package_refusal)?;
+            let mut budget = limits.native_join_limits().budget();
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
-                &supplied,
+                &evidence,
                 &definition_catalog,
                 limits,
+                &mut budget,
             )
             .map_err(package_refusal)?;
             for (index, identity) in supplied.keys().enumerate() {
@@ -882,13 +1040,7 @@ pub(super) fn admit_files(
             }
             let equality =
                 read_equality_file(directory, &mut intake, equality_file.as_deref(), &admitted)?;
-            (
-                admitted,
-                None,
-                equality,
-                limits.native_join_limits().budget(),
-                Vec::new(),
-            )
+            (admitted, None, equality, budget, Vec::new())
         }
     };
     let sources = request
@@ -1055,7 +1207,6 @@ pub(super) fn execute_with_settle(
     execute_inner(prepared, Some(settle))
 }
 
-#[implements("FR-110-AC-16")]
 #[ix_trace_rs::string_edge]
 fn execute_inner(
     prepared: PreparedPackageRun,
@@ -1444,7 +1595,7 @@ fn settle_value_call(
                 dependencies,
                 identities: &identity_bytes,
                 equality: None,
-                definition_catalog: Some(definition_catalog),
+                definition_catalog,
             },
             binding: subject.binding(packages, &documents),
             subject,
