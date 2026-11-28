@@ -673,12 +673,19 @@ impl ModelBasedTestResultRecord {
                 Err(format!("unexpected member `{member}`"))
             }
         };
-        present("operations", self.operations.is_some(), state_model)?;
-        present("coverage", self.coverage.is_some(), state_model)?;
-        present(
+        let beside = if state_model {
+            "`limits.max_trace_length` is present"
+        } else {
+            "`limits.max_trace_length` is absent"
+        };
+        let state_member = |member: &'static str, found: bool| {
+            present(member, found, state_model).map_err(|error| format!("{error}: {beside}"))
+        };
+        state_member("operations", self.operations.is_some())?;
+        state_member("coverage", self.coverage.is_some())?;
+        state_member(
             "provenance.value_bound_cuts",
             self.provenance.value_bound_cuts.is_some(),
-            state_model,
         )?;
         let operations_null = matches!(self.operations, Some(None));
         let coverage_null = matches!(self.coverage, Some(None));

@@ -265,7 +265,7 @@ fn the_strict_reader_refuses_a_record_that_deviates_from_the_table() {
 fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
     use super::request_surface_s1_16::model_based_run_of;
     let (code, value) = model_based_run_of(
-        "post Never using g on Config::ConfigVersion::attemptUpdate { false }\n",
+        "post Never using v on Config::ConfigVersion::attemptUpdate { false }\n",
         "Never",
     );
     assert_eq!(code, 1, "{value}");
@@ -317,7 +317,7 @@ fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
 fn an_undefined_precondition_retains_the_definedness_obligation() {
     use super::request_surface_s1_16::model_based_run_of;
     let (code, value) = model_based_run_of(
-        "pre Defined using g on Config::ConfigVersion::attemptUpdate { 1 / 0 = 1 }\n",
+        "pre Defined using v on Config::ConfigVersion::attemptUpdate { 1 / 0 = 1 }\n",
         "Defined",
     );
     assert_eq!(code, 1, "{value}");
@@ -340,7 +340,7 @@ fn an_undefined_precondition_retains_the_definedness_obligation() {
 fn an_undefined_postcondition_is_refused_naming_fr190() {
     use super::request_surface_s1_16::model_based_run_of;
     let (code, value) = model_based_run_of(
-        "post Undef using g on Config::ConfigVersion::attemptUpdate { 1 / 0 = 1 }\n",
+        "post Undef using v on Config::ConfigVersion::attemptUpdate { 1 / 0 = 1 }\n",
         "Undef",
     );
     assert_ne!(code, 0, "{value}");
