@@ -278,7 +278,10 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   call sites it covers, and the check SHALL fail, naming the entry, when a
   count rises. A count that falls is updated in the same change; an entry
   whose count reaches zero is stale (AC-7). The recorded sharing therefore
-  only shrinks. The implementation is a later commit of the block.
+  only shrinks. A call site is a distinct file and line that names the item
+  from the code the entry concerns (checker code for shared semantics,
+  producer and settling code for a producer call, the check entry's
+  parameters for a producer object).
 
 ### Recorded exceptions
 
@@ -289,10 +292,8 @@ the row's entries, and the row when none is left, in the same change. No
 other exception is allowed.
 
 The check's data records items and, for each entry, a call-site count (see
-"Removal order and call-site counts"), not calling files. Until the count is
-implemented, a new caller of an item a row already records passes the check
-and the review of the change that adds the caller refuses it; from then on a
-new caller raises the count and fails the check.
+"Removal order and call-site counts"), not calling files. A new caller of an
+item a row already records raises the count and fails the check (AC-23).
 
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
