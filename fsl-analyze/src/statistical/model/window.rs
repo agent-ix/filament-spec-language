@@ -552,12 +552,18 @@ impl Shared<'_, '_, '_> {
                     let Some(predicate) = formula.condition(id.index()) else {
                         return Err(broken());
                     };
-                    let readings = match shared
-                        .system
-                        .state_predicates(run.state.discrete(), &[(predicate, over)])
-                    {
+                    let readings = match shared.system.state_predicates_with_cancel(
+                        run.state.discrete(),
+                        &[(predicate, over)],
+                        &shared.cancel,
+                    ) {
                         Ok(readings) => readings,
-                        Err(_) => return Ok(None),
+                        Err(stop) => {
+                            return Err(shared
+                                .cancel
+                                .cause()
+                                .map_or(SampleHalt::Expansion(stop), SampleHalt::Cancelled));
+                        }
                     };
                     match readings.first() {
                         Some(PredicateReading::True) => true,
