@@ -1037,7 +1037,26 @@ fn check_clause_typed(
         self_slot: 0,
         result_slot: has_result.then_some(1),
     });
-    let body = typer.infer(form.body, Some(&ValueType::Boolean), location)?;
+    // FSpec FR-154-AC-31: the fields a postcondition's operation modifies,
+    // with the unit bounds of each, for its assignments `self.f = c`.
+    let mut assigned = Vec::new();
+    if let (StateClauseKind::Postcondition, Some(operation)) = (form.kind, form.operation) {
+        for key in operation.declaration.effect().written_fields() {
+            let bounds = input.scope.field_bounds(&key.node);
+            let name = input
+                .models
+                .iter()
+                .find_map(|model| model.original_member_name(key));
+            if let (Some(name), false) = (name, bounds.is_empty()) {
+                assigned.push((name.to_owned(), bounds.to_vec()));
+            }
+        }
+    }
+    let body = if assigned.is_empty() {
+        typer.infer(form.body, Some(&ValueType::Boolean), location)?
+    } else {
+        typer.infer_assigning(form.body, Some(&ValueType::Boolean), location, &assigned)?
+    };
     if body.root().value_type() != &ValueType::Boolean {
         return Err(SemanticCheckRefusal {
             location: location.clone(),

@@ -3339,6 +3339,7 @@ mod write;
 pub(crate) use relationships::ModelFacts;
 
 pub use document::{admit_record_sample, unit_id_named, unit_name_of, ObservationRole};
+pub(crate) use document::unit_name;
 use document::{read_document, DocumentKind};
 pub use encode::ValueEncoder;
 pub use extents::{

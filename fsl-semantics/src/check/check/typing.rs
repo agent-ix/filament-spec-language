@@ -1162,7 +1162,7 @@ impl<'a> Typer<'a> {
         ))?;
         let root = self.push(root);
         for bound in bounds {
-            self.admit_written(Some(root), bound)?;
+            self.admit_written(Some(root), bound, bounds)?;
         }
         Ok(std::mem::take(&mut self.body).finish_pushed())
     }
@@ -1200,6 +1200,68 @@ impl<'a> Typer<'a> {
             location.clone(),
         ))?;
         Ok(std::mem::take(&mut self.body).finish(root))
+    }
+
+    /// [`Self::infer`] where, in a postcondition, an equation `self.f = c` in
+    /// a conjunct writes the field `f` of `assigned` (an operation's modified
+    /// field with its unit bounds): a constant `c` satisfies them
+    /// (FSpec FR-154-AC-31's postcondition assignment). Any other use of
+    /// `self.f` is a comparison and is not refused.
+    #[implements("FSpec-FR-154-AC-31")]
+    pub(crate) fn infer_assigning(
+        &mut self,
+        expression: &Expression,
+        hint: Option<&ValueType>,
+        location: &Location,
+        assigned: &[(String, Vec<MemberBound>)],
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
+        let root = self.run(Goal::Infer(
+            expression.root(),
+            hint.map(Cow::Borrowed),
+            location.clone(),
+        ))?;
+        let root = self.push(root);
+        let self_slot = self.state.as_ref().map(|state| state.self_slot);
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            let Some(held) = self.body.get(id) else {
+                continue;
+            };
+            match &held.kind {
+                NodeKind::Connective(Connective::And, _, left, right) => {
+                    pending.extend([*right, *left]);
+                }
+                NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
+                    for (field, written) in [(*left, *right), (*right, *left)] {
+                        let Some(NodeKind::Attribute {
+                            reference,
+                            field: written_field,
+                            ..
+                        }) = self.body.get(field).map(|node| &node.kind)
+                        else {
+                            continue;
+                        };
+                        let is_self = matches!(
+                            self.body.get(*reference).map(|node| &node.kind),
+                            Some(NodeKind::Local(slot)) if Some(*slot) == self_slot
+                        );
+                        let Some((_, bounds)) = assigned
+                            .iter()
+                            .find(|(name, _)| *name == written_field.name)
+                        else {
+                            continue;
+                        };
+                        if is_self {
+                            for bound in bounds {
+                                self.admit_written(Some(written), bound, bounds)?;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(std::mem::take(&mut self.body).finish_pushed())
     }
 
     /// Type `expression`, then convert it to `unit_of` when both are
@@ -1333,7 +1395,14 @@ impl<'a> Typer<'a> {
                     .and_then(|position| arguments.get(position).copied()),
                 _ => None,
             };
-            self.admit_written(written, bound)?;
+            let position: Vec<MemberBound> = self
+                .scope
+                .slot_bounds(declaration)
+                .iter()
+                .filter(|other| other.path == bound.path)
+                .cloned()
+                .collect();
+            self.admit_written(written, bound, &position)?;
         }
         Ok(())
     }
@@ -1345,6 +1414,7 @@ impl<'a> Typer<'a> {
         &self,
         written: Option<NodeId>,
         bound: &MemberBound,
+        position: &[MemberBound],
     ) -> Result<(), SemanticCheckRefusal> {
         let mut pending: Vec<NodeId> = written.into_iter().collect();
         while let Some(id) = pending.pop() {
@@ -1360,6 +1430,7 @@ impl<'a> Typer<'a> {
                             constraint: bound.constraint.clone(),
                             keyword: bound.keyword(),
                             bound: bound.canonical_bound(),
+                            expected: self.expected_type(&held.value_type, position),
                         },
                     ));
                 }
@@ -1382,6 +1453,37 @@ impl<'a> Typer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The bounded quantity type a position under `bounds` expects, spelled
+    /// `Quantity<u>[min, max]` by the unit of `written` and the tightest
+    /// bound of each keyword, `*` for an absent one (FSpec FR-154-AC-31).
+    fn expected_type(&self, written: &ValueType, bounds: &[MemberBound]) -> String {
+        let unit = match written {
+            ValueType::Quantity(unit) => {
+                crate::model::observation::unit_name(self.scope.types(), unit.clone())
+            }
+            _ => None,
+        };
+        let tightest = |upper: bool| {
+            bounds
+                .iter()
+                .filter(|bound| bound.upper == upper)
+                .reduce(|kept, bound| {
+                    if (bound.bound > kept.bound) == !upper {
+                        bound
+                    } else {
+                        kept
+                    }
+                })
+                .map_or_else(|| "*".to_owned(), MemberBound::canonical_bound)
+        };
+        format!(
+            "Quantity<{}>[{}, {}]",
+            unit.unwrap_or_default(),
+            tightest(false),
+            tightest(true)
+        )
     }
 
     /// The magnitude of an exact constant quantity expression: literals under
@@ -3319,7 +3421,7 @@ impl<'a> Typer<'a> {
                     by_source.into_iter().map(|(_, pair)| pair).unzip();
                 for (argument, bounds) in typed.iter().zip(&bounds) {
                     for bound in bounds {
-                        self.admit_written(Some(*argument), bound)?;
+                        self.admit_written(Some(*argument), bound, bounds)?;
                     }
                 }
                 application
@@ -4030,7 +4132,7 @@ impl<'a> Typer<'a> {
                 let body = typed;
                 let value = self.push(value);
                 for bound in &bounds {
-                    self.admit_written(Some(value), bound)?;
+                    self.admit_written(Some(value), bound, &bounds)?;
                 }
                 let value_type = match branches {
                     Branches::Expected(expected) => expected.into_type(),

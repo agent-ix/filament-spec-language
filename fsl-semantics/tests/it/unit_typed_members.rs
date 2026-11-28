@@ -1090,10 +1090,18 @@ fn check_against_alias_bound(
     functions: &str,
 ) -> Option<(fsl_semantics::check::SemanticCheckRefusal, String)> {
     let document = bounded_document(vec![bound("D", "max", "3", &node("D"))], Vec::new());
+    check_over(&document, functions)
+}
+
+/// [`check_against_alias_bound`] over any `document`.
+fn check_over(
+    document: &[u8],
+    functions: &str,
+) -> Option<(fsl_semantics::check::SemanticCheckRefusal, String)> {
     let body = format!("{UNITS}{functions}\n");
-    let declarations = admit_and_assemble_with_body(&document, &body).expect("assembles");
+    let declarations = admit_and_assemble_with_body(document, &body).expect("assembles");
     let regions = declarations.regions();
-    let (text, _) = config_unit_with_profiles(&document, "", &body);
+    let (text, _) = config_unit_with_profiles(document, "", &body);
     let refusals = match declarations.check(
         CheckMode::Linked,
         filament_semantic_value::checking::CheckingLimits::default(),
@@ -1137,6 +1145,7 @@ fn assert_alias_bound_at(accepted: &[String], refused: &[String]) {
                 },
                 keyword: "max",
                 bound: "3".to_owned(),
+                expected: "Quantity<ms>[*, 3]".to_owned(),
             },
             "{function}"
         );
@@ -1202,4 +1211,199 @@ fn a_constant_beyond_an_alias_bound_is_refused_as_a_source_result() {
             function("2 ms * 2"),
         ],
     );
+}
+
+/// FSpec FR-154-AC-31's alias `Level` (here `D`) of `ms` under `min` `0` and
+/// `max` `10`, whose operation `measure` modifies `d`, now a required field.
+fn level_document(constraints: &[(&str, &str)]) -> Vec<u8> {
+    let bounds = constraints
+        .iter()
+        .map(|(keyword, value)| bound("D", keyword, value, &node("D")))
+        .collect();
+    let mut document: Value =
+        serde_json::from_slice(&bounded_document(bounds, Vec::new())).expect("JSON");
+    let owner = document["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|definition| definition["identity"] == node("ConfigVersion"))
+        .expect("ConfigVersion");
+    owner["operations"][0]["frame"]["modifies"] = json!([node("ConfigVersion/d")]);
+    let field = owner["fields"]
+        .as_array_mut()
+        .expect("fields")
+        .iter_mut()
+        .find(|field| field["name"] == "d")
+        .expect("d");
+    field["presence"] = json!("required");
+    field["multiplicity"]["lower"] = json!(1);
+    serde_json::to_vec(&document).expect("JSON")
+}
+
+/// Each of `functions` refused at the text `at` under `document`, naming the
+/// alias `D` and the bound its `keyword` `value`.
+fn assert_refused_at(document: &[u8], functions: &[(String, &str)], keyword: &str, value: &str) {
+    for (function, at) in functions {
+        let (refusal, found) = check_over(document, function)
+            .unwrap_or_else(|| panic!("{function}: a constant beyond the bound refuses"));
+        assert_eq!(refusal.cause.code(), Code::IllTyped, "{function}");
+        assert_eq!(refusal.cause.cause(), Some("type-mismatch"), "{function}");
+        let named = format!("{:?}", refusal.cause);
+        for expected in [
+            node("D").as_str(),
+            &node(&format!("D/{keyword}")),
+            &format!("keyword: \"{keyword}\""),
+            &format!("bound: \"{value}\""),
+        ] {
+            assert!(named.contains(expected), "{function}: {expected}: {named}");
+        }
+        assert_eq!(&found, at, "{function}: the refusal site");
+    }
+}
+
+/// The three source positions that take a value typed `ty`: a `let`, an
+/// argument and a function result, each written `value`.
+fn positions(ty: &str, value: &str) -> [String; 3] {
+    [
+        format!("function f using v(): {ty} pure {{ let x: {ty} = {value} in x }}"),
+        format!(
+            "function g using v(q: {ty}): {ty} pure {{ q }}\n\
+             function f using v(): {ty} pure {{ g({value}) }}"
+        ),
+        format!("function f using v(): {ty} pure {{ {value} }}"),
+    ]
+}
+
+/// FSpec FR-154-AC-31: `Sequence<Level>` and `Option<Level>` hold `Level`
+/// elements and payloads, so `sequence[5 ms, 11 ms]` refuses at `11 ms` and
+/// `Some(11 ms)` at the payload, at each of the three source positions;
+/// `sequence[5 ms, 10 ms]` and `Some(10 ms)` check.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_constant_beyond_an_alias_bound_is_refused_inside_a_sequence_or_option() {
+    let document = level_document(&[("min", "0"), ("max", "10")]);
+    for (ty, within, beyond, at) in [
+        (
+            "Sequence<Config::D>[0, 4]",
+            "sequence[5 ms, 10 ms]",
+            "sequence[5 ms, 11 ms]",
+            "11 ms",
+        ),
+        ("Option<Config::D>", "Some(10 ms)", "Some(11 ms)", "11 ms"),
+    ] {
+        for function in positions(ty, within) {
+            assert!(check_over(&document, &function).is_none(), "{function}");
+        }
+        let refused: Vec<_> = positions(ty, beyond).map(|f| (f, at)).into();
+        assert_refused_at(&document, &refused, "max", "10");
+    }
+}
+
+/// FSpec FR-154-AC-31: `0 ms`, `5 ms` and `10 ms` check at a `Level`
+/// position; `-1 ms` refuses at the negation `-1 ms`, not at `1 ms`;
+/// `4 ms + 7 ms` at the sum and `2 ms - 3 ms` at the subtraction.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_negation_sum_or_difference_beyond_an_alias_bound_is_refused_at_its_outermost_expression() {
+    let document = level_document(&[("min", "0"), ("max", "10")]);
+    for within in ["0 ms", "5 ms", "10 ms"] {
+        for function in positions("Config::D", within) {
+            assert!(check_over(&document, &function).is_none(), "{function}");
+        }
+    }
+    for (beyond, keyword, value) in [
+        ("-1 ms", "min", "0"),
+        ("4 ms + 7 ms", "max", "10"),
+        ("2 ms - 3 ms", "min", "0"),
+        ("11 ms", "max", "10"),
+    ] {
+        let refused: Vec<_> = positions("Config::D", beyond).map(|f| (f, beyond)).into();
+        assert_refused_at(&document, &refused, keyword, value);
+    }
+}
+
+/// FSpec FR-154-AC-31: the refusal names the expected type
+/// `Quantity<ms>[0, 10]`.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn the_refusal_of_a_constant_beyond_an_alias_bound_names_the_expected_type() {
+    let document = level_document(&[("min", "0"), ("max", "10")]);
+    for function in positions("Config::D", "11 ms") {
+        let (refusal, _) = check_over(&document, &function).expect("refuses");
+        let named = format!("{:?}", refusal.cause);
+        assert!(
+            named.contains("expected: \"Quantity<ms>[0, 10]\""),
+            "{function}: {named}"
+        );
+    }
+}
+
+/// FSpec FR-154-AC-31: with only `min` `0`, `-1 ms` refuses and `1000000 ms`
+/// checks; with only `max` `10`, `-1000000 ms` checks and `11 ms` refuses.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn an_alias_with_one_bound_leaves_the_other_end_open() {
+    let min_only = level_document(&[("min", "0")]);
+    let max_only = level_document(&[("max", "10")]);
+    let let_of = |written: &str| positions("Config::D", written)[0].clone();
+    assert!(check_over(&min_only, &let_of("1000000 ms")).is_none());
+    assert!(check_over(&max_only, &let_of("-1000000 ms")).is_none());
+    assert_refused_at(&min_only, &[(let_of("-1 ms"), "-1 ms")], "min", "0");
+    assert_refused_at(&max_only, &[(let_of("11 ms"), "11 ms")], "max", "10");
+}
+
+/// FSpec FR-154-AC-31: a postcondition assignment `self.d = 11 ms` to the
+/// `Level` field `d` refuses at `11 ms`, as does `-1 ms` at the negation and
+/// `4 ms + 7 ms` at the sum; `0 ms`, `5 ms` and `10 ms` check; `self.d =
+/// 11 ms` where `d` is not modified is a comparison and is not refused.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_constant_beyond_an_alias_bound_is_refused_in_a_postcondition_assignment() {
+    let document = level_document(&[("min", "0"), ("max", "10")]);
+    let post = |written: &str| {
+        format!("post P using v on Config::ConfigVersion::measure {{ self.d = {written} }}")
+    };
+    for within in ["0 ms", "5 ms", "10 ms"] {
+        let held = check_over(&document, &post(within));
+        assert!(held.is_none(), "{within}: {held:?}");
+    }
+    for (beyond, keyword, value) in [
+        ("11 ms", "max", "10"),
+        ("-1 ms", "min", "0"),
+        ("4 ms + 7 ms", "max", "10"),
+    ] {
+        assert_refused_at(&document, &[(post(beyond), beyond)], keyword, value);
+    }
+    let comparison = |written: &str| {
+        format!("invariant I using v on Config::ConfigVersion at current {{ self.d = {written} }}")
+    };
+    assert!(check_over(&document, &comparison("11 ms")).is_none());
+}
+
+/// FSpec FR-154-AC-31: a bound on an alias gives its type to members of that
+/// alias and of its aliases: with `E` an alias of `D` (itself an alias of
+/// `ms` under `max` `3`), `4 ms` at an `E` position refuses naming `D`'s
+/// constraint, and `3 ms` checks; a bound on `E` too applies as well.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_constant_beyond_a_parent_alias_bound_is_refused_at_a_child_alias_position() {
+    let mut document: Value = serde_json::from_slice(&bounded_document(
+        vec![bound("D", "max", "3", &node("D"))],
+        Vec::new(),
+    ))
+    .expect("JSON");
+    let types = document["types"].as_array_mut().expect("types");
+    let mut child = crate::model_operations::wire_type(
+        &node("E"),
+        "unused",
+        json!({"target": node("D"), "constraints": []}),
+    );
+    child["kind"] = json!("alias");
+    types.push(child);
+    let document = serde_json::to_vec(&document).expect("JSON");
+    for function in positions("Config::E", "3 ms") {
+        assert!(check_over(&document, &function).is_none(), "{function}");
+    }
+    let refused: Vec<_> = positions("Config::E", "4 ms").map(|f| (f, "4 ms")).into();
+    assert_refused_at(&document, &refused, "max", "3");
 }

@@ -1797,17 +1797,31 @@ impl Scope {
     }
 
     /// The unit bounds a source position typed `form` holds: those of the
-    /// model alias it names, empty for any other type (FSpec FR-154-AC-31).
+    /// model alias it names, directly or as the element of a collection or
+    /// the payload of an option, empty for any other type (FSpec FR-154-AC-31).
+    #[implements("FSpec-FR-154-AC-31")]
     pub(crate) fn form_bounds(&self, form: &fsl_forms::TypeForm) -> Vec<MemberBound> {
-        let fsl_forms::TypeFormHead::Name(name) = &form.head else {
-            return Vec::new();
-        };
-        if !form.arguments.is_empty() {
-            return Vec::new();
+        use fsl_forms::{BuiltinType, TypeFormHead};
+        let mut bounds = Vec::new();
+        let mut pending = vec![form];
+        while let Some(form) = pending.pop() {
+            match &form.head {
+                TypeFormHead::Name(name) if form.arguments.is_empty() => {
+                    bounds.extend(
+                        self.alias_declaration(&name.name)
+                            .map(|alias| self.unit_bounds.alias_bounds(&alias.node).to_vec())
+                            .unwrap_or_default(),
+                    );
+                }
+                // A sequence, set, bag, ordered set or option holds elements
+                // or a payload of its argument's type.
+                TypeFormHead::Collection(_) | TypeFormHead::Builtin(BuiltinType::Option) => {
+                    pending.extend(&form.arguments);
+                }
+                _ => {}
+            }
         }
-        self.alias_declaration(&name.name)
-            .map(|alias| self.unit_bounds.alias_bounds(&alias.node).to_vec())
-            .unwrap_or_default()
+        bounds
     }
 
     /// This scope with the alias bounds of each source function's
@@ -1823,6 +1837,11 @@ impl Scope {
     /// The alias bounds of the function `name`'s parameters and result.
     pub(crate) fn signature_bounds(&self, name: &str) -> Option<&SignatureBounds> {
         self.signature_bounds.get(name)
+    }
+
+    /// The unit bounds on the quantities the field member `field` holds.
+    pub(crate) fn field_bounds(&self, field: &str) -> &[MemberBound] {
+        self.unit_bounds.field_bounds(field)
     }
 
     /// The unit bounds on the slots of the composite `declaration`.
