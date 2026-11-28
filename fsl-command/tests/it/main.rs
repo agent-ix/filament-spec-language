@@ -8,9 +8,9 @@ mod compile_limits;
 #[path = "../../../examples/config-version/spine_corpus.rs"]
 pub mod config_version_spine;
 mod dependency_handoff;
+mod effect_decision;
 #[cfg(feature = "test-support")]
 mod emit_memory;
-mod effect_decision;
 mod export_selection;
 mod extraction_request_refusals;
 mod fr311_s3_forms;

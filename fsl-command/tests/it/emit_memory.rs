@@ -24,11 +24,7 @@ impl PhaseStats {
         match event {
             Event::PhaseStarted(phase) => self.active.push((phase, Instant::now())),
             Event::PhaseFinished(phase) => {
-                if let Some(index) = self
-                    .active
-                    .iter()
-                    .rposition(|(active, _)| *active == phase)
-                {
+                if let Some(index) = self.active.iter().rposition(|(active, _)| *active == phase) {
                     let (_, started) = self.active.remove(index);
                     self.elapsed.push((phase, started.elapsed().as_micros()));
                 }
@@ -137,13 +133,9 @@ fn measure_redefinition(links: usize) {
     let mut stats = PhaseStats::default();
     let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
     let mut probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
-    let outcome = command::compile_outcome_with_probe(
-        &path,
-        RunLimits::default(),
-        &overrides,
-        &mut probe,
-    )
-    .expect("the redefinition fixture emits under the 4 GiB output bound");
+    let outcome =
+        command::compile_outcome_with_probe(&path, RunLimits::default(), &overrides, &mut probe)
+            .expect("the redefinition fixture emits under the 4 GiB output bound");
     let output_bytes = outcome.package_bytes().len();
     assert!(output_bytes > 0, "the package has output bytes");
     let peak_rss = peak_rss_kib();
