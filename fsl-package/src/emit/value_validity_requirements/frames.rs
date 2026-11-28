@@ -13,9 +13,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use filament_contract_model::{
-    CheckedBindingNameKind, CheckedNodeId, CheckedNodePathSegment, CheckedOccurrenceRole,
-    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm,
-    PathConditionFrame, PathConditionFrameId,
+    CheckedBindingNameKind, CheckedNodeId, CheckedOccurrenceRole, CheckedSemanticNodeV2,
+    CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm, PathConditionFrame, PathConditionFrameId,
 };
 use filament_exact::NodeKey;
 use fsl_foundation::source::provenance::OccurrenceKey;
@@ -24,6 +23,7 @@ use fsl_semantics::check::{Capability, CheckedGraph, RequirementRecord};
 use ix_trace_rs::implements;
 
 use super::{EmitRefusal, Omitted};
+use crate::emit::id_map::IdMap;
 use crate::emit::node_id;
 
 /// The shared table and each guarded record's terminal frame.
@@ -163,64 +163,19 @@ fn function_measure_root(term: &CheckedTerm) -> Option<&CheckedNodeId> {
     })
 }
 
-/// A shallow identity for the graph-owned representation of a checked id.
-/// `CheckedNodeId` clones retain the same `Arc` operands, so their pointer
-/// identity is a safe fast key when it matches an emitted node. The canonical
-/// structural-ID lookup below remains the fallback for independently built
-/// but value-equal ids.
-#[derive(Hash, PartialEq, Eq)]
-enum IdentitySegment {
-    Name(Box<str>),
-    Node(*const CheckedNodeId),
-    Index(u64),
-    Operand(u64),
-    Dependency { package: Box<str>, node: u64 },
-}
-
-#[derive(Hash, PartialEq, Eq)]
-struct IdentityKey {
-    package: Box<str>,
-    path: Vec<IdentitySegment>,
-    ordinal: u64,
-}
-
-fn identity_key(id: &CheckedNodeId) -> IdentityKey {
-    let path = id
-        .path
-        .iter()
-        .map(|segment| match segment {
-            CheckedNodePathSegment::Name(name) => IdentitySegment::Name(name.clone()),
-            CheckedNodePathSegment::Node(node) => {
-                IdentitySegment::Node(std::ptr::from_ref(node.as_ref()))
-            }
-            CheckedNodePathSegment::Index(index) => IdentitySegment::Index(*index),
-            CheckedNodePathSegment::Operand(operand) => IdentitySegment::Operand(*operand),
-            CheckedNodePathSegment::Dependency { package, node } => IdentitySegment::Dependency {
-                package: package.clone(),
-                node: *node,
-            },
-        })
-        .collect();
-    IdentityKey {
-        package: id.package.clone(),
-        path,
-        ordinal: id.ordinal,
-    }
-}
-
-fn identity_index(nodes: &[CheckedSemanticNodeV2]) -> HashMap<IdentityKey, usize> {
+/// Each node's position in `nodes` by node id.
+fn positions(nodes: &[CheckedSemanticNodeV2]) -> IdMap<'_, usize> {
     nodes
         .iter()
         .enumerate()
-        .map(|(position, node)| (identity_key(&node.node_id), position))
+        .map(|(position, node)| (&node.node_id, position))
         .collect()
 }
 
 /// The walk of one owner's body over the emitted graph.
 struct Walk<'a> {
     nodes: &'a [CheckedSemanticNodeV2],
-    index: &'a BTreeMap<&'a CheckedNodeId, usize>,
-    identity_index: &'a HashMap<IdentityKey, usize>,
+    index: &'a IdMap<'a, usize>,
     resolved: HashMap<*const CheckedNodeId, usize>,
 }
 
@@ -229,10 +184,6 @@ impl<'a> Walk<'a> {
     fn position(&mut self, id: &CheckedNodeId) -> Option<usize> {
         let pointer = std::ptr::from_ref(id);
         if let Some(&position) = self.resolved.get(&pointer) {
-            return Some(position);
-        }
-        if let Some(&position) = self.identity_index.get(&identity_key(id)) {
-            self.resolved.insert(pointer, position);
             return Some(position);
         }
         let position = *self.index.get(id)?;
@@ -474,16 +425,10 @@ pub(super) fn visits(
     source_map: &[CheckedSourceMapEntry],
     keep: &[bool],
 ) -> Vec<Visit> {
-    let index: BTreeMap<&CheckedNodeId, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(position, node)| (&node.node_id, position))
-        .collect();
-    let identities = identity_index(nodes);
+    let index = positions(nodes);
     let mut walk = Walk {
         nodes,
         index: &index,
-        identity_index: &identities,
         resolved: HashMap::new(),
     };
     let mut table = Table::default();
@@ -619,16 +564,10 @@ pub(super) fn derive(
     if owners.is_empty() {
         return Ok(Frames::default());
     }
-    let index: BTreeMap<&CheckedNodeId, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(position, node)| (&node.node_id, position))
-        .collect();
-    let identities = identity_index(nodes);
+    let index = positions(nodes);
     let mut walk = Walk {
         nodes,
         index: &index,
-        identity_index: &identities,
         resolved: HashMap::new(),
     };
     // The reader walks every function owner, in FR-322's package-wide order
@@ -730,16 +669,10 @@ pub(super) fn rederive(
     source_map: &[CheckedSourceMapEntry],
     records: &[CarriedRecord<'_>],
 ) -> Result<(Vec<PathConditionFrame>, Vec<PathConditionFrameId>), EmitRefusal> {
-    let index: BTreeMap<&CheckedNodeId, usize> = nodes
-        .iter()
-        .enumerate()
-        .map(|(position, node)| (&node.node_id, position))
-        .collect();
-    let identities = identity_index(nodes);
+    let index = positions(nodes);
     let mut walk = Walk {
         nodes,
         index: &index,
-        identity_index: &identities,
         resolved: HashMap::new(),
     };
     let mut wanted = HashMap::<usize, Vec<(usize, usize, u64)>>::new();

@@ -7532,9 +7532,11 @@ pub fn emit_checked_with_probe(
         |location| graph.region(location),
         |_| None,
         &Cancel::new(),
-        &ir_decodes,
-        &[],
-        limits,
+        EmitPackagePlan {
+            decodes: &ir_decodes,
+            temporal_selections: &[],
+            limits,
+        },
         probe,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
@@ -7902,11 +7904,20 @@ fn emit_package_inner(
         regions,
         fault,
         cancel,
-        decodes,
-        temporal_selections,
-        limits,
+        EmitPackagePlan {
+            decodes,
+            temporal_selections,
+            limits,
+        },
         &mut probe,
     )
+}
+
+#[derive(Clone, Copy)]
+struct EmitPackagePlan<'a> {
+    decodes: &'a dyn Fn(CheckedNodeTag, &str) -> bool,
+    temporal_selections: &'a [TemporalClockSelection],
+    limits: EmitLimits,
 }
 
 fn emit_package_inner_with_probe(
@@ -7914,9 +7925,7 @@ fn emit_package_inner_with_probe(
     regions: impl Fn(&Location) -> Option<SourceRegion>,
     fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
     cancel: &Cancel,
-    decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
-    temporal_selections: &[TemporalClockSelection],
-    limits: EmitLimits,
+    plan: EmitPackagePlan<'_>,
     probe: &mut dyn EmitProbe,
 ) -> Result<Emission, EmitRefusal> {
     emit_package_nodes(
@@ -7924,9 +7933,9 @@ fn emit_package_inner_with_probe(
         regions,
         fault,
         cancel,
-        decodes,
-        temporal_selections,
-        limits,
+        plan.decodes,
+        plan.temporal_selections,
+        plan.limits,
         false,
         probe,
     )
@@ -11741,41 +11750,41 @@ fn write_index_segments(
         }
         graph_wire.insert(key.clone(), node.node_id.clone());
     }
-    let mut sidecar = |id: &mut CheckedNodeId| -> Result<(), EmitRefusal> {
-        #[cfg(feature = "test-support")]
-        {
-            diagnostics.linear_work_units = diagnostics
-                .linear_work_units
-                .saturating_add(1 + id.path.len());
-        }
-        if holds_segment(id, is_operand) {
+    {
+        let mut sidecar = |id: &mut CheckedNodeId| -> Result<(), EmitRefusal> {
             #[cfg(feature = "test-support")]
             {
-                diagnostics.structural_key_lookups =
-                    diagnostics.structural_key_lookups.saturating_add(2);
                 diagnostics.linear_work_units = diagnostics
                     .linear_work_units
-                    .saturating_add(2 + 2 * id.path.len());
+                    .saturating_add(1 + id.path.len());
             }
-            let key = keys.key(id).map_err(invariant)?;
-            *id = graph_wire
-                .get(&key)
-                .cloned()
-                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            if holds_segment(id, is_operand) {
+                #[cfg(feature = "test-support")]
+                {
+                    diagnostics.structural_key_lookups =
+                        diagnostics.structural_key_lookups.saturating_add(2);
+                    diagnostics.linear_work_units = diagnostics
+                        .linear_work_units
+                        .saturating_add(2 + 2 * id.path.len());
+                }
+                let key = keys.key(id).map_err(invariant)?;
+                *id = graph_wire
+                    .get(&key)
+                    .cloned()
+                    .ok_or(EmitRefusal::SourceMapInvariant)?;
+            }
+            Ok(())
+        };
+        for entry in source_map.iter_mut() {
+            sidecar(&mut entry.node_id)?;
         }
-        Ok(())
-    };
-    for entry in source_map.iter_mut() {
-        sidecar(&mut entry.node_id)?;
+        for row in step_rows.iter_mut() {
+            sidecar(&mut row.node_id)?;
+        }
+        for row in schedulability_rows {
+            sidecar(&mut row.declaration)?;
+        }
     }
-    for row in step_rows.iter_mut() {
-        sidecar(&mut row.node_id)?;
-    }
-    for row in schedulability_rows {
-        sidecar(&mut row.declaration)?;
-    }
-    #[cfg(feature = "test-support")]
-    drop(sidecar);
     #[cfg(feature = "test-support")]
     probe.event(EmitProbeEvent::WriteIndexDiagnostics(diagnostics));
     Ok(graph_wire)
@@ -11923,6 +11932,7 @@ pub use clock_selection::{
     ClockSelectionDeclaration, ClockSelectionRefusal,
 };
 mod body_locations;
+mod id_map;
 mod identity_rows;
 mod location_paths;
 mod monitor_plan;
