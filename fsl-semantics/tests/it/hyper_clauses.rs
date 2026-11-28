@@ -19,7 +19,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::family::{ClaimExtent, FamilyContract};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, package_input};
+use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -111,14 +111,14 @@ fn assemble_under(
     declarations: &str,
 ) -> (String, PackageDeclarations) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let mut packages = std::collections::BTreeMap::new();
+    let mut packages = PackageInput::new();
     let mut selections = String::new();
     for alias in aliases {
         let (identity, document) = model(alias);
         let input = package_input([document.as_slice()]).unwrap();
         assert_eq!(input.len(), 1, "one document");
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.extend(input);
+        packages.append(input).expect("package identities are unique");
     }
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
