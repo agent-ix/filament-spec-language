@@ -1472,8 +1472,30 @@ pub fn replay_with_parse_counter(
     )
 }
 
+/// Benchmark-only replay entry that counts source and package document
+/// parser calls in caller-owned counters.
+#[cfg(feature = "bench-counters")]
+pub fn replay_with_parse_counts(
+    wire: ReplayRequestWire,
+    replay_limits: ReplayLimits,
+    source_parse_calls: &mut u64,
+    package_parse_calls: &mut u64,
+) -> Result<ReplayResult, ReplayRefusal> {
+    replay_with_cancel_temporal_selections_and_counter(
+        wire,
+        &[],
+        replay_limits,
+        &Cancel::new(),
+        &mut CallerParseCounts {
+            source: source_parse_calls,
+            packages: package_parse_calls,
+        },
+    )
+}
+
 trait ParseCallCounter {
     fn record_source_parse(&mut self);
+    fn record_package_parses(&mut self, count: usize);
 }
 
 struct NoopParseCallCounter;
@@ -1501,6 +1523,8 @@ impl ParseCallCounter for NoopParseCallCounter {
         #[cfg(test)]
         NOOP_PARSE_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
     }
+
+    fn record_package_parses(&mut self, _count: usize) {}
 }
 
 #[cfg(feature = "bench-counters")]
@@ -1510,6 +1534,26 @@ struct CallerParseCallCounter<'a>(&'a mut u64);
 impl ParseCallCounter for CallerParseCallCounter<'_> {
     fn record_source_parse(&mut self) {
         *self.0 = self.0.saturating_add(1);
+    }
+
+    fn record_package_parses(&mut self, _count: usize) {}
+}
+
+#[cfg(feature = "bench-counters")]
+struct CallerParseCounts<'a> {
+    source: &'a mut u64,
+    packages: &'a mut u64,
+}
+
+#[cfg(feature = "bench-counters")]
+impl ParseCallCounter for CallerParseCounts<'_> {
+    fn record_source_parse(&mut self) {
+        *self.source = self.source.saturating_add(1);
+    }
+
+    fn record_package_parses(&mut self, count: usize) {
+        let count = u64::try_from(count).unwrap_or(u64::MAX);
+        *self.packages = self.packages.saturating_add(count);
     }
 }
 
@@ -2312,6 +2356,7 @@ pub(crate) fn recompile_with_temporal_selections(
     )
 }
 
+#[implements("NFR-141-AC-5")]
 fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
     request: &ReplayRequest,
     limits: &CallerLimits,
@@ -2408,6 +2453,7 @@ fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
             .map_err(ReplayRefusal::DependencyInput)?;
     }
     let packages = packages?;
+    parse_calls.record_package_parses(packages.parse_count());
     // Rule 4: the recompile.
     let package_name =
         LibraryName::new(request.package_name()).map_err(ReplayRefusal::InvalidPackageName)?;
