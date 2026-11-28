@@ -1145,7 +1145,7 @@ fn assert_alias_bound_at(accepted: &[String], refused: &[String]) {
                 }),
                 keyword: "max",
                 bound: "3".to_owned(),
-                expected: "Quantity<ms>[*, 3]".to_owned(),
+                expected: "Quantity<ms>[*, 3 ms]".to_owned(),
             },
             "{function}"
         );
@@ -1370,7 +1370,7 @@ fn a_negation_sum_or_difference_beyond_an_alias_bound_is_refused_at_its_outermos
 }
 
 /// FSpec FR-154-AC-31: the refusal names the expected type
-/// `Quantity<ms>[0, 10]`.
+/// `Quantity<ms>[0 ms, 10 ms]`.
 #[trace("TC-234", "FSpec-FR-154-AC-31")]
 #[test]
 fn the_refusal_of_a_constant_beyond_an_alias_bound_names_the_expected_type() {
@@ -1379,7 +1379,7 @@ fn the_refusal_of_a_constant_beyond_an_alias_bound_names_the_expected_type() {
         let (refusal, _) = check_over(&document, &function).expect("refuses");
         let named = format!("{:?}", refusal.cause);
         assert!(
-            named.contains("expected: \"Quantity<ms>[0, 10]\""),
+            named.contains("expected: \"Quantity<ms>[0 ms, 10 ms]\""),
             "{function}: {named}"
         );
     }
@@ -1610,7 +1610,7 @@ fn an_unsatisfiable_alias_bound_refuses_every_literal() {
 
 /// FSpec FR-154-AC-31: an alias `E` of `D` under `min` `1`, `D` under `max`
 /// `3`: at an `E` position `0 ms` refuses naming `E`'s `min`, `4 ms` `D`'s
-/// `max`, `2 ms` checks, and the expected type is `Quantity<ms>[1, 3]`.
+/// `max`, `2 ms` checks, and the expected type is `Quantity<ms>[1 ms, 3 ms]`.
 #[trace("TC-234", "FSpec-FR-154-AC-31")]
 #[test]
 fn a_child_alias_position_holds_its_own_and_its_parents_bounds() {
@@ -1639,10 +1639,119 @@ fn a_child_alias_position_holds_its_own_and_its_parents_bounds() {
                 format!("ix://example/config-version/{owner}/{keyword}"),
                 format!("keyword: \"{keyword}\""),
                 format!("bound: \"{value}\""),
-                "expected: \"Quantity<ms>[1, 3]\"".to_owned(),
+                "expected: \"Quantity<ms>[1 ms, 3 ms]\"".to_owned(),
             ] {
                 assert!(named.contains(&expected), "{function}: {expected}: {named}");
             }
         }
     }
+}
+
+/// FSpec FR-154-AC-31 item 1, map values: the source has no map literal, so
+/// `map[1 -> 2 ms]` is refused at parse (`InvalidSyntax`/`UnexpectedToken`) at
+/// the `[` after `map`, while the control `sequence[1 ms]` parses with no
+/// diagnostic. Becomes live when the form is added (QSL-3668).
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_map_literal_is_refused_by_the_source_today() {
+    let document = bounded_document(vec![bound("D", "max", "3", &node("D"))], Vec::new());
+    let parse = |written: &str| {
+        let body = format!(
+            "{UNITS}function f using v(): Config::D pure {{ let m = {written} in 1 ms }}\n"
+        );
+        let (unit, _) = config_unit_with_profiles(&document, "", &body);
+        let context = fsl_cst::ParserContext::new();
+        let parsed = fsl_cst::parse(
+            &context,
+            fsl_foundation::SourceIdentity::new("test", "tc-234"),
+            "unit.native",
+            unit.as_bytes(),
+            fsl_cst::Limits::default(),
+        )
+        .expect("the parser returns its diagnostics");
+        (unit, parsed)
+    };
+    let (_, control) = parse("sequence[1 ms]");
+    assert_eq!(control.diagnostics(), [], "a sequence literal parses");
+    let (unit, parsed) = parse("map[1 -> 2 ms]");
+    let diagnostic = parsed.diagnostics().first().expect("a map literal refuses");
+    assert_eq!(diagnostic.code, fsl_cst::CompleteCode::InvalidSyntax);
+    assert_eq!(diagnostic.cause, fsl_cst::CompleteCause::UnexpectedToken);
+    let region = diagnostic.region.as_ref().expect("a region");
+    let map = unit.find("map[").expect("the literal");
+    assert_eq!(
+        (region.start() as usize, region.end() as usize),
+        (map + 3, map + 4),
+        "the refusal lands at the `[` after `map`"
+    );
+}
+
+/// FSpec FR-154-AC-31 item 9, a call argument to a model operation parameter
+/// (`A/set`) from a function body: the source has no call of a model operation
+/// there (a refinement step row is the form that applies one, covered by the
+/// step-row argument test), so `measure(2 ms)`, `Config::measure(2 ms)` and
+/// `Config.measure(2 ms)`, with `measure` taking the bounded `D`, each refuse
+/// at the check: an unresolved name for the first two, `ill_typed` for the
+/// method form. Becomes live when the form is added (QSL-3668).
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_call_of_a_model_operation_from_a_function_is_refused_by_the_source_today() {
+    let mut document: Value = serde_json::from_slice(&bounded_document(
+        vec![bound("D", "max", "3", &node("D"))],
+        Vec::new(),
+    ))
+    .expect("JSON");
+    let owner = document["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|definition| definition["identity"] == node("ConfigVersion"))
+        .expect("ConfigVersion");
+    owner["operations"][0]["params"][0]["typeRef"] = json!(node("D"));
+    let document = serde_json::to_vec(&document).expect("JSON");
+    for written in [
+        "measure(2 ms)",
+        "Config::measure(2 ms)",
+        "Config.measure(2 ms)",
+    ] {
+        let function = format!("function f using v(): Config::D pure {{ {written} }}");
+        let (refusal, _) = check_over(&document, &function)
+            .unwrap_or_else(|| panic!("{function}: a model operation call refuses"));
+        match (written, refusal.cause.as_ref()) {
+            ("measure(2 ms)", CheckCause::MissingName(_))
+            | ("Config::measure(2 ms)", CheckCause::MissingQualifiedName(_)) => {}
+            ("Config.measure(2 ms)", cause @ CheckCause::StateModel(_)) => {
+                assert_eq!(cause.code(), Code::IllTyped, "{function}");
+            }
+            (_, cause) => panic!("{function}: unexpected cause {cause:?}"),
+        }
+    }
+}
+
+/// FSpec FR-154-AC-31: the diagnostic spelling of a bounded quantity is
+/// FR-088's, each bound a quantity literal and `*` an absent one. A unit with
+/// no declared key spells as the empty text with bare magnitudes; no source
+/// form reaches that case and FR-088 does not define it, so it is pinned only
+/// as the one function's output.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn the_bounded_quantity_spelling_covers_a_keyed_and_an_unkeyed_unit() {
+    use filament_exact::Rational;
+    use fsl_semantics::model::spelling::bounded_quantity_spelling;
+    let (zero, ten) = (
+        Rational::from_integer(0_i64.into()),
+        Rational::from_integer(10_i64.into()),
+    );
+    assert_eq!(
+        bounded_quantity_spelling("ms", Some(&zero), Some(&ten)),
+        "Quantity<ms>[0 ms, 10 ms]"
+    );
+    assert_eq!(
+        bounded_quantity_spelling("ms", None, Some(&ten)),
+        "Quantity<ms>[*, 10 ms]"
+    );
+    assert_eq!(
+        bounded_quantity_spelling("", Some(&zero), None),
+        "Quantity<>[0, *]"
+    );
 }

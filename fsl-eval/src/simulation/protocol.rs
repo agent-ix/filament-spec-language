@@ -1513,6 +1513,8 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[cfg(feature = "test-support")]
+    /// The number of protocol initial states constructed so far, counted as
+    /// each one is built from a model initial state.
     #[implements("FR-126-AC-26")]
     pub fn constructed_initial_count(&self) -> u64 {
         self.constructed_initial
@@ -1994,7 +1996,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         over: &Value,
     ) -> Result<ProtocolState<M>, ProtocolRefusal> {
         #[cfg(feature = "test-support")]
-        let _ = self.constructed_initial.fetch_update(
+        let _ = self.constructed_initial.try_update(
             std::sync::atomic::Ordering::Relaxed,
             std::sync::atomic::Ordering::Relaxed,
             |count| Some(count.saturating_add(1)),

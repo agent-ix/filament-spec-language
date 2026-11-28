@@ -75,10 +75,10 @@ Every refusal the hook raises SHALL carry `FamilyKind::StateModel`. Its
 catalog code SHALL render with the `state-model` family prefix (the
 `FamilyKind::StateModel` arm of `catalog_code()`), and its FSpec code and
 cause SHALL be the ones FSpec FR-151 and FR-153 fix for that question. An
-absent declaration or state-clause anchor uses `missing_declaration`/
-`missing-name`; a field absent from the effective static type of a
-dereferenced object uses `ill_typed`/`type-mismatch` (FR-056-AC-9), as does a
-`lookup` key whose static type does not conform.
+absent declaration, a field absent from the effective static type of a
+dereferenced object, or a state-clause anchor uses `missing_declaration`/
+`missing-name` (FR-056-AC-9); a `lookup` key whose static type does not conform
+uses `ill_typed`/`type-mismatch`.
 
 ### Seams
 
