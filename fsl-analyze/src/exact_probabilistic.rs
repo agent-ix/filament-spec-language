@@ -39,6 +39,7 @@ mod rows;
 mod settle;
 mod tail;
 mod unbounded;
+mod window;
 mod witness;
 
 use ix_trace_rs::implements;
