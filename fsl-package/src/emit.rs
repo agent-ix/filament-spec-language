@@ -11923,6 +11923,7 @@ pub use clock_selection::{
     ClockSelectionDeclaration, ClockSelectionRefusal,
 };
 mod body_locations;
+mod id_map;
 mod identity_rows;
 mod location_paths;
 mod monitor_plan;
