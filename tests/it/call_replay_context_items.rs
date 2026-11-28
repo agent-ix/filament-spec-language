@@ -63,6 +63,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     .expect("the call runs");
 
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         SOURCE.as_bytes(),

@@ -2800,7 +2800,7 @@ fn package_with_temporal_selections_impl(
     selections: &[fsl_package::TemporalClockSelection],
     limits: PackageLimits,
     cancel: &Cancel,
-    #[cfg(feature = "test-support")] mut probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
+    #[cfg(feature = "test-support")] probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     stage(
         cancel,
@@ -2838,7 +2838,7 @@ fn package_with_temporal_selections_impl(
                 .collect();
             let protocol_emission = charged(cancel, &mut work.e4, || {
                 #[cfg(feature = "test-support")]
-                if let Some(probe) = probe.as_deref_mut() {
+                if let Some(probe) = probe {
                     return fsl_package::emit_checked_with_protocol_results_and_temporal_selections_and_cancel_with_probe(
                         &checked.package,
                         &own,

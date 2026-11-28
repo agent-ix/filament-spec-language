@@ -259,6 +259,10 @@ pub struct CompositeBounds {
     /// (`ix://<package>/<path>`): the alias is the bounded member. A source
     /// position typed by the alias is checked against them (FSpec FR-154-AC-31).
     aliases: BTreeMap<String, Vec<MemberBound>>,
+    /// The bounds on the quantities a field member holds directly, by the
+    /// field's node: the bounds of a postcondition assignment to the field
+    /// (FSpec FR-154-AC-31).
+    fields: BTreeMap<String, Vec<MemberBound>>,
 }
 
 impl CompositeBounds {
@@ -278,6 +282,7 @@ impl CompositeBounds {
     ) -> Self {
         let mut slots = BTreeMap::new();
         let mut aliases = BTreeMap::new();
+        let mut fields = BTreeMap::new();
         for records in packages {
             if !records
                 .iter()
@@ -295,6 +300,13 @@ impl CompositeBounds {
                         aliases.insert(alias.key.node.clone(), bounds);
                     }
                 }
+                if let DomainPackageRecord::FieldMember(field) = record {
+                    let mut bounds = Vec::new();
+                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds);
+                    if !bounds.is_empty() {
+                        fields.insert(field.key.node.clone(), bounds);
+                    }
+                }
                 let bounds = walk.slots(record);
                 if bounds.is_empty() {
                     continue;
@@ -306,13 +318,23 @@ impl CompositeBounds {
                 }
             }
         }
-        Self { slots, aliases }
+        Self {
+            slots,
+            aliases,
+            fields,
+        }
     }
 
     /// The bounds on a quantity a source position typed by the model alias
     /// `node` holds; empty for an alias no package bounds.
     pub(crate) fn alias_bounds(&self, node: &str) -> &[MemberBound] {
         self.aliases.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// The bounds on the quantities the field member `node` holds; empty for
+    /// a field no package bounds.
+    pub(crate) fn field_bounds(&self, node: &str) -> &[MemberBound] {
+        self.fields.get(node).map_or(&[], Vec::as_slice)
     }
 
     /// The bounds on the slots of the composite `node`, each path naming its

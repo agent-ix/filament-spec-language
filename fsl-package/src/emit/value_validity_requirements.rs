@@ -16,9 +16,9 @@ use fsl_semantics::check::{Capability, CheckedGraph, NodeTag, RequirementRecord}
 use fsl_semantics::family::ClaimExtent;
 
 use super::{
-    admitted_key, body_reference_targets, checked_literal_json, checked_occurrence,
-    claim_aggregate, claim_binding, claim_literal, encoding, node_id, push_scalar_type,
-    source_artifact, EmitRefusal, OmissionCause, OmittedNode, GRAPH_V2,
+    body_reference_targets, checked_literal_json, checked_occurrence, claim_aggregate,
+    claim_binding, claim_literal, encoding, node_id, push_scalar_type, source_artifact,
+    EmitRefusal, OmissionCause, OmittedNode, GRAPH_V2,
 };
 
 mod frames;
@@ -713,14 +713,14 @@ pub(super) fn append(
             .iter()
             .map(|key| node_id(ids, key))
             .collect::<Vec<_>>();
-        let mut objects = graph
+        let mut object_keys = graph
             .item_object_nodes(claim)
             .ok_or(EmitRefusal::SourceMapInvariant)?
             .map_err(|_| EmitRefusal::SourceMapInvariant)?
-            .iter()
-            .map(|key| node_id(ids, key))
+            .into_iter()
+            .map(|key| (node_id(ids, &key), key))
             .collect::<Vec<_>>();
-        objects.sort();
+        object_keys.sort_by(|(left, _), (right, _)| left.cmp(right));
         let mut operands = vec![
             PathSegment::Node(owner_key.clone()),
             PathSegment::Node(claim.node().clone()),
@@ -745,8 +745,10 @@ pub(super) fn append(
         operands.push(PathSegment::Text("roots".to_owned()));
         operands.extend(source.extent_roots().iter().cloned().map(PathSegment::Node));
         operands.push(PathSegment::Text("objects".to_owned()));
-        for object in &objects {
-            operands.push(PathSegment::Node(admitted_key(object)?));
+        let mut objects = Vec::with_capacity(object_keys.len());
+        for (object, key) in object_keys {
+            operands.push(PathSegment::Node(key));
+            objects.push(object);
         }
         let key = fsl_semantics::check::derived_node_key(
             graph.package_name(),

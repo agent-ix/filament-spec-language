@@ -371,6 +371,7 @@ fn syntax_messages_match_the_diagnostic_goldens() {
         assert!(rendered.contains(expected.trim()), "{name}: {rendered}");
 
         let recovered = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("agent-ix", "test:diagnostic-golden"),
             "diagnostics.native",
             source.as_bytes(),
