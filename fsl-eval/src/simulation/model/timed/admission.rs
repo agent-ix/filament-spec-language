@@ -337,6 +337,57 @@ fn closed_admission(conditions: RouteConditions) -> Admission {
     }
 }
 
+/// What EN-5 and its checker do with one claim once the table and the
+/// time-lock fact are read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RouteChoice {
+    /// Digital clocks build and certify the claim.
+    Digital,
+    /// The region process builds and certifies the claim.
+    Region,
+    /// The cause takes the claim off digital clocks and the region process
+    /// does not build it yet.
+    NotBuilt(RegionCause),
+}
+
+/// Whether the region process builds the claims `cause` sends to it. EN-5 and
+/// its checker both read this one list.
+pub const fn region_built(cause: RegionCause) -> bool {
+    matches!(cause, RegionCause::Strict)
+}
+
+/// The route of a claim: [`en5_admission`] of `conditions`, with
+/// `time_lock_reachable` read only where the table asks for it, and the
+/// cause read as [`region_built`]. A reachable time-lock, or one not
+/// established absent, reads [`RegionCause::TimeLock`]. EN-5 and its
+/// checker each supply the fact from their own search and map the result to
+/// their own outcome.
+///
+/// # Errors
+///
+/// The error of `time_lock_reachable`.
+#[implements("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+pub fn en5_route<E>(
+    conditions: RouteConditions,
+    time_lock_reachable: impl FnOnce() -> Result<bool, E>,
+) -> Result<RouteChoice, E> {
+    let cause = match en5_admission(conditions) {
+        Admission::Digital => return Ok(RouteChoice::Digital),
+        Admission::DigitalIfNoTimeLock => {
+            if !time_lock_reachable()? {
+                return Ok(RouteChoice::Digital);
+            }
+            RegionCause::TimeLock
+        }
+        Admission::Region(cause) => cause,
+    };
+    Ok(if region_built(cause) {
+        RouteChoice::Region
+    } else {
+        RouteChoice::NotBuilt(cause)
+    })
+}
+
 /// The items of EN-1's `digital-clocks` method the table names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SearchItem {
@@ -625,6 +676,36 @@ mod tests {
             }),
             Region(RegionCause::Fairness)
         );
+    }
+
+    /// The route reads the time-lock fact only for the rows that ask for it,
+    /// and maps each cause by [`region_built`].
+    #[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+    #[test]
+    fn the_route_reads_the_time_lock_only_where_the_table_asks() {
+        let never = || -> Result<bool, ()> { panic!("no time-lock fact is read") };
+        let given = closed(DelayClass::Given, F::DeadlineEvent, Origin);
+        assert_eq!(en5_route(given, never), Ok(RouteChoice::Digital));
+        let strict = RouteConditions {
+            closed: false,
+            ..given
+        };
+        assert_eq!(en5_route(strict, never), Ok(RouteChoice::Region));
+        let mixed = closed(DelayClass::Mixed, F::Reachability, Origin);
+        assert_eq!(
+            en5_route(mixed, never),
+            Ok(RouteChoice::NotBuilt(RegionCause::MixedDelays))
+        );
+        let free = closed(DelayClass::Free, F::ExpectedElapsed, Origin);
+        assert_eq!(
+            en5_route(free, || Ok::<_, ()>(false)),
+            Ok(RouteChoice::Digital)
+        );
+        assert_eq!(
+            en5_route(free, || Ok::<_, ()>(true)),
+            Ok(RouteChoice::NotBuilt(RegionCause::TimeLock))
+        );
+        assert_eq!(en5_route(free, || Err("stopped")), Err("stopped"));
     }
 
     #[trace("FR-243-AC-5")]

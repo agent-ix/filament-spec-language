@@ -36,7 +36,8 @@ fn checked_units(package: &str, units: &[(&str, &str)]) -> CheckedPackage {
                 .take(if at == 0 { usize::MAX } else { 3 })
                 .map(|line| format!("{line}\n"))
                 .collect();
-            let parsed = fsl_cst::parse(&qsl3309_parser_context,
+            let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 fsl_foundation::SourceIdentity::new("agent-ix", *identity),
                 "program.native",
                 format!("{header}{text}").as_bytes(),

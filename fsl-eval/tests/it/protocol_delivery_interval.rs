@@ -82,7 +82,8 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
            finish End as (outcome: Boolean) {{ true }};\n\
          }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("protocol-delivery", "unit.native"),
         "unit.native",
         source.as_bytes(),

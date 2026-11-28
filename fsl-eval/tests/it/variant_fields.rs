@@ -66,7 +66,8 @@ fn package_functions(document: &serde_json::Value, alias: &str, functions: &str)
          {functions}\n",
         package = fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),

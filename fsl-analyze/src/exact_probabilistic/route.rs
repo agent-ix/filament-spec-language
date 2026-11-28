@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, CancelCause, ValueType};
 use fsl_eval::simulation::model::{
-    en5_admission, workload_mean_time, Admission, ClaimForm, DelayClass, ModelSystem,
-    PredicateReading, ReadFrom, RegionCause, RouteConditions, TimedSystem,
+    en5_route, workload_mean_time, ClaimForm, DelayClass, ModelSystem, PredicateReading, ReadFrom,
+    RegionCause, RouteChoice, RouteConditions, TimedSystem,
 };
 use fsl_replay::ModelCheckLimit;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -53,14 +53,15 @@ pub(crate) fn timed_route(
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
     let conditions = conditions(system, timed, claim, cancel)?;
-    Some(match en5_admission(conditions) {
-        Admission::Digital | Admission::Region(RegionCause::Strict) => TimedRoute::Product,
-        Admission::Region(cause) => TimedRoute::RegionNotBuilt(cause),
-        Admission::DigitalIfNoTimeLock => match time_lock(timed, limits, cancel) {
-            TimeLockFact::None => TimedRoute::Product,
-            TimeLockFact::ReachableOrUnknown => TimedRoute::RegionNotBuilt(RegionCause::TimeLock),
-            TimeLockFact::Stopped(stop) => TimedRoute::Stopped(stop),
-        },
+    let lock = || match time_lock(timed, limits, cancel) {
+        TimeLockFact::None => Ok(false),
+        TimeLockFact::ReachableOrUnknown => Ok(true),
+        TimeLockFact::Stopped(stop) => Err(stop),
+    };
+    Some(match en5_route(conditions, lock) {
+        Ok(RouteChoice::Digital | RouteChoice::Region) => TimedRoute::Product,
+        Ok(RouteChoice::NotBuilt(cause)) => TimedRoute::RegionNotBuilt(cause),
+        Err(stop) => TimedRoute::Stopped(stop),
     })
 }
 

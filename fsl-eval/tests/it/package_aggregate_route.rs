@@ -39,7 +39,8 @@ fn with_routes<R>(
         json!({"kind": "event_position", "sequence_authority": "order-events"}),
     )
     .with_clock_name("events");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "aggregate-route"),
         "aggregate-route.native",
         env.fixture.text.as_bytes(),

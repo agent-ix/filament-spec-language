@@ -41,7 +41,8 @@ fn run(result: &str, body: &str) -> (Outcome<Value>, Vec<ValueLoss>) {
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(): {result} pure {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -158,7 +159,8 @@ fn checked_module(items: &str) -> CheckedPackage {
          profile v = \"filament.value.complete/v1\";\n\
          {items}"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "fr397-bit-literal"),
         "unit.native",
         text.as_bytes(),
@@ -371,7 +373,8 @@ fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
              profile v = \"filament.value.complete/v1\";\n\
              function f using v(): {result} pure {{ {constructor} }}\n"
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("agent-ix", "fr397-bit-literal-refusal"),
             "unit.native",
             text.as_bytes(),
@@ -418,7 +421,8 @@ fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
              profile v = \"filament.value.complete/v1\";\n\
              function f using v(): {result} pure {{ {constructor} }}\n"
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("agent-ix", "fr397-bit-literal-type-refusal"),
             "unit.native",
             text.as_bytes(),
@@ -981,7 +985,8 @@ fn spend(result: &str, body: &str, p: u64, q: u64, limits: ScalarLimits) -> (Out
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(p: Float64[nearest-even], q: Float64[nearest-even]): {result} pure {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

@@ -1810,6 +1810,9 @@ fn monitor_json(phase: &Phase) -> JsonValue {
         ])
     };
     match phase {
+        // This `["deadline", kind, phase]` key is off-spec (FR-196 states a
+        // `[window, residual]` monitor). It is replaced by the FR-196 window
+        // monitor of QSL-3324; do not copy it into another route.
         Phase::Bounded(operator) => {
             json!([
                 "deadline",

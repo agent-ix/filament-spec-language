@@ -4,15 +4,15 @@
 //! The checker establishes every condition of the route admission table with
 //! its own code, and its own time-lock search over the region graph of the
 //! model, then looks the row up in the one declared table
-//! ([`fsl_eval::simulation::model::en5_admission`]). The producer's reading
+//! ([`fsl_eval::simulation::model::en5_route`]). The producer's reading
 //! and its zone search are not read, and the document's route member is
 //! never authoritative.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use fsl_eval::simulation::model::{
-    en5_admission, workload_mean_time, Admission, ClaimForm, DelayClass, PredicateReading,
-    ReadFrom, RegionCause, RouteConditions,
+    en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RouteChoice,
+    RouteConditions,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
@@ -51,15 +51,12 @@ pub(super) fn certificate_route(
         takes_event_maximum,
         workload_mean_time: workload_mean_time(claim),
     };
-    match en5_admission(conditions) {
-        Admission::Digital => Ok(TimedProbabilityRoute::Digital),
-        Admission::Region(RegionCause::Strict) => Ok(TimedProbabilityRoute::Region),
-        Admission::DigitalIfNoTimeLock if !time_lock_reachable(system, timed, limits, cancel)? => {
-            Ok(TimedProbabilityRoute::Digital)
-        }
-        Admission::DigitalIfNoTimeLock | Admission::Region(_) => {
-            Err(ProbabilityDocumentError::ObjectiveMismatch)
-        }
+    match en5_route(conditions, || {
+        time_lock_reachable(system, timed, limits, cancel)
+    })? {
+        RouteChoice::Digital => Ok(TimedProbabilityRoute::Digital),
+        RouteChoice::Region => Ok(TimedProbabilityRoute::Region),
+        RouteChoice::NotBuilt(_) => Err(ProbabilityDocumentError::ObjectiveMismatch),
     }
 }
 

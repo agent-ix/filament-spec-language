@@ -28,8 +28,8 @@ use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutom
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     advance_timed, step_rewards, ModelSimState, ModelSimulationRequest, ModelSystem,
-    NoClaimInstances, PredicateReading, TimedAdvance, TimedRaceStep, TimedRaceStop, TimedSampleStop,
-    TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
+    NoClaimInstances, PredicateReading, TimedAdvance, TimedRaceStep, TimedRaceStop,
+    TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
 };
 use fsl_eval::simulation::{
     ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop, SampledPosition,
@@ -448,12 +448,8 @@ fn instancing_refusal(failure: NoClaimInstances) -> StatisticalRefusal {
         return StatisticalRefusal::Admission(Box::new(conflict.admission_failure()));
     }
     match instance_stop(failure) {
-        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => {
-            StatisticalRefusal::NoTest
-        }
-        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
-            StatisticalRefusal::NoInstance
-        }
+        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => StatisticalRefusal::NoTest,
+        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => StatisticalRefusal::NoInstance,
         InstanceStop::Inconclusive(_) | InstanceStop::Refused(_) => {
             fault("over-instances-classify")
         }
