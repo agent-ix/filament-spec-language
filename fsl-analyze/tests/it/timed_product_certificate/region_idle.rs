@@ -341,7 +341,10 @@ fn a_tail_step_that_does_not_reach_the_idle_entry_key_is_refused() {
         witness.paths[0].steps[0].post_key = witness.initial_key.clone();
     });
     assert_ne!(
-        record.probabilistic_counterexample.as_ref().map(|witness| witness.evidence().paths.len()),
+        record
+            .probabilistic_counterexample
+            .as_ref()
+            .map(|witness| witness.evidence().paths.len()),
         Some(1),
         "{}",
         outcome(&record)
