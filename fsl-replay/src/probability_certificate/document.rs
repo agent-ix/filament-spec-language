@@ -73,6 +73,11 @@ pub use timed::{digital_key_clocks, timed_certificate_route};
 pub(super) use timed::{is_timed_witness_claim, replay_timed_witness};
 mod unit;
 mod value_bounds;
+pub use value_bounds::{
+    read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
+    read_value_bounds_probability_proof_document, ValueBoundsMeasureCertificate,
+    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+};
 mod writer;
 pub(crate) use key::is_model_state_key;
 pub(super) use key::{
@@ -361,6 +366,22 @@ impl WorkloadFreeDelayRefusal {
     }
 }
 
+/// One segment of a probability-document JSON wire path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProbabilityDocumentPathSegment {
+    /// An object member name.
+    Member(String),
+    /// An array element index.
+    Index(usize),
+}
+
+/// Exact structured path to an invalid or missing wire member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProbabilityDocumentWireLocus {
+    /// Path segments from the document root to the member locus.
+    pub path: Vec<ProbabilityDocumentPathSegment>,
+}
+
 /// A document never becomes accepted evidence when one of these occurs.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProbabilityDocumentError {
@@ -373,6 +394,18 @@ pub enum ProbabilityDocumentError {
     /// A required evidence member was omitted.
     #[error("invalid_runtime_input: missing probability certificate member {0}")]
     MissingMember(&'static str),
+    /// A required wire member is absent at the structured locus.
+    #[error("invalid_runtime_input: missing probability certificate member at {locus:?}")]
+    MissingMemberAt {
+        /// Exact structured path to the absent member.
+        locus: ProbabilityDocumentWireLocus,
+    },
+    /// A closed wire object contains an unrecognized member.
+    #[error("invalid_runtime_input: unknown probability certificate member at {locus:?}")]
+    UnknownMember {
+        /// Exact structured path to the unrecognized member.
+        locus: ProbabilityDocumentWireLocus,
+    },
     /// A structurally invalid evidence row group.
     #[error("invalid_runtime_input: malformed probability certificate member {0}")]
     MalformedMember(&'static str),
@@ -3321,7 +3354,7 @@ mod tests {
         canonical(&value, limits().bytes).unwrap()
     }
 
-    #[trace("FR-201-AC-9", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[trace("FR-201-AC-9")]
     #[test]
     fn exact_probability_certificate_round_trips() {
         let mut original = document();
@@ -3340,9 +3373,9 @@ mod tests {
         );
     }
 
-    #[trace("FR-201-AC-9")]
+    #[trace("FR-201-AC-9", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
     #[test]
-    fn value_bounds_certificate_round_trips() {
+    fn value_bounds_probability_certificate_round_trips_with_expected_side_policy_and_document() {
         let mut original = document();
         original.identity = ObligationIdentity::new(
             crate::fixture_node(1),

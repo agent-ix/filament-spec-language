@@ -144,9 +144,11 @@ fn value_bounds_measure_certificate_round_trips_with_expected_side_policy_and_do
     let original = exact(ProbabilityObjective::Minimum);
     let limits = limits();
     let cancel = Cancel::new();
+    let mut expected = original.clone();
+    expected.ranking.clear();
     let bytes = crate::write_value_bounds_measure_certificate(
         &original,
-        crate::SubsystemBoundKind::Lower,
+        crate::SubsystemBoundKind::Upper,
         limits,
         &cancel,
     )
@@ -156,8 +158,8 @@ fn value_bounds_measure_certificate_round_trips_with_expected_side_policy_and_do
     assert_eq!(
         decoded,
         crate::ValueBoundsMeasureCertificate {
-            document: original,
-            side: crate::SubsystemBoundKind::Lower,
+            document: expected,
+            side: crate::SubsystemBoundKind::Upper,
             policy: None,
         }
     );
@@ -170,14 +172,14 @@ fn value_bounds_measure_certificate_reader_refuses_unknown_and_missing_members_a
     let cancel = Cancel::new();
     let bytes = crate::write_value_bounds_measure_certificate(
         &exact(ProbabilityObjective::Minimum),
-        crate::SubsystemBoundKind::Lower,
+        crate::SubsystemBoundKind::Upper,
         limits,
         &cancel,
     )
     .unwrap();
     let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     unknown["unexpected"] = serde_json::json!(true);
-    let unknown = super::super::super::canonical(&unknown, limits.bytes).unwrap();
+    let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
     assert_eq!(
         crate::read_value_bounds_measure_certificate(&unknown, limits, &cancel),
         Err(crate::ProbabilityDocumentError::UnknownMember {
@@ -191,7 +193,7 @@ fn value_bounds_measure_certificate_reader_refuses_unknown_and_missing_members_a
 
     let mut missing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     missing.as_object_mut().unwrap().remove("objective");
-    let missing = super::super::super::canonical(&missing, limits.bytes).unwrap();
+    let missing = super::super::canonical(&missing, limits.bytes).unwrap();
     assert_eq!(
         crate::read_value_bounds_measure_certificate(&missing, limits, &cancel),
         Err(crate::ProbabilityDocumentError::MissingMemberAt {

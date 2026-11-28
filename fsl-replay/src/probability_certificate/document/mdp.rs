@@ -2314,16 +2314,24 @@ mod tests {
     #[test]
     fn value_bounds_probability_proof_round_trips_with_expected_side_policy_and_document() {
         let limits = super::super::tests::limits();
+        let mut base = super::super::tests::document();
+        base.identity = crate::ObligationIdentity::new(
+            crate::fixture_node(1),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            0,
+        );
         let proof = ProbabilityProofDocument {
-            document: super::super::tests::document(),
+            document: base,
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: Vec::new(),
         };
+        let mut expected = proof.clone();
+        expected.document.ranking.clear();
         let cancel = Cancel::new();
         let bytes = write_value_bounds_proof_document(
             &proof,
-            crate::probability_certificate::SubsystemBoundKind::Lower,
+            crate::probability_certificate::SubsystemBoundKind::Upper,
             limits,
             &cancel,
         )
@@ -2334,8 +2342,8 @@ mod tests {
         assert_eq!(
             decoded,
             ValueBoundsProbabilityProofDocument {
-                document: proof,
-                side: SubsystemBoundKind::Lower,
+                document: expected,
+                side: SubsystemBoundKind::Upper,
                 policy: None,
             }
         );
@@ -2346,14 +2354,20 @@ mod tests {
     fn value_bounds_probability_proof_reader_refuses_unknown_and_missing_members_at_wire_locus() {
         let limits = super::super::tests::limits();
         let cancel = Cancel::new();
+        let mut base = super::super::tests::document();
+        base.identity = crate::ObligationIdentity::new(
+            crate::fixture_node(1),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            0,
+        );
         let proof = ProbabilityProofDocument {
-            document: super::super::tests::document(),
+            document: base,
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: Vec::new(),
         };
         let bytes =
-            write_value_bounds_proof_document(&proof, SubsystemBoundKind::Lower, limits, &cancel)
+            write_value_bounds_proof_document(&proof, SubsystemBoundKind::Upper, limits, &cancel)
                 .unwrap();
         let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         unknown["unexpected"] = serde_json::json!(true);

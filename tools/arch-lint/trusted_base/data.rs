@@ -345,6 +345,8 @@ const BASE: &[BaseRow] = &[
             "product_action",
             "outcome",
             "outcome::counterexample",
+            "probability_certificate::document",
+            "probability_certificate::document::value_bounds",
             "result",
             "result::wire",
             "proof_result",
