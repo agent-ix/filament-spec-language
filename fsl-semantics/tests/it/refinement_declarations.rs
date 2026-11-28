@@ -2914,7 +2914,7 @@ fn bounded_queue_spec_with(presence: &str) -> Vec<u8> {
             "level",
             &alias_node,
             presence,
-            u64::from(presence == "required"),
+            1,
         ));
     queue["operations"]
         .as_array_mut()
