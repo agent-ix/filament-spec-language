@@ -564,6 +564,16 @@ fn select_requirement_recipe(recipe: &str, tests: &[VerifiedTest]) -> Result<Str
         if let Some(key) = test_target(&command) {
             if let Some(tests) = selected.remove(&key) {
                 for test in tests.into_values() {
+                    if let Some(skip) = command
+                        .arguments
+                        .windows(2)
+                        .find(|pair| pair[0] == "--skip" && test.symbol.contains(&pair[1]))
+                    {
+                        return Err(refusal(format!(
+                            "verifier {} matches inherited --skip {}; retaining full recipe",
+                            test.symbol, skip[1]
+                        )));
+                    }
                     let mut exact = command.clone();
                     set_test_filter(&mut exact, &test.symbol);
                     output.push_str(&command_line(&exact));
@@ -1217,6 +1227,15 @@ mod tests {
                 .count(),
             1
         );
+        let skip_recipe =
+            "cargo test --locked -p alpha --lib -- broad_filter --skip 100000\ncargo fmt --all -- --check\n";
+        let skipped_verifier = [VerifiedTest {
+            trace_id: "FR-001-AC-1".into(),
+            package: "alpha".into(),
+            target: TestTarget::Library,
+            symbol: "tests::a_100000_deep_body_checks_lowers_and_emits".into(),
+        }];
+        assert!(select_requirement_recipe(skip_recipe, &skipped_verifier).is_err());
     }
 
     #[test]
