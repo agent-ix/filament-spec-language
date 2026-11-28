@@ -14,7 +14,6 @@ use std::{
     sync::Arc,
 };
 
-
 use filament_contract_model::{
     encode_checked_package_v2_with_path_condition_frames, ApplicationOperator,
     CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionObject,
@@ -45,7 +44,7 @@ use fsl_foundation::source::provenance::{
     OccurrenceKey, PackageSourceMap, RawSourceRef, SourceRegion,
 };
 use fsl_foundation::Code;
-use fsl_semantics::check::wire_id::StructuralIds;
+use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedGraph,
     CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
@@ -87,9 +86,15 @@ const GRAPH_V2: &str = "filament.checked-semantic-graph/v2";
 /// use `NoopEmitProbe`; test-support callers own all accumulated state.
 #[allow(missing_docs)]
 pub trait EmitProbe {
-    fn repeated_operand_rewrite(&self) -> bool { false }
-    fn repeated_read_index_rewrite(&self) -> bool { false }
-    fn repeated_compile_index_rewrites(&self) -> bool { false }
+    fn repeated_operand_rewrite(&self) -> bool {
+        false
+    }
+    fn repeated_read_index_rewrite(&self) -> bool {
+        false
+    }
+    fn repeated_compile_index_rewrites(&self) -> bool {
+        false
+    }
     fn event(&mut self, event: EmitProbeEvent<'_>);
 }
 
@@ -1921,10 +1926,11 @@ fn admitted(reference: &NodeRef) -> Result<NodeKey, EmitRefusal> {
 }
 
 /// The structural kernel key of an id this emitter built, which holds no
-/// index segment. An id read from a package resolves against that package's
-/// graph instead ([`fsl_semantics::check::wire_id::WireGraph::key`]).
-pub(crate) fn admitted_key(id: &CheckedNodeId) -> Result<NodeKey, EmitRefusal> {
-    fsl_semantics::check::wire_id::node_key(id).map_err(|_| EmitRefusal::SourceMapInvariant)
+/// index segment, read through the task's key memo. An id read from a
+/// package resolves against that package's graph instead
+/// ([`fsl_semantics::check::wire_id::WireGraph::key`]).
+fn admitted_key(keys: &mut StructuralKeys, id: &CheckedNodeId) -> Result<NodeKey, EmitRefusal> {
+    keys.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)
 }
 
 /// The Contract IR occurrence `origin` names, as [`emit_checked`] writes it
@@ -5805,13 +5811,7 @@ pub fn emit_checked_with_protocol_results_and_temporal_selections_and_cancel(
     limits: EmitLimits,
 ) -> Result<ProtocolEmission, EmitRefusal> {
     let mut probe = NoopEmitProbe;
-    emit_checked_protocol_results_impl(
-        package,
-        selections,
-        cancel,
-        limits,
-        &mut probe,
-    )
+    emit_checked_protocol_results_impl(package, selections, cancel, limits, &mut probe)
 }
 
 /// Test-support form of [`emit_checked_with_protocol_results_and_temporal_selections_and_cancel`]
@@ -6846,7 +6846,7 @@ fn rekey_timed_model_nodes(
         }) {
             node.dependencies = body_reference_targets(&node.body);
             let old = node.node_id.clone();
-            let new = timed_model_node_id(ids, node)?;
+            let new = timed_model_node_id(ids, &mut keys, node)?;
             if new != old {
                 changes.push((old, new));
             }
@@ -6998,6 +6998,7 @@ fn with_operand(
 /// operands after the family and form path segments.
 fn timed_model_node_id(
     ids: &StructuralIds,
+    keys: &mut StructuralKeys,
     node: &CheckedSemanticNodeV2,
 ) -> Result<CheckedNodeId, EmitRefusal> {
     if node.recursion_group.is_some() {
@@ -7016,7 +7017,7 @@ fn timed_model_node_id(
         fsl_semantics::check::structural_node_key(package, path, ordinal)
     } else {
         let mut operands = Vec::new();
-        timed_body_operands(&node.body, &mut operands)?;
+        timed_body_operands(keys, &node.body, &mut operands)?;
         fsl_semantics::check::derived_node_key(
             package,
             NodeTag::TimedModel,
@@ -7033,24 +7034,25 @@ fn timed_model_node_id(
 /// closed timed body in body order. An IR-validated timed node uses these four
 /// term shapes only; any other shape is an internal producer disagreement.
 fn timed_body_operands(
+    keys: &mut StructuralKeys,
     term: &CheckedTerm,
     operands: &mut Vec<PathSegment>,
 ) -> Result<(), EmitRefusal> {
     match term {
         CheckedTerm::Aggregate { members, .. } => {
             for member in members {
-                timed_body_operands(member, operands)?;
+                timed_body_operands(keys, member, operands)?;
             }
         }
         CheckedTerm::Binding { name, value, .. } => {
             operands.push(PathSegment::Text(name.as_ref().to_owned()));
-            timed_body_operands(value, operands)?;
+            timed_body_operands(keys, value, operands)?;
         }
         CheckedTerm::Reference { target } => {
-            operands.push(PathSegment::Node(admitted_key(target)?));
+            operands.push(PathSegment::Node(admitted_key(keys, target)?));
         }
         CheckedTerm::Literal { type_id, value, .. } => {
-            operands.push(PathSegment::Node(admitted_key(type_id)?));
+            operands.push(PathSegment::Node(admitted_key(keys, type_id)?));
             let text = value
                 .as_str()
                 .map(str::to_owned)
@@ -8630,7 +8632,9 @@ fn emit_package_nodes(
     // typed row section below as it is built, rather than after the final
     // encode.
     meter.charge(&source_map)?;
-    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::ProducerTemporalClaimTerm));
+    probe.event(EmitProbeEvent::PhaseStarted(
+        S4Phase::ProducerTemporalClaimTerm,
+    ));
     let producer_node_ids =
         producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions)?;
     let WrittenTemporalRows {
@@ -8697,9 +8701,13 @@ fn emit_package_nodes(
             &source_map,
         );
     }
-    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::ProducerTemporalClaimTerm));
+    probe.event(EmitProbeEvent::PhaseFinished(
+        S4Phase::ProducerTemporalClaimTerm,
+    ));
 
-    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::SourceRequirementOperand));
+    probe.event(EmitProbeEvent::PhaseStarted(
+        S4Phase::SourceRequirementOperand,
+    ));
     let selected_operation_member_rows = selected_operation_member_rows
         .into_iter()
         .map(|(key, mut row)| {
@@ -8793,7 +8801,9 @@ fn emit_package_nodes(
     let operation_body_rows = operation_body_rows(graph, &emitted_node_ids, &nodes);
     let correlation_rows = protocol_correlation_rows(graph, &producer_node_ids, &source_map)?;
     let operand_rows = write_operand_slots_with_probe(&mut nodes, limits, probe)?;
-    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::SourceRequirementOperand));
+    probe.event(EmitProbeEvent::PhaseFinished(
+        S4Phase::SourceRequirementOperand,
+    ));
     let semantic_graph = CheckedSemanticGraphV2 {
         graph_version: GRAPH_V2.into(),
         nodes,
@@ -8892,7 +8902,9 @@ fn emit_package_nodes(
         document_node_count: document.len(),
     }));
 
-    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedEmissionAssembly));
+    probe.event(EmitProbeEvent::PhaseStarted(
+        S4Phase::RetainedEmissionAssembly,
+    ));
     let emission = Emission {
         package,
         artifact_identity: graph.source().clone(),
@@ -8930,10 +8942,16 @@ fn emit_package_nodes(
             bindings: temporal_bindings,
         },
     };
-    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedEmissionAssembly));
-    probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedIdentitySelection));
+    probe.event(EmitProbeEvent::PhaseFinished(
+        S4Phase::RetainedEmissionAssembly,
+    ));
+    probe.event(EmitProbeEvent::PhaseStarted(
+        S4Phase::RetainedIdentitySelection,
+    ));
     let emission = emission.with_identity_row_selection(&document);
-    probe.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedIdentitySelection));
+    probe.event(EmitProbeEvent::PhaseFinished(
+        S4Phase::RetainedIdentitySelection,
+    ));
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedPostEncode));
     Ok((emission, if keep_nodes { document } else { Vec::new() }))
 }
@@ -11335,10 +11353,7 @@ pub(crate) fn document_nodes(
     use filament_contract_model::{CheckedNodePathSegment as Segment, CheckedOperandEntry};
     #[cfg(feature = "test-support")]
     let mut diagnostics = DocumentNodeDiagnostics::default();
-    #[cfg(feature = "test-support")]
     let repeated_reference = probe.repeated_compile_index_rewrites();
-    #[cfg(not(feature = "test-support"))]
-    let repeated_reference = false;
     for (node, row) in graph.nodes.iter_mut().zip(&graph.operand_rows) {
         if repeated_reference {
             let mut changes = Vec::new();
@@ -11376,6 +11391,7 @@ pub(crate) fn document_nodes(
                     changes.push((old, id.clone()));
                 }
             }
+            #[cfg(feature = "test-support")]
             let change_count = changes.len();
             for (old, new) in changes {
                 node.replace_node_id(&old, &new);
@@ -11460,7 +11476,6 @@ pub(crate) fn document_nodes(
             }
         }
     }
-    #[cfg(feature = "test-support")]
     #[cfg(feature = "test-support")]
     probe.event(EmitProbeEvent::DocumentNodeDiagnostics(diagnostics));
     Ok(graph.nodes)
@@ -11640,10 +11655,7 @@ fn write_index_segments(
     let mut graph_wire: HashMap<NodeKey, CheckedNodeId> = HashMap::with_capacity(nodes.len());
     #[cfg(feature = "test-support")]
     let mut diagnostics = WriteIndexDiagnostics::default();
-    #[cfg(feature = "test-support")]
     let repeated_reference = probe.repeated_compile_index_rewrites();
-    #[cfg(not(feature = "test-support"))]
-    let repeated_reference = false;
     for (node, key) in nodes.iter_mut().zip(&graph_keys) {
         let holder = node.node_id.clone();
         if repeated_reference {
@@ -11813,7 +11825,6 @@ fn read_index_segments(
             .map_err(|_| EmitRefusal::SourceMapInvariant)
     };
     for node in nodes.iter_mut() {
-        #[cfg(feature = "test-support")]
         if probe.repeated_read_index_rewrite() {
             let mut changes = Vec::new();
             for id in reachable_ids(node) {
