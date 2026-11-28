@@ -35,6 +35,7 @@ mod cyclic_state_refutation;
 mod fraction_window;
 mod measure_profile;
 mod outcomes;
+mod subject_api;
 mod subsystem_refutation;
 mod temporal_profile;
 

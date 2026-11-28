@@ -856,10 +856,16 @@ pub(crate) const FSL: Policy = Policy {
     entries: entries::ENTRIES,
     subjects: &[Subject {
         item: "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject",
-        constructors: &[(
-            "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::from_checked",
-            lists::EN5,
-        )],
+        constructors: &[
+            (
+                "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::from_checked",
+                lists::EN5,
+            ),
+            (
+                "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::from_package",
+                lists::EN5,
+            ),
+        ],
     }],
     named_from: &[NamedFrom {
         row: "S-1",

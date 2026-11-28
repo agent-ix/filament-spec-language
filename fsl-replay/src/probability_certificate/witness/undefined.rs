@@ -47,19 +47,46 @@ pub fn replay_probabilistic_undefined_with_work_scope(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
+    if !system
+        .source_package()
+        .is_some_and(|own| std::ptr::eq(package, own))
+    {
+        poll_cancel(cancel)?;
+        return Err(ProbabilityWitnessError::Refused);
+    }
+    replay_undefined_owned(
+        package.graph().probabilistic_model().claims(),
+        system,
+        item,
+        witness,
+        limits,
+        cancel,
+        work,
+    )
+}
+
+/// The undefined replay of a system the checker itself built (a subject): the
+/// package-identity guard of the free entry is redundant there. The witness
+/// and item pairing guard stays: a witness for another item is a real mixup.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::probability_certificate) fn replay_undefined_owned(
+    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
+    system: &ModelSystem<'_>,
+    item: &ObligationIdentity,
+    witness: &ProbabilityUndefinedWitness,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
     let evidence = &witness.path;
     if evidence.subsystem.is_some() || evidence.instance.is_some() {
         return Err(ProbabilityWitnessError::Refused);
     }
-    if !system
-        .source_package()
-        .is_some_and(|own| std::ptr::eq(package, own))
-        || item != &evidence.item
-    {
+    if item != &evidence.item {
         return Err(ProbabilityWitnessError::Refused);
     }
-    let claim = bind_claim(package.graph().probabilistic_model().claims(), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if claim.bounded_measure() {
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
     }

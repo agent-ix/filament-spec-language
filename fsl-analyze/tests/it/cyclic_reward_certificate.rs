@@ -22,7 +22,7 @@ use ix_trace_rs::trace;
 fn ratio(n: i64, d: i64) -> Rational {
     Rational::new(Integer::from(n), Integer::from(d)).unwrap()
 }
-fn model(cost: &str, initial: i64, target: &str, bound: &str, exit: bool) -> Model {
+pub(super) fn model(cost: &str, initial: i64, target: &str, bound: &str, exit: bool) -> Model {
     let package = "test/cyclic-reward";
     let has_zero_mod = target.contains("1 mod 0 = 0");
     let target = target.replace("1 mod 0 = 0", "zero_mod(0)");

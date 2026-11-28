@@ -56,7 +56,7 @@ fn model(op: &str, target: &str) -> Model {
         initial:serde_json::json!({"phase":{"integer":"0"}}),
     }
 }
-fn world(op: &str, target: &str) -> World {
+pub(super) fn world(op: &str, target: &str) -> World {
     World::new(&model(op, target))
 }
 fn kernel_world(op: &str, target: &str) -> World {

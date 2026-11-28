@@ -18,6 +18,7 @@ mod measure;
 mod step;
 mod subsystem;
 mod undefined;
+pub(in crate::probability_certificate) use undefined::replay_undefined_owned;
 pub use undefined::{
     replay_probabilistic_undefined, replay_probabilistic_undefined_with_work_scope,
     ProbabilityUndefinedWitness,
@@ -578,6 +579,33 @@ pub fn replay_probabilistic_witness_observing(
         limits,
         cancel,
         None,
+        observe,
+    )
+}
+
+/// The witness replay of a system the checker itself built (a subject): the
+/// package-identity guards of the free entries are redundant there because the
+/// subject owns the one package its system was built from.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::probability_certificate) fn replay_witness_owned(
+    system: &ModelSystem<'_>,
+    item: &ObligationIdentity,
+    witness: &ProbabilisticCounterexample,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+    #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
+) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
+    poll_cancel(cancel)?;
+    replay_probabilistic_witness_impl(
+        system.input().probabilistic,
+        system,
+        item,
+        witness,
+        limits,
+        cancel,
+        work,
+        #[cfg(feature = "test-support")]
         observe,
     )
 }

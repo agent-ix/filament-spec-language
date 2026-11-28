@@ -489,6 +489,9 @@ pub use planner::{
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
 pub use probability_certificate::admit_acyclic_probabilistic_refutation_subject;
+pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
+#[cfg(feature = "test-support")]
+pub use probability_certificate::PhaseProbe;
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
     admit_acyclic_probabilistic_refutation_subject_with_identity,

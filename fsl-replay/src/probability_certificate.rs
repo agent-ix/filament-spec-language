@@ -36,6 +36,8 @@ mod state_predicate;
 pub use bounded::probabilistic_formula_monitor_context;
 mod source;
 mod subject;
+#[cfg(feature = "test-support")]
+pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub use document::*;
 pub(crate) use document::{clock_constraints, is_model_state_key};

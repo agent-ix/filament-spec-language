@@ -4,9 +4,12 @@
 //! Its methods are the check entries of the in-process EN-5 route, so a
 //! caller supplies the package and never a `ModelSystem`.
 
-use filament_exact::{Cancel, ScalarLimits};
+#[cfg(feature = "test-support")]
+use filament_exact::CancelCause;
+use filament_exact::{Cancel, ScalarLimits, WorkScope};
 use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
+    ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
+    PopulationUniverse,
 };
 use fsl_package::CheckedPackage;
 use fsl_package::ObligationIdentity;
@@ -18,9 +21,17 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::implements;
 
 use super::{
-    bind_claim, instancing_outcome, CertificateRole, ExactProbabilityCertificateCheck,
-    ProbabilityDocumentError, ProbabilityDocumentLimits,
+    bind_claim, instancing_outcome, CertificateRole, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ProbabilisticCounterexample,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityUndefinedWitness,
+    ProbabilityWitnessError, ProbabilityWitnessReplay,
 };
+#[cfg(feature = "test-support")]
+use super::{
+    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, LongRunProbabilityPhase,
+    ProbabilityWitnessSemanticPhase, RewardProbabilityPhase,
+};
+use crate::ExactProbLimits;
 use fsl_semantics::check::CheckedProbabilisticClaim;
 
 /// What a subject is built from besides the checked package.
@@ -45,13 +56,90 @@ pub struct ProbabilitySubjectInput<'a> {
     pub emit: fsl_package::EmitLimits,
 }
 
+#[cfg(feature = "test-support")]
+/// A checker-owned observer of a certificate check's phases: it records the
+/// phases reached and may stop the check (cancel with `cause`) when one is
+/// reached. It replaces a caller-supplied closure (FR-1051 O-7).
+#[derive(Clone, Debug)]
+pub struct PhaseProbe<P> {
+    stop: Option<(P, CancelCause)>,
+    reached: Vec<P>,
+}
+
+#[cfg(feature = "test-support")]
+impl<P: Copy + PartialEq> PhaseProbe<P> {
+    /// A probe that only records.
+    #[must_use]
+    pub fn watching() -> Self {
+        Self {
+            stop: None,
+            reached: Vec::new(),
+        }
+    }
+
+    /// A probe that cancels the check with `cause` when `phase` is reached.
+    #[must_use]
+    pub fn stopping_at(phase: P, cause: CancelCause) -> Self {
+        Self {
+            stop: Some((phase, cause)),
+            reached: Vec::new(),
+        }
+    }
+
+    /// The phases reached, in order.
+    #[must_use]
+    pub fn reached(&self) -> &[P] {
+        &self.reached
+    }
+
+    /// Whether `phase` was reached.
+    #[must_use]
+    pub fn has_reached(&self, phase: P) -> bool {
+        self.reached.contains(&phase)
+    }
+
+    fn observe(&mut self, phase: P, cancel: &Cancel) {
+        self.reached.push(phase);
+        if let Some((at, cause)) = self.stop {
+            if at == phase {
+                cancel.cancel(cause);
+            }
+        }
+    }
+}
+
 /// The `ModelSystem` of one checked package, built by the checker.
 pub struct ProbabilityCheckSubject<'p> {
     system: ModelSystem<'p>,
 }
 
+type Claims<'c> = &'c [CheckedProbabilisticClaim];
+type Check = Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError>;
+type Replay = Result<ProbabilityWitnessReplay, ProbabilityWitnessError>;
+
 impl<'p> ProbabilityCheckSubject<'p> {
-    /// The subject constructor: builds the system from `package` itself.
+    fn build(
+        input: ModelCheckInput<'p>,
+        rest: ProbabilitySubjectInput<'p>,
+        cancel: &Cancel,
+    ) -> Result<ModelSystem<'p>, AdmissionFailure> {
+        let request = ModelSimulationRequest {
+            input,
+            packages: rest.packages,
+            normalization: rest.normalization,
+            snapshots: rest.snapshots,
+            initial: rest.initial,
+            universes: rest.universes,
+            observation: rest.observation,
+            expansion: rest.expansion,
+            meter: rest.meter,
+            emit: rest.emit,
+        };
+        ModelSystem::new_with_cancel(request, cancel)
+    }
+
+    /// The subject constructor of the source route: builds the system from
+    /// `package` itself.
     ///
     /// # Errors
     /// The admission failure of the state or model.
@@ -61,19 +149,44 @@ impl<'p> ProbabilityCheckSubject<'p> {
         input: ProbabilitySubjectInput<'p>,
         cancel: &Cancel,
     ) -> Result<Self, AdmissionFailure> {
-        let request = ModelSimulationRequest {
-            input: ModelCheckInput::source(package),
-            packages: input.packages,
-            normalization: input.normalization,
-            snapshots: input.snapshots,
-            initial: input.initial,
-            universes: input.universes,
-            observation: input.observation,
-            expansion: input.expansion,
-            meter: input.meter,
-            emit: input.emit,
-        };
-        ModelSystem::new_with_cancel(request, cancel).map(|system| Self { system })
+        Self::build(ModelCheckInput::source(package), input, cancel).map(|system| Self { system })
+    }
+
+    /// The subject constructor of the package route: builds the system from
+    /// the admitted package's bare owner.
+    ///
+    /// # Errors
+    /// The admission failure of the state or model.
+    #[implements("FR-1051-AC-4")]
+    pub fn from_package(
+        owner: &'p PackageModelInput<'p>,
+        input: ProbabilitySubjectInput<'p>,
+        cancel: &Cancel,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::build(owner.input(), input, cancel).map(|system| Self { system })
+    }
+
+    /// [`super::check_probability_certificate_document`] over this subject.
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-201-AC-1")]
+    pub fn check_document(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+    ) -> Check {
+        super::check_probability_certificate_document(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            limits,
+            cancel,
+        )
     }
 
     /// [`super::check_probability_certificate_document_as`] over this subject.
@@ -83,13 +196,13 @@ impl<'p> ProbabilityCheckSubject<'p> {
     #[implements("FR-1042-AC-1")]
     pub fn check_document_as(
         &self,
-        claims: &[CheckedProbabilisticClaim],
+        claims: Claims<'_>,
         item: &ObligationIdentity,
         bytes: &[u8],
         role: CertificateRole,
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-    ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    ) -> Check {
         super::check_probability_certificate_document_as(
             &self.system,
             claims,
@@ -101,6 +214,374 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
+    /// The `_with_work_scope` form of [`Self::check_document_as`].
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-1042-AC-1")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_document_as_with_work_scope(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        role: CertificateRole,
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+        work: &WorkScope,
+    ) -> Check {
+        super::check_probability_certificate_document_as_with_work_scope(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            role,
+            limits,
+            cancel,
+            work,
+        )
+    }
+
+    /// [`super::check_claim_exact_reachability`] over this subject.
+    ///
+    /// # Errors
+    /// The graph refusals.
+    #[implements("FR-201-AC-1")]
+    pub fn check_exact_reachability(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        certificate: &ExactProbabilityCertificate,
+        max_states: usize,
+        max_edges: usize,
+        cancel: &Cancel,
+    ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
+        super::check_claim_exact_reachability(
+            &self.system,
+            claims,
+            item,
+            certificate,
+            max_states,
+            max_edges,
+            cancel,
+        )
+    }
+
+    /// The bounded-fair check, observed by `probe`.
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-201-AC-47")]
+    #[cfg(feature = "test-support")]
+    pub fn check_bounded_fair_observing(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+        probe: &mut PhaseProbe<BoundedFairProbabilityPhase>,
+    ) -> Check {
+        super::check_bounded_fair_probability_certificate_observing(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            limits,
+            cancel,
+            &mut |phase| probe.observe(phase, cancel),
+        )
+    }
+
+    /// The cyclic reward check, observed by `probe`.
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-201-AC-47")]
+    #[cfg(feature = "test-support")]
+    pub fn check_cyclic_reward_observing(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+        probe: &mut PhaseProbe<RewardProbabilityPhase>,
+    ) -> Check {
+        super::check_cyclic_reward_probability_certificate_observing(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            limits,
+            cancel,
+            &mut |phase| probe.observe(phase, cancel),
+        )
+    }
+
+    /// The long-run check, observed by `probe`.
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-201-AC-47")]
+    #[cfg(feature = "test-support")]
+    pub fn check_long_run_observing(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+        probe: &mut PhaseProbe<LongRunProbabilityPhase>,
+    ) -> Check {
+        super::check_long_run_probability_certificate_observing(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            limits,
+            cancel,
+            &mut |phase| probe.observe(phase, cancel),
+        )
+    }
+
+    /// The long-run check under caller identity limits.
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-201-AC-47")]
+    #[cfg(feature = "test-support")]
+    pub fn check_long_run_with_identity(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        identity: fsl_foundation::IdentityLimits,
+        cancel: &Cancel,
+    ) -> Check {
+        super::check_long_run_probability_certificate_with_identity(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            limits,
+            identity,
+            cancel,
+        )
+    }
+
+    /// The cyclic MDP check, observed by `probe`.
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-201-AC-47")]
+    #[cfg(feature = "test-support")]
+    pub fn check_cyclic_mdp_observing(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+        probe: &mut PhaseProbe<CyclicMdpProbabilityPhase>,
+    ) -> Check {
+        super::check_cyclic_mdp_probability_certificate_observing(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            limits,
+            cancel,
+            &mut |phase| probe.observe(phase, cancel),
+        )
+    }
+
+    /// The cyclic MDP check under caller identity limits.
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-201-AC-47")]
+    #[cfg(feature = "test-support")]
+    pub fn check_cyclic_mdp_with_identity(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+        identity: fsl_foundation::IdentityLimits,
+    ) -> Check {
+        super::check_cyclic_mdp_probability_certificate_with_identity(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            limits,
+            cancel,
+            identity,
+        )
+    }
+
+    /// [`super::replay_on_each_witness`] over this subject.
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-201-AC-85")]
+    pub fn replay_on_each_witness(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        evidence: &ProbabilisticCounterexample,
+        limits: ProbabilityDocumentLimits,
+        max_paths: u64,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+        super::replay_on_each_witness(
+            &self.system,
+            claims,
+            item,
+            evidence,
+            limits,
+            max_paths,
+            cancel,
+        )
+    }
+
+    /// The `_with_work_scope` form of [`Self::replay_on_each_witness`].
+    ///
+    /// # Errors
+    /// The checker's document refusals.
+    #[implements("FR-201-AC-85")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn replay_on_each_witness_with_work_scope(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        evidence: &ProbabilisticCounterexample,
+        limits: ProbabilityDocumentLimits,
+        max_paths: u64,
+        cancel: &Cancel,
+        work: Option<&WorkScope>,
+    ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+        super::replay_on_each_witness_with_work_scope(
+            &self.system,
+            claims,
+            item,
+            evidence,
+            limits,
+            max_paths,
+            cancel,
+            work,
+        )
+    }
+
+    /// Replay a negative witness through this subject, whichever route built
+    /// it. The package-identity guards of the free entries are redundant here:
+    /// the subject owns the one package its system was built from.
+    ///
+    /// # Errors
+    /// The witness refusals.
+    #[implements("FR-201-AC-47")]
+    pub fn replay_witness(
+        &self,
+        item: &ObligationIdentity,
+        witness: &ProbabilisticCounterexample,
+        limits: &ExactProbLimits,
+        cancel: &Cancel,
+    ) -> Replay {
+        self.replay_witness_with_work_scope(item, witness, limits, cancel, None)
+    }
+
+    /// The `_with_work_scope` form of [`Self::replay_witness`].
+    ///
+    /// # Errors
+    /// The witness refusals.
+    #[implements("FR-201-AC-47")]
+    pub fn replay_witness_with_work_scope(
+        &self,
+        item: &ObligationIdentity,
+        witness: &ProbabilisticCounterexample,
+        limits: &ExactProbLimits,
+        cancel: &Cancel,
+        work: Option<&WorkScope>,
+    ) -> Replay {
+        super::witness::replay_witness_owned(
+            &self.system,
+            item,
+            witness,
+            limits,
+            cancel,
+            work,
+            #[cfg(feature = "test-support")]
+            &mut |_| {},
+        )
+    }
+
+    /// The witness replay observed by `probe`.
+    ///
+    /// # Errors
+    /// The witness refusals.
+    #[implements("FR-201-AC-47")]
+    #[cfg(feature = "test-support")]
+    pub fn replay_witness_observing(
+        &self,
+        item: &ObligationIdentity,
+        witness: &ProbabilisticCounterexample,
+        limits: &ExactProbLimits,
+        cancel: &Cancel,
+        probe: &mut PhaseProbe<ProbabilityWitnessSemanticPhase>,
+    ) -> Replay {
+        super::witness::replay_witness_owned(
+            &self.system,
+            item,
+            witness,
+            limits,
+            cancel,
+            None,
+            &mut |phase| probe.observe(phase, cancel),
+        )
+    }
+
+    /// Replay an undefined-witness path through this subject.
+    ///
+    /// # Errors
+    /// The witness refusals.
+    #[implements("FR-201-AC-47")]
+    pub fn replay_undefined(
+        &self,
+        item: &ObligationIdentity,
+        witness: &ProbabilityUndefinedWitness,
+        limits: &ExactProbLimits,
+        cancel: &Cancel,
+    ) -> Replay {
+        self.replay_undefined_with_work_scope(item, witness, limits, cancel, None)
+    }
+
+    /// The `_with_work_scope` form of [`Self::replay_undefined`].
+    ///
+    /// # Errors
+    /// The witness refusals.
+    #[implements("FR-201-AC-47")]
+    pub fn replay_undefined_with_work_scope(
+        &self,
+        item: &ObligationIdentity,
+        witness: &ProbabilityUndefinedWitness,
+        limits: &ExactProbLimits,
+        cancel: &Cancel,
+        work: Option<&WorkScope>,
+    ) -> Replay {
+        super::witness::replay_undefined_owned(
+            self.system.input().probabilistic.claims(),
+            &self.system,
+            item,
+            witness,
+            limits,
+            cancel,
+            work,
+        )
+    }
+
     /// The instancing outcome of the claim `item` binds, if its `over` types
     /// have none.
     ///
@@ -109,7 +590,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
     #[implements("FR-201-AC-85")]
     pub fn instancing(
         &self,
-        claims: &[CheckedProbabilisticClaim],
+        claims: Claims<'_>,
         item: &ObligationIdentity,
         cancel: &Cancel,
     ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
