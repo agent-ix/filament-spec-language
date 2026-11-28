@@ -27,9 +27,11 @@ test.
    cvc5 result, drive the test double to return Z3 `unsat`, `sat`, and
    `unknown`, and drive the no-cross-check path.
 2. Supply an inductive certificate with base and step queries. Have the test
-   double return `unsat` for both queries; `sat` for the base and `unsat` for
-   the step; `unsat` for the base and `sat` for the step; and `unknown` for
-   one query with `unsat` for the other.
+   double return `unsat` for both queries; `sat` for the base; `unknown` for
+   the base followed by `sat` for the step; `unsat` for the base followed by
+   `sat` for the step; and `unknown` for one query with `unsat` for the other.
+   For `sat` on the base, assert that Codegen short-circuits and does not start
+   a Z3 invocation for the step query.
 3. For the inductive case, make Z3 time out or return an unsuccessful result
    on one query with no `sat` result on the other, and verify the aggregate is
    inconclusive. Make Z3 unavailable or unable to start on either query after
@@ -48,8 +50,10 @@ test.
   refutation behavior. With no cross-check, cvc5's settlement is retained
   with `cross-check-absent{z3}` and no `cross_check` member.
 - Step 2 aggregates the two Z3 results: two `unsat` results give `Proved`; a
-  `sat` result on either the base or step query gives `Refuted`; and `unknown`
-  with no `sat` gives `Inconclusive`.
+  `sat` result on either the base or step query gives `Refuted`. A base-query
+  `sat` prevents the step invocation; an `unknown` base followed by `sat` on
+  the step still gives `Refuted`; `unknown` with no `sat` gives
+  `Inconclusive`.
 - Step 3: timeout or another unsuccessful result with no `sat` gives
   `Inconclusive`. If Z3 is unavailable or cannot start on any query, its
   cross-check is absent; no result from an earlier query becomes a partial
