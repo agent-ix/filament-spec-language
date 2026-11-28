@@ -2885,6 +2885,11 @@ fn a_refinements_models_are_its_own_units_packages() {
 /// The queue model with an alias `D` of `ms` under `max` `10`, an optional
 /// field `level: D` on `Queue` and an operation `setLevel(x: D)` modifying it.
 fn bounded_queue_spec() -> Vec<u8> {
+    bounded_queue_spec_with("optional")
+}
+
+/// [`bounded_queue_spec`] where the field `level` has the given presence.
+fn bounded_queue_spec_with(presence: &str) -> Vec<u8> {
     let mut package: Value = serde_json::from_slice(&queue_spec()).expect("queue model JSON");
     let alias_node = node(QUEUE, "D");
     let bound_node = node(QUEUE, "D/max");
@@ -2908,8 +2913,8 @@ fn bounded_queue_spec() -> Vec<u8> {
             &node(QUEUE, "Queue/level"),
             "level",
             &alias_node,
-            "optional",
-            0,
+            presence,
+            1,
         ));
     queue["operations"]
         .as_array_mut()
@@ -2924,6 +2929,130 @@ fn bounded_queue_spec() -> Vec<u8> {
         ));
     package["types"].as_array_mut().expect("types").push(alias);
     serde_json::to_vec(&package).expect("bounded queue model")
+}
+
+/// FSpec FR-154-AC-31, an object-field row: `object Q::Queue from R::Ring {
+/// level = <c>; }` maps `<c>` onto the abstract field `level: D`, `D` an alias
+/// of `ms` under `max` `10`. `3 ms` and `10 ms` check; `11 ms` refuses
+/// `ill_typed` with the unit-bound cause at the literal; `5 s` is still a unit
+/// mismatch.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_constant_beyond_an_alias_bound_is_refused_as_an_object_field_row() {
+    let (queue, ring_buffer) = (bounded_queue_spec_with("required"), ring_buffer());
+    let models = [("Q", QUEUE, &queue[..]), ("R", RING, &ring_buffer[..])];
+    let body = |value: &str| {
+        format!(
+            "dimension Time;\nunit s : Time = rational(1, 1);\n\
+             unit ms : Time = rational(1, 1000) * s;\n\
+             refinement RingIsQueue using inf abstract Q concrete R {{\n\
+             population Q::queues from R::rings;\n\
+             population Q::handles from R::slots;\n\
+             object Q::Queue from R::Ring {{ size = self.size; level = {value}; }}\n\
+             object Q::Handle from R::Slot {{ queue = self.ring; }}\n\
+             step R::Slot::put -> Q::Queue::setLevel(self.ring, 1 ms);\n\
+             step R::Slot::take -> Q::Queue::deq(self.ring);\n\
+             }}"
+        )
+    };
+    for within in ["3 ms", "10 ms"] {
+        if let Err(found) = check_with("", &models, &body(within)) {
+            panic!("{within}: checks: {found:?}");
+        }
+    }
+    let found = refused(&models, &body("11 ms"));
+    let beyond = only(&found);
+    assert_eq!(beyond.at, "11 ms");
+    assert_eq!(beyond.refusal.cause.code(), Code::IllTyped);
+    let RefinementCause::Check(CheckCause::UnitBound {
+        keyword,
+        bound,
+        expected,
+        ..
+    }) = beyond.refinement()
+    else {
+        panic!("a unit-bound cause: {:?}", beyond.refinement());
+    };
+    assert_eq!(
+        (*keyword, bound.as_str(), expected.as_str()),
+        ("max", "10", "Quantity<ms>[*, 10 ms]")
+    );
+    let found = refused(&models, &body("5 s"));
+    let mismatch = only(&found);
+    assert_eq!(mismatch.at, "5 s");
+    assert_eq!(mismatch.refusal.cause.code(), Code::IllTyped);
+    assert!(
+        matches!(
+            mismatch.refinement(),
+            RefinementCause::Check(CheckCause::IllTyped(
+                filament_exact::IllTypedCause::TypeMismatch
+            ))
+        ),
+        "a unit mismatch: {:?}",
+        mismatch.refinement()
+    );
+}
+
+/// FSpec FR-154-AC-31, an object-field row onto an optional field `level: D?`
+/// (FR-135, FSpec FR-375 "Option rows"): the row is an `Option<ms>`, so
+/// `Some(3 ms)` and `Some(10 ms)` check and `Some(11 ms)` refuses `ill_typed`
+/// with the unit-bound cause at `11 ms`; a bare `3 ms` is no option and
+/// refuses `ill_typed`/`type-mismatch`.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn an_option_constant_beyond_an_alias_bound_is_refused_as_an_object_field_row() {
+    let (queue, ring_buffer) = (bounded_queue_spec(), ring_buffer());
+    let models = [("Q", QUEUE, &queue[..]), ("R", RING, &ring_buffer[..])];
+    let body = |value: &str| {
+        format!(
+            "dimension Time;\nunit s : Time = rational(1, 1);\n\
+             unit ms : Time = rational(1, 1000) * s;\n\
+             refinement RingIsQueue using inf abstract Q concrete R {{\n\
+             population Q::queues from R::rings;\n\
+             population Q::handles from R::slots;\n\
+             object Q::Queue from R::Ring {{ size = self.size; level = {value}; }}\n\
+             object Q::Handle from R::Slot {{ queue = self.ring; }}\n\
+             step R::Slot::put -> Q::Queue::setLevel(self.ring, 1 ms);\n\
+             step R::Slot::take -> Q::Queue::deq(self.ring);\n\
+             }}"
+        )
+    };
+    for within in ["Some(3 ms)", "Some(10 ms)"] {
+        if let Err(found) = check_with("", &models, &body(within)) {
+            panic!("{within}: checks: {found:?}");
+        }
+    }
+    let found = refused(&models, &body("Some(11 ms)"));
+    let beyond = only(&found);
+    assert_eq!(beyond.at, "11 ms");
+    assert_eq!(beyond.refusal.cause.code(), Code::IllTyped);
+    let RefinementCause::Check(CheckCause::UnitBound {
+        keyword,
+        bound,
+        expected,
+        ..
+    }) = beyond.refinement()
+    else {
+        panic!("a unit-bound cause: {:?}", beyond.refinement());
+    };
+    assert_eq!(
+        (*keyword, bound.as_str(), expected.as_str()),
+        ("max", "10", "Quantity<ms>[*, 10 ms]")
+    );
+    let found = refused(&models, &body("3 ms"));
+    let bare = only(&found);
+    assert_eq!(bare.at, "3 ms");
+    assert_eq!(bare.refusal.cause.code(), Code::IllTyped);
+    assert!(
+        matches!(
+            bare.refinement(),
+            RefinementCause::Check(CheckCause::IllTyped(
+                filament_exact::IllTypedCause::TypeMismatch
+            ))
+        ),
+        "a bare constant is no option: {:?}",
+        bare.refinement()
+    );
 }
 
 /// FSpec FR-154-AC-31, a call argument to an operation parameter: a step row

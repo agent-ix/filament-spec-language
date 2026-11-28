@@ -314,6 +314,7 @@ dependencies = [
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
+ "fsl-cst",
  "fsl-replay",
  "ix-trace-rs",
 ]
