@@ -6,6 +6,7 @@ use filament_contract_model::{
     ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticExact, ProbabilisticMeasure,
     ProbabilisticReachTarget, ProbabilisticScheduler,
 };
+use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
@@ -113,7 +114,7 @@ impl BarePackage<'_> {
                 return Err(pending("missing-claim-profile"));
             }
         };
-        let (scheduler, fairness) = match &read.scheduler {
+        let (scheduler, fairness, fairness_declaring) = match &read.scheduler {
             ProbabilisticScheduler::Workload(workload) => {
                 let workload = self.node_key(workload).ok_or_else(malformed)?;
                 let workload = self
@@ -122,10 +123,10 @@ impl BarePackage<'_> {
                     .and_then(text)
                     .ok_or_else(malformed)?
                     .to_owned();
-                (ProbScheduler::Workload(workload), Vec::new())
+                (ProbScheduler::Workload(workload), Vec::new(), Vec::new())
             }
             ProbabilisticScheduler::Every(members) => {
-                let constraints = members
+                let admitted = members
                     .iter()
                     .map(|member| {
                         let declaring = self
@@ -147,14 +148,23 @@ impl BarePackage<'_> {
                                 FairnessGranularity::Each
                             }
                         };
-                        Ok(FairnessConstraint::new(
-                            kind,
-                            FairnessOperation::new(declaring, member.operation.to_string()),
-                            granularity,
+                        let key = declaring.original();
+                        let declaration = Some(DeclarationKey {
+                            package: key.package().to_owned(),
+                            node: key.node().to_owned(),
+                        });
+                        Ok((
+                            FairnessConstraint::new(
+                                kind,
+                                FairnessOperation::new(declaring, member.operation.to_string()),
+                                granularity,
+                            ),
+                            declaration,
                         ))
                     })
                     .collect::<Result<Vec<_>, BareSelectionFailure>>()?;
-                (ProbScheduler::Every, constraints)
+                let (constraints, declaring): (Vec<_>, Vec<_>) = admitted.into_iter().unzip();
+                (ProbScheduler::Every, constraints, declaring)
             }
         };
         if !matches!(read.activation, ProbabilisticActivation::Origin)
@@ -290,6 +300,7 @@ impl BarePackage<'_> {
             profile,
             scheduler,
             fairness,
+            fairness_declaring,
             over,
             over_node: read
                 .over

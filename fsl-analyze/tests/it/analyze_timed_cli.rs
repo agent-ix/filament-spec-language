@@ -431,6 +431,21 @@ fn package_retx_elapsed_quantile_matches_source_route() {
     );
 }
 
+/// FR-940-AC-39, TC-633: fair timed Retx keeps package/source parity at the
+/// current unresolved-dynamics boundary while region support is pending.
+#[trace("FR-940-AC-39", "TC-633")]
+#[test]
+fn package_retx_fair_mean_time_matches_source_route() {
+    package_retx_claim_matches_source_route(
+        "package-retx-633",
+        "inf",
+        "every scheduler fair strong M::Call::send",
+        "MeanLow",
+        "expected elapsed until holds(c.late) >= 1 ms",
+        "incomplete",
+    );
+}
+
 fn package_retx_claim_matches_source_route(
     workspace: &str,
     profile: &str,

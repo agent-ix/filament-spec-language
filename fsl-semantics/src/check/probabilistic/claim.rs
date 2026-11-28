@@ -604,6 +604,8 @@ pub struct PackageProbabilityClaimForm {
     pub scheduler: ProbScheduler,
     /// The authenticated fairness constraints for an every-scheduler claim.
     pub fairness: Vec<FairnessConstraint>,
+    /// The admitted declaration key for each fairness operation.
+    pub fairness_declaring: Vec<Option<DeclarationKey>>,
     /// The over binder and its admitted effective object type.
     pub over: Option<(String, EffectiveId)>,
     /// The admitted parameter node that declares the over binder.
@@ -673,6 +675,7 @@ impl CheckedProbabilisticClaim {
             profile,
             scheduler,
             fairness,
+            fairness_declaring,
             over,
             over_node,
             time_unit,
@@ -724,7 +727,6 @@ impl CheckedProbabilisticClaim {
                 threshold,
             },
         };
-        let fairness_declaring = vec![None; fairness.len()];
         Self {
             name,
             span,

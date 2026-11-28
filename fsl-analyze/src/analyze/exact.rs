@@ -1393,7 +1393,8 @@ fn run_timed_mean(
     "FSpec-FR-421-AC-8",
     "FSpec-FR-421-AC-10",
     "FSpec-FR-421-AC-12",
-    "FSpec-FR-421-AC-13"
+    "FSpec-FR-421-AC-13",
+    "FR-940-AC-39"
 )]
 fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
@@ -1408,7 +1409,6 @@ fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Eng
         expansion: simulation.expansion,
         meter: &meter,
     };
-    simulation.source_package()?;
     let system = ModelSystem::new_with_cancel(simulation, cancel).ok()?;
     let timed = TimedSystem::new(&system, &request.claim.subject.alias).ok()?;
     let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel)? {
