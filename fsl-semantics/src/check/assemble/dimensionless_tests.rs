@@ -32,8 +32,7 @@ fn source_assembly_keeps_empty_derived_dimension_dimensionless() {
         "unit one : N = rational(1, 1);\n",
         "function dimensions using v(l: Quantity<m>, n: Quantity<one>): Boolean pure { true }\n",
     );
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         SourceIdentity::new("a", "dimensionless-derived-unit"),
         "dimensionless.native",
         source.as_bytes(),

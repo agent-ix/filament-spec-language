@@ -955,8 +955,7 @@ pub(super) fn admit_and_assemble_with_profiles(
         fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .unwrap_or_else(|failure| panic!("a kept operation clause does not parse: {failure:?}"));
-    let raw = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let raw = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-459"),
         "unit.native",
         unit.as_bytes(),
@@ -997,8 +996,7 @@ pub(super) fn try_assemble_units(
         .iter()
         .map(|(identity, text)| {
             let source = format!("language \"ix:native\" edition \"1-draft\";\n{text}\n");
-            let parsed = fsl_cst::parse(
-                &qsl3309_parser_context,
+            let parsed = fsl_cst::parse(&qsl3309_parser_context,
                 fsl_foundation::SourceIdentity::new("test", *identity),
                 "unit.native",
                 source.as_bytes(),
@@ -1416,8 +1414,7 @@ pub(super) fn config_version_document_with_population(
 
 pub(super) fn parse_and_build(unit: &str) -> fsl_forms::ParsedUnit {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-458"),
         "unit.native",
         unit.as_bytes(),
@@ -1459,8 +1456,7 @@ pub(super) fn admit_and_assemble(document: &[u8]) -> Result<PackageDeclarations,
         ModelNormalizationLimits::default(),
     )
     .map_err(|refusal| format!("I1 refused: {refusal:?}"))?;
-    let raw = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let raw = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-458"),
         "unit.native",
         unit.as_bytes(),

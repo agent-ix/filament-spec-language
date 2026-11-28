@@ -52,8 +52,7 @@ fn declarations_of(
          {declarations}\n",
         package = fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),
@@ -256,8 +255,7 @@ fn intake_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::Mod
          function keep using v(): Boolean pure {{ true }}\n",
         package = fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),
@@ -447,8 +445,7 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
          pre Promotes using v on Cfg::Account::promote {{ t = Cfg::Tier::Gold }}\n",
         package = fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         SourceIdentity::new("test", "two-aliases"),
         "two-aliases.native",
         source.as_bytes(),
@@ -534,8 +531,7 @@ fn assemble_fixture_units(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n{declarations}\n"
         );
-        let parsed = fsl_cst::parse(
-            &qsl3309_parser_context,
+        let parsed = fsl_cst::parse(&qsl3309_parser_context,
             SourceIdentity::new("test", identity),
             "unit.native",
             source.as_bytes(),
@@ -1164,8 +1160,7 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
              {declarations}\n",
             package = fixture::PACKAGE,
         );
-        let parsed = fsl_cst::parse(
-            &qsl3309_parser_context,
+        let parsed = fsl_cst::parse(&qsl3309_parser_context,
             SourceIdentity::new("test", "variant-fields"),
             "variant-fields.native",
             source.as_bytes(),
@@ -1906,8 +1901,7 @@ fn parsed_with_body(body: &str) -> (String, fsl_cst::ParsedSource) {
          function f using v(t: Config::Tier): Boolean pure {{ {body} }}\n",
         package = fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),

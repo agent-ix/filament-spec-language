@@ -1151,7 +1151,7 @@ fn assert_alias_bound_at(accepted: &[String], refused: &[String]) {
 /// FSpec FR-154-AC-31, the `let` position: with `D` an alias of `ms` under
 /// `max` `3`, `let x: Config::D = 3 ms` and `4 ms - 2 ms` check; `4 ms`,
 /// `2 ms + 2 ms` and `2 ms * 2` refuse at the constant.
-#[trace("TC-685", "FR-154-AC-31")]
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
 #[test]
 fn a_constant_beyond_an_alias_bound_is_refused_in_a_source_let() {
     let function = |written: &str| {
@@ -1169,7 +1169,7 @@ fn a_constant_beyond_an_alias_bound_is_refused_in_a_source_let() {
 
 /// FSpec FR-154-AC-31, the argument position: an argument to the source
 /// parameter `q: Config::D`.
-#[trace("TC-685", "FR-154-AC-31")]
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
 #[test]
 fn a_constant_beyond_an_alias_bound_is_refused_as_a_source_argument() {
     let function = |written: &str| {
@@ -1190,7 +1190,7 @@ fn a_constant_beyond_an_alias_bound_is_refused_as_a_source_argument() {
 
 /// FSpec FR-154-AC-31, the result position: a function typed `Config::D`
 /// whose body is the constant.
-#[trace("TC-685", "FR-154-AC-31")]
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
 #[test]
 fn a_constant_beyond_an_alias_bound_is_refused_as_a_source_result() {
     let function = |written: &str| format!("function f using v(): Config::D pure {{ {written} }}");

@@ -252,8 +252,7 @@ fn run_unit(
         n,
         "the admission operation's own work"
     );
-    let raw = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let raw = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-196"),
         "unit.native",
         unit.as_bytes(),
@@ -1690,8 +1689,7 @@ fn staged_admission_spends_the_work_of_strict_admission() {
             ModelNormalizationLimits::UNLIMITED,
         )
         .expect("admits");
-        let raw = fsl_cst::parse(
-            &qsl3309_parser_context,
+        let raw = fsl_cst::parse(&qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "tc-196"),
             "unit.native",
             unit.as_bytes(),

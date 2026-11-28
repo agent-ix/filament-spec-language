@@ -1147,7 +1147,7 @@ impl<'a> Typer<'a> {
     /// [`Self::check_as`] where a constant the body ends in also satisfies
     /// `bounds`, the unit bounds of the model alias the result is typed by
     /// (FSpec FR-154-AC-31).
-    #[implements("FR-154-AC-31")]
+    #[implements("FSpec-FR-154-AC-31")]
     pub(crate) fn check_as_bounded(
         &mut self,
         expression: &Expression,

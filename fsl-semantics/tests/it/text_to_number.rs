@@ -27,8 +27,7 @@ fn unit_text(declarations: &str) -> String {
 fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = unit_text(declarations);
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         SourceIdentity::new("test", "text-to-number"),
         "text-to-number.native",
         text.as_bytes(),
@@ -352,8 +351,7 @@ fn bare_decimal_and_rational_conversion_targets_fail_at_s1() {
         let source = unit_text(&format!(
             "function f using v(t: Text[0, 64; unicode-scalars]): Boolean pure {{ {expression} }}"
         ));
-        let parsed = fsl_cst::parse(
-            &qsl3309_parser_context,
+        let parsed = fsl_cst::parse(&qsl3309_parser_context,
             SourceIdentity::new("test", "bare-numeric-conversion"),
             "text-conversion.native",
             source.as_bytes(),

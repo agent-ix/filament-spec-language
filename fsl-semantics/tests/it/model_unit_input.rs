@@ -67,8 +67,7 @@ fn selected_unit_declarations(
 ) -> Result<PackageDeclarations, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = unit(identity);
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "model-unit-input"),
         "unit.native",
         text.as_bytes(),
@@ -160,8 +159,7 @@ fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
         fsl_cst::Limits::default().source_bytes,
     )
     .expect("source metadata admitted");
-    let parsed = fsl_forms::cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:shop-model"),
         "shop.fsl",
         SHOP.as_bytes(),
@@ -316,8 +314,7 @@ fn package_input_from_sources_keeps_source_labels_and_compiled_document_conflict
         serde_json::from_slice(&packages["example/shop"]).expect("compiled document is JSON");
     assert_origin_sources(&document, "ix://agent-ix/test:shop-model");
     let selected = unit("example/shop");
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "model-unit-source-intake"),
         "unit.native",
         selected.as_bytes(),
@@ -349,8 +346,7 @@ domain "example/graph";
 object Node { rank: Int[0, 9]; relationship next: Node [0, 1]; }
 population nodes: Node;
 "#;
-    let parsed = fsl_forms::cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "graph-model"),
         "graph.fsl",
         source.as_bytes(),
@@ -466,8 +462,7 @@ fn a_model_unit_with_an_unresolved_relationship_target_refuses_at_the_name() {
 domain "example/graph";
 object Node { relationship next: Ghost [0, 1]; }
 "#;
-    let parsed = fsl_forms::cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "ghost-model"),
         "ghost.fsl",
         source.as_bytes(),
@@ -501,8 +496,7 @@ domain "example/graph";
 object Node { }
 object Node { }
 "#;
-    let parsed = fsl_forms::cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "duplicate-model"),
         "duplicate.fsl",
         source.as_bytes(),
@@ -536,8 +530,7 @@ fn an_operation_on_a_record_refuses_as_an_unsupported_construct() {
 domain "example/records";
 record Row { amount: Integer; operation update(); }
 "#;
-    let parsed = fsl_forms::cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "record-operation-model"),
         "records.fsl",
         source.as_bytes(),
@@ -570,8 +563,7 @@ fn a_reserved_domain_identity_refuses_at_the_string() {
     let source = r#"language "ix:native" edition "1-draft";
 domain "filament/native/x";
 "#;
-    let parsed = fsl_forms::cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "reserved-model-unit"),
         "reserved.fsl",
         source.as_bytes(),
@@ -609,8 +601,7 @@ type Small = Int[0, 3];
 object Item { amount: Small; }
 population items: Item;
 "#;
-    let parsed = fsl_forms::cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "scalar-model"),
         "scalar.fsl",
         source.as_bytes(),
@@ -1161,8 +1152,7 @@ fn inline_integer_fields_retain_exact_admitted_bounds_and_origins() {
     let mut admitted_types = Vec::new();
     for (declaration, field_type) in [("", "Int[-2,3]"), ("type Amount = Int[-2,3];\n", "Amount")] {
         let source = format!("language \"ix:native\" edition \"1-draft\";\ndomain \"example/shop\";\n{declaration}object Order {{ total: {field_type}; }}\npopulation orders: Order;\n");
-        let parsed = fsl_forms::cst::parse(
-            &qsl3309_parser_context,
+        let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "inline-bounds"),
             "inline.native",
             source.as_bytes(),
@@ -1265,8 +1255,7 @@ fn inline_integer_fields_refuse_invalid_intervals_at_the_authored_type() {
         "Int[-170141183460469231731687303715884105729,3]",
     ] {
         let source = format!("language \"ix:native\" edition \"1-draft\";\ndomain \"example/shop\";\nobject Order {{ total: {interval}; }}\npopulation orders: Order;\n");
-        let parsed = fsl_forms::cst::parse(
-            &qsl3309_parser_context,
+        let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "invalid-inline-bounds"),
             "inline.native",
             source.as_bytes(),
@@ -1307,8 +1296,7 @@ fn inline_integer_fields_refuse_constrained_alias_identity_collisions() {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\"; domain \"example/shop\"; {declarations}"
         );
-        let parsed = fsl_forms::cst::parse(
-            &qsl3309_parser_context,
+        let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "inline-collision"),
             "inline.native",
             source.as_bytes(),
@@ -1508,8 +1496,7 @@ fn assert_inline_integer_refusal(
     inline_type: &str,
 ) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_forms::cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "inline-owner-refusal"),
         "inline.native",
         source.as_bytes(),

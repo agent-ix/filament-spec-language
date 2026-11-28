@@ -867,8 +867,7 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
         ),
         PACKAGE = PACKAGE,
     );
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         SourceIdentity::new("test", "tc-235"),
         "unit.native",
         unit.as_bytes(),
