@@ -142,6 +142,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
 fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWire {
     let first_identity = SourceIdentity::new(AUTHORITY, FIRST_ID);
     let selection = call_site(
+        &fsl_cst::ParserContext::new(),
         first_identity,
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, CALL_SITE_SEED.as_bytes()),
         std::iter::empty::<&[u8]>(),
@@ -484,6 +485,7 @@ fn multi_source_dependency_request(
         .with_library_units("test/library", units)
         .expect("both units belong to one library");
     let selection = call_site(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, FIRST_ID),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, LIBRARY_CALLER.as_bytes()),
         std::iter::empty::<&[u8]>(),

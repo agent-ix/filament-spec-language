@@ -968,7 +968,6 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 divergent: true,
                 tail: true,
                 initial: None,
-                ..vertex.clone()
             };
             created.extend(self.add_vertex(product, next, Some((at, Via::Stutter)))?);
         }

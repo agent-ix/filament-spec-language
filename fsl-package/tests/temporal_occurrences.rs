@@ -68,7 +68,8 @@ fn declarations_named(
     package_name: &str,
 ) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2094-temporal-rows"),
         "unit.native",
         source_text.as_bytes(),

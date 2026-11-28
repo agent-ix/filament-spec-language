@@ -255,6 +255,18 @@ pub(crate) fn member_bounds(views: &[ModelView]) -> Vec<MemberBound> {
 #[derive(Clone, Debug, Default)]
 pub struct CompositeBounds {
     slots: BTreeMap<filament_exact::NodeKey, Vec<MemberBound>>,
+    /// The bounds a value typed by a model alias holds, by the alias's node
+    /// (`ix://<package>/<path>`): the alias is the bounded member. A source
+    /// position typed by the alias is checked against them (FSpec FR-154-AC-31).
+    aliases: BTreeMap<String, Vec<MemberBound>>,
+    /// The bounds on the quantities a field member holds directly, by the
+    /// field's node: the bounds of a postcondition assignment to the field
+    /// (FSpec FR-154-AC-31).
+    fields: BTreeMap<String, Vec<MemberBound>>,
+    /// The bounds on the quantities an operation parameter holds, by the
+    /// parameter's node: the bounds of an argument to the parameter
+    /// (FSpec FR-154-AC-31).
+    parameters: BTreeMap<String, Vec<MemberBound>>,
 }
 
 impl CompositeBounds {
@@ -273,6 +285,9 @@ impl CompositeBounds {
         packages: impl IntoIterator<Item = &'r [DomainPackageRecord]>,
     ) -> Self {
         let mut slots = BTreeMap::new();
+        let mut aliases = BTreeMap::new();
+        let mut fields = BTreeMap::new();
+        let mut parameters = BTreeMap::new();
         for records in packages {
             if !records
                 .iter()
@@ -282,6 +297,35 @@ impl CompositeBounds {
             }
             let walk = Walk::new(records, false);
             for record in records {
+                if let DomainPackageRecord::AliasType(alias) = record {
+                    let mut bounds = Vec::new();
+                    let held = ValueTypeRef::Package(alias.key.clone());
+                    walk.member(&alias.key, &held, &mut Vec::new(), &mut bounds);
+                    if !bounds.is_empty() {
+                        aliases.insert(alias.key.node.clone(), bounds);
+                    }
+                }
+                if let DomainPackageRecord::FieldMember(field) = record {
+                    let mut bounds = Vec::new();
+                    walk.member(&field.key, &field.value_type, &mut Vec::new(), &mut bounds);
+                    if !bounds.is_empty() {
+                        fields.insert(field.key.node.clone(), bounds);
+                    }
+                }
+                if let DomainPackageRecord::OperationMember(operation) = record {
+                    for parameter in &operation.parameters {
+                        let mut bounds = Vec::new();
+                        walk.member(
+                            &parameter.key,
+                            &parameter.value_type,
+                            &mut Vec::new(),
+                            &mut bounds,
+                        );
+                        if !bounds.is_empty() {
+                            parameters.insert(parameter.key.node.clone(), bounds);
+                        }
+                    }
+                }
                 let bounds = walk.slots(record);
                 if bounds.is_empty() {
                     continue;
@@ -293,7 +337,30 @@ impl CompositeBounds {
                 }
             }
         }
-        Self { slots }
+        Self {
+            slots,
+            aliases,
+            fields,
+            parameters,
+        }
+    }
+
+    /// The bounds on a quantity a source position typed by the model alias
+    /// `node` holds; empty for an alias no package bounds.
+    pub(crate) fn alias_bounds(&self, node: &str) -> &[MemberBound] {
+        self.aliases.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// The bounds on the quantities the field member `node` holds; empty for
+    /// a field no package bounds.
+    pub(crate) fn field_bounds(&self, node: &str) -> &[MemberBound] {
+        self.fields.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// The bounds on the quantities the operation parameter `node` holds;
+    /// empty for a parameter no package bounds.
+    pub(crate) fn parameter_bounds(&self, node: &str) -> &[MemberBound] {
+        self.parameters.get(node).map_or(&[], Vec::as_slice)
     }
 
     /// The bounds on the slots of the composite `node`, each path naming its

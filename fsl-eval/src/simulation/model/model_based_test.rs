@@ -1779,8 +1779,6 @@ fn run_model_based_value_function(
                                 &domains,
                                 &assignment,
                                 &mut text_cache,
-                                case_index,
-                                seed,
                             )?,
                         ));
                         case_index = case_index.saturating_add(1);
@@ -1852,8 +1850,6 @@ fn run_model_based_value_function(
                         &domains,
                         &assignment,
                         &mut text_cache,
-                        case_index,
-                        seed,
                     )?,
                 ));
             }
@@ -1967,8 +1963,6 @@ fn shrink_value_assignment(
     domains: &[Domain],
     assignment: &[Value],
     text_cache: &mut super::domain::TextCache,
-    _case_index: u64,
-    _seed: u64,
 ) -> Result<Vec<Value>, ModelBasedTestError> {
     let CaseResult::Fail(disposition) =
         value_function_result(package, function, assignment, meter_limits)?

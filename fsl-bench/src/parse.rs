@@ -23,6 +23,12 @@ pub struct ParseSession {
     context: ParserContext,
 }
 
+impl Default for ParseSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ParseSession {
     /// Construct the parser context once for this benchmark process.
     #[must_use]

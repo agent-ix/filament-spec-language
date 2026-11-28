@@ -1106,6 +1106,9 @@ pub struct Scope {
     /// The unit bounds on the slots of the admitted models' records and
     /// tuples (FSpec FR-154 "Unit bounds").
     unit_bounds: CompositeBounds,
+    /// The bounds of the model alias each source function parameter and
+    /// result is typed by, by function name (FSpec FR-154-AC-31).
+    signature_bounds: BTreeMap<String, SignatureBounds>,
     /// The relationship ends a receiver type navigates (FR-363).
     relationships: Relationships,
     /// Fixed once built, like `types`.
@@ -1525,6 +1528,7 @@ impl Scope {
             types,
             model_records: ModelRecords::default(),
             unit_bounds: CompositeBounds::default(),
+            signature_bounds: BTreeMap::new(),
             relationships: Relationships::default(),
             enums,
             variant_types: Vec::new(),
@@ -1790,6 +1794,60 @@ impl Scope {
             .collect();
         self.unit_bounds = CompositeBounds::of_records(packages.iter().map(Vec::as_slice));
         self
+    }
+
+    /// The unit bounds a source position typed `form` holds: those of the
+    /// model alias it names, directly or as the element of a collection or
+    /// the payload of an option, empty for any other type (FSpec FR-154-AC-31).
+    #[implements("FSpec-FR-154-AC-31")]
+    pub(crate) fn form_bounds(&self, form: &fsl_forms::TypeForm) -> Vec<MemberBound> {
+        use fsl_forms::{BuiltinType, TypeFormHead};
+        let mut bounds = Vec::new();
+        let mut pending = vec![form];
+        while let Some(form) = pending.pop() {
+            match &form.head {
+                TypeFormHead::Name(name) if form.arguments.is_empty() => {
+                    bounds.extend(
+                        self.alias_declaration(&name.name)
+                            .map(|alias| self.unit_bounds.alias_bounds(&alias.node).to_vec())
+                            .unwrap_or_default(),
+                    );
+                }
+                // A sequence, set, bag, ordered set or option holds elements
+                // or a payload of its argument's type.
+                TypeFormHead::Collection(_) | TypeFormHead::Builtin(BuiltinType::Option) => {
+                    pending.extend(&form.arguments);
+                }
+                _ => {}
+            }
+        }
+        bounds
+    }
+
+    /// This scope with the alias bounds of each source function's
+    /// parameters and result.
+    pub(crate) fn with_signature_bounds(
+        mut self,
+        bounds: BTreeMap<String, SignatureBounds>,
+    ) -> Self {
+        self.signature_bounds = bounds;
+        self
+    }
+
+    /// The alias bounds of the function `name`'s parameters and result.
+    pub(crate) fn signature_bounds(&self, name: &str) -> Option<&SignatureBounds> {
+        self.signature_bounds.get(name)
+    }
+
+    /// The unit bounds on the quantities the field member `field` holds.
+    pub(crate) fn field_bounds(&self, field: &str) -> &[MemberBound] {
+        self.unit_bounds.field_bounds(field)
+    }
+
+    /// The unit bounds on the quantities the operation parameter `parameter`
+    /// holds.
+    pub(crate) fn parameter_bounds(&self, parameter: &str) -> &[MemberBound] {
+        self.unit_bounds.parameter_bounds(parameter)
     }
 
     /// The unit bounds on the slots of the composite `declaration`.
@@ -2506,6 +2564,15 @@ impl From<Vec<Signature>> for Signatures {
     fn from(entries: Vec<Signature>) -> Self {
         Self::new(entries)
     }
+}
+
+/// The unit bounds of the model alias each parameter and the result of a
+/// source function is typed by (FSpec FR-154-AC-31); empty where the type is
+/// no bounded alias.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SignatureBounds {
+    pub(crate) parameters: Vec<Vec<MemberBound>>,
+    pub(crate) result: Vec<MemberBound>,
 }
 
 /// A function's declared signature.

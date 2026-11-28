@@ -1539,17 +1539,13 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
     ));
 }
 
-/// FR-148-AC-12 (TC-553): an undecided precondition on an identified
-/// concrete fairness class carries a finite paired prefix and remains an
-/// inconclusive relation result rather than a proof or a failure.
-#[trace("TC-553", "FR-148-AC-12", "FR-144-AC-10")]
-#[test]
-fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
+/// The product over `CasTwice` whose concrete `commitA` precondition reads
+/// `unknown_at_one` at the counter, with weak fairness assumed on `commitA`.
+fn unknown_fairness_outcome(unknown_at_one: &str) -> (World, fsl_replay::SafetyOutcome) {
     let source = cas_twice(false, false)
         .replace(
             "profile p = \"filament.protocol.finite-global/v1\";",
-            "profile p = \"filament.protocol.finite-global/v1\";\n\
-             function unknown_at_one using v(n: Int[0, 2]): Boolean pure { 6 mod (1 - n) >= 0 }",
+            &format!("profile p = \"filament.protocol.finite-global/v1\";\n{unknown_at_one}"),
         )
         .replace(
             "protocol Twice",
@@ -1587,14 +1583,27 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         &Cancel::new(),
     )
     .expect("the abstract protocol subject is admitted");
+    (world, outcome.safety)
+}
+
+/// FR-148-AC-12 (TC-553): a refused precondition on an identified
+/// concrete fairness class (`convert<Int[0, 1]>(3 * n)` is refused at
+/// `n` 1, not undefined, ADR-018 UE-6) carries a finite paired prefix and
+/// remains an inconclusive relation result rather than a proof or a failure.
+#[trace("TC-553", "FR-148-AC-12", "FR-144-AC-10")]
+#[test]
+fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
+    let (world, safety) = unknown_fairness_outcome(
+        "function unknown_at_one using v(n: Int[0, 2]): Boolean pure { convert<Int[0, 1]>(3 * n) >= 0 }",
+    );
     let SafetyOutcome::Undecided {
         cause: fsl_replay::SafetyUndecided::ProtocolAssumptionNotEstablished(witness),
         ..
-    } = &outcome.safety
+    } = &safety
     else {
         panic!(
             "an unknown fairness predicate cannot prove refinement: {:?}",
-            outcome.safety
+            safety
         );
     };
     assert_eq!(
@@ -1642,7 +1651,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         replay_protocol_assumption_witness(refinement, systems_ref, witness)
     };
     let settled = settle_refinement_safety_with_assumption_replay(
-        &outcome.safety,
+        &safety,
         &ModelCheckLimits::default(),
         &certificate_request,
         &Cancel::new(),
@@ -1658,7 +1667,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         ) if settled_witness.reason == fsl_replay::ProtocolAssumptionReason::RelationUndetermined
     ));
 
-    let mut stale_safety = outcome.safety.clone();
+    let mut stale_safety = safety.clone();
     let SafetyOutcome::Undecided {
         cause: fsl_replay::SafetyUndecided::ProtocolAssumptionNotEstablished(stale_witness),
         ..
@@ -1714,6 +1723,26 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
             value: 1,
             ..
         })
+    ));
+}
+
+/// FR-142-AC-9 (TC-554): the same product whose precondition has no value at
+/// `n` 1 (`6 mod (1 - n)`, a zero divisor inside the checked body) is an
+/// undefined evaluation at the clause, ADR-018 UE-6: the refinement is
+/// refuted, not an unestablished assumption.
+#[trace("TC-554", "FR-142-AC-9")]
+#[test]
+fn an_undefined_assumption_predicate_refutes_the_refinement() {
+    let (_world, safety) = unknown_fairness_outcome(
+        "function unknown_at_one using v(n: Int[0, 2]): Boolean pure { 6 mod (1 - n) >= 0 }",
+    );
+    let SafetyOutcome::Violated { counterexample, .. } = &safety else {
+        panic!("an undefined precondition refutes: {safety:?}");
+    };
+    assert!(matches!(
+        counterexample.refinement,
+        Some(fsl_replay::RefinementFailure::UndefinedContract { ref clause, .. })
+            if clause == "UnknownCommit"
     ));
 }
 
