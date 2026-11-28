@@ -1353,11 +1353,13 @@ fn is_normalized(profile: filament_exact::TextProfile, text: &str) -> bool {
 }
 
 type DecomposedCounts = Vec<Vec<Integer>>;
+/// Each normalized scalar of a text profile's alphabet with its encoded length.
+type NormalizedAlphabet = Vec<(char, u8)>;
 type ComposedCounts = Vec<Vec<Vec<Integer>>>;
 
 #[derive(Default)]
 pub(super) struct TextCache {
-    normalized: [Option<Arc<Vec<(char, u8)>>>; 2],
+    normalized: [Option<Arc<NormalizedAlphabet>>; 2],
     decomposed_counts: [BTreeMap<usize, Arc<DecomposedCounts>>; 2],
     composed_tables: [Option<Arc<ComposedTextTables>>; 2],
     composed_counts: [BTreeMap<usize, Arc<ComposedCounts>>; 2],
@@ -1366,7 +1368,7 @@ pub(super) struct TextCache {
 fn normalized_scalar_alphabet(
     cache: &mut TextCache,
     profile: filament_exact::TextProfile,
-) -> Option<Arc<Vec<(char, u8)>>> {
+) -> Option<Arc<NormalizedAlphabet>> {
     let slot = match profile {
         filament_exact::TextProfile::Nfd => 0,
         filament_exact::TextProfile::Nfkd => 1,
