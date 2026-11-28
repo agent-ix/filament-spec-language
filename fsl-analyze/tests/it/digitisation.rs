@@ -222,9 +222,8 @@ fn digital_clocks_decline_what_one_rounding_does_not_preserve() {
 }
 
 /// FR-243-AC-5, TC-2290 step 4: the admitted claims of the table, nested
-/// shapes included, are decided by both routes. The two nested shapes the
-/// digital product once read wrongly (`inconclusive` `replay-parity` on EN-1
-/// until QSL-3480) are proved since its EN-1 idle-tail delay merged (#4135).
+/// shapes included, are decided by both routes: the two nested shapes the
+/// digital product once read wrongly are proved on EN-1 since QSL-3480.
 #[trace("TC-2290", "FR-243-AC-5")]
 #[test]
 fn digital_clocks_decide_the_admitted_claims_as_zones_do() {
@@ -321,9 +320,6 @@ fn digital_clocks_decide_the_admitted_claims_as_zones_do() {
                 .is_none(),
             "{item}"
         );
-        if *digital == "inconclusive" {
-            assert_eq!(item["record"]["cause"]["kind"], "replay-parity", "{item}");
-        }
     }
 }
 

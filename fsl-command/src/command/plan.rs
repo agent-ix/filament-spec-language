@@ -183,7 +183,7 @@ pub(super) fn run_bytes(
         overrides.spine_limits(),
         integer_division,
         None,
-        |intake, checked, _, _, packages, units, _, _, _, _| {
+        |intake, checked, _, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
             let plans = emit_verification_plans(package);
             let plan = select(&plans, plan_request.plan.as_deref())?;

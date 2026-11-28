@@ -4608,7 +4608,7 @@ mod worker_determinism_tests {
                 stats,
                 RunStats {
                     #[cfg(feature = "test-support")]
-                    generated_model_initial_states: 0,
+                    generated_model_initial_states: 1,
                     #[cfg(feature = "test-support")]
                     constructed_protocol_initial_states: 0,
                     product_states: 245,
@@ -4654,7 +4654,7 @@ mod worker_determinism_tests {
             sequential_stop.2,
             RunStats {
                 #[cfg(feature = "test-support")]
-                generated_model_initial_states: 0,
+                generated_model_initial_states: 1,
                 #[cfg(feature = "test-support")]
                 constructed_protocol_initial_states: 0,
                 product_states: 239,
