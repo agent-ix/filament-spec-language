@@ -7,7 +7,8 @@ use ix_trace_rs::trace;
 use tempfile::TempDir;
 
 use super::{
-    check, data, spec, BaseRow, Classes, Entry, ExceptionRow, Extent, Outcome, Policy, Rule,
+    check, data, index::Index, spec, BaseRow, Classes, Entry, ExceptionRow, Extent, Outcome,
+    Policy, Rule,
 };
 
 /// The base rows the fixtures use, with nothing recorded.
@@ -575,6 +576,100 @@ const fn shared(row: &'static str, item: &'static str) -> Entry {
         takes: "",
         count: 1,
     }
+}
+
+#[trace("FR-1051-AC-4")]
+#[test]
+fn the_index_keeps_field_visibility_trait_arguments_associated_types_and_shadowed_methods() {
+    let fixture = Fixture::new();
+    fixture.checker(
+        "pub struct Subject {
+    pub open: u32,
+    hidden: u32,
+    pub(crate) wide: u32,
+}
+impl From<fsl_eval::simulation::model::ModelSystem> for Subject {
+    fn from(_: fsl_eval::simulation::model::ModelSystem) -> Self { loop {} }
+}
+impl Subject {
+    pub fn same(&self) {}
+}
+pub trait Named {
+    fn same(&self);
+}
+impl Named for Subject {
+    fn same(&self) {}
+}
+impl std::ops::Deref for Subject {
+    type Target = fsl_eval::simulation::model::ModelSystem;
+    fn deref(&self) -> &Self::Target { loop {} }
+}
+",
+    );
+    let index = Index::load(fixture.0.path(), |_| true).unwrap();
+    let subject = index
+        .types
+        .iter()
+        .find(|record| record.item.path == "fsl_replay::certificate::Subject")
+        .unwrap();
+
+    let visibility: Vec<(&str, &str)> = subject
+        .fields
+        .iter()
+        .map(|field| {
+            let kind = match field.visibility {
+                syn::Visibility::Public(_) => "public",
+                syn::Visibility::Restricted(_) => "restricted",
+                syn::Visibility::Inherited => "private",
+            };
+            (field.name.as_str(), kind)
+        })
+        .collect();
+    assert_eq!(
+        visibility,
+        [
+            ("open", "public"),
+            ("hidden", "private"),
+            ("wide", "restricted")
+        ]
+    );
+
+    let traits: Vec<String> = subject
+        .trait_impls
+        .iter()
+        .map(|record| {
+            let last = record.path.segments.last().unwrap();
+            let arguments = match &last.arguments {
+                syn::PathArguments::AngleBracketed(arguments) => arguments.args.len(),
+                _ => 0,
+            };
+            format!("{}<{arguments}>", last.ident)
+        })
+        .collect();
+    assert_eq!(traits, ["From<1>", "Named<0>", "Deref<0>"]);
+
+    let deref = &subject.trait_impls[2];
+    assert_eq!(deref.types.len(), 1);
+    assert_eq!(deref.types[0].0, "Target");
+
+    // `Named::same` is shadowed by the inherent `same` for path lookup, yet
+    // the trait impl lists it.
+    let shadowed = &subject.trait_impls[1];
+    assert_eq!(shadowed.methods.len(), 1);
+    let path = "fsl_replay::certificate::Subject::same";
+    assert_eq!(shadowed_path(&index, shadowed.methods[0]), path);
+    assert_eq!(
+        index
+            .values
+            .iter()
+            .filter(|value| value.item.path == path)
+            .count(),
+        2
+    );
+}
+
+fn shadowed_path(index: &Index, value: usize) -> &str {
+    &index.values[value].item.path
 }
 
 #[trace("FR-1051-AC-7")]

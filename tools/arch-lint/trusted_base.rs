@@ -586,9 +586,14 @@ impl Check<'_> {
         if producer(name) || implementation {
             walk.hit(name, at);
         } else if walk.seen.insert(id) {
-            for (field, inner) in &record.fields {
+            for field in &record.fields {
                 let saved = walk.self_type.replace(id);
-                self.taken(walk, inner, record.item.module, &format!("{at}.{field}"));
+                self.taken(
+                    walk,
+                    &field.ty,
+                    record.item.module,
+                    &format!("{at}.{}", field.name),
+                );
                 walk.self_type = saved;
             }
         }
