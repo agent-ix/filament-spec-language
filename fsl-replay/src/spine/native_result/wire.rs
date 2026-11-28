@@ -17,7 +17,6 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::LocatedSpan;
 use fsl_semantics::model::observation::{
     DocumentRef, FrameChange, FrameWitness, LinkDifference, SelectedObject,
@@ -41,28 +40,7 @@ pub use extraction::{
 pub(super) use locus::source_identity_uri;
 pub use locus::{DocumentObject, Located, RefusalLocus, SourceRef};
 
-/// A member present with a value; `null` is read as that member's own type.
-pub(super) fn present<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(decoder).map(Some)
-}
-
-/// A member present as a JSON value other than `null`: an absent optional
-/// member is omitted, never written as `null` (FSpec FR-352-AC-8).
-fn present_non_null<'de, D>(decoder: D) -> Result<Option<serde_json::Value>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    match serde_json::Value::deserialize(decoder)? {
-        serde_json::Value::Null => Err(serde::de::Error::custom(
-            "an absent optional member is omitted, never `null`",
-        )),
-        value => Ok(Some(value)),
-    }
-}
+pub(super) use fsl_foundation::serde_object::{omitted_not_null, present};
 
 /// A member present as a closed JSON object (Serde's derived struct decoder
 /// also accepts a positional array).
@@ -76,28 +54,7 @@ where
 
 /// The one `format` member of the wire: it writes the catalog's label for
 /// [`WireFormat::RunResult`] and reads nothing else.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct RunResultFormat;
-
-impl Serialize for RunResultFormat {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        WireFormat::RunResult.serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for RunResultFormat {
-    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        let label = String::deserialize(decoder)?;
-        if label == WireFormat::RunResult.as_str() {
-            Ok(Self)
-        } else {
-            Err(serde::de::Error::custom(format!(
-                "the format `{}`",
-                WireFormat::RunResult.as_str()
-            )))
-        }
-    }
-}
+pub(super) type RunResultFormat = super::label::Label<super::label::RunResultMarker>;
 
 /// The disposition stage label.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1166,7 +1123,7 @@ pub(super) struct ClauseRunDocument {
     pub input_identity: Option<String>,
     #[serde(
         default,
-        deserialize_with = "present_non_null",
+        deserialize_with = "omitted_not_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub relation: Option<serde_json::Value>,
@@ -1178,7 +1135,7 @@ pub(super) struct ClauseRunDocument {
     pub lineage: Option<u64>,
     #[serde(
         default,
-        deserialize_with = "present_non_null",
+        deserialize_with = "omitted_not_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub evidence_ledger: Option<serde_json::Value>,
