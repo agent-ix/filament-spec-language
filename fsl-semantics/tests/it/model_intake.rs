@@ -3407,11 +3407,12 @@ mod float_members {
             assert_eq!(check_clause(clause), Ok(()), "{clause}");
         }
         let comparison = graph_for_clause("self.reading <= self.limit");
-        let [invariant] = comparison.type_invariants() else {
-            panic!("the comparison fixture has one checked type invariant");
-        };
         assert_eq!(
-            invariant.body().value_type(),
+            comparison
+                .state_clause("I")
+                .expect("I is the checked comparison invariant")
+                .body()
+                .value_type(),
             &ValueType::Boolean,
             "the admitted model-member ordering has a Boolean checked result"
         );
