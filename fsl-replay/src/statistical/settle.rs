@@ -229,11 +229,6 @@ pub fn settle_statistical(
                         state: state.clone(),
                     }
                 }
-                StatisticalUnsupported::TimeLockedSample { state } => {
-                    UnavailabilityCause::TimeLockedSample {
-                        state: state.clone(),
-                    }
-                }
             }))
         }
     }
@@ -313,6 +308,9 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::NoTest => StatisticalRecord::of(TerminalValue::Inconclusive(
             InconclusiveCause::NoInitialState,
         )),
+        StatisticalRefusal::NoInstance => {
+            StatisticalRecord::of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
+        }
         StatisticalRefusal::Internal(fault) => StatisticalRecord::failed(fault.catalog_code()),
     })
 }
@@ -784,15 +782,6 @@ mod tests {
             race["cause"]["identity"]["operation"],
             r#"{"name":"timeout"}"#
         );
-
-        let lock = settle(&StatisticalOutcome::Unsupported {
-            cause: StatisticalUnsupported::TimeLockedSample { state },
-            provenance: provenance(),
-        });
-        let lock = wire(lock);
-        assert_eq!(lock["result"], "unsupported");
-        assert_eq!(lock["cause"]["kind"], "time-locked-sample");
-        assert_eq!(lock["cause"]["state"]["key"], "WzAsW11d");
     }
 
     /// FR-192's refusal rows: `NoTest` settles `inconclusive`,
@@ -816,6 +805,10 @@ mod tests {
         assert_eq!(
             settled(StatisticalRefusal::NoTest).value,
             TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
+        );
+        assert_eq!(
+            settled(StatisticalRefusal::NoInstance).value,
+            TerminalValue::Inconclusive(InconclusiveCause::NoInstance)
         );
         let precision = settled(StatisticalRefusal::ConfidenceBeyondPrecision);
         let TerminalValue::Unsupported(cause) = &precision.value else {

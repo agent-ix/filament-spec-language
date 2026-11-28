@@ -10,6 +10,8 @@ mod lower;
 mod map;
 mod request;
 
+use ix_trace_rs::implements;
+
 use super::{
     check_sources, intake_with_bytes, output::NativeResult, output_file, wire, ExportSelection,
     FileCounts, RequestOverrides, Result, RunCause, RunLimits, RunResult,
@@ -821,6 +823,7 @@ fn assembled(
 
 /// The cause of an admission refusal of the compiled package: the refusal's
 /// own catalogued code, typed cause and pointer, and the identity at fault.
+#[implements("FR-110-AC-16")]
 fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     if let Some(failure) = refusal.host_allocation_failure {
         return RunCause::AnalyzePackage {
@@ -833,9 +836,9 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             ),
         };
     }
+    let cause = refusal.reader_cause();
     let fsl_package::PackageAdmissionRefusal {
         code,
-        cause,
         pointer,
         identity,
         ..
@@ -853,7 +856,7 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     }
     RunCause::AnalyzePackage {
         code,
-        cause,
+        cause: cause.map(str::to_owned),
         pointer,
         message,
     }
@@ -985,7 +988,7 @@ mod tests {
             let cause = admission_cause(fsl_package::PackageAdmissionRefusal {
                 limit: None,
                 code,
-                cause: Some("invalid-value".to_owned()),
+                cause: Some(filament_contract_model::CheckedPackageRefusalCause::InvalidValue),
                 pointer: Some("/claim_names/2".to_owned()),
                 identity: None,
                 host_allocation_failure: None,

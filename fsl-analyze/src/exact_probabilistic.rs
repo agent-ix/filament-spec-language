@@ -717,9 +717,10 @@ pub enum ProductRefusal {
     /// (ADR-024 PM-3).
     #[error("not a Markov chain: {0:?}")]
     NotMarkov(Box<NotMarkov>),
-    /// A contract conjunction was undecided at a state (FR-187).
+    /// A contract conjunction was undecided at a state (FR-187). Boxed to
+    /// keep `ProductRefusal`, and every `Result` carrying it, small.
     #[error("a successor is undecided: {0:?}")]
-    UndecidedSuccessor(UndecidedSuccessor),
+    UndecidedSuccessor(Box<UndecidedSuccessor>),
     /// A claim predicate's evaluation was refused with no value undefined.
     #[error("a predicate was refused: {0:?}")]
     PredicateRefused(ClauseOutcome),

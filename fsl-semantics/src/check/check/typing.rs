@@ -38,6 +38,7 @@ use crate::check::refusal::{
 use crate::check::sum_case::{ArmHead, CaseBuilder, UnionMember, UnionRef};
 use crate::check::type_form::{IntegerOutsideI128, IntegerSite};
 use crate::check::DispatchOperation;
+use crate::model::state::MemberBound;
 use filament_exact::Cancel;
 use filament_exact::{
     ArithmeticOperator, CollectionKind, CollectionType, DecimalType, FloatType, IeeeValue,
@@ -46,7 +47,9 @@ use filament_exact::{
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::call::WrongSnapshotCause;
-use filament_semantic_value::declaration::{EqualityOperand, EqualityOperator, FieldDeclaration};
+use filament_semantic_value::declaration::{
+    CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration, FieldRef,
+};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_forms::{
     Accumulation, BinaryOperator, BinderQuery, CaseForm, ClauseKind, ExprNode, ExprRef, Expression,
@@ -360,6 +363,8 @@ struct LetFrame<'e, 'r> {
     location: Location,
     /// The resolved declared binder type, when annotated.
     annotation: Option<ValueType>,
+    /// The unit bounds of the model alias the annotation names.
+    bounds: Vec<MemberBound>,
     /// The typed value and the slot it is bound to, once typed.
     value: Option<(Node, Slot)>,
 }
@@ -637,6 +642,8 @@ struct ApplicationFrame<'e, 'r> {
     /// Checked in `order`.
     typed: Vec<NodeId>,
     argument_types: Vec<ValueType>,
+    /// The unit bounds of the model alias each source parameter is typed by.
+    bounds: Vec<Vec<MemberBound>>,
 }
 
 /// A record literal, admitting its initializers in source order.
@@ -1134,12 +1141,30 @@ impl<'a> Typer<'a> {
         required: &ValueType,
         location: &Location,
     ) -> Result<CheckedBody, SemanticCheckRefusal> {
+        self.check_as_bounded(expression, required, &[], location)
+    }
+
+    /// [`Self::check_as`] where a constant the body ends in also satisfies
+    /// `bounds`, the unit bounds of the model alias the result is typed by
+    /// (FSpec FR-154-AC-31).
+    #[implements("FSpec-FR-154-AC-31")]
+    pub(crate) fn check_as_bounded(
+        &mut self,
+        expression: &Expression,
+        required: &ValueType,
+        bounds: &[MemberBound],
+        location: &Location,
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
         let root = self.run(Goal::Expect(
             expression.root(),
             Expected::Checked(Cow::Borrowed(required)),
             location.clone(),
         ))?;
-        Ok(std::mem::take(&mut self.body).finish(root))
+        let root = self.push(root);
+        for bound in bounds {
+            self.admit_written(Some(root), bound, bounds)?;
+        }
+        Ok(std::mem::take(&mut self.body).finish_pushed())
     }
 
     /// Type `expression` and append an explicit quantity conversion to the
@@ -1175,6 +1200,67 @@ impl<'a> Typer<'a> {
             location.clone(),
         ))?;
         Ok(std::mem::take(&mut self.body).finish(root))
+    }
+
+    /// [`Self::infer`] where, in a postcondition, an equation `self.f = c` in
+    /// a conjunct writes the field `f` of `assigned` (an operation's modified
+    /// field with its unit bounds): a constant `c` satisfies them
+    /// (FSpec FR-154-AC-31's postcondition assignment). Any other use of
+    /// `self.f` is a comparison and is not refused.
+    #[implements("FSpec-FR-154-AC-31")]
+    pub(crate) fn infer_assigning(
+        &mut self,
+        expression: &Expression,
+        hint: Option<&ValueType>,
+        location: &Location,
+        assigned: &[(FieldRef, Vec<MemberBound>)],
+    ) -> Result<CheckedBody, SemanticCheckRefusal> {
+        let root = self.run(Goal::Infer(
+            expression.root(),
+            hint.map(Cow::Borrowed),
+            location.clone(),
+        ))?;
+        let root = self.push(root);
+        let self_slot = self.state.as_ref().map(|state| state.self_slot);
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            let Some(held) = self.body.get(id) else {
+                continue;
+            };
+            match &held.kind {
+                NodeKind::Connective(Connective::And, _, left, right) => {
+                    pending.extend([*right, *left]);
+                }
+                NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
+                    for (field, written) in [(*left, *right), (*right, *left)] {
+                        let Some(NodeKind::Attribute {
+                            reference,
+                            field: written_field,
+                            ..
+                        }) = self.body.get(field).map(|node| &node.kind)
+                        else {
+                            continue;
+                        };
+                        let is_self = matches!(
+                            self.body.get(*reference).map(|node| &node.kind),
+                            Some(NodeKind::Local(slot)) if Some(*slot) == self_slot
+                        );
+                        let Some((_, bounds)) =
+                            assigned.iter().find(|(field, _)| field == written_field)
+                        else {
+                            continue;
+                        };
+                        if is_self {
+                            for bound in bounds {
+                                self.admit_written(Some(written), bound, bounds)?;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(std::mem::take(&mut self.body).finish_pushed())
     }
 
     /// Type `expression`, then convert it to `unit_of` when both are
@@ -1260,12 +1346,208 @@ impl<'a> Typer<'a> {
         loop {
             step = match step {
                 Step::Descend(goal) => self.descend(goal, &mut frames)?,
-                Step::Typed(typed) => match frames.pop() {
-                    None => return Ok(typed),
-                    Some(frame) => self.accept(frame, typed, &mut frames)?,
-                },
+                Step::Typed(typed) => {
+                    self.admit_unit_bounds(&typed)?;
+                    match frames.pop() {
+                        None => return Ok(typed),
+                        Some(frame) => self.accept(frame, typed, &mut frames)?,
+                    }
+                }
             };
         }
+    }
+
+    /// FSpec FR-154 "Unit bounds": a constant written into a bounded slot of
+    /// a record or tuple, as the value itself, an element, a present payload
+    /// or a branch, satisfies every bound on the slot. A value that is not
+    /// constant is left to the run-time invariant.
+    #[implements("FR-056-AC-74")]
+    fn admit_unit_bounds(&self, built: &Node) -> Result<(), SemanticCheckRefusal> {
+        let declaration = match &built.kind {
+            NodeKind::Record { declaration, .. } | NodeKind::Tuple { declaration, .. } => {
+                declaration
+            }
+            _ => return Ok(()),
+        };
+        for bound in self.scope.slot_bounds(declaration) {
+            let Some(slot) = bound.path.first() else {
+                continue;
+            };
+            let written = match &built.kind {
+                NodeKind::Record { slots, .. } => self
+                    .scope
+                    .types()
+                    .composite(declaration.clone())
+                    .and_then(|declared| match declared.shape() {
+                        CompositeShape::Record(fields) => {
+                            fields.iter().position(|field| field.name() == slot)
+                        }
+                        CompositeShape::Tuple(_) | CompositeShape::Union(_) => None,
+                    })
+                    .and_then(|position| match slots.get(position) {
+                        Some(RecordSlot::<NodeId>::Present(value)) => Some(*value),
+                        _ => None,
+                    }),
+                NodeKind::Tuple { arguments, .. } => slot
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|position| arguments.get(position).copied()),
+                _ => None,
+            };
+            let position: Vec<MemberBound> = self
+                .scope
+                .slot_bounds(declaration)
+                .iter()
+                .filter(|other| other.path == bound.path)
+                .cloned()
+                .collect();
+            self.admit_written(written, bound, &position)?;
+        }
+        Ok(())
+    }
+
+    /// A constant written where `bound` applies, as the value itself, an
+    /// element, a present payload or a branch, satisfies it; the refusal
+    /// lands at the outermost constant expression.
+    #[implements("FSpec-FR-154-AC-31")]
+    fn admit_written(
+        &self,
+        written: Option<NodeId>,
+        bound: &MemberBound,
+        position: &[MemberBound],
+    ) -> Result<(), SemanticCheckRefusal> {
+        let mut pending: Vec<NodeId> = written.into_iter().collect();
+        while let Some(id) = pending.pop() {
+            let Some(held) = self.body.get(id) else {
+                continue;
+            };
+            if let Some(magnitude) = self.constant_magnitude(id) {
+                if !bound.admits_magnitude(&magnitude) {
+                    return Err(refuse(
+                        &held.location,
+                        CheckCause::UnitBound {
+                            member: Box::new(bound.member.clone()),
+                            constraint: Box::new(bound.constraint.clone()),
+                            keyword: bound.keyword(),
+                            bound: bound.canonical_bound(),
+                            expected: self.expected_type(&held.value_type, position),
+                        },
+                    ));
+                }
+                continue;
+            }
+            match &held.kind {
+                NodeKind::Collection { elements, .. } => {
+                    pending.extend(elements.iter().rev().copied());
+                }
+                NodeKind::OptionSome(payload) => pending.push(*payload),
+                NodeKind::ConvertCollection { operand, .. } => pending.push(*operand),
+                NodeKind::If {
+                    then, otherwise, ..
+                } => pending.extend([*otherwise, *then]),
+                NodeKind::Let { body, .. } => pending.push(*body),
+                NodeKind::Case { arms, .. } => {
+                    pending.extend(arms.iter().rev().map(|arm| arm.body));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The bounded quantity type a position under `bounds` expects, spelled
+    /// `Quantity<u>[min, max]` by the unit of `written` and the tightest
+    /// bound of each keyword, `*` for an absent one (FSpec FR-154-AC-31).
+    #[implements("FSpec-FR-154-AC-31")]
+    fn expected_type(&self, written: &ValueType, bounds: &[MemberBound]) -> String {
+        let unit = match written {
+            ValueType::Quantity(unit) => {
+                crate::model::observation::unit_name(self.scope.types(), unit.clone())
+            }
+            _ => None,
+        };
+        let tightest = |upper: bool| {
+            bounds
+                .iter()
+                .filter(|bound| bound.upper == upper)
+                .reduce(|kept, bound| {
+                    if (bound.bound > kept.bound) == !upper {
+                        bound
+                    } else {
+                        kept
+                    }
+                })
+                .map_or_else(|| "*".to_owned(), MemberBound::canonical_bound)
+        };
+        format!(
+            "Quantity<{}>[{}, {}]",
+            unit.unwrap_or_default(),
+            tightest(false),
+            tightest(true)
+        )
+    }
+
+    /// The magnitude of an exact constant quantity expression: literals under
+    /// negation, addition, subtraction and scaling by a literal factor.
+    /// `None` for any other expression. Walked on an explicit stack.
+    fn constant_magnitude(&self, root: NodeId) -> Option<Rational> {
+        enum Fold {
+            Visit(NodeId),
+            Negate,
+            Combine(ArithmeticOperator),
+        }
+        let mut pending = vec![Fold::Visit(root)];
+        let mut held: Vec<Rational> = Vec::new();
+        while let Some(step) = pending.pop() {
+            match step {
+                Fold::Visit(id) => match &self.body.get(id)?.kind {
+                    NodeKind::Literal(CheckedLiteral(value)) => held.push(match value {
+                        Value::Quantity(quantity) => quantity.magnitude().clone(),
+                        Value::Integer(integer) => Rational::from_integer(integer.clone()),
+                        Value::Rational(rational) => rational.clone(),
+                        _ => return None,
+                    }),
+                    NodeKind::QuantityNegate(operand) => {
+                        pending.extend([Fold::Negate, Fold::Visit(*operand)]);
+                    }
+                    NodeKind::Quantity(
+                        operator @ (ArithmeticOperator::Add | ArithmeticOperator::Subtract),
+                        left,
+                        right,
+                    ) => pending.extend([
+                        Fold::Combine(*operator),
+                        Fold::Visit(*right),
+                        Fold::Visit(*left),
+                    ]),
+                    NodeKind::QuantityScale { quantity, factor } => pending.extend([
+                        Fold::Combine(ArithmeticOperator::Multiply),
+                        Fold::Visit(*factor),
+                        Fold::Visit(*quantity),
+                    ]),
+                    NodeKind::QuantityScaleDiv { quantity, factor } => pending.extend([
+                        Fold::Combine(ArithmeticOperator::Divide),
+                        Fold::Visit(*factor),
+                        Fold::Visit(*quantity),
+                    ]),
+                    _ => return None,
+                },
+                Fold::Negate => {
+                    let operand = held.pop()?;
+                    held.push(operand.neg());
+                }
+                Fold::Combine(operator) => {
+                    let right = held.pop()?;
+                    let left = held.pop()?;
+                    held.push(match operator {
+                        ArithmeticOperator::Add => left.add(&right),
+                        ArithmeticOperator::Subtract => left.sub(&right),
+                        ArithmeticOperator::Multiply => left.mul(&right),
+                        ArithmeticOperator::Divide => left.div(&right)?,
+                    });
+                }
+            }
+        }
+        held.pop()
     }
 
     /// Start `goal`: a form with no operand to type is typed now; any other
@@ -1391,12 +1673,16 @@ impl<'a> Typer<'a> {
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
         let value_location = location.child(0);
+        let declared = annotation;
         let annotation = annotation
             .map(|form| self.resolve_type(form, &location))
             .transpose()?;
         if let Some(annotation) = &annotation {
             self.check_declared_type(annotation, &location)?;
         }
+        let bounds = declared
+            .map(|form| self.scope.form_bounds(form))
+            .unwrap_or_default();
         let value_goal = match &annotation {
             Some(annotation) => Goal::Expect(
                 value,
@@ -1411,6 +1697,7 @@ impl<'a> Typer<'a> {
             body,
             location,
             annotation,
+            bounds,
             value: None,
         })));
         Ok(Step::Descend(value_goal))
@@ -2263,11 +2550,16 @@ impl<'a> Typer<'a> {
                     }
                     let arguments: Vec<_> = arguments.iter().map(|id| expression.at(*id)).collect();
                     let count = arguments.len();
+                    let bounds = self
+                        .scope
+                        .signature_bounds(&name.name)
+                        .map(|bounds| bounds.parameters.clone())
+                        .unwrap_or_default();
                     let mut order: Vec<usize> = (0..count).collect();
                     if application.intrinsic_hint(&[]).is_some() {
                         order.sort_by_key(|index| contextual(arguments[*index]));
                     }
-                    return Self::application(
+                    return self.application(
                         Box::new(ApplicationFrame {
                             application,
                             arguments,
@@ -2275,6 +2567,7 @@ impl<'a> Typer<'a> {
                             location,
                             typed: Vec::with_capacity(count),
                             argument_types: Vec::with_capacity(count),
+                            bounds,
                         }),
                         frames,
                     );
@@ -3081,6 +3374,7 @@ impl<'a> Typer<'a> {
     /// Check a call's next argument, or build the call once every argument
     /// is checked.
     fn application<'e, 'r>(
+        &self,
         frame: Box<ApplicationFrame<'e, 'r>>,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
@@ -3115,6 +3409,7 @@ impl<'a> Typer<'a> {
                     order,
                     typed,
                     argument_types,
+                    bounds,
                     ..
                 } = *frame;
                 // Back to source order.
@@ -3125,6 +3420,11 @@ impl<'a> Typer<'a> {
                 by_source.sort_by_key(|(index, _)| *index);
                 let (typed, argument_types): (Vec<_>, Vec<_>) =
                     by_source.into_iter().map(|(_, pair)| pair).unzip();
+                for (argument, bounds) in typed.iter().zip(&bounds) {
+                    for bound in bounds {
+                        self.admit_written(Some(*argument), bound, bounds)?;
+                    }
+                }
                 application
                     .finish(typed, argument_types, &location)
                     .map(Step::Typed)
@@ -3606,7 +3906,7 @@ impl<'a> Typer<'a> {
                 };
                 frame.argument_types.push(typed.value_type.clone());
                 frame.typed.push(self.push(typed));
-                Self::application(frame, frames)
+                self.application(frame, frames)
             }
             Frame::Record(mut frame) => {
                 if let Some(index) = frame.awaiting.take() {
@@ -3827,9 +4127,14 @@ impl<'a> Typer<'a> {
                     branches,
                     location,
                     annotation,
+                    bounds,
                     ..
                 } = *frame;
                 let body = typed;
+                let value = self.push(value);
+                for bound in &bounds {
+                    self.admit_written(Some(value), bound, &bounds)?;
+                }
                 let value_type = match branches {
                     Branches::Expected(expected) => expected.into_type(),
                     Branches::Inferred(_) => body.value_type.clone(),
@@ -3839,7 +4144,7 @@ impl<'a> Typer<'a> {
                         NodeKind::Let {
                             slot,
                             name: self.slot_name(slot, &location)?,
-                            value: self.push(value),
+                            value,
                             body: self.push(body),
                         },
                         value_type,

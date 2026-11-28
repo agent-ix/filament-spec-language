@@ -79,6 +79,7 @@ mod terminal;
 mod timed;
 mod walk;
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
@@ -104,7 +105,6 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::operation::OperationDeclaration;
 use fsl_semantics::model::state::{StateField, StateModel};
-use ix_trace_rs::implements;
 use quire_canonical::Limits as CanonicalLimits;
 
 use crate::model_subject::ModelInstance;
@@ -243,13 +243,13 @@ pub use timed::admission::{
     ReadFrom, RegionCause, RouteConditions, SearchItem, EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
-    advance_timed, sample_timed, sample_timed_from, sample_timed_race, BehaviourLetters,
-    BehaviourReading, ClockPlace, ClockValuation, DelayInterval, GuardedStep, GuardedSteps,
-    MoveRefusal, PlaceConstraint, ScheduledWindow, TaskArrivalKind, TaskReleaseBinding,
-    TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition, TimedRace, TimedRaceDraw,
-    TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleDisagreement, TimedSampleEnd,
-    TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop, TimedSubjectRefusal,
-    TimedSystem, TimedTerminalClass, UndecidedReading, DEFAULT_MAX_CLOCKS,
+    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards,
+    BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, GuardedStep,
+    GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow, TaskArrivalKind,
+    TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition,
+    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleDisagreement,
+    TimedSampleEnd, TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop,
+    TimedSubjectRefusal, TimedSystem, TimedTerminalClass, UndecidedReading, DEFAULT_MAX_CLOCKS,
 };
 pub(crate) use walk::{Applied, CandidateCount};
 
@@ -868,6 +868,8 @@ pub struct ModelSystem<'a> {
     /// The clock-collection and presence-bit ranges each initial state takes
     /// every combination of; the combinations are generated on demand.
     initial_stages: Vec<InitialStage>,
+    #[cfg(feature = "test-support")]
+    generated_initial: std::sync::atomic::AtomicU64,
     /// The generated initial states, built by the first caller that needs a
     /// slice or an index; [`TransitionSystem::initial_iter`] never builds it.
     initial_all: std::sync::OnceLock<Vec<ModelSimState>>,
@@ -876,6 +878,9 @@ pub struct ModelSystem<'a> {
     /// FR-125 "Instancing": the type of the member record an initial state
     /// admits for each (universe, key); a key has one type across the subject.
     admitted_types: BTreeMap<(UniverseId, String), DeclarationKey>,
+    /// Conflicting identities are retained until the requested claim has
+    /// passed extent and initial-state checks (FR-125).
+    conflicting_identity: Option<crate::simulation::ConflictingIdentity>,
     clauses: Clauses,
     applications: BTreeMap<EffectiveId, Vec<Application>>,
     fields: BTreeMap<DeclarationKey, Vec<StateField>>,
@@ -1104,15 +1109,22 @@ pub(crate) type ClockCount = (DeclarationKey, StateField, u64, Option<u64>);
 ///
 /// # Errors
 ///
-/// `conflicting-identity` for two records of one universe key with different
-/// types; an admission failure for a record with no reference.
-#[implements("FR-125-AC-9")]
+/// An admission failure for a record with no reference. Conflicting
+/// identities are retained for the later claim-instance decision.
+#[implements("FR-125-AC-9", "FR-125-AC-23")]
 fn admitted_types(
     model: &StateModel,
     universes: &BTreeMap<DeclarationKey, Vec<String>>,
     initial: &[ModelSimState],
-) -> Result<BTreeMap<(UniverseId, String), DeclarationKey>, AdmissionFailure> {
+) -> Result<
+    (
+        BTreeMap<(UniverseId, String), DeclarationKey>,
+        Option<crate::simulation::ConflictingIdentity>,
+    ),
+    AdmissionFailure,
+> {
     let mut admitted = BTreeMap::<(UniverseId, String), DeclarationKey>::new();
+    let mut conflicting_identity = None;
     for state in initial {
         for (population, objects) in &state.state().populations {
             if !universes.contains_key(population) {
@@ -1126,15 +1138,13 @@ fn admitted_types(
                 let identity = (universe, key.clone());
                 match admitted.get(&identity) {
                     Some(first_type) if first_type != &object.type_identity => {
-                        return Err(refused(
-                            Code::InvalidRuntimeInput,
-                            "conflicting-identity",
-                            &[
-                                ("key", key.clone()),
-                                ("first_type", first_type.node.clone()),
-                                ("second_type", object.type_identity.node.clone()),
-                            ],
-                        ));
+                        conflicting_identity.get_or_insert_with(|| {
+                            crate::simulation::ConflictingIdentity {
+                                key: key.clone(),
+                                first_type: first_type.node.clone(),
+                                second_type: object.type_identity.node.clone(),
+                            }
+                        });
                     }
                     Some(_) => {}
                     None => {
@@ -1144,7 +1154,24 @@ fn admitted_types(
             }
         }
     }
-    Ok(admitted)
+    Ok((admitted, conflicting_identity))
+}
+
+impl crate::simulation::ConflictingIdentity {
+    /// The typed admission refusal of this conflict (FR-125-AC-9): the key and
+    /// both types.
+    #[must_use]
+    pub fn admission_failure(&self) -> AdmissionFailure {
+        refused(
+            Code::InvalidRuntimeInput,
+            "conflicting-identity",
+            &[
+                ("key", self.key.clone()),
+                ("first_type", self.first_type.clone()),
+                ("second_type", self.second_type.clone()),
+            ],
+        )
+    }
 }
 
 fn refused(code: Code, cause: &'static str, fields: &[(&'static str, String)]) -> AdmissionFailure {
@@ -1684,9 +1711,11 @@ impl<'a> ModelSystem<'a> {
         // Before reference bindings or any instance is formed: otherwise one
         // reference could denote different objects depending on which
         // population or initial snapshot supplied the row.
-        let admitted_types = admitted_types(&model, &universes, &initial)?;
+        let (admitted_types, conflicting_identity) = admitted_types(&model, &universes, &initial)?;
 
-        let reference_bindings = if let Some(package) = input.source_package() {
+        let reference_bindings = if conflicting_identity.is_some() {
+            ReferenceBindings::default()
+        } else if let Some(package) = input.source_package() {
             ReferenceBindings::bind(
                 package.graph(),
                 &model,
@@ -1869,9 +1898,12 @@ impl<'a> ModelSystem<'a> {
             universes,
             initial_base: initial,
             initial_stages,
+            #[cfg(feature = "test-support")]
+            generated_initial: std::sync::atomic::AtomicU64::new(0),
             initial_all: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
+            conflicting_identity,
             applications,
             fields,
             populations,
@@ -2635,9 +2667,17 @@ impl<'a> ModelSystem<'a> {
         let ValueType::Reference(parameter) = over else {
             return Ok(Vec::new());
         };
+        let members = self.universe_members(parameter)?;
+        // FR-125-AC-13 and AC-23: after the bound and the empty-initial
+        // outcomes, which claim_instances orders first.
+        if let Some(conflict) = &self.conflicting_identity {
+            return Err(NotSimulated::ConflictingIdentity(Box::new(
+                conflict.clone(),
+            )));
+        }
         let mut seen = BTreeSet::new();
         let mut instances = Vec::new();
-        for (population, key) in self.universe_members(parameter)? {
+        for (population, key) in members {
             let Ok(selected) = self.selects_instance(population, key, &mut seen);
             if selected {
                 instances.push(ModelInstance {
@@ -2679,11 +2719,10 @@ impl<'a> ModelSystem<'a> {
 
     /// Return the non-empty admitted instances for a claim's `over` type.
     ///
-    /// The refusal order is FR-125-AC-13: extent/bound failures from
-    /// [`Self::instances`], then no initial state, then no admitted instance.
-    /// Conflicting identities are rejected by [`Self::new`] before a system
-    /// is available.
-    #[implements("FR-125-AC-13", "FR-125-AC-21")]
+    /// FR-125-AC-13's order is extent/bound, no initial state, conflicting
+    /// identity, and no instance. Identity checks are deferred here so the
+    /// claim can report the earlier outcomes first.
+    #[implements("FR-125-AC-13", "FR-125-AC-21", "FR-125-AC-23")]
     pub fn claim_instances(&self, over: &ValueType) -> Result<ClaimInstances, NoClaimInstances> {
         let instances = self
             .instances(over)
@@ -2697,19 +2736,22 @@ impl<'a> ModelSystem<'a> {
         Ok(ClaimInstances(instances))
     }
 
-    /// FR-125 Instancing: the instances of a hyper clause parameter of object
-    /// type `object`, under the one rule of [`Self::instances`]. `self` is the
-    /// system of the parameter's alias.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::instances`].
-    #[implements("FR-125-AC-19", "FR-125-AC-20")]
-    pub fn hyper_instances(
-        &self,
-        object: &EffectiveId,
-    ) -> Result<Vec<ModelInstance>, NotSimulated> {
-        self.instances(&ValueType::Reference(object.clone()))
+    /// The first of FR-125's outcomes a parameter of object type `object`
+    /// raises before any initial state is read: `RequiresBound` when an
+    /// overlapping population has no universe.
+    pub(crate) fn check_parameter_bound(&self, object: &EffectiveId) -> Result<(), NotSimulated> {
+        self.universe_members(object).map(|_| ())
+    }
+
+    /// Whether some initial state of the subject exists.
+    pub(crate) fn has_initial_state(&self) -> bool {
+        !self.initial_base.is_empty()
+    }
+
+    /// The conflicting identity two initial member records of the subject
+    /// make, when they do.
+    pub(crate) fn identity_conflict(&self) -> Option<&crate::simulation::ConflictingIdentity> {
+        self.conflicting_identity.as_ref()
     }
 
     /// Every key a hyper parameter of object type `object` may name in an
@@ -4536,9 +4578,11 @@ fn ranged<'s>(
 
 /// Every state of `base` under every combination of `stages`, in `stages`
 /// order: each stage's combinations of a state follow it in place.
+#[implements("FR-126-AC-26")]
 fn generated<'s>(
     base: &'s [ModelSimState],
     stages: &'s [InitialStage],
+    #[cfg(feature = "test-support")] generated_initial: &'s std::sync::atomic::AtomicU64,
 ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
     fn through<'s>(
         state: ModelSimState,
@@ -4554,24 +4598,15 @@ fn generated<'s>(
     let states = base
         .iter()
         .flat_map(move |state| through(state.clone(), stages));
-    let states = states.inspect(|_| count_generated_initial_state());
-    Box::new(states)
-}
-
-#[cfg(feature = "test-support")]
-thread_local! {
-    static GENERATED_INITIAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Number of initial model states generated by this thread.
-#[cfg(feature = "test-support")]
-pub fn generated_initial_states() -> u64 {
-    GENERATED_INITIAL.with(std::cell::Cell::get)
-}
-
-pub(super) fn count_generated_initial_state() {
     #[cfg(feature = "test-support")]
-    GENERATED_INITIAL.with(|count| count.set(count.get().saturating_add(1)));
+    let states = states.inspect(|_| {
+        let _ = generated_initial.fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |count| Some(count.saturating_add(1)),
+        );
+    });
+    Box::new(states)
 }
 
 #[cfg(test)]
@@ -4618,7 +4653,19 @@ mod tests {
             field: flag.clone(),
             values: domain::Domain::Boolean,
         }];
+        #[cfg(feature = "test-support")]
+        let generated_initial = std::sync::atomic::AtomicU64::new(0);
+        #[cfg(feature = "test-support")]
+        let pulled: Vec<ModelSimState> = generated(&base, &stages, &generated_initial)
+            .take(3)
+            .collect();
+        #[cfg(not(feature = "test-support"))]
         let pulled: Vec<ModelSimState> = generated(&base, &stages).take(3).collect();
+        #[cfg(feature = "test-support")]
+        assert_eq!(
+            generated_initial.load(std::sync::atomic::Ordering::Relaxed),
+            3
+        );
         assert_eq!(pulled.len(), 3);
         let set = |state: &ModelSimState| -> Vec<bool> {
             state.state().populations[&population]

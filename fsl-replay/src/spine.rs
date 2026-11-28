@@ -91,13 +91,17 @@ pub use lifecycle::{
     check_with_profile_catalog, check_with_profile_catalog_and_inputs,
     check_with_refinement_internals, check_with_refinement_internals_and_integer_division,
     check_with_temporal_selections_and_execution_points, core_vocabulary, extension_forms, package,
-    package_with_temporal_selections, parse, parse_selecting_extensions, parse_with_extensions,
-    preflight_unit_list, refusal_or_fault, select, select_units, AdmittedModels, AdmittedUnitList,
-    CheckedUnit, EmittedUnit, FrontEndFailure, FrontEndFailurePayload, ObligationState,
-    PackageLimits, ParseReport, ParseRequest, ParsedUnitSource, PendingObligation,
-    ProfileCatalogInput, ProfileCheckFailure, ProfileCheckInputs, ProtocolCheckSite, SourceInputs,
-    TypeDeclaration, TypeReport, TypeRequirement,
+    package_with_temporal_selections, parse, parse_selecting_extensions,
+    parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
+    parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
+    AdmittedModels, AdmittedUnitList, CheckedUnit, EmittedUnit, FrontEndFailure,
+    FrontEndFailurePayload, ObligationState, PackageLimits, ParseReport, ParseRequest,
+    ParsedUnitSource, PendingObligation, ProfileCatalogInput, ProfileCheckFailure,
+    ProfileCheckInputs, ProtocolCheckSite, SourceInputs, TypeDeclaration, TypeReport,
+    TypeRequirement,
 };
+#[cfg(feature = "test-support")]
+pub use lifecycle::package_with_temporal_selections_and_probe;
 pub(crate) use lifecycle::{
     check_for_continuation, check_units_with_options, parse_for_continuation, ContinuationInputs,
     ExternalPackageBytes, UnitCheckOptions,
@@ -230,6 +234,8 @@ mod call;
 mod identity_form;
 mod package_call;
 mod run_value;
+#[cfg(test)]
+pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
     default_accounting, run, run_with_integer_division, run_with_profile_catalog,
     run_with_profile_catalog_and_integer_division, Call, CallArgument, CallIncomplete, CallLocus,
@@ -243,9 +249,11 @@ pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
     run_package, run_package_with_snapshot_views, run_package_with_sources,
-    run_package_with_sources_and_budget, PackageCallResult, PackageSourceAttributionFailure,
+    run_package_with_sources_and_budget, DomainPackages, PackageCallResult,
+    PackageSourceAttributionFailure,
 };
-pub use run_value::ArgumentDefect;
+pub(crate) use run_value::unit_bound_defect;
+pub use run_value::{ArgumentDefect, UnitBoundDefect};
 
 pub(crate) mod clause;
 pub use clause::{
@@ -292,25 +300,28 @@ mod native_result;
 mod protocol_premises;
 mod protocol_proof;
 mod protocol_structure;
+#[cfg(test)]
+pub(crate) use native_result::reencode_clause_document as native_result_reencode_for_tests;
 pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{
-    read_native_run_result, read_native_run_result_bounded, read_outcome_diagnostics,
-    temporal_disposition_json, write_clause_run_result, write_clause_run_result_for,
-    CallLocationRead, CallLocusRead, CallOriginRead, ClauseRunRecord, ClosureRead,
-    CommandErrorRecord, CounterexampleRead, DimensionRead, EffectiveIdRead,
+    item_run_result_value, read_native_run_result, read_native_run_result_bounded,
+    read_outcome_diagnostics, temporal_disposition_json, write_clause_run_result,
+    write_clause_run_result_for, CallLocation, CallLocusRecord, CallOrigin, ClauseRunRecord,
+    ClosureRead, CommandErrorRecord, CounterexampleRead, DimensionRead, EffectiveIdRead,
     FairnessGranularityRead, FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead,
-    IndeterminateReasonRead, LocatedRead, ModelBindingRead, ModelStepRead, ModelTransitionRead,
-    NativeRunLimits, NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
-    OutcomeDiagnosticRead, PositionRead, ProgressValueRead, ProtocolAnalysisKind,
+    IndeterminateReasonRead, ItemRunOutcome, Located, ModelBindingRead, ModelStepRead,
+    ModelTransitionRead, NativeRunLimits, NativeRunOutcome, NativeRunReadError, NativeRunResult,
+    NativeRunResultError, OutcomeDiagnosticRead, ProgressValueRead, ProtocolAnalysisKind,
     ProtocolAnalysisRecord, ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis,
-    ProtocolRecordError, ProtocolSettlementEntry, RefusalLocusRead, SourceRefRead, SpanRead,
+    ProtocolRecordError, ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef,
     TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
 };
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{
-    write_clause_run_result_for_with_extraction, ExtractionBinding, ExtractionBody, ExtractionMap,
-    ExtractionOriginal, ExtractionOutcome, ExtractionPosition, ExtractionRecord, ExtractionRegion,
-    ExtractionSegment, ExtractionSpan,
+    write_clause_run_result_for_with_extraction, DocumentObject, ExtractionBinding, ExtractionBody,
+    ExtractionMap, ExtractionOriginal, ExtractionOutcome, ExtractionPosition, ExtractionRecord,
+    ExtractionRegion, ExtractionSegment, ExtractionSegments, ExtractionSpan, FieldValue,
+    FieldsView, OperationClause,
 };
 pub use protocol_proof::{
     ProtocolProofCause, ProtocolProofCorrespondence, ProtocolProofDisposition,

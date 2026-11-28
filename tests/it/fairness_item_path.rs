@@ -27,6 +27,7 @@ pub(crate) fn graph_of(body: &str) -> fsl_semantics::check::CheckedGraph {
          on origin {{ {body} }}\n"
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:fairness"),
         "program.native",
         text.as_bytes(),

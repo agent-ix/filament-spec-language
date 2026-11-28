@@ -21,6 +21,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
     let text = source(PROGRAM);
     let selected = qualified(function);
     let located = call_site(
+        &fsl_cst::ParserContext::new(),
         identity(),
         fsl_replay::CallSiteUnit::new(
             "replay-boundaries".to_owned(),
@@ -174,6 +175,7 @@ fn omitting_a_located_parameter_is_a_typed_unbound_refusal() {
 fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
     let text = source(PROGRAM);
     let foreign = call_site(
+        &fsl_cst::ParserContext::new(),
         identity(),
         fsl_replay::CallSiteUnit::new(
             "replay-boundaries".to_owned(),

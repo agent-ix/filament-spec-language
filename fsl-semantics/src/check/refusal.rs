@@ -3190,6 +3190,23 @@ pub enum CheckCause {
         /// Every source unit in the admitted package, in canonical order.
         sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
     },
+    /// `refused { code: ill_typed, cause: type-mismatch }`: a constant
+    /// written into a record or tuple slot violates a unit bound on the slot
+    /// (FSpec FR-154 "Unit bounds"). The two keys are boxed to keep
+    /// `CheckCause`, and so `SemanticCheckRefusal`, small.
+    UnitBound {
+        /// The bounded field or tuple position.
+        member: Box<filament_checked::key::DeclarationKey>,
+        /// The violated constraint.
+        constraint: Box<filament_checked::key::DeclarationKey>,
+        /// `max` or `min`.
+        keyword: &'static str,
+        /// The bound, spelled canonically.
+        bound: String,
+        /// The bounded quantity type the position expects, `Quantity<u>[min,
+        /// max]` with `*` for an absent bound (FSpec FR-154-AC-31).
+        expected: String,
+    },
     /// `refused { code: ill_typed }` with its FR-272 cause.
     IllTyped(IllTypedCause),
     /// FR-986: `null` outside a record field value is never a value.
@@ -3993,7 +4010,8 @@ impl CheckCause {
             | Self::MalformedUuidLiteral { .. }
             | Self::TextLiteralOutsideBounds { .. }
             | Self::UnknownField { .. }
-            | Self::ReferenceLiteralTypeMismatch { .. } => Code::IllTyped,
+            | Self::ReferenceLiteralTypeMismatch { .. }
+            | Self::UnitBound { .. } => Code::IllTyped,
             Self::WrongSnapshot(_) | Self::UnanchoredResult { .. } => Code::WrongSnapshot,
             Self::MissingName(_)
             | Self::MissingQualifiedName(_)
@@ -4096,6 +4114,7 @@ impl CheckCause {
             | Self::MalformedUuidLiteral { .. }
             | Self::TextLiteralOutsideBounds { .. }
             | Self::UnknownField { .. }
+            | Self::UnitBound { .. }
             | Self::ReferenceLiteralTypeMismatch { .. } => Some("type-mismatch"),
             Self::UnanchoredResult { .. } => Some("wrong-anchor"),
             Self::MissingName(_)
@@ -4296,6 +4315,38 @@ impl SemanticCheckRefusal {
 mod tests {
     use super::{CheckCause, CheckingLimitKind, CheckingStage, KeyFault, Setting, StageLimitCause};
     use fsl_foundation::diagnostic::Code;
+
+    /// Clippy's `result_large_err` default threshold: an `Err` type of this
+    /// many bytes or more is reported at every function and closure that
+    /// returns it.
+    const LARGE_ERR_BYTES: usize = 128;
+
+    /// The cause types returned directly as `Err` stay under the threshold,
+    /// so a large payload is boxed at its variant and not paid for by every
+    /// `Result` that carries a cause.
+    #[test]
+    fn returned_cause_types_stay_under_the_large_err_threshold() {
+        use crate::check::refinement::RefinementCause;
+        use std::mem::size_of;
+
+        for (name, bytes) in [
+            ("CheckCause", size_of::<CheckCause>()),
+            ("RefinementCause", size_of::<RefinementCause>()),
+            (
+                "Result<(), CheckCause>",
+                size_of::<Result<(), CheckCause>>(),
+            ),
+            (
+                "Result<(), RefinementCause>",
+                size_of::<Result<(), RefinementCause>>(),
+            ),
+        ] {
+            assert!(
+                bytes < LARGE_ERR_BYTES,
+                "{name} is {bytes} bytes; box the payload of its widest variant"
+            );
+        }
+    }
 
     /// The reference-literal refusal keeps the public diagnostic and payload
     /// semantics when its resolved type is stored indirectly.
