@@ -384,6 +384,7 @@ fn build_world_document_with_header(
          model M = \"{PACKAGE}\";\nfunction Noop using v(): Boolean pure {{ true }}\n{clauses}\n",
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("test", "fr-120"),
         "fr-120.native",
         unit.as_bytes(),
@@ -399,7 +400,7 @@ fn build_world_document_with_header(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&fsl_cst::ParserContext::new(), text, fsl_cst::Limits::default())
     })
     .expect("the kept operation clauses parse");
     let declarations = PackageDeclarations::assemble(
@@ -1699,8 +1700,19 @@ fn an_undecided_contract_is_an_undecided_successor() {
         let (bytes, _) = system
             .state_key(&state, fsl_foundation::IdentityLimits::default())
             .expect("a key");
+        // The fixture's contract has no value (ADR-018 UE-6): the successor
+        // names it, and the rest of the value is compared without it.
+        let strip = |mut undecided: UndecidedSuccessor| {
+            assert!(
+                undecided.undefined.is_some(),
+                "an undefined contract names itself"
+            );
+            undecided.undefined = None;
+            undecided
+        };
         let expected = UndecidedSuccessor {
             state: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
+            undefined: None,
         };
         let mut denied = RawKeyBudget {
             storage_limit: 0,
@@ -1722,23 +1734,27 @@ fn an_undecided_contract_is_an_undecided_successor() {
         assert_eq!(denied.cause, Some("storage"));
         let mut admitted = RawKeyBudget::unlimited();
         assert_eq!(
-            system
-                .actions_with_budget(
-                    &state,
-                    fsl_foundation::IdentityLimits::default(),
-                    &mut admitted,
-                    &Cancel::new()
-                )
-                .expect("fresh qualified scope")
-                .expect_err("undecided"),
+            strip(
+                system
+                    .actions_with_budget(
+                        &state,
+                        fsl_foundation::IdentityLimits::default(),
+                        &mut admitted,
+                        &Cancel::new()
+                    )
+                    .expect("fresh qualified scope")
+                    .expect_err("undecided")
+            ),
             expected
         );
 
         assert_eq!(
-            system
-                .actions(&state)
-                .expect("expands")
-                .expect_err("undecided"),
+            strip(
+                system
+                    .actions(&state)
+                    .expect("expands")
+                    .expect_err("undecided")
+            ),
             expected,
             "wobble = {wobble}"
         );
@@ -1753,21 +1769,23 @@ fn an_undecided_contract_is_an_undecided_successor() {
         else {
             panic!("UndecidedSuccessor (wobble = {wobble})");
         };
-        assert_eq!(undecided, expected);
-        assert_eq!(
-            sample_probabilistic(
-                &system,
-                workload,
-                &state,
-                &sampler(),
-                7,
-                0,
-                3,
-                &Cancel::new()
-            )
-            .expect_err("undecided"),
-            SampleStop::UndecidedSuccessor,
-            "wobble = {wobble}"
+        assert_eq!(strip(undecided), expected);
+        assert!(
+            matches!(
+                sample_probabilistic(
+                    &system,
+                    workload,
+                    &state,
+                    &sampler(),
+                    7,
+                    0,
+                    3,
+                    &Cancel::new()
+                )
+                .expect_err("undefined"),
+                SampleStop::UndefinedContract(_)
+            ),
+            "an undefined contract is no undecided successor (wobble = {wobble})"
         );
     }
     // Without the undecided precondition, `wobble`'s two post-states are
@@ -3254,4 +3272,39 @@ fn a_large_unique_float_set_is_admitted() {
         panic!("levels is an admitted Set<Float64>")
     };
     assert_eq!(levels.elements().len(), 8192);
+}
+
+/// ADR-018 UE-6, V-6: a contract conjunction the evaluator refuses or leaves
+/// without a Boolean is no undefined value. The finding built from an
+/// undefined precondition, with its outcome replaced by a refused one, is not
+/// an undefined contract and is a refused one, so the successors stay
+/// undecided and no engine refutes on it.
+#[trace("FR-142-AC-9")]
+#[test]
+fn a_refused_contract_conjunction_is_not_an_undefined_contract() {
+    let world = OrdersWorld::new("pre Low using v on M::A::ready { self.ready() }");
+    let system = world.system();
+    let state = system.initial().remove(0);
+    let findings = system.successors(&state).expect("expands").findings;
+    let [ModelFinding::ContractUndetermined {
+        transition,
+        candidate,
+        clause,
+        evaluation,
+    }] = &findings[..]
+    else {
+        panic!("one contract finding: {findings:?}")
+    };
+    assert!(evaluation.undefined_cause().is_some());
+    let undefined = findings[0].undefined_contract().expect("undefined");
+    assert_eq!(undefined.guard_of.as_ref(), Some(transition));
+    assert!(!findings[0].is_refused_contract());
+    let refused = ModelFinding::ContractUndetermined {
+        transition: transition.clone(),
+        candidate: candidate.clone(),
+        clause: clause.clone(),
+        evaluation: ClauseOutcome::NotBoolean,
+    };
+    assert!(refused.undefined_contract().is_none(), "{refused:?}");
+    assert!(refused.is_refused_contract(), "{refused:?}");
 }

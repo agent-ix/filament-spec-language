@@ -535,8 +535,9 @@ pub(crate) fn assemble(
     models: &[(&str, &str, &[u8])],
     body: &str,
 ) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (text, packages) = unit_text(profiles, models, body);
-    let parsed = fsl_cst::parse(
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-540"),
         "unit.native",
         text.as_bytes(),
@@ -1701,6 +1702,36 @@ fn mismatched_composite_reference_shapes_are_refused() {
     }
 }
 
+/// FR-135-AC-20 (TC-540 step 14): a record, a tuple and a union pair with
+/// their own kind only; each row naming a field of another composite kind
+/// refuses `ill_typed`/`type-mismatch` at the row's expression.
+#[trace("TC-540", "FR-135-AC-20")]
+#[test]
+fn a_row_never_pairs_composites_of_different_kinds() {
+    let (spec, concrete) = nested_models();
+    let models = [
+        ("Q", NESTED_SPEC, &spec[..]),
+        ("R", NESTED_IMPL, &concrete[..]),
+    ];
+    for (row, at) in [
+        ("box = self.pair;", "self.pair"),
+        ("box = self.holder;", "self.holder"),
+        ("pair = self.box;", "self.box"),
+        ("pair = self.holder;", "self.holder"),
+        ("holder = self.box;", "self.box"),
+        ("holder = self.pair;", "self.pair"),
+    ] {
+        let found = refused(&models, &nested_refinement(row));
+        let refusal = only(&found);
+        assert_eq!(
+            refusal.code_and_cause(),
+            (Code::IllTyped, Some("type-mismatch")),
+            "{row}"
+        );
+        assert_eq!(refusal.at, at, "{row}");
+    }
+}
+
 /// FR-135-AC-4 (TC-540 step 4): with the `value` row removed the abstract
 /// field is hidden. With the row reading `self.tmpA` in place of `self.value`,
 /// in a package of the same identity, the refinement's node key is equal and
@@ -2849,4 +2880,96 @@ fn a_refinements_models_are_its_own_units_packages() {
         panic!("one population row: {:?}", refinement.populations());
     };
     assert_eq!(population.concrete_population, cas_key("counters"));
+}
+
+/// The queue model with an alias `D` of `ms` under `max` `10`, an optional
+/// field `level: D` on `Queue` and an operation `setLevel(x: D)` modifying it.
+fn bounded_queue_spec() -> Vec<u8> {
+    let mut package: Value = serde_json::from_slice(&queue_spec()).expect("queue model JSON");
+    let alias_node = node(QUEUE, "D");
+    let bound_node = node(QUEUE, "D/max");
+    let mut alias = crate::model_operations::wire_type(
+        &alias_node,
+        "unused",
+        json!({"target": "ix://filament/unit/ms", "constraints": [{
+            "identity": bound_node, "keyword": "max",
+            "operands": {"value": "10"}, "appliesTo": alias_node,
+            "diagnosticCode": "bound.max",
+            "origin": {"generated": {"generatorIdentity": bound_node,
+                "generatorVersion": "1.0.0", "inputIdentities": [bound_node]}},
+        }]}),
+    );
+    alias["kind"] = json!("alias");
+    let queue = &mut package["types"][0];
+    queue["fields"]
+        .as_array_mut()
+        .expect("fields")
+        .push(crate::model_operations::wire_field(
+            &node(QUEUE, "Queue/level"),
+            "level",
+            &alias_node,
+            "optional",
+            0,
+        ));
+    queue["operations"]
+        .as_array_mut()
+        .expect("operations")
+        .push(operation(
+            QUEUE,
+            "Queue",
+            "setLevel",
+            &[("x", &alias_node)],
+            None,
+            &["level"],
+        ));
+    package["types"].as_array_mut().expect("types").push(alias);
+    serde_json::to_vec(&package).expect("bounded queue model")
+}
+
+/// FSpec FR-154-AC-31, a call argument to an operation parameter: a step row
+/// `step R::Slot::put -> Q::Queue::setLevel(self.ring, <c>)` passes `<c>` to
+/// the abstract parameter `x: D`, `D` an alias of `ms` under `max` `10`. `3 ms`
+/// and `10 ms` check; `11 ms` refuses `ill_typed`/`type-mismatch` at the
+/// literal with the unit-bound cause naming `max`, `10` and the expected type.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn a_constant_beyond_an_alias_bound_is_refused_as_a_step_row_argument() {
+    let (queue, ring_buffer) = (bounded_queue_spec(), ring_buffer());
+    let models = [("Q", QUEUE, &queue[..]), ("R", RING, &ring_buffer[..])];
+    let body = |argument: &str| {
+        format!(
+            "dimension Time;\nunit s : Time = rational(1, 1);\n\
+             unit ms : Time = rational(1, 1000) * s;\n\
+             refinement RingIsQueue using inf abstract Q concrete R {{\n\
+             population Q::queues from R::rings;\n\
+             population Q::handles from R::slots;\n\
+             object Q::Queue from R::Ring {{ size = self.size; }}\n\
+             object Q::Handle from R::Slot {{ queue = self.ring; }}\n\
+             step R::Slot::put -> Q::Queue::setLevel(self.ring, {argument});\n\
+             step R::Slot::take -> Q::Queue::deq(self.ring);\n\
+             }}"
+        )
+    };
+    for within in ["3 ms", "10 ms"] {
+        if let Err(found) = check_with("", &models, &body(within)) {
+            panic!("{within}: checks: {found:?}");
+        }
+    }
+    let found = refused(&models, &body("11 ms"));
+    let beyond = only(&found);
+    assert_eq!(beyond.at, "11 ms");
+    assert_eq!(beyond.refusal.cause.code(), Code::IllTyped);
+    let RefinementCause::Check(CheckCause::UnitBound {
+        keyword,
+        bound,
+        expected,
+        ..
+    }) = beyond.refinement()
+    else {
+        panic!("a unit-bound cause: {:?}", beyond.refinement());
+    };
+    assert_eq!(
+        (*keyword, bound.as_str(), expected.as_str()),
+        ("max", "10", "Quantity<ms>[*, 10 ms]")
+    );
 }

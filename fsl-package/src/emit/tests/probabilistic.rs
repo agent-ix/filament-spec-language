@@ -1936,11 +1936,7 @@ fn a_delay_beside_a_second_object_type_is_refused_at_the_time_source() {
 #[test]
 fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_root() {
     let (_, package) = delay_package("delay ConfigVersion::attemptUpdate ~ uniform;");
-    emit_checked(&package).expect("the package emits");
-    let nodes = crate::emit::TIMED_GRAPH
-        .with(|held| held.borrow().clone())
-        .expect("the timed nodes were written")
-        .0;
+    let (_, (nodes, _)) = emit_checked_with_typed_graph(&package);
     let [delay] = package.graph().probabilistic_model().delays() else {
         panic!("one checked delay");
     };

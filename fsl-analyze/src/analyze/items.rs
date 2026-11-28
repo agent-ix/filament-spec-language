@@ -1131,31 +1131,21 @@ fn timed_refinement_refusal(refusal: &TimedRefinementRefusal) -> Refusal {
     }
 }
 
-/// FR-125-AC-13, AC-23: the refusal of two records of one universe key with
-/// different types, naming the key and both types.
+/// The refusal of two records of one universe key with different types,
+/// naming the key and both types (FR-125-AC-13, AC-23).
+#[implements("FR-125-AC-13", "FR-125-AC-23")]
 pub(crate) fn conflicting_identity(
     conflict: &fsl_eval::simulation::ConflictingIdentity,
 ) -> Refusal {
-    let detail = [
-        ("key", &conflict.key),
-        ("first_type", &conflict.first_type),
-        ("second_type", &conflict.second_type),
-    ]
-    .into_iter()
-    .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
-    .collect();
-    Refusal::declined_with_detail(
-        ProofRefusalCause::InvalidInput,
-        DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-        CatalogCode::new("invalid_runtime_input", "conflicting-identity"),
-        detail,
-    )
+    admission(&conflict.admission_failure())
 }
 
 /// What a claim with no admitted instance does with its item (FR-125
 /// "Instancing"): settle `inconclusive` with a cause, or refuse. The one
 /// mapping of [`fsl_eval::simulation::model::NoClaimInstances`] to an item
-/// outcome, in FR-125's order, for every route that reports an item.
+/// outcome, in FR-125's order, for the routes that settle through this module;
+/// the model-check, statistical, SMT and product-checker routes keep their own
+/// matches over their own refusal types.
 pub(crate) enum InstanceStop {
     /// The item settles `inconclusive` with this cause.
     Inconclusive(fsl_replay::InconclusiveCause),
@@ -1164,6 +1154,7 @@ pub(crate) enum InstanceStop {
 }
 
 /// The outcome of a claim with no admitted instance.
+#[implements("FR-125-AC-13", "FR-125-AC-23")]
 pub(crate) fn instance_stop(
     failure: fsl_eval::simulation::model::NoClaimInstances,
 ) -> InstanceStop {
@@ -1304,17 +1295,14 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::StateUnobservable(stop) => Refusal::Failed(stop.cause),
         // The forms and subjects EN-1 does not decide yet: a liveness or
         // refinement form, a protocol refinement or abstract side, a liveness
-        // clause over an `ra` `parallel`, and an undefined read on a closed tuple.
+        // clause over an `ra` `parallel`.
         ModelCheckRefusal::ProtocolRefinement
         | ModelCheckRefusal::FormNotDecided { form: Some(_) }
         | ModelCheckRefusal::WeakLiveness
         | ModelCheckRefusal::ProtocolAbstractSide
-        | ModelCheckRefusal::Hyper(
-            HyperRefusal::ClosedUndefined
-            | HyperRefusal::FormNotDecided {
-                form: Some(fsl_semantics::check::HyperForm::Other { .. }),
-            },
-        ) => Refusal::Unsupported(NOT_YET),
+        | ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
+            form: Some(fsl_semantics::check::HyperForm::Other { .. }),
+        }) => Refusal::Unsupported(NOT_YET),
         // Characterization only: FR-337-AC-12 requires CaptureRead to produce
         // no engine verdict. These assertions document the current mapping of
         // that refusal, an undefined hyper constraint and missing form data;
@@ -1641,7 +1629,6 @@ mod tests {
             ModelCheckRefusal::FormNotDecided {
                 form: Some(filament_semantic_value::fairness::PropertyForm::Liveness),
             },
-            ModelCheckRefusal::Hyper(HyperRefusal::ClosedUndefined),
             ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
                 form: Some(fsl_semantics::check::HyperForm::Other {
                     reason: fsl_semantics::check::HyperUnsupported::ExistentialBeforeUniversal,

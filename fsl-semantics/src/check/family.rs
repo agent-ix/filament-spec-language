@@ -1632,7 +1632,12 @@ pub(crate) fn check_declaration_body(
     if !matches!(result, ValueType::Population(_)) {
         typer.check_declared_type(result, input.location)?;
     }
-    let body = typer.check_as(&form.body, result, input.location)?;
+    let result_bounds = input
+        .scope
+        .signature_bounds(&input.own_signature.name)
+        .map(|bounds| bounds.result.as_slice())
+        .unwrap_or_default();
+    let body = typer.check_as_bounded(&form.body, result, result_bounds, input.location)?;
     let slots = typer.slots();
     let slot_names = typer.slot_names().to_vec();
     let mut formed_units = typer.into_formed_units();
@@ -4261,7 +4266,9 @@ mod locus_tests {
 
     /// `text` through S1, S2 and the assembler.
     fn unit_from_text(text: &str) -> PackageDeclarations {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -4390,6 +4397,7 @@ mod locus_tests {
     /// (1,999 expression nodes), through S1, S2 and the assembler, with its
     /// source text.
     fn sum_unit() -> (PackageDeclarations, String) {
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let terms = vec!["1"; 1_000].join(" + ");
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -4397,6 +4405,7 @@ mod locus_tests {
              function f using v(): Integer pure {{ {terms} }}\n"
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),

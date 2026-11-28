@@ -58,9 +58,10 @@ use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::settle::ResultLabel;
 use crate::model_check::state_graph::WitnessSource;
 use crate::proof_result::{
-    Certification, DeclineCode, IncompleteCause, InconclusiveCause, InstanceBound, ProofBasis,
-    ReportedInconclusiveCause, SettlementBasis, StaleIdentity, SymmetryBrokenCause, TerminalRecord,
-    TerminalValue, UnavailabilityCause, WeakAccessFailure, PROOF_NOT_CERTIFIED_KIND,
+    Certification, CrossCheck, CrossCheckVerdict, DeclineCode, IncompleteCause, InconclusiveCause,
+    InstanceBound, ProofBasis, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
+    StaleIdentity, SymmetryBrokenCause, TerminalRecord, TerminalValue, UnavailabilityCause,
+    WeakAccessFailure, PROOF_NOT_CERTIFIED_KIND,
 };
 use crate::result::{DisagreementCause, ReplayResult};
 use crate::shared_wire::{StateLocus, TransitionIdentity};
@@ -565,6 +566,15 @@ pub struct ItemCause {
     /// The current tagged identity of `stale-dependency`.
     #[serde(skip_serializing_if = "Option::is_none")]
     recompiled: Option<StaleIdentityWire>,
+    /// A `cross-check-disagreement` cause's cross-checking tool.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool: Option<String>,
+    /// A `cross-check-disagreement` cause's primary solver result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary: Option<CrossCheckVerdict>,
+    /// A `cross-check-disagreement` cause's cross-check result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cross_check: Option<CrossCheckVerdict>,
     /// The model state named by FR-331's probabilistic refusal causes.
     #[serde(skip_serializing_if = "Option::is_none")]
     state: Option<StateLocus>,
@@ -810,6 +820,9 @@ impl ItemCause {
             transition: None,
             post_state_count: None,
             post_states: None,
+            tool: None,
+            primary: None,
+            cross_check: None,
             reason: None,
         }
     }
@@ -834,9 +847,19 @@ impl ItemCause {
         }
     }
 
+    #[implements("FR-290-AC-16")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
+            ReportedInconclusiveCause::Cause(InconclusiveCause::CrossCheckDisagreement {
+                tool,
+                primary,
+                cross_check,
+            }) => {
+                item.tool = Some(tool.clone());
+                item.primary = Some(*primary);
+                item.cross_check = Some(*cross_check);
+            }
             ReportedInconclusiveCause::Cause(InconclusiveCause::CertificateRejected {
                 rule,
                 at,
@@ -1020,6 +1043,29 @@ enum ItemCauseMember {
     Omitted {},
 }
 
+/// The `{type: "instance", parameter, key}` binding that names the claim
+/// instance a state-graph item rests on (FR-621-AC-24, FR-628-AC-4). The one
+/// writer of that wire shape.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct StateGraphInstance {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    parameter: String,
+    key: String,
+}
+
+impl StateGraphInstance {
+    /// The binding of the claim parameter `parameter` to the universe key `key`.
+    #[must_use]
+    pub fn new(parameter: impl Into<String>, key: impl Into<String>) -> Self {
+        Self {
+            kind: "instance",
+            parameter: parameter.into(),
+            key: key.into(),
+        }
+    }
+}
+
 /// One requested item of a `prove`, `analyze` or `monitor` outcome: its
 /// terminal record and its category.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -1044,6 +1090,14 @@ pub struct OutcomeItem {
     basis: Option<ProofBasis>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
+    /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
+    /// independent solver result, when it ran (FR-290).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cross_check: Option<CrossCheck>,
+    /// The warnings the item's terminal record keeps (FSpec FR-331
+    /// `warnings`): FR-290's absent cross-check.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<RecordedWarning>,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
     /// `undecided`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1098,7 +1152,7 @@ pub struct OutcomeItem {
     certificate_document: Option<serde_json::Value>,
     /// The selected state-graph claim instance, including when no evidence exists.
     #[serde(skip_serializing_if = "Option::is_none")]
-    instance: Option<serde_json::Value>,
+    instance: Option<StateGraphInstance>,
     /// The values an insufficient-data window held.
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<u64>,
@@ -1319,6 +1373,7 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 impl OutcomeItem {
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
+    #[implements("FR-290-AC-16")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1409,9 +1464,6 @@ impl OutcomeItem {
                     UnavailabilityCause::NotStochasticIdleTail { state } => {
                         item.state = Some(state.into());
                         item.idle_tail = Some(true);
-                    }
-                    UnavailabilityCause::TimeLockedSample { state } => {
-                        item.state = Some(state.into());
                     }
                 }
                 Some(item)
@@ -1548,6 +1600,8 @@ impl OutcomeItem {
             diagnostic,
             basis,
             certification,
+            cross_check: record.cross_check().cloned(),
+            warnings: record.cross_check_warning().into_iter().collect(),
             measured,
             verdict,
             method: None,
@@ -1635,7 +1689,7 @@ impl OutcomeItem {
     /// Attach the selected instance of a claim-level state-graph record.
     #[implements("FR-628-AC-4")]
     #[must_use]
-    pub fn with_state_graph_instance(mut self, instance: Option<serde_json::Value>) -> Self {
+    pub fn with_state_graph_instance(mut self, instance: Option<StateGraphInstance>) -> Self {
         self.instance = instance;
         self
     }
@@ -1677,6 +1731,8 @@ impl OutcomeItem {
             diagnostic: None,
             basis: None,
             certification: None,
+            cross_check: None,
+            warnings: Vec::new(),
             measured: None,
             verdict: None,
             method: None,
@@ -1756,6 +1812,8 @@ impl OutcomeItem {
             min_count: record.min_count,
             basis: None,
             certification: None,
+            cross_check: None,
+            warnings: Vec::new(),
             measured: None,
             verdict: None,
             method: None,
@@ -2342,6 +2400,7 @@ pub struct DocumentObjectLocus {
     pub key: String,
 }
 
+#[implements("FR-663-AC-3", "FR-663-AC-5")]
 pub(crate) fn snapshot_admission_locus(
     record: &fsl_semantics::model::observation::AdmissionRecord,
     document: &fsl_semantics::model::observation::DocumentRef,
@@ -2389,8 +2448,29 @@ pub(crate) fn snapshot_admission_locus(
         path: path.map(str::to_owned),
         pointer,
         object,
-        member: record.fields.get("member").cloned(),
+        member: failing_member(record).cloned(),
     })
+}
+
+/// The document member that failed (FR-663). A refusal whose `path` is a
+/// document pointer names it in `field`: the field, parameter or `result`
+/// whose value was refused. A `member` the refusal names is nearer the
+/// defect, a member inside that value, and is the one reported, except for
+/// `ill_typed`, whose `member` names the model declaration that has no
+/// checked type (FR-056-AC-43).
+#[implements("FR-663-AC-5")]
+fn failing_member(record: &fsl_semantics::model::observation::AdmissionRecord) -> Option<&String> {
+    let member = record.fields.get("member");
+    let field = record
+        .fields
+        .get("path")
+        .filter(|path| path.starts_with('/'))
+        .and_then(|_| record.fields.get("field"));
+    if record.catalog.code() == Code::IllTyped.as_str() {
+        field.or(member)
+    } else {
+        member.or(field)
+    }
 }
 
 fn pointer_member(pointer: &str) -> Option<String> {
@@ -3788,6 +3868,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::UnusedObjectEnvironment
         | ReplayRefusal::UnusedProfileSelections { .. }
         | ReplayRefusal::ForeignReference { .. }
+        | ReplayRefusal::UnitBound { .. }
         | ReplayRefusal::ObjectEnvironment(_)
         | ReplayRefusal::UnknownParameter(_)
         | ReplayRefusal::DuplicateArgument(_)
@@ -4322,11 +4403,7 @@ mod tests {
             0,
             TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 }),
         )
-        .with_state_graph_instance(Some(json!({
-            "type": "instance",
-            "parameter": "c",
-            "key": "a",
-        })));
+        .with_state_graph_instance(Some(StateGraphInstance::new("c", "a")));
 
         assert_eq!(
             serde_json::to_value(item).expect("serializes"),

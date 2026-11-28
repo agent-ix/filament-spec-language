@@ -355,10 +355,15 @@ fn check_with_other(body: &str) -> (String, Result<CheckedGraph, Vec<SemanticChe
     )
     .expect("I1 admits both packages")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("kept clauses parse");
     let raw = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("test", "tc-1334"),
         "unit.native",
         unit.as_bytes(),
@@ -1425,6 +1430,7 @@ fn a_later_units_timed_predicate_names_types_through_its_own_alias() {
              profile v = \"filament.model.complete/v1\";\n{TEMPORAL}{declarations}\n"
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("test", identity),
             "unit.native",
             source.as_bytes(),
@@ -1504,6 +1510,7 @@ fn a_clock_reading_parameter_names_its_own_units_package() {
              profile v = \"filament.model.complete/v1\";\n{TEMPORAL}{declarations}\n"
         );
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("test", identity),
             "unit.native",
             source.as_bytes(),

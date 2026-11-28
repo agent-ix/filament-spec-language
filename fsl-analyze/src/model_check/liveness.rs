@@ -136,8 +136,8 @@ use fsl_replay::{
 };
 use fsl_semantics::check::{CaptureSite, CheckedTemporalClause, FormulaNodeId};
 use ix_trace_rs::implements;
+use quire_canonical as canonical_api;
 use quire_canonical::{Encode, Sink, Writer};
-use quire_canonical_api as canonical_api;
 
 use super::ample::{Atoms, Por};
 use super::check::{
@@ -487,6 +487,7 @@ struct Certify<'r> {
 /// The bindings' run over `system`, after the settlements no exploration
 /// reaches: a cancelled resolution or request, no initial state, no
 /// instance.
+#[implements("FR-126-AC-26")]
 fn decide_bindings<S: LiveSubject>(
     system: &S,
     bound: Bound<'_, S>,
@@ -498,7 +499,7 @@ fn decide_bindings<S: LiveSubject>(
         return Ok(stopped(
             IncompleteCause::Cancelled { source },
             None,
-            totals.stats(),
+            totals.stats(system),
         ));
     }
     if cancel.poll() {
@@ -506,20 +507,20 @@ fn decide_bindings<S: LiveSubject>(
             return Ok(stopped(
                 IncompleteCause::Cancelled { source },
                 None,
-                totals.stats(),
+                totals.stats(system),
             ));
         }
     }
     if let Some(empty) = bound.empty {
         return Ok(ModelCheckOutcome::Undecided {
             cause: empty_cause(empty),
-            stats: totals.stats(),
+            stats: totals.stats(system),
         });
     }
     if bound.bindings.is_empty() {
         return Ok(ModelCheckOutcome::Undecided {
             cause: UndecidedCause::NoInstance,
-            stats: totals.stats(),
+            stats: totals.stats(system),
         });
     }
     let meter = request.meter;
@@ -946,8 +947,14 @@ impl Totals {
         )
     }
 
-    fn stats(&self) -> RunStats {
+    #[implements("FR-126-AC-26")]
+    fn stats<S: SubjectSystem>(&self, system: &S) -> RunStats {
+        let _ = system;
         RunStats {
+            #[cfg(feature = "test-support")]
+            generated_model_initial_states: system.generated_model_initial_states(),
+            #[cfg(feature = "test-support")]
+            constructed_protocol_initial_states: system.constructed_protocol_initial_states(),
             product_states: self.states,
             product_edges: self.edges,
             stutter_edges: 0,
@@ -1023,23 +1030,6 @@ impl Encode for PropertyKey {
         &self,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), quire_canonical::Error> {
-        writer.begin_array()?;
-        match self {
-            Self::After(index) => {
-                writer.string("after")?;
-                writer.integer(i128::try_from(*index).unwrap_or(i128::MAX))?;
-            }
-            Self::Undefined => writer.string("undefined")?,
-        }
-        writer.end_array()
-    }
-}
-
-impl canonical_api::Encode for PropertyKey {
-    fn encode_into<S: canonical_api::Sink + ?Sized>(
-        &self,
-        writer: &mut canonical_api::Writer<'_, S>,
-    ) -> Result<(), canonical_api::Error> {
         writer.begin_array()?;
         match self {
             Self::After(index) => {
@@ -2448,7 +2438,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         "FR-126-AC-27",
         "FR-156-AC-1",
         "FR-160-AC-6",
-        "FR-161-AC-5"
+        "FR-161-AC-5",
+        "FR-126-AC-26"
     )]
     fn decide(&self, mut totals: Totals) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         let count = NonZeroUsize::new(self.bindings.len())
@@ -2683,7 +2674,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         explored: &[Explored<'r, S>],
         totals: Totals,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
-        let stats = totals.stats();
+        let stats = totals.stats(self.system);
         let (Combined::Refuted { outcome, .. }
         | Combined::Stopped { outcome, .. }
         | Combined::NotProved { outcome, .. }) = combined
@@ -2745,7 +2736,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 return Ok(Err(exhausted(
                     ModelCheckLimit::MaxAutomatonStates,
                     limit,
-                    totals.stats(),
+                    totals.stats(self.system),
                 )));
             }
             Err(other) => return Err(LivenessRefusal::from(other).into()),
@@ -2846,13 +2837,16 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     }
 
     /// The outcome of a product that halted before it had a graph.
+    #[implements("FR-126-AC-26")]
     fn halted(
         &self,
         product: &LassoSystem<'_, S>,
         totals: &Totals,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         match self.halt_ending(product)? {
-            Some(Ending::Stopped(cause, limit)) => Ok(stopped(cause, limit, totals.stats())),
+            Some(Ending::Stopped(cause, limit)) => {
+                Ok(stopped(cause, limit, totals.stats(self.system)))
+            }
             Some(Ending::Complete) | None => Err(fault("a-halted-start-recorded-its-halt")),
         }
     }

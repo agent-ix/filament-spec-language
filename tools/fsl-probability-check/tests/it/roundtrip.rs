@@ -69,11 +69,12 @@ fn compile_source(
     spine::CheckedUnit,
     fsl_semantics::model::intake::PackageInput,
 ) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let identity = SourceIdentity::new("test", "certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let packages = package_input([DOMAIN]).unwrap();
-    let parsed = spine::parse(
+    let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,
             path: "certificate.native",
@@ -81,6 +82,7 @@ fn compile_source(
         },
         limits.source,
         &cancel,
+        &qsl3309_parser_context,
     )
     .unwrap()
     .into_value();

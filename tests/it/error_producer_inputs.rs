@@ -21,6 +21,7 @@ fn source(body: &str) -> String {
 }
 fn parsed(text: &str) -> ParsedSource {
     fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "producer.native",
         text.as_bytes(),
@@ -29,7 +30,7 @@ fn parsed(text: &str) -> ParsedSource {
     .expect("readable source")
 }
 fn refused(text: &[u8], limits: Limits) -> CompleteDiagnostic {
-    match fsl_cst::parse(identity(), "producer.native", text, limits) {
+    match fsl_cst::parse(&fsl_cst::ParserContext::new(), identity(), "producer.native", text, limits) {
         Err(diagnostic) => *diagnostic,
         Ok(parsed) => parsed
             .diagnostics()
@@ -145,6 +146,7 @@ fn the_diagnostic_limit_is_reached_by_independent_source_errors() {
         .collect::<String>();
     let text = source(&declarations);
     let value = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "producer.native",
         text.as_bytes(),
@@ -194,7 +196,7 @@ fn source_preflight_inputs_reach_retained_host_causes_before_parsing() {
             CompleteCode::InvalidUtf8,
         ),
     ] {
-        let diagnostic = fsl_cst::parse(offered.clone(), path, bytes, Limits::default())
+        let diagnostic = fsl_cst::parse(&fsl_cst::ParserContext::new(), offered.clone(), path, bytes, Limits::default())
             .expect_err("preflight rejects input");
         assert_eq!(diagnostic.code, code);
         assert_eq!(diagnostic.cause, CompleteCause::Host(cause));
@@ -210,7 +212,7 @@ fn source_preflight_inputs_reach_retained_host_causes_before_parsing() {
 fn real_host_edits_reach_predecessor_and_range_causes() {
     let value = editor_source();
     let original = value.source().text().as_bytes().to_vec();
-    let wrong = complete::apply_edits(
+    let wrong = complete::apply_edits(&complete::CompleteParser::new(),
         &value,
         SourceIdentity::new("other", "foreign"),
         &[],
@@ -232,7 +234,7 @@ fn real_host_edits_reach_predecessor_and_range_causes() {
         },
         replacement: " ".into(),
     };
-    let wrong = complete::apply_edits(&value, identity(), &[malformed], Limits::default())
+    let wrong = complete::apply_edits(&complete::CompleteParser::new(), &value, identity(), &[malformed], Limits::default())
         .expect_err("edit splits UTF-8");
     produced(
         &wrong,
@@ -360,6 +362,7 @@ fn an_invalid_escape_reaches_its_lexical_producer_before_selection_cascades() {
 fn a_real_node_from_another_parse_reaches_the_foreign_node_host_cause() {
     let value = editor_source();
     let other = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("other", "original:node"),
         "other.native",
         source("record Abroad { item: Boolean; }").as_bytes(),

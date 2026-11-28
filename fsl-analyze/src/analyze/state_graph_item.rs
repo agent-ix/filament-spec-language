@@ -71,18 +71,17 @@ fn item_instance(
     record: &StateGraphRecord,
     claim: &CheckedStateGraphClaim,
     instance: Option<&ModelInstance>,
-) -> Option<serde_json::Value> {
+) -> Option<fsl_replay::StateGraphInstance> {
     if matches!(&record.value, TerminalValue::Proved { .. }) {
         return None;
     }
     let (Some(parameter), Some(instance)) = (claim.over(), instance) else {
         return None;
     };
-    Some(serde_json::json!({
-        "type": "instance",
-        "parameter": parameter.name,
-        "key": instance.key,
-    }))
+    Some(fsl_replay::StateGraphInstance::new(
+        parameter.name.as_str(),
+        instance.key.as_str(),
+    ))
 }
 
 /// The EN-1 item that decides the state-graph claim at `key` over the
@@ -1695,6 +1694,7 @@ fn evidence_of(
 
 /// The instance `reference` is the binding of: `Some(None)` for a claim with
 /// no `over` parameter, `None` when the reference names no instance.
+#[implements("FR-125-AC-13", "FR-125-AC-23")]
 fn bound_instance(
     system: &ModelSystem<'_>,
     claim: &CheckedStateGraphClaim,
@@ -1704,14 +1704,16 @@ fn bound_instance(
         return Some(None);
     };
     system
-        .instances(&ValueType::Reference(over.object.clone()))
+        .claim_instances(&ValueType::Reference(over.object.clone()))
         .ok()?
-        .into_iter()
+        .as_slice()
+        .iter()
         .find(|instance| {
             system
                 .written_reference(over.object.clone(), instance)
                 .is_ok_and(|bound| &bound == reference)
         })
+        .cloned()
         .map(Some)
 }
 

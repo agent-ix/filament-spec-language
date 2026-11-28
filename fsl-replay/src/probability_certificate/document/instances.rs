@@ -209,9 +209,8 @@ fn instances_of(
     // FR-125 "Instancing": the one derivation. A claim with no instance is
     // settled by `instancing_outcome` before any route reads its instances.
     system
-        .claim_bindings(value_type)
+        .instances(value_type)
         .map_err(instance_graph_error)?
-        .into_instances()
         .into_iter()
         .map(|instance| {
             let reference = system

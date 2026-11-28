@@ -92,6 +92,7 @@ fn format_then_emit_reads_back_the_same_package() {
     ] {
         let source = SourceIdentity::new("test", name);
         let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             source,
             name,
             original.as_bytes(),

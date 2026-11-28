@@ -11,6 +11,7 @@ use ix_trace_rs::trace;
 fn check(declarations: &str) -> CheckedGraph {
     let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}\n");
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "function-identity"),
         "functions.native",
         text.as_bytes(),

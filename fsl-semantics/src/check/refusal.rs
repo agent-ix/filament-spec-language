@@ -10,11 +10,12 @@ use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_forms::{AccessOrdering, BinaryOperator};
-use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::MemoryModelName;
 use fsl_foundation::Setting;
 use fsl_foundation::Span;
+use fsl_foundation::diagnostic::Code;
+use fsl_foundation::source::provenance::SourceRegion;
+use ix_trace_rs::implements;
 
 /// FR-113: why a protocol's `ProtocolClause` checker refused one scoped
 /// anchor, or a name it declares. Each variant's `span` is the refusal's
@@ -3190,6 +3191,24 @@ pub enum CheckCause {
         /// Every source unit in the admitted package, in canonical order.
         sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
     },
+    /// `refused { code: ill_typed, cause: type-mismatch }`: a constant
+    /// written into a record or tuple slot violates a unit bound on the slot
+    /// (FSpec FR-154 "Unit bounds"). The two keys are boxed to keep
+    /// `CheckCause`, and so `SemanticCheckRefusal`, small.
+    UnitBound {
+        /// The bounded field or tuple position.
+        member: Box<filament_checked::key::DeclarationKey>,
+        /// The violated constraint.
+        constraint: Box<filament_checked::key::DeclarationKey>,
+        /// `max` or `min`.
+        keyword: &'static str,
+        /// The bound, spelled canonically.
+        bound: String,
+        /// The bounded quantity type the position expects, as the model
+        /// spells it: `Quantity<ms>[0 ms, 10 ms]`, `*` for an absent bound
+        /// (FSpec FR-154-AC-31).
+        expected: String,
+    },
     /// `refused { code: ill_typed }` with its FR-272 cause.
     IllTyped(IllTypedCause),
     /// FR-986: `null` outside a record field value is never a value.
@@ -3953,6 +3972,7 @@ impl CheckCause {
     /// checked-in `CheckCause::code` location) -- this is the one family
     /// `Cause` enum's `catalog_code()`-shaped mapping (ADR-012 §5.1 S4) FSL
     /// has today.
+    #[implements("FR-363-AC-9")]
     #[deny(clippy::wildcard_enum_match_arm)]
     #[deny(clippy::match_wildcard_for_single_variants)]
     pub fn code(&self) -> Code {
@@ -3961,7 +3981,10 @@ impl CheckCause {
                 Code::UnsupportedConstruct
             }
             Self::UntypedMember(_) => Code::IllTyped,
-            Self::StateModel(cause) => cause.cause.code(),
+            Self::StateModel(cause) => match &cause.cause {
+                Self::UnknownField { .. } => Code::MissingDeclaration,
+                inner => inner.code(),
+            },
             Self::TypeInvariant(cause) => cause.cause.code(),
             Self::Terminal(cause) => cause.cause.code(),
             Self::TerminalWithoutObjectType { .. }
@@ -3993,7 +4016,8 @@ impl CheckCause {
             | Self::MalformedUuidLiteral { .. }
             | Self::TextLiteralOutsideBounds { .. }
             | Self::UnknownField { .. }
-            | Self::ReferenceLiteralTypeMismatch { .. } => Code::IllTyped,
+            | Self::ReferenceLiteralTypeMismatch { .. }
+            | Self::UnitBound { .. } => Code::IllTyped,
             Self::WrongSnapshot(_) | Self::UnanchoredResult { .. } => Code::WrongSnapshot,
             Self::MissingName(_)
             | Self::MissingQualifiedName(_)
@@ -4056,10 +4080,14 @@ impl CheckCause {
     }
 
     /// The closed cause tag, where the code has one.
+    #[implements("FR-363-AC-9")]
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Self::UntypedMember(_) => Some("operator-ineligible"),
-            Self::StateModel(cause) => cause.cause.cause(),
+            Self::StateModel(cause) => match &cause.cause {
+                Self::UnknownField { .. } => Some("missing-name"),
+                inner => inner.cause(),
+            },
             Self::TypeInvariant(cause) => cause.cause.cause(),
             Self::Terminal(cause) => cause.cause.cause(),
             Self::TerminalWithoutObjectType { .. } => Some("declaration-form"),
@@ -4096,6 +4124,7 @@ impl CheckCause {
             | Self::MalformedUuidLiteral { .. }
             | Self::TextLiteralOutsideBounds { .. }
             | Self::UnknownField { .. }
+            | Self::UnitBound { .. }
             | Self::ReferenceLiteralTypeMismatch { .. } => Some("type-mismatch"),
             Self::UnanchoredResult { .. } => Some("wrong-anchor"),
             Self::MissingName(_)
@@ -4296,6 +4325,38 @@ impl SemanticCheckRefusal {
 mod tests {
     use super::{CheckCause, CheckingLimitKind, CheckingStage, KeyFault, Setting, StageLimitCause};
     use fsl_foundation::diagnostic::Code;
+
+    /// Clippy's `result_large_err` default threshold: an `Err` type of this
+    /// many bytes or more is reported at every function and closure that
+    /// returns it.
+    const LARGE_ERR_BYTES: usize = 128;
+
+    /// The cause types returned directly as `Err` stay under the threshold,
+    /// so a large payload is boxed at its variant and not paid for by every
+    /// `Result` that carries a cause.
+    #[test]
+    fn returned_cause_types_stay_under_the_large_err_threshold() {
+        use crate::check::refinement::RefinementCause;
+        use std::mem::size_of;
+
+        for (name, bytes) in [
+            ("CheckCause", size_of::<CheckCause>()),
+            ("RefinementCause", size_of::<RefinementCause>()),
+            (
+                "Result<(), CheckCause>",
+                size_of::<Result<(), CheckCause>>(),
+            ),
+            (
+                "Result<(), RefinementCause>",
+                size_of::<Result<(), RefinementCause>>(),
+            ),
+        ] {
+            assert!(
+                bytes < LARGE_ERR_BYTES,
+                "{name} is {bytes} bytes; box the payload of its widest variant"
+            );
+        }
+    }
 
     /// The reference-literal refusal keeps the public diagnostic and payload
     /// semantics when its resolved type is stored indirectly.

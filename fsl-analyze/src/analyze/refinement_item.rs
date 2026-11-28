@@ -19,7 +19,7 @@ use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    open_systems, replay_refinement_trace, settle_refinement, settle_refinement_refusal,
+    open_systems, replay_refinement_trace_retained, settle_refinement, settle_refinement_refusal,
     AbstractInitial, RefinementTraceSettlement, SimulationCertificateRequest,
     TemporalCounterexample,
 };
@@ -144,9 +144,8 @@ fn run(
         Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
     };
     let certified = SimulationCertificateRequest {
-        refinement,
         concrete: concrete.clone(),
-        abstract_package: package,
+        refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
         abstract_initial: abstract_initial.clone(),
     };
     // FR-630 "Outputs": the replay that reproduces a counterexample gives
@@ -160,7 +159,13 @@ fn run(
                     "the-refinement-subjects-reopen",
                 ))
             })?;
-        let settled = replay_refinement_trace(refinement, &systems, payload, &form.limits)?;
+        let settled = replay_refinement_trace_retained(
+            refinement,
+            &systems,
+            payload,
+            &form.limits,
+            Some(retained),
+        )?;
         if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
             steps = Some(counterexample_steps(refinement, &systems, mapped)?);
         }

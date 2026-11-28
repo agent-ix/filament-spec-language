@@ -79,6 +79,7 @@ mod terminal;
 mod timed;
 mod walk;
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
@@ -104,7 +105,6 @@ use fsl_semantics::model::observation::{
 };
 use fsl_semantics::model::operation::OperationDeclaration;
 use fsl_semantics::model::state::{StateField, StateModel};
-use ix_trace_rs::implements;
 use quire_canonical::Limits as CanonicalLimits;
 
 use crate::model_subject::ModelInstance;
@@ -243,15 +243,15 @@ pub use timed::admission::{
     ReadFrom, RegionCause, RouteConditions, SearchItem, EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
-    advance_timed, sample_timed, sample_timed_from, sample_timed_race, BehaviourLetters,
-    BehaviourReading, ClockPlace, ClockValuation, DelayInterval, GuardedStep, GuardedSteps,
-    MoveRefusal, PlaceConstraint, ScheduledWindow, TaskArrivalKind, TaskReleaseBinding,
-    TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition, TimedRace, TimedRaceDraw,
-    TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleDisagreement, TimedSampleEnd,
-    TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop, TimedSubjectRefusal,
-    TimedSystem, TimedTerminalClass, UndecidedReading, DEFAULT_MAX_CLOCKS,
+    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards,
+    BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, GuardedStep,
+    GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow, TaskArrivalKind,
+    TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition,
+    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleDisagreement,
+    TimedSampleEnd, TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop,
+    TimedSubjectRefusal, TimedSystem, TimedTerminalClass, UndecidedReading, DEFAULT_MAX_CLOCKS,
 };
-pub(crate) use walk::{Applied, Budget};
+pub(crate) use walk::{Applied, CandidateCount};
 
 /// A non-empty, canonically ordered set of admitted claim instances.
 ///
@@ -917,6 +917,8 @@ pub struct ModelSystem<'a> {
     /// The clock-collection and presence-bit ranges each initial state takes
     /// every combination of; the combinations are generated on demand.
     initial_stages: Vec<InitialStage>,
+    #[cfg(feature = "test-support")]
+    generated_initial: std::sync::atomic::AtomicU64,
     /// The generated initial states, built by the first caller that needs a
     /// slice or an index; [`TransitionSystem::initial_iter`] never builds it.
     initial_all: std::sync::OnceLock<Vec<ModelSimState>>,
@@ -924,7 +926,7 @@ pub struct ModelSystem<'a> {
     reference_bindings: ReferenceBindings,
     /// FR-125 "Instancing": the type of the member record an initial state
     /// admits for each (universe, key); a key has one type across the subject.
-    admitted_types: BTreeMap<(UniverseId, String), DeclarationKey>,
+    admitted_types: AdmittedTypes,
     /// Conflicting identities are retained until the requested claim has
     /// passed extent and initial-state checks (FR-125).
     conflicting_identity: Option<crate::simulation::ConflictingIdentity>,
@@ -1149,6 +1151,10 @@ impl ModelSystem<'_> {
 /// holding it, the member, and the count's `min` and `max`.
 pub(crate) type ClockCount = (DeclarationKey, StateField, u64, Option<u64>);
 
+/// The admitted member-record type for each key of each bounded population's
+/// object universe.
+type AdmittedTypes = BTreeMap<(UniverseId, String), DeclarationKey>;
+
 /// The type of the member record an initial state admits for each key of each
 /// bounded population's object universe. FR-125 gives a universe key one type
 /// across the subject's initial states and every bounded population. Equal
@@ -1165,12 +1171,12 @@ fn admitted_types(
     initial: &[ModelSimState],
 ) -> Result<
     (
-        BTreeMap<(UniverseId, String), DeclarationKey>,
+        AdmittedTypes,
         Option<crate::simulation::ConflictingIdentity>,
     ),
     AdmissionFailure,
 > {
-    let mut admitted = BTreeMap::<(UniverseId, String), DeclarationKey>::new();
+    let mut admitted = AdmittedTypes::new();
     let mut conflicting_identity = None;
     for state in initial {
         for (population, objects) in &state.state().populations {
@@ -1945,6 +1951,8 @@ impl<'a> ModelSystem<'a> {
             universes,
             initial_base: initial,
             initial_stages,
+            #[cfg(feature = "test-support")]
+            generated_initial: std::sync::atomic::AtomicU64::new(0),
             initial_all: std::sync::OnceLock::new(),
             reference_bindings,
             admitted_types,
@@ -4643,9 +4651,11 @@ fn ranged<'s>(
 
 /// Every state of `base` under every combination of `stages`, in `stages`
 /// order: each stage's combinations of a state follow it in place.
+#[implements("FR-126-AC-26")]
 fn generated<'s>(
     base: &'s [ModelSimState],
     stages: &'s [InitialStage],
+    #[cfg(feature = "test-support")] generated_initial: &'s std::sync::atomic::AtomicU64,
 ) -> Box<dyn Iterator<Item = ModelSimState> + 's> {
     fn through<'s>(
         state: ModelSimState,
@@ -4661,24 +4671,15 @@ fn generated<'s>(
     let states = base
         .iter()
         .flat_map(move |state| through(state.clone(), stages));
-    let states = states.inspect(|_| count_generated_initial_state());
-    Box::new(states)
-}
-
-#[cfg(feature = "test-support")]
-thread_local! {
-    static GENERATED_INITIAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Number of initial model states generated by this thread.
-#[cfg(feature = "test-support")]
-pub fn generated_initial_states() -> u64 {
-    GENERATED_INITIAL.with(std::cell::Cell::get)
-}
-
-pub(super) fn count_generated_initial_state() {
     #[cfg(feature = "test-support")]
-    GENERATED_INITIAL.with(|count| count.set(count.get().saturating_add(1)));
+    let states = states.inspect(|_| {
+        let _ = generated_initial.try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |count| Some(count.saturating_add(1)),
+        );
+    });
+    Box::new(states)
 }
 
 #[cfg(test)]
@@ -4725,7 +4726,19 @@ mod tests {
             field: flag.clone(),
             values: domain::Domain::Boolean,
         }];
+        #[cfg(feature = "test-support")]
+        let generated_initial = std::sync::atomic::AtomicU64::new(0);
+        #[cfg(feature = "test-support")]
+        let pulled: Vec<ModelSimState> = generated(&base, &stages, &generated_initial)
+            .take(3)
+            .collect();
+        #[cfg(not(feature = "test-support"))]
         let pulled: Vec<ModelSimState> = generated(&base, &stages).take(3).collect();
+        #[cfg(feature = "test-support")]
+        assert_eq!(
+            generated_initial.load(std::sync::atomic::Ordering::Relaxed),
+            3
+        );
         assert_eq!(pulled.len(), 3);
         let set = |state: &ModelSimState| -> Vec<bool> {
             state.state().populations[&population]

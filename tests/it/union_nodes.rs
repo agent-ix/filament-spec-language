@@ -109,6 +109,7 @@ fn a_claim_inside_a_case_arm_is_requested_as_a_value_validity_item() {
 
     // The checked package the emission was written from.
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         identity(),
         "unit.native",
         UNIT.as_bytes(),

@@ -490,3 +490,19 @@ fn deep_chain_emission_heap_and_allocation_per_step_are_bounded() {
         );
     }
 }
+
+/// Emitting a deep chain allocates a number of bytes per step that does not
+/// grow with the chain: from 5,000 to 10,000 steps it rises by at most 10%,
+/// which an index or walk over the nested operand ids that compares them down
+/// the shared chain (quadratic in the depth) would exceed.
+#[test]
+fn deep_chain_emission_allocation_per_step_holds_from_5000_to_10000_steps() {
+    for family in [Family::Sum, Family::Lets] {
+        let single = emit_heap(family, 5_000);
+        let double = emit_heap(family, 10_000);
+        assert!(
+            double.total * 10 <= single.total * 11,
+            "{family:?}: allocation per step grows with the chain: {single:?} then {double:?}"
+        );
+    }
+}
