@@ -286,11 +286,7 @@ fn trace_args(root: &Path, query: &[&str]) -> Vec<OsString> {
     args
 }
 
-fn verifier_target(
-    root: &Path,
-    path: &str,
-    packages: &[Package],
-) -> Option<(String, TestTarget)> {
+fn verifier_target(root: &Path, path: &str, packages: &[Package]) -> Option<(String, TestTarget)> {
     let path = Path::new(path);
     let path = if path.is_absolute() {
         path.to_owned()
@@ -307,7 +303,11 @@ fn verifier_target(
                 }
                 let kind = if target.kind.contains(&TargetKind::Test) {
                     TestTarget::Integration(target.name.clone())
-                } else if target.src_path.file_name().is_some_and(|name| name == "lib.rs") {
+                } else if target
+                    .src_path
+                    .file_name()
+                    .is_some_and(|name| name == "lib.rs")
+                {
                     TestTarget::Library
                 } else {
                     return None;
@@ -378,14 +378,21 @@ fn requirement_tests(root: &Path, paths: &[String], base: &str) -> Result<Vec<Ve
 
     let mut tests = BTreeSet::new();
     for id in ids {
-        let report = quire_trace(
-            root,
-            &trace_args(root, &["--id", &id, "--format", "json"]),
-        )?;
+        let report = quire_trace(root, &trace_args(root, &["--id", &id, "--format", "json"]))?;
         let before = tests.len();
-        for claim in report.claims.verifies.iter().filter(|claim| claim.trace_id == id) {
+        for claim in report
+            .claims
+            .verifies
+            .iter()
+            .filter(|claim| claim.trace_id == id)
+        {
             let (package, target) = verifier_target(root, &claim.path, &metadata.packages)
-                .ok_or_else(|| refusal(format!("cannot map verifier {} to a Cargo test target", claim.path)))?;
+                .ok_or_else(|| {
+                    refusal(format!(
+                        "cannot map verifier {} to a Cargo test target",
+                        claim.path
+                    ))
+                })?;
             tests.insert(VerifiedTest {
                 trace_id: id.clone(),
                 package,
@@ -449,7 +456,11 @@ fn cargo_offset(command: &GateCommand) -> usize {
 
 fn test_target(command: &GateCommand) -> Option<(String, TestTarget)> {
     let offset = cargo_offset(command);
-    if command.arguments.get(offset).is_none_or(|value| value != "test") {
+    if command
+        .arguments
+        .get(offset)
+        .is_none_or(|value| value != "test")
+    {
         return None;
     }
     let package = command.package()?.to_owned();
@@ -468,12 +479,22 @@ fn test_target(command: &GateCommand) -> Option<(String, TestTarget)> {
 
 fn is_compile_test(command: &GateCommand) -> bool {
     let offset = cargo_offset(command);
-    command.arguments.get(offset).is_some_and(|value| value == "test")
-        && command.arguments.iter().any(|argument| argument == "--no-run")
+    command
+        .arguments
+        .get(offset)
+        .is_some_and(|value| value == "test")
+        && command
+            .arguments
+            .iter()
+            .any(|argument| argument == "--no-run")
 }
 
 fn set_test_filter(command: &mut GateCommand, filter: &str) {
-    if let Some(separator) = command.arguments.iter().position(|argument| argument == "--") {
+    if let Some(separator) = command
+        .arguments
+        .iter()
+        .position(|argument| argument == "--")
+    {
         if let Some(existing) = command.arguments.get_mut(separator + 1) {
             *existing = filter.to_owned();
         } else {
@@ -497,12 +518,13 @@ fn select_requirement_recipe(recipe: &str, tests: &[VerifiedTest]) -> Result<Str
     if tests.is_empty() {
         return Err(refusal("quire returned no verifier tests"));
     }
-    let mut selected = BTreeMap::<(String, TestTarget), BTreeSet<VerifiedTest>>::new();
+    let mut selected = BTreeMap::<(String, TestTarget), BTreeMap<String, VerifiedTest>>::new();
     for test in tests {
         selected
             .entry((test.package.clone(), test.target.clone()))
             .or_default()
-            .insert(test.clone());
+            .entry(test.symbol.clone())
+            .or_insert_with(|| test.clone());
     }
     let mut output = String::new();
     for line in recipe.lines() {
@@ -518,7 +540,7 @@ fn select_requirement_recipe(recipe: &str, tests: &[VerifiedTest]) -> Result<Str
         }
         if let Some(key) = test_target(&command) {
             if let Some(tests) = selected.remove(&key) {
-                for test in tests {
+                for test in tests.into_values() {
                     let mut exact = command.clone();
                     set_test_filter(&mut exact, &test.symbol);
                     output.push_str(&command_line(&exact));
@@ -533,7 +555,13 @@ fn select_requirement_recipe(recipe: &str, tests: &[VerifiedTest]) -> Result<Str
     if !selected.is_empty() {
         return Err(refusal(format!(
             "recipe has no test selector for verified targets: {}",
-            selected.keys().map(|(package, _)| package.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
+            selected
+                .keys()
+                .map(|(package, _)| package.as_str())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ")
         )));
     }
     Ok(output)
@@ -1125,8 +1153,12 @@ mod tests {
     #[test]
     #[trace("NFR-142-AC-14")]
     fn requirement_test_selection_requires_affected_mode() {
-        let (options, paths) = Options::parse(&os_args(&["--affected", "--requirement-tests", "src/lib.rs"]))
-            .expect("requirement test selection options");
+        let (options, paths) = Options::parse(&os_args(&[
+            "--affected",
+            "--requirement-tests",
+            "src/lib.rs",
+        ]))
+        .expect("requirement test selection options");
         assert!(options.affected);
         assert!(options.requirement_tests);
         assert_eq!(paths, os_args(&["src/lib.rs"]));
@@ -1148,6 +1180,20 @@ mod tests {
         assert!(!selected.contains("other_filter"));
         assert!(selected.contains("cargo fmt --all -- --check"));
         assert!(select_requirement_recipe(recipe, &[]).is_err());
+        let duplicate = vec![
+            tests[0].clone(),
+            VerifiedTest {
+                trace_id: "FR-002-AC-2".into(),
+                ..tests[0].clone()
+            },
+        ];
+        assert_eq!(
+            select_requirement_recipe(recipe, &duplicate)
+                .expect("deduplicated test")
+                .matches("tests::required_behavior")
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -1160,6 +1206,39 @@ mod tests {
         assert_eq!(report.claims.verifies.len(), 1);
         assert_eq!(report.claims.verifies[0].trace_id, "FR-001-AC-1");
         assert_eq!(report.claims.verifies[0].symbol, "tests::required_behavior");
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-14")]
+    fn verifier_paths_resolve_to_lib_and_integration_targets() {
+        let root = Path::new("/workspace");
+        let packages = [Package {
+            name: "alpha".into(),
+            manifest_path: root.join("alpha/Cargo.toml"),
+            dependencies: vec![],
+            targets: vec![
+                Target {
+                    name: "alpha".into(),
+                    kind: vec![TargetKind::Other],
+                    src_path: root.join("alpha/src/lib.rs"),
+                    required_features: vec![],
+                },
+                Target {
+                    name: "it".into(),
+                    kind: vec![TargetKind::Test],
+                    src_path: root.join("alpha/tests/it/main.rs"),
+                    required_features: vec![],
+                },
+            ],
+        }];
+        assert_eq!(
+            verifier_target(root, "alpha/src/module.rs", &packages),
+            Some(("alpha".into(), TestTarget::Library))
+        );
+        assert_eq!(
+            verifier_target(root, "alpha/tests/it/case.rs", &packages),
+            Some(("alpha".into(), TestTarget::Integration("it".into())))
+        );
     }
 
     #[test]
