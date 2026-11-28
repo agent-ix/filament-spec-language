@@ -126,7 +126,7 @@ pub struct RegionKey {
 
 fn place_is_valid(place: ClockPlace, cap: u64) -> bool {
     match place {
-        ClockPlace::Integer(integer) => cap >= 1 && integer <= cap - 1,
+        ClockPlace::Integer(integer) => cap >= 1 && integer < cap,
         ClockPlace::Open { integer, class } => class >= 1 && cap >= 2 && integer <= cap - 2,
         ClockPlace::Saturated => cap >= 1,
     }
