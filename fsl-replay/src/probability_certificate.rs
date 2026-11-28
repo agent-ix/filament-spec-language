@@ -35,6 +35,8 @@ mod cyclic_state;
 mod state_predicate;
 pub use bounded::probabilistic_formula_monitor_context;
 mod source;
+mod subject;
+pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub use document::*;
 pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
@@ -1586,10 +1588,12 @@ pub fn probabilistic_claim_identity(
     let occurrence = claim
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    if u32::try_from(occurrence.origin().ordinal()).is_err() {
-        return Err(ExactProbabilityGraphError::ClaimNotBound);
-    }
-    Ok(ObligationIdentity::from_claim_occurrence(occurrence))
+    // The checker derives the identity with its own code (FR-282): the
+    // claim's node and ordinal, no owning model, and a typed refusal for an
+    // ordinal that does not fit.
+    let ordinal = u32::try_from(occurrence.origin().ordinal())
+        .map_err(|_| ExactProbabilityGraphError::ClaimNotBound)?;
+    Ok(ObligationIdentity::new(occurrence.node().clone(), None, ordinal))
 }
 
 fn bind_claim<'a>(

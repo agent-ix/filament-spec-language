@@ -2,7 +2,7 @@
 //! FR-1051's classes, trusted base, exception rows and routes, and the
 //! item-level lists the requirement leaves to this check.
 
-use super::{BaseRow, Classes, ExceptionRow, Extent, NamedFrom, Policy, Rule};
+use super::{BaseRow, Classes, ExceptionRow, Extent, NamedFrom, Policy, Rule, Subject};
 
 mod entries;
 mod lists;
@@ -854,7 +854,13 @@ pub(crate) const FSL: Policy = Policy {
     codec: lists::CODEC,
     codec_classes: &["C-1", "C-2", "C-3", "C-4"],
     entries: entries::ENTRIES,
-    subjects: &[],
+    subjects: &[Subject {
+        item: "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject",
+        constructors: &[(
+            "fsl_replay::probability_certificate::subject::ProbabilityCheckSubject::from_checked",
+            lists::EN5,
+        )],
+    }],
     named_from: &[NamedFrom {
         row: "S-1",
         files: &["probability_certificate.rs", "probability_certificate/**"],

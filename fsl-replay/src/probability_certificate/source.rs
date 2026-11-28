@@ -2,16 +2,19 @@
 //! FR-282 source-backed probability certificate checking without an analyzer.
 
 use super::document::{
-    check_probability_certificate_document_as, ProbabilityDocumentError, ProbabilityDocumentLimits,
+    ProbabilityDocumentError, ProbabilityDocumentLimits,
 };
-use super::{CertificateRole, ExactProbabilityCertificateCheck, ObligationIdentity};
+use super::{
+    CertificateRole, ExactProbabilityCertificateCheck, ObligationIdentity, ProbabilityCheckSubject,
+    ProbabilitySubjectInput,
+};
 use crate::spine::{
     self, DependencyInput, FrontEndFailure, ParseRequest, SourceComponent, SpineLimits,
 };
 use crate::{ByteProvision, DefinitionSourceRef};
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
+    ExpansionLimits, PopulationUniverse,
 };
 use fsl_foundation::node_wire::{node_key_from_text, node_key_to_json};
 use fsl_foundation::source::{Source, SourceReadCause, SourceReadError};
@@ -378,43 +381,41 @@ fn check_recompiled(
     super::bind_claim(claims, &claimed(request.item, held.is_some()), cancel)
         .map_err(ProbabilityDocumentError::from)?;
     let snapshots = request.provision.snapshots();
-    let simulation = ModelSimulationRequest {
-        input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
-        packages: &packages,
-        normalization: limits.spine.model,
-        snapshots: &snapshots,
-        initial: request.initial,
-        universes: request.universes,
-        observation: limits.observation,
-        expansion: limits.expansion,
-        meter: limits.scalar,
-        emit: limits.spine.package.emit(),
-    };
-    let admitted = ModelSystem::new_with_cancel(simulation, cancel);
+    let subject = ProbabilityCheckSubject::from_checked(
+        checked.package(),
+        ProbabilitySubjectInput {
+            packages: &packages,
+            normalization: limits.spine.model,
+            snapshots: &snapshots,
+            initial: request.initial,
+            universes: request.universes,
+            observation: limits.observation,
+            expansion: limits.expansion,
+            meter: limits.scalar,
+            emit: limits.spine.package.emit(),
+        },
+        cancel,
+    );
     super::poll_cancel(cancel).map_err(ProbabilityDocumentError::from)?;
-    let system = admitted.map_err(ProbabilitySourceError::Subject)?;
+    let subject = subject.map_err(ProbabilitySourceError::Subject)?;
     if several_initial {
-        if let Some(outcome) = super::instancing_outcome(
-            &system,
-            super::bind_claim(claims, &claimed(request.item, held.is_some()), cancel)
-                .map_err(ProbabilityDocumentError::from)?,
-        )
-        .map_err(ProbabilityDocumentError::from)?
+        if let Some(outcome) =
+            subject.instancing(claims, &claimed(request.item, held.is_some()), cancel)?
         {
             return Ok(outcome);
         }
         return Err(ProbabilityDocumentError::Unsupported.into());
     }
-    check_probability_certificate_document_as(
-        &system,
-        claims,
-        &claimed(request.item, held.is_some()),
-        certificate,
-        request.role,
-        limits.document,
-        cancel,
-    )
-    .map_err(Into::into)
+    subject
+        .check_document_as(
+            claims,
+            &claimed(request.item, held.is_some()),
+            certificate,
+            request.role,
+            limits.document,
+            cancel,
+        )
+        .map_err(Into::into)
 }
 
 /// Refuse a certificate that names a claim other than the requested one.

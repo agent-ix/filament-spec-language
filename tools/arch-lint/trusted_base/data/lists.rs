@@ -64,7 +64,7 @@ pub(super) const LOOP_PROOF_TYPES: &[&str] = &[
 
 /// R-1 to R-18: the EN-5 profiles and timed routes, through the document,
 /// source and package entries.
-const EN5: &[&str] = &[
+pub(super) const EN5: &[&str] = &[
     "R-1", "R-2", "R-3", "R-4", "R-5", "R-6", "R-7", "R-8", "R-9", "R-10", "R-11", "R-12", "R-13",
     "R-14", "R-15", "R-16", "R-17", "R-18",
 ];
