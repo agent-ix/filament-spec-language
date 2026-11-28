@@ -102,6 +102,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-5", "fsl_eval::hyper::closed::ClosedExecution", 7),
     shared("S-5", "fsl_eval::hyper::closed::closed_executions", 2),
     shared("S-5", "fsl_eval::hyper::closed::ClosedInputs", 3),
+    // FR-1051 S-5 post-spec growth (2026-11-28).
     shared("S-5", "fsl_eval::hyper::closed::ClosedRead", 7),
     shared("S-5", "fsl_eval::hyper::closed::ClosedStep", 3),
     shared("S-5", "fsl_eval::hyper::closed::ClosedStop", 3),
@@ -140,6 +141,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-5", "fsl_eval::hyper::seam::HyperLetters", 6),
     shared("S-5", "fsl_eval::hyper::seam::MatchReading", 21),
     shared("S-5", "fsl_eval::hyper::seam::ParameterBinding", 14),
+    // FR-1051 S-5 post-spec growth (2026-11-28).
     shared("S-5", "fsl_eval::hyper::seam::ParameterRequest", 2),
     shared("S-5", "fsl_eval::hyper::seam::StepLabel", 10),
     shared("S-5", "fsl_eval::hyper::seam::StepMatch", 2),

@@ -248,8 +248,8 @@ not caught by mutation; the false-claim corpus is the evidence against them.
 - A refusal that only the producer applies before it writes a certificate
   (for example `digital_closed_refusal` in `fsl-analyze` state-graph
   analysis, a second copy of the checker's closed-subject rule) is not an
-  admission rule. It SHALL be one checker-side function that the producer
-  calls and the checker applies, so the producer's refusal and the checker's
+  admission rule. It SHALL be one checker-side or trusted-base (B-12)
+  function that the producer calls and the checker applies, so the producer's refusal and the checker's
   rejection cannot differ. The function names a refused form; it derives no
   certificate member, so the one-type rule above does not forbid the producer
   calling it. `NotDigitisable::of_state_graph` (FSpec FR-272's refusal
