@@ -89,6 +89,14 @@ Classes are by file, except the two items of checker code inside the producer fi
   is in no class or in two.
 - Settling code settles an engine record on a check entry's verdict; it is
   neither checker nor producer code.
+- A checker subject is a type of checker code that holds a `ModelSystem` the
+  checker built itself from the checked package or the package route's
+  `BarePackage` (never one the producer supplies). A subject constructor is
+  a public function of checker code that returns a checker subject. It takes
+  as evidence only what the first bullet of "No producer objects" allows
+  (never a producer-built value), and it belongs to at least one route. The
+  methods of a checker subject are check entries, and producer code may name
+  a subject constructor and its methods as it names a check entry.
 - Three paths settle a proof with no FR-282 checker. `protocol_analysis/settle.rs`
   settles a protocol-analysis `Proved` as `proved`, `Uncertified`, and the
   execute bounded shadow (`execute/composite_parity.rs`) settles
@@ -216,6 +224,15 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   `CheckedHyperLetters`; or the quantifier list `FiniteQuantifier` of a finite
   hyper claim, a reading of the claim the checker must derive itself. The
   checker SHALL build its own from the checked package.
+- A checker subject is not a producer object when (i) its subject
+  constructors are its only constructors; (ii) its holding fields are
+  private or `pub(in crate::probability_certificate)` (the module that
+  defines it); (iii) no method or associated function, inherent or in a
+  trait impl, returns a type that carries a producer-built type, and no
+  associated type of its trait impls carries one; and (iv) no impl of it
+  has a signature that takes a producer-built type (a `From<ModelSystem>` or
+  `AsRef<ModelSystem>` impl, for example). A subject that breaks one of these
+  is judged as a check entry that takes the producer-built type.
 - Two implementations of those traits are not producer objects: the checked
   package (`CheckedPackage`, or `BarePackage` on the package route) and a type
   of checker code.
@@ -268,12 +285,25 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   and `dyn RefinementWorld` request fields out of `check_simulation_certificate`
   and add the claim's refinement name; O-9 otherwise stays as written, for
   the model evaluator. `RefinementCheckRequest`, the
-  producer's request, keeps both `dyn` types; it is not a checker request. The first QSL-3501 group is the EN-5
-  rows: S-1 (the shared EN-1 product of ADR-028 CE-7), P-1 to P-5, O-1 and
-  O-7; it is a later commit of the block or a stacked follow-on and does not
-  hold the must-fix commits. Every other S, P and O row is removed later,
+  producer's request, keeps both `dyn` types; it is not a checker request. The first QSL-3501 group is P-1, P-2's
+  untimed key builders, P-3, P-4, P-5, O-1 and O-7; it is a later commit of
+  the block or a stacked follow-on and does not hold the must-fix commits.
+  P-2's timed items (`digital_probability_product_key`,
+  `region_probability_product_key`, `digital_key_clocks`) are removed by
+  QSL-3656, after QSL-3489 and QSL-3324. The EN-5 part of S-1 is removed by
+  QSL-3654. Every other S, P and O row is removed later,
   each group by its own dated ticket. S-2 is removed by QSL-3324, outside
   the block.
+- S-1: the first QSL-3501 group deletes no S-1 entry. The EN-5 checker keeps
+  naming `QualifiedBoundedMonitor` (`::new`, `::for_observations`,
+  `::supports`), `QualifiedBoundedError`, `BoundedState`, `StateContext`,
+  `ContextActivation`, `ContextBinding` (`::instance`), `ContextRoot` and
+  `AutomatonStateKey` until QSL-3654. `AutomatonStateKey` is the shared
+  certificate data type and stays one type. No function or method recorded
+  under S-1 is named from `probability_certificate/**`, except
+  `QualifiedBoundedMonitor::new`, `::for_observations`, `::supports` and
+  `ContextBinding::instance`, allowed until QSL-3654; the check fails,
+  naming the item and site, for any other.
 - The check's data SHALL record, for each exception entry, the number of
   call sites it covers, and the check SHALL fail, naming the entry, when a
   count rises. A count that no longer equals the measured sites fails the check, so a count that falls is lowered in the same change; an entry
@@ -312,7 +342,7 @@ item a row already records raises the count and fails the check (AC-23).
 | S-13 | Shared semantics | `model_check/counterexample.rs` | Counterexample positions and loop (the trace position, the closure loop, step-site pointers) and the choice of the first undefined finding, derived by the same functions for the producer's writers and for counterexample replay | QSL-3501 |
 | S-14 | Shared semantics | `model_check/identity.rs` | Clause, state-graph and hyper identity derivation (`ClauseIdentity::of_admitted`, `StateGraphIdentity::resolve`, `HyperIdentity::resolve`), named by counterexample and graph replay and by `fsl-analyze` and settling code | QSL-3501 |
 | P-1 | Producer call into checker | `probability_certificate/document/measure.rs` | The checker's own objective plan, measure key and measure control, called by `fsl-analyze` exact measure and undefined-witness code | QSL-3501 |
-| P-2 | Producer call into checker | `probability_certificate.rs`, `probability_certificate/key_admission.rs`, `probability_certificate/document/timed.rs` | Product-key encoding (model-state, formula-state, digital and region keys, every budget and limit form), digital clock decoding and key accounting, called by `fsl-analyze` exact, candidate and digital analysis | QSL-3501 |
+| P-2 | Producer call into checker | `probability_certificate.rs`, `probability_certificate/key_admission.rs`, `probability_certificate/document/timed.rs` | Product-key encoding (model-state, formula-state, digital and region keys, every budget and limit form), digital clock decoding and key accounting, called by `fsl-analyze` exact, candidate and digital analysis | QSL-3501 (untimed key builders), QSL-3656 (timed items) |
 | P-3 | Producer call into checker | `probability_certificate/document.rs`, `probability_certificate/document/{measure,mdp,partial,long_run}.rs`, `probability_certificate/witness.rs` | Writers that derive ranks, the objective, coverage, the bound ranking, the fair objective, fairness records, cyclic-MDP ranks and policy, partial ranks, long-run keys, optimisation and weight objective, a subsystem's base objective, or which of the ranking and the policy a value-bounds certificate keeps | QSL-3501 |
 | P-4 | Producer call into checker | `probability_certificate/document/instances.rs` | The on-each producer lives in the checker file and shares its helpers with the on-each checker | QSL-3501 |
 | P-5 | Producer call into checker | `probability_certificate/bounded.rs`, `probability_certificate/cyclic.rs`, `probability_certificate/document.rs`, `probability_certificate.rs` | The monitor context, the subject admission (acyclicity, reward subject) and the claim identity and binding derivation, called by `fsl-analyze` before it writes | QSL-3501 |
@@ -488,13 +518,13 @@ part of the fragment:
 | FR-1051-AC-1 | Over fixture crates, the arch-lint check fails when checker code names an item outside the trusted base and in no exception row, naming the file, line and the named item (for example a checker module that names `fsl_analyze::...` or `fsl_eval::probabilistic::MeasurePlan`), and passes when every named item is in the trusted base. | Test |
 | FR-1051-AC-2 | Over fixture crates, the check fails when a function defined outside checker code and outside the trusted base is named both by checker code and by producer code, naming the item and one site on each side, including when the producer names it by an associated-function path `T::f`; with the function named on one side only, or when it is a codec function, it reports nothing for it. | Test |
 | FR-1051-AC-3 | Over fixture crates, the check fails when producer code names a function or method of checker code that is neither a check entry nor a codec function, naming the item and the site; naming `check_probability_certificate_document`, `write_probability_certificate` or a checker type item passes. | Test |
-| FR-1051-AC-4 | Over fixture crates, the check fails when a check entry takes a producer-built value of "No producer objects" as a parameter, as `self` or through a field of any type it takes, including a closure parameter, naming the entry, the parameter or field and the type. | Test |
+| FR-1051-AC-4 | Over fixture crates, the check fails when a check entry takes a producer-built value of "No producer objects" as a parameter, as `self` or through a field of any type it takes, including a closure parameter, naming the entry, the parameter or field and the type; and fails, over fixtures, for each of the four guards of a checker subject (a public constructor, a holding field that is `pub`, a method or trait-impl method returning a producer-built type, a trait impl whose signature or associated type carries one). | Test |
 | FR-1051-AC-5 | Over fixture crates, the check reports a sharing whose only path is in code under `#[cfg(feature = "test-support")]`, one written inside a macro argument, one reached through a glob import and one through an `as` alias or a `pub use` re-export. | Test |
 | FR-1051-AC-6 | Over fixture crates, the check fails, naming the crate or file, when a workspace member crate or a non-test file of `fsl-replay` is in no class of "Classes of code" or in two. | Test |
 | FR-1051-AC-7 | On the repository, every finding of the check matches an entry of the check's data that names an exception row and the rule it breaks; a finding that matches no entry fails, naming the item and site. An exception entry that matches no finding fails as stale, naming the entry and its row. | Test |
 | FR-1051-AC-8 | The check fails, naming the entry, when an entry of its data names an item that does not exist (an entry recorded as planned, such as B-10 before QSL-3494, is exempt until its item exists), names a row, route or codec class that is not in this requirement's tables, names an item defined outside the modules its row concerns (for an O row, a check entry defined outside them), or breaks a rule other than its row's; naming the row, when an exception row of this requirement has no entry and is not recorded as planned; and, naming the item, when an item recorded under B-10 is a function or method. | Test |
 | FR-1051-AC-9 | A spec-consistency test reads this requirement's "Classes of code", Trusted base, exception, Routes and "No producer objects" text and fails, naming the difference, when the check's class paths, base rows with their extents, exception row IDs with their modules and rules, route IDs or producer-built type list differ from them. | Test |
-| FR-1051-AC-10 | The check fails, naming the entry, when a check entry of its data names no route, or a route of the Routes table has no check entry; and, naming the function, when producer code or settling code names a public checker-code function that is in neither its check-entry nor its codec data. A producer-call exception entry for the function covers its producer and settling callers. | Test |
+| FR-1051-AC-10 | The check fails, naming the entry, when a check entry of its data names no route, or a route of the Routes table has no check entry; and, naming the function, when producer code or settling code names a public checker-code function that is in none of its check-entry, subject-constructor or codec data. A producer-call exception entry for the function covers its producer and settling callers. | Test |
 | FR-1051-AC-11 | For every registered fixture of every route, every single mutation that is not on the route's allowed-to-survive list is refused or rejected by the route's check entry (or not reproduced by a replay route); a mutation the entry accepts fails the harness, naming the route, the fixture, the member path and the mutation. Verified by the harness's own tests, including one where a deliberately weakened check closure accepts a changed value, run once over a canonical document and once through a typed adapter. | Test |
 | FR-1051-AC-12 | An allowed-to-survive entry without a reason, or one whose mutation the harness no longer makes or the check entry now rejects, fails the harness as stale, naming the entry. | Test |
 | FR-1051-AC-13 | The harness fails, naming each route, when a route of the Routes table has no registered accepted fixture, or when a registered fixture is not accepted by its check entry. The harness crate's manifest has no `fsl-replay` dependency and it is a dev-dependency only. The first registered routes are R-12 (finite-horizon measure), R-13 (value bounds), R-11 (cyclic-MDP fair), R-27 and R-28 (zone `always possible` and `unique path`, through typed adapters over `ZoneCertificate` calling `check_zone_certificate`, since the zone wire reader does not read `state_graph`) and R-50 (counterexample replay, byte route); R-32 (explicit state graph) registers through a typed adapter. | Test |

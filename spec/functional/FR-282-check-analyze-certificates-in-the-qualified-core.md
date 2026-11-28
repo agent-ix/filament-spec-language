@@ -102,6 +102,7 @@ cause; or a `StageFailure` when the package cannot be recompiled.
   reach the checker through qualified S1 to S3. The facade SHALL NOT require
   a fake emitted package or fabricated `ReplayRequestWire` for this path. The existing
   replay-wire entry retains its own decode/recompile obligations.
+- The held analyze-result form (FSpec FR-322: node ids as index segments and an identity naming the owning model) is read only by routes that take a byte provision; the checked-subject form takes the structural form, whose identity names no model.
 - The fresh checker executable SHALL link no provider or `fsl-analyze`
   dependency and SHALL use only the certificate document, provision,
   checked subject/claim binding and caller controls as evidence. It SHALL
