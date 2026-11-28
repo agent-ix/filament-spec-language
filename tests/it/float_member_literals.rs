@@ -85,7 +85,7 @@ fn exact_float_member_arithmetic_compares_with_an_exact_float_member() {
     assert_eq!(operand_forms(&wire), [["float64", "float64"]]);
 }
 
-#[trace("FR-056-AC-58", "TC-3005")]
+#[trace("FSpec-TC-1926", "FSpec-FR-322-AC-288")]
 #[test]
 fn admitted_float_member_equality_reads_back_its_witness() {
     let document = model();
