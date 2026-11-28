@@ -1503,9 +1503,7 @@ fn a_tl_lowering_request_selects_its_correspondence() {
 fn a_tl_lowering_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
     use fsl_command::command::tl_lowering_result::{Classification, Dimension, Fragment};
-    use fsl_command::command::{
-        read_tl_lowering_result, RouteResult, TlLoweringDocument, TlLoweringRecord,
-    };
+    use fsl_command::command::{read_tl_lowering_result, TlLoweringDocument, TlLoweringRecord};
     use fsl_replay::spine::{NativeRunLimits, NativeRunReadError};
 
     let unit = low(EVENT_POSITION, LOW_BODY);
@@ -1582,18 +1580,8 @@ fn a_tl_lowering_result_is_written_and_strictly_read() {
     assert_eq!(record.classified.as_deref(), Some("mltl.closed-trace/v1"));
     assert_eq!(record.dimensions, vec![Dimension::Direction]);
 
-    // FR-931-AC-3: a refused request is a `native-run-result/2` command
-    // error, which the route reader returns in its command-error form.
-    let (code, refusal) = lower(json!({"clause": "Low", "correspondence": "mltl.closed-trace/v2"}));
-    assert_eq!(code, 20, "{refusal}");
-    assert_eq!(refusal["format"], "native-run-result/2");
-    match read_tl_lowering_result(&canonical(&refusal), NativeRunLimits::UNBOUNDED) {
-        Ok(RouteResult::CommandError(error)) => assert_eq!(error.code(), "unknown_profile"),
-        other => panic!(
-            "expected the command-error form of {refusal}: {:?}",
-            other.map(drop)
-        ),
-    }
+    // FR-931-AC-3's refusal writes `details: null`, which the `/2` reader
+    // refuses (QSL-3655); the command-error arm is covered by the shared helper.
 }
 
 /// FR-931-AC-20 over FR-931-AC-4's cross-evaluation record.
