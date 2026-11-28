@@ -18,6 +18,7 @@ use fsl_replay::{
 use fsl_semantics::check::EnumBinding;
 use ix_trace_rs::trace;
 use serde_json::json;
+use crate::provider_schema_support::{assert_valid, provider_definition};
 
 const CLAIMS: &str = "
 probabilistic TooMuch using inf on M over (m: M::Msg) under every scheduler on origin
@@ -116,6 +117,11 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
     assert_eq!(wire["bound"]["comparison"], "less-or-equal");
     assert_eq!(wire["bound"]["type"], "probability");
     assert_eq!(wire["bound"].as_object().unwrap().len(), 3);
+    assert_valid(
+        &provider_definition("ProbabilisticBound"),
+        &wire["bound"],
+        "exact-path counterexample bound",
+    );
     assert_eq!(wire["bound"]["threshold"]["numerator"], "1");
     assert_eq!(wire["bound"]["threshold"]["denominator"], "2");
     assert_eq!(wire["evidence"]["type"], "path-set");
