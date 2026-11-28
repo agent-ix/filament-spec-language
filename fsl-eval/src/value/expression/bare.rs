@@ -993,15 +993,6 @@ impl super::clause_set::ClauseHost for BarePackage<'_> {
         &self,
         name: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
-        meter: &mut Meter,
-    ) -> Result<ClauseEvaluation, CallFailure> {
-        evaluate_state_clause(self, name, observations, meter)
-    }
-
-    fn clause_with_types(
-        &self,
-        name: &QualifiedName,
-        observations: &fsl_semantics::model::observation::AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<ClauseEvaluation, CallFailure> {
@@ -1455,7 +1446,10 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         )],
         limits: filament_exact::ScalarLimits,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        super::clause_set::evaluate(self, clauses, limits)
+        let world = self
+            .world()
+            .map_err(|failure| refusal(self, failure))?;
+        super::clause_set::evaluate(self, clauses, limits, world.types())
     }
 
     fn evaluate_value_invariants(

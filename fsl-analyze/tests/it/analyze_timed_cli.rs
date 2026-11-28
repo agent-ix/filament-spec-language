@@ -433,6 +433,47 @@ fn package_timed_guard_parts_match_their_source_predicates() {
     );
 }
 
+/// FR-940-AC-39: each package guard part must retain its own data predicate;
+/// another disjunct cannot make its clock constraint effective.
+#[trace("FR-940-AC-39")]
+#[test]
+fn package_timed_guard_parts_do_not_share_the_disjunction_predicate() {
+    let ws = Workspace::new("timed-package-guard-part-identity");
+    let unit = rpc_unit(
+        4,
+        "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+    )
+    .replace(
+        "pre SendIdle using v on M::Call::send { self.phase = 0 }",
+        "pre SendIdle using v on M::Call::send { \
+                 (self.phase = 0 and self.x < 0 ms) or \
+                 (self.phase = 2 and self.x >= 0 ms) }",
+    );
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Reaches"}]}),
+    );
+    let source = analyze(&source_path);
+    let source_request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "package-guard-part-identity.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(label(&package.item(0)), label(&source.item(0)));
+    assert_eq!(package.item(0)["record"], source.item(0)["record"]);
+    assert_eq!(package.item(0)["certificate"], source.item(0)["certificate"]);
+}
+
 /// FR-940-AC-39: multiple matching resets are identified as postcondition
 /// ambiguity by the package reader.
 #[trace("FR-940-AC-39")]
@@ -471,6 +512,48 @@ fn package_timed_reset_ambiguity_names_postconditions() {
     assert_eq!(
         document["diagnostics"][0]["cause"],
         "ambiguous-timed-postcondition"
+    );
+    assert_eq!(document["items"], json!([]));
+}
+
+/// FR-940-AC-39: a package guard joined to multiple preconditions refuses
+/// with its named typed cause at the command boundary.
+#[trace("FR-940-AC-39")]
+#[test]
+fn package_timed_precondition_ambiguity_names_preconditions() {
+    let ws = Workspace::new("timed-package-precondition-ambiguity");
+    let unit = rpc_unit(
+        4,
+        "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+    )
+    .replace(
+        "pre SendIdle using v on M::Call::send { self.phase = 0 }",
+        "pre SendIdle using v on M::Call::send { self.phase = 0 }\n\
+         pre SendIdleAgain using v on M::Call::send { self.phase = 0 }",
+    );
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Reaches"}]}),
+    );
+    let source_request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "package-precondition-ambiguity.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    let document = package.document();
+    assert_eq!(package.exit, 21, "{document}");
+    assert_eq!(
+        document["diagnostics"][0]["cause"],
+        "ambiguous-timed-precondition"
     );
     assert_eq!(document["items"], json!([]));
 }

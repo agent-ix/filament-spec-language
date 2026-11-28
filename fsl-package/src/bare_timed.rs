@@ -498,29 +498,42 @@ impl BarePackage<'_> {
             let invariant_context = state
                 .direct_dense_model_context(&model_node)
                 .ok_or_else(bad)?;
-            let self_declaration = state_clauses
-                .iter()
-                .find(|clause| clause.context == invariant_context)
-                .ok_or_else(bad)?;
-            let self_clause = self
-                .project_state_clause(&self_declaration.identity, &self_declaration.name)
-                .map_err(|_| bad())?;
-            let self_binder = self_clause.binders().first().cloned().ok_or_else(bad)?;
             for invariant in &root.invariants {
                 if !invariant.binders.is_empty() {
                     return Err(bad());
                 }
                 let expression = self.node_key(&invariant.predicate).ok_or_else(bad)?;
-                let binders = vec![self_binder.clone()];
-                let data = self
-                    .checked_timed_predicate(
-                        expression,
-                        binders,
+                // The invariant node does not carry a state-clause owner for
+                // its implicit `self` binder. Recover it from the admitted
+                // predicate instead of borrowing the first clause with this
+                // context; a different clause may use a different binder.
+                let mut candidates = Vec::new();
+                for declaration in state_clauses
+                    .iter()
+                    .filter(|clause| clause.context == invariant_context)
+                {
+                    let Ok(state_clause) = self
+                        .project_state_clause(&declaration.identity, &declaration.name)
+                    else {
+                        continue;
+                    };
+                    let Some(self_binder) = state_clause.binders().first().cloned() else {
+                        continue;
+                    };
+                    if let Ok(data) = self.checked_timed_predicate(
+                        expression.clone(),
+                        vec![self_binder],
                         vec![ValueType::Reference(invariant_context.clone())],
                         None,
                         None,
-                    )
-                    .map_err(|_| bad())?;
+                    ) {
+                        candidates.push(data);
+                    }
+                }
+                let [data] = candidates.as_slice() else {
+                    return Err(bad());
+                };
+                let data = data.clone();
                 let context = match data.parameters().first() {
                     Some((_, ValueType::Reference(context))) => context.clone(),
                     _ => return Err(bad()),

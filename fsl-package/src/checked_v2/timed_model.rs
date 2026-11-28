@@ -461,8 +461,7 @@ impl CheckedTimedModel {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let models = Self::from_nodes(&nodes)?;
-        Ok(models)
+        Self::from_nodes(&nodes)
     }
 
     /// Reconstruct typed models from generated wire nodes in this crate's

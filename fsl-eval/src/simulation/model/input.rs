@@ -1942,7 +1942,12 @@ impl ModelEvaluator for CheckedPackage {
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         fresh_meter: &mut dyn FnMut() -> Meter,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        crate::value::evaluate_clause_set_with_meter_factory(self, clauses, fresh_meter)
+        crate::value::evaluate_clause_set(
+            self,
+            clauses,
+            self.graph().scope().types(),
+            fresh_meter,
+        )
     }
 
     fn evaluate_holds(
@@ -2564,7 +2569,7 @@ impl ModelEvaluator for BarePackage<'_> {
         types: &filament_semantic_value::declaration::TypeEnvironment,
         fresh_meter: &mut dyn FnMut() -> Meter,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        crate::value::evaluate_clause_set_with_types(self, clauses, Some(types), fresh_meter)
+        crate::value::evaluate_clause_set(self, clauses, types, fresh_meter)
     }
 
     fn evaluate_holds(

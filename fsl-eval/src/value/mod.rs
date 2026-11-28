@@ -13,8 +13,7 @@
 pub mod collections;
 pub mod composite;
 mod expression;
-pub(crate) use expression::evaluate_clause_set_with_meter_factory;
-pub(crate) use expression::evaluate_clause_set_with_types;
+pub(crate) use expression::evaluate_clause_set;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
 pub use expression::{
     convert_text_value, evaluate_model_relation, evaluate_model_relation_transitions,
