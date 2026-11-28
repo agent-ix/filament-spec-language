@@ -58,10 +58,13 @@ pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("the benchmark unit builds");
     let selections = [unit.selections().models.as_slice()];
+    let model_limits = ModelNormalizationLimits::default()
+        .with_work_units(u64::MAX)
+        .with_ancestor_steps(u64::MAX);
     let models = admit_units_with_cancel(
         &selections,
         &packages,
-        ModelNormalizationLimits::default(),
+        model_limits,
         &filament_exact::Cancel::new(),
     )
     .expect("the benchmark model admits");
@@ -77,12 +80,15 @@ pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
 pub fn assemble_widening_model(
     fixture: WideningAssemblyFixture,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
+    let mut limits = AssemblyLimits::default();
+    limits.environment.ancestor_steps = u64::MAX;
+    limits.environment.work_units = u64::MAX;
     PackageDeclarations::assemble_units(
         "fsl-bench".to_owned(),
         vec![(fixture.source, fixture.unit)],
         fixture.models,
         Vec::new(),
-        AssemblyLimits::default(),
+        limits,
         &filament_exact::Cancel::new(),
     )
 }
