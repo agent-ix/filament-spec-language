@@ -4138,10 +4138,12 @@ fn package_input_from_formal_sources(
                     reason: refusal.detail,
                 })?
         };
-        packages.append(bytes).map_err(|identity| RunCause::ClauseRequest {
-            member: "models".to_owned(),
-            reason: format!("two supplied model documents select {identity:?}"),
-        })?;
+        packages
+            .append(bytes)
+            .map_err(|identity| RunCause::ClauseRequest {
+                member: "models".to_owned(),
+                reason: format!("two supplied model documents select {identity:?}"),
+            })?;
     }
     Ok(packages)
 }

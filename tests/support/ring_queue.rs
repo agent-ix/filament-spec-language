@@ -459,7 +459,9 @@ pub fn check_models_with_profiles(
     for (alias, identity, bytes) in [("Q", QUEUE, queue), concrete] {
         let single = package_input([bytes]).unwrap();
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.append(single).expect("package identities are unique");
+        packages
+            .append(single)
+            .expect("package identities are unique");
     }
     let temporal = if timed {
         "profile t = \"filament.temporal.complete/v1\";\n"

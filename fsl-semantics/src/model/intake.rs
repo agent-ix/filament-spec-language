@@ -1378,11 +1378,18 @@ impl PackageInput {
     }
 
     fn cached(&self, identity: &str) -> Option<Arc<PackageDocument>> {
-        self.parsed.read().unwrap_or_else(std::sync::PoisonError::into_inner).get(identity).cloned()
+        self.parsed
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(identity)
+            .cloned()
     }
 
     fn cache(&self, identity: String, document: Arc<PackageDocument>) {
-        self.parsed.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(identity, document);
+        self.parsed
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(identity, document);
     }
 
     fn record_parse(&self) {
@@ -1391,13 +1398,23 @@ impl PackageInput {
 
     /// Appends documents from another input, refusing any duplicate identity.
     pub fn append(&mut self, other: Self) -> Result<(), String> {
-        if let Some(identity) = other.bytes.keys().find(|identity| self.bytes.contains_key(*identity)) {
+        if let Some(identity) = other
+            .bytes
+            .keys()
+            .find(|identity| self.bytes.contains_key(*identity))
+        {
             return Err(identity.clone());
         }
         let parse_count = other.parse_count();
         self.bytes.extend(other.bytes);
-        let parsed = other.parsed.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.parsed.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).extend(parsed);
+        let parsed = other
+            .parsed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.parsed
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(parsed);
         self.parse_count.fetch_add(parse_count, Ordering::Relaxed);
         Ok(())
     }
@@ -1423,12 +1440,23 @@ impl Clone for PackageInput {
         Self {
             bytes: self.bytes.clone(),
             parsed: RwLock::new(
-                self.parsed.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
+                self.parsed
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
             ),
             parse_count: AtomicUsize::new(self.parse_count()),
         }
     }
 }
+
+impl PartialEq for PackageInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Eq for PackageInput {}
 
 impl Deref for PackageInput {
     type Target = BTreeMap<String, Vec<u8>>;
@@ -1439,7 +1467,10 @@ impl Deref for PackageInput {
 
 impl DerefMut for PackageInput {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.parsed.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+        self.parsed
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         self.parse_count.store(0, Ordering::Relaxed);
         &mut self.bytes
     }
@@ -1447,6 +1478,14 @@ impl DerefMut for PackageInput {
 
 impl<const N: usize> From<[(String, Vec<u8>); N]> for PackageInput {
     fn from(entries: [(String, Vec<u8>); N]) -> Self {
+        let mut input = Self::new();
+        input.bytes.extend(entries);
+        input
+    }
+}
+
+impl FromIterator<(String, Vec<u8>)> for PackageInput {
+    fn from_iter<T: IntoIterator<Item = (String, Vec<u8>)>>(entries: T) -> Self {
         let mut input = Self::new();
         input.bytes.extend(entries);
         input

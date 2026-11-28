@@ -8,11 +8,11 @@
 //! tell from `Int[0, 2]`: what they decide is which names resolve, which
 //! types conform and which rows exist.
 
-use filament_semantic_value::checking::CheckMode;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
 use filament_contract_model::{CheckedTerm, RefinementGranularity};
 use filament_exact::{PathSegment, ValueType};
+use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::Code;
@@ -518,7 +518,9 @@ fn unit_text(
     for (alias, identity, bytes) in models {
         let single = package_input([*bytes]).unwrap();
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.append(single).expect("package identities are unique");
+        packages
+            .append(single)
+            .expect("package identities are unique");
     }
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\

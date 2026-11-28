@@ -118,7 +118,9 @@ fn assemble_under(
         let input = package_input([document.as_slice()]).unwrap();
         assert_eq!(input.len(), 1, "one document");
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.append(input).expect("package identities are unique");
+        packages
+            .append(input)
+            .expect("package identities are unique");
     }
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
