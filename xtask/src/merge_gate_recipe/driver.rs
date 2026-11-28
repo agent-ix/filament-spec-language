@@ -266,8 +266,10 @@ fn parse_trace_report(json: &[u8]) -> Result<TraceReport> {
         .map_err(|error| refusal(format!("invalid quire trace JSON: {error}")))
 }
 
-fn quire_trace(root: &Path, query: &[OsString]) -> Result<TraceReport> {
-    let output = SystemCommandRunner
+#[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
+fn quire_trace(root: &Path, query: &[OsString], runner: &dyn CommandRunner) -> Result<TraceReport> {
+    let output = runner
         .run(root, OsStr::new("quire"), query)
         .map_err(|error| Error::io(root, error))?;
     if !output.success {
@@ -279,6 +281,8 @@ fn quire_trace(root: &Path, query: &[OsString]) -> Result<TraceReport> {
     parse_trace_report(&output.stdout)
 }
 
+#[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
 fn trace_args(root: &Path, query: &[&str]) -> Vec<OsString> {
     let mut args = os_args(&["trace", "--scope"]);
     args.push(root.as_os_str().to_owned());
@@ -286,6 +290,8 @@ fn trace_args(root: &Path, query: &[&str]) -> Vec<OsString> {
     args
 }
 
+#[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
 fn verifier_target(root: &Path, path: &str, packages: &[Package]) -> Option<(String, TestTarget)> {
     let path = Path::new(path);
     let path = if path.is_absolute() {
@@ -328,13 +334,19 @@ fn verifier_target(root: &Path, path: &str, packages: &[Package]) -> Option<(Str
 }
 
 #[implements("NFR-142-AC-14")]
-fn requirement_tests(root: &Path, paths: &[String], base: &str) -> Result<Vec<VerifiedTest>> {
+fn requirement_tests(
+    root: &Path,
+    paths: &[String],
+    base: &str,
+    runner: &dyn CommandRunner,
+) -> Result<Vec<VerifiedTest>> {
     let mut ids = BTreeSet::new();
     for path in paths.iter().filter(|path| path.ends_with(".rs")) {
         if root.join(path).exists() {
             let report = quire_trace(
                 root,
                 &trace_args(root, &["--file", path, "--format", "json"]),
+                runner,
             )?;
             ids.extend(
                 report
@@ -345,7 +357,7 @@ fn requirement_tests(root: &Path, paths: &[String], base: &str) -> Result<Vec<Ve
                     .map(|claim| claim.trace_id.clone()),
             );
         }
-        let old = SystemCommandRunner
+        let old = runner
             .run(
                 root,
                 OsStr::new("git"),
@@ -360,7 +372,7 @@ fn requirement_tests(root: &Path, paths: &[String], base: &str) -> Result<Vec<Ve
         return Err(refusal("changed Rust paths provide no trace criteria"));
     }
 
-    let metadata_output = SystemCommandRunner
+    let metadata_output = runner
         .run(
             root,
             OsStr::new("cargo"),
@@ -378,7 +390,11 @@ fn requirement_tests(root: &Path, paths: &[String], base: &str) -> Result<Vec<Ve
 
     let mut tests = BTreeSet::new();
     for id in ids {
-        let report = quire_trace(root, &trace_args(root, &["--id", &id, "--format", "json"]))?;
+        let report = quire_trace(
+            root,
+            &trace_args(root, &["--id", &id, "--format", "json"]),
+            runner,
+        )?;
         let before = tests.len();
         for claim in report
             .claims
@@ -450,10 +466,12 @@ struct VerifiedTest {
     symbol: String,
 }
 
+#[implements("NFR-142-AC-14")]
 fn cargo_offset(command: &GateCommand) -> usize {
     usize::from(command.program != "cargo") * 2
 }
 
+#[implements("NFR-142-AC-14")]
 fn test_target(command: &GateCommand) -> Option<(String, TestTarget)> {
     let offset = cargo_offset(command);
     if command
@@ -477,6 +495,7 @@ fn test_target(command: &GateCommand) -> Option<(String, TestTarget)> {
     Some((package, target))
 }
 
+#[implements("NFR-142-AC-14")]
 fn is_compile_test(command: &GateCommand) -> bool {
     let offset = cargo_offset(command);
     command
@@ -489,6 +508,8 @@ fn is_compile_test(command: &GateCommand) -> bool {
             .any(|argument| argument == "--no-run")
 }
 
+#[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
 fn set_test_filter(command: &mut GateCommand, filter: &str) {
     if let Some(separator) = command
         .arguments
@@ -506,6 +527,8 @@ fn set_test_filter(command: &mut GateCommand, filter: &str) {
     }
 }
 
+#[implements("NFR-142-AC-14")]
+#[ix_trace_rs::string_edge]
 fn command_line(command: &GateCommand) -> String {
     std::iter::once(command.program.as_str())
         .chain(command.arguments.iter().map(String::as_str))
@@ -1014,7 +1037,7 @@ pub(super) fn finish(
     };
     let (mut output, mut commands) = select_recipe(&recipe, impact.as_ref());
     if options.requirement_tests && impact.as_ref().is_some_and(|impact| !impact.all) {
-        match requirement_tests(root, paths, base)
+        match requirement_tests(root, paths, base, &SystemCommandRunner)
             .and_then(|tests| select_requirement_recipe(&output, &tests))
         {
             Ok(selected) => {
@@ -1239,6 +1262,78 @@ mod tests {
             verifier_target(root, "alpha/tests/it/case.rs", &packages),
             Some(("alpha".into(), TestTarget::Integration("it".into())))
         );
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-14")]
+    fn requirement_test_queries_file_and_exact_id_trace_claims() {
+        #[derive(Default)]
+        struct TraceRunner {
+            calls: Mutex<Vec<(String, Vec<String>)>>,
+        }
+        impl CommandRunner for TraceRunner {
+            fn run(
+                &self,
+                cwd: &Path,
+                program: &OsStr,
+                arguments: &[OsString],
+            ) -> std::io::Result<super::super::ProcessOutput> {
+                let program = program.to_string_lossy().into_owned();
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| argument.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>();
+                self.calls
+                    .lock()
+                    .expect("calls")
+                    .push((program.clone(), arguments.clone()));
+                let output = if program == "quire" && arguments.iter().any(|arg| arg == "--file") {
+                    br#"{"claims":{"implements":[{"trace_id":"FR-001-AC-1","symbol":"build","path":"alpha/src/lib.rs"}],"verifies":[]}}"#.to_vec()
+                } else if program == "quire" && arguments.iter().any(|arg| arg == "--id") {
+                    br#"{"claims":{"implements":[],"verifies":[{"trace_id":"FR-001-AC-1","symbol":"tests::required_behavior","path":"alpha/src/lib.rs"}]}}"#.to_vec()
+                } else if program == "cargo" {
+                    serde_json::json!({"packages": [{
+                        "name": "alpha",
+                        "manifest_path": cwd.join("alpha/Cargo.toml"),
+                        "dependencies": [],
+                        "targets": [{
+                            "name": "alpha",
+                            "kind": ["lib"],
+                            "src_path": cwd.join("alpha/src/lib.rs")
+                        }]
+                    }]})
+                    .to_string()
+                    .into_bytes()
+                } else if program == "git" {
+                    br#"#[implements("FR-001-AC-1")] fn old() {}"#.to_vec()
+                } else {
+                    panic!("unexpected command: {program} {arguments:?}");
+                };
+                Ok(super::super::ProcessOutput {
+                    success: true,
+                    stdout: output,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+
+        let temp = tempfile::tempdir().expect("temp");
+        fs::create_dir_all(temp.path().join("alpha/src")).expect("source directory");
+        fs::write(temp.path().join("alpha/src/lib.rs"), "").expect("source file");
+        let runner = TraceRunner::default();
+        let tests = requirement_tests(temp.path(), &["alpha/src/lib.rs".into()], "HEAD", &runner)
+            .expect("trace-selected tests");
+        assert_eq!(tests.len(), 1);
+        assert_eq!(tests[0].trace_id, "FR-001-AC-1");
+        assert_eq!(tests[0].package, "alpha");
+        assert_eq!(tests[0].symbol, "tests::required_behavior");
+        let calls = runner.calls.lock().expect("calls");
+        assert!(calls
+            .iter()
+            .any(|(_, args)| args.iter().any(|arg| arg == "--file")));
+        assert!(calls
+            .iter()
+            .any(|(_, args)| args.iter().any(|arg| arg == "--id")));
     }
 
     #[test]
