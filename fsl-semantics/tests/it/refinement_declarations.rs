@@ -2993,6 +2993,68 @@ fn a_constant_beyond_an_alias_bound_is_refused_as_an_object_field_row() {
     );
 }
 
+/// FSpec FR-154-AC-31, an object-field row onto an optional field `level: D?`
+/// (FR-135, FSpec FR-375 "Option rows"): the row is an `Option<ms>`, so
+/// `Some(3 ms)` and `Some(10 ms)` check and `Some(11 ms)` refuses `ill_typed`
+/// with the unit-bound cause at `11 ms`; a bare `3 ms` is no option and
+/// refuses `ill_typed`/`type-mismatch`.
+#[trace("TC-234", "FSpec-FR-154-AC-31")]
+#[test]
+fn an_option_constant_beyond_an_alias_bound_is_refused_as_an_object_field_row() {
+    let (queue, ring_buffer) = (bounded_queue_spec(), ring_buffer());
+    let models = [("Q", QUEUE, &queue[..]), ("R", RING, &ring_buffer[..])];
+    let body = |value: &str| {
+        format!(
+            "dimension Time;\nunit s : Time = rational(1, 1);\n\
+             unit ms : Time = rational(1, 1000) * s;\n\
+             refinement RingIsQueue using inf abstract Q concrete R {{\n\
+             population Q::queues from R::rings;\n\
+             population Q::handles from R::slots;\n\
+             object Q::Queue from R::Ring {{ size = self.size; level = {value}; }}\n\
+             object Q::Handle from R::Slot {{ queue = self.ring; }}\n\
+             step R::Slot::put -> Q::Queue::setLevel(self.ring, 1 ms);\n\
+             step R::Slot::take -> Q::Queue::deq(self.ring);\n\
+             }}"
+        )
+    };
+    for within in ["Some(3 ms)", "Some(10 ms)"] {
+        if let Err(found) = check_with("", &models, &body(within)) {
+            panic!("{within}: checks: {found:?}");
+        }
+    }
+    let found = refused(&models, &body("Some(11 ms)"));
+    let beyond = only(&found);
+    assert_eq!(beyond.at, "11 ms");
+    assert_eq!(beyond.refusal.cause.code(), Code::IllTyped);
+    let RefinementCause::Check(CheckCause::UnitBound {
+        keyword,
+        bound,
+        expected,
+        ..
+    }) = beyond.refinement()
+    else {
+        panic!("a unit-bound cause: {:?}", beyond.refinement());
+    };
+    assert_eq!(
+        (*keyword, bound.as_str(), expected.as_str()),
+        ("max", "10", "Quantity<ms>[*, 10 ms]")
+    );
+    let found = refused(&models, &body("3 ms"));
+    let bare = only(&found);
+    assert_eq!(bare.at, "3 ms");
+    assert_eq!(bare.refusal.cause.code(), Code::IllTyped);
+    assert!(
+        matches!(
+            bare.refinement(),
+            RefinementCause::Check(CheckCause::IllTyped(
+                filament_exact::IllTypedCause::TypeMismatch
+            ))
+        ),
+        "a bare constant is no option: {:?}",
+        bare.refinement()
+    );
+}
+
 /// FSpec FR-154-AC-31, a call argument to an operation parameter: a step row
 /// `step R::Slot::put -> Q::Queue::setLevel(self.ring, <c>)` passes `<c>` to
 /// the abstract parameter `x: D`, `D` an alias of `ms` under `max` `10`. `3 ms`
