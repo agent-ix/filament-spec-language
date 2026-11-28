@@ -2031,8 +2031,7 @@ fn assert_forged_initial_values_rejected(
     for value in forged {
         let mut altered = document.clone();
         altered["values"][initial_row]["value"] = text(value);
-        let checked = fsl_replay::check_probability_certificate_document(
-            &world.system(),
+        let checked = world.checker().check_document(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&altered).expect("serializes"),

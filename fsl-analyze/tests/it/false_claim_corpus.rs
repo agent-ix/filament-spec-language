@@ -647,17 +647,16 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
     candidate.identity = false_identity.clone();
     let candidate = fsl_replay::write_probability_certificate(&candidate, limits, &Cancel::new())
         .expect("the retargeted exact-value certificate is well formed");
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
-        .expect("the checked model binds to its independent checker system");
-    let checked = fsl_replay::check_probability_certificate_document(
-        &system,
-        graph.probabilistic_model().claims(),
-        &false_identity,
-        &candidate,
-        limits,
-        &Cancel::new(),
-    )
-    .expect("the false claim certificate is structurally self-consistent");
+    let subject = world.checker();
+    let checked = subject
+        .check_document(
+            graph.probabilistic_model().claims(),
+            &false_identity,
+            &candidate,
+            limits,
+            &Cancel::new(),
+        )
+        .expect("the false claim certificate is structurally self-consistent");
     assert!(
         matches!(
             checked,
