@@ -457,7 +457,7 @@ impl CommandLimits {
         limits.replay = caller.replay;
         limits.read = caller.spine.imports;
         if let Some(bound) = self.stage.get(&Setting::EmitOutputBytes) {
-            limits.emit = fsl_package::EmitLimits::new(*bound);
+            limits.emit = limits.emit.with_output_bytes(*bound);
         }
         // The model-check clause-root read-back runs under the caller's
         // `i2.*` bounds, carried beside `emit.output_bytes` (FR-255-AC-24).

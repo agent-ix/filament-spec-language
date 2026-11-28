@@ -924,6 +924,8 @@ impl AnalyzeLimits {
     #[implements("FR-281-AC-26")]
     #[must_use]
     pub fn published(deadline: DeadlineSupply) -> Self {
+        let read =
+            fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
         Self {
             accounting: fsl_replay::spine::default_accounting(
                 fsl_replay::spine::DEFAULT_WORK_UNITS,
@@ -940,10 +942,11 @@ impl AnalyzeLimits {
             simulation: SimulationLimits::default(),
             position_limit: crate::plan::MODEL_BASED_POSITIONS,
             deadline,
-            emit: fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
-            read: fsl_package::V2ReadLimits::bounded(
-                fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT,
-            ),
+            // One source for the I2 read limits: `read` states them and `emit`
+            // carries them to the model-check read-back (FR-255-AC-24).
+            emit: fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT)
+                .with_read(read),
+            read,
             replay: fsl_replay::ReplayLimits::default(),
             engines: EngineBounds::default(),
         }

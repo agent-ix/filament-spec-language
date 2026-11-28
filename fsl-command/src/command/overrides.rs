@@ -366,7 +366,7 @@ pub(super) fn analyze_limits(
         base.observation.set_bound(*setting, *bound);
         base.normalization.set_bound(*setting, *bound);
         match setting {
-            Setting::EmitOutputBytes => base.emit = fsl_package::EmitLimits::new(*bound),
+            Setting::EmitOutputBytes => base.emit = base.emit.with_output_bytes(*bound),
             Setting::ExpansionMaxCandidates => base.expansion.max_candidates = *bound,
             _ => {}
         }
@@ -432,6 +432,34 @@ pub(super) fn command_limits(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    /// FR-255-AC-24: the published limits state the I2 read limits once and
+    /// `emit` carries the same value, and a caller's `emit.output_bytes`
+    /// replaces only the byte ceiling, not the carried read limits.
+    #[test]
+    #[trace("FR-255-AC-24")]
+    fn emit_carries_the_one_set_of_read_limits_through_an_output_bytes_override() {
+        let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        assert_eq!(published.emit.read_limits(), published.read);
+        let mut read = published.read;
+        read.artifact_bytes = 1_234_567;
+        let base = AnalyzeLimits {
+            read,
+            emit: published.emit.with_read(read),
+            ..published
+        };
+        let bounds = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 4_096)]);
+        let overridden = analyze_limits(
+            base,
+            &RequestOverrides {
+                limits: Some(&bounds),
+                ..RequestOverrides::default()
+            },
+        );
+        assert_eq!(overridden.emit.output_bytes, 4_096);
+        assert_eq!(overridden.emit.read_limits(), read);
+        assert_eq!(overridden.read, read);
+    }
 
     /// FR-752-AC-15: with no caller setting a direct `model_based_test`
     /// member's entry is given the published candidate and work bounds.

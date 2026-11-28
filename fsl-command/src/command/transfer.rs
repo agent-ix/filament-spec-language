@@ -557,7 +557,13 @@ impl Transfer<'_> {
             observation: self.limits.observation,
             normalization: self.limits.spine.model,
             accounting: self.limits.accounting.0,
-            emit: self.limits.spine.package.emit(),
+            emit: self
+                .limits
+                .spine
+                .package
+                .emit()
+                .with_read(self.limits.spine.imports),
+            read: self.limits.spine.imports,
             ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
         }
     }
