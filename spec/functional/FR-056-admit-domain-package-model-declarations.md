@@ -1273,8 +1273,10 @@ carries the bounds of both. A conjunct `self.f = c` of a postcondition whose
 operation modifies the bounded field `f` is the same position: the constant `c`
 is refused there, and `self.f = c` anywhere else is a comparison and is not. The
 refusal carries `expected`, the bounded type the position takes, spelled
-`Quantity<u>[min, max]` with the tightest bound of each keyword and `*` for an
-absent one. No position is typed `Quantity<u>[min, max]` beyond these.
+as FR-088 spells a BoundedQuantity, `Quantity<u>[min, max]` with each bound a
+quantity literal (`Quantity<ms>[0 ms, 10 ms]`), the tightest bound of each
+keyword, and `*` for an absent one (`Quantity<ms>[*, 3 ms]`). No position is
+typed `Quantity<u>[min, max]` beyond these.
 
 ## Constraints
 
