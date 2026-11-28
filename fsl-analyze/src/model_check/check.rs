@@ -2133,6 +2133,19 @@ pub(super) enum Admitted {
     Settled(ModelCheckOutcome),
 }
 
+/// The stats of a run settled during initial admission: the model initial
+/// states generated so far are the ones admitted before the budget refused.
+#[implements("FR-126-AC-26")]
+fn initial_admission_stats(system: &ModelSystem<'_>) -> RunStats {
+    #[cfg(not(feature = "test-support"))]
+    let _ = system;
+    RunStats {
+        #[cfg(feature = "test-support")]
+        generated_model_initial_states: system.generated_model_initial_states(),
+        ..RunStats::default()
+    }
+}
+
 /// FR-159's pre-check over `system`, in its order: (a) the preservation
 /// table, (b) admission of the symmetry declarations and closure of the
 /// initial states under their group, (c) the reductions the system offers,
@@ -2175,7 +2188,7 @@ pub(super) fn precheck(
                     limit: ModelCheckLimit::MaxStates,
                     value: widen(max_states),
                 }),
-                stats: RunStats::default(),
+                stats: initial_admission_stats(system),
             }));
         }
         Err(reduce::ClosureRefusal::Stopped(stop)) => {
@@ -2184,7 +2197,7 @@ pub(super) fn precheck(
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
                 cause,
                 limit,
-                stats: RunStats::default(),
+                stats: initial_admission_stats(system),
             }));
         }
         Err(reduce::ClosureRefusal::Encoding(refusal)) => return Err(refusal.into()),
