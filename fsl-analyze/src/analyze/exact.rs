@@ -4801,7 +4801,7 @@ fn timed_step_for(
                         serde_json::from_slice(&key).map_err(|_| TimedStepFailure::Fault)?;
                     if Some(&discrete) == wanted {
                         let state = at.discrete().clone();
-                        return Ok(Ok((None, state.clone(), state)));
+                        return Ok(Ok((None, state.clone(), state, at.clocks().clone())));
                     }
                 }
                 let steps = timed.steps(&at).map_err(TimedStepFailure::Stopped)?;
