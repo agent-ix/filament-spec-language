@@ -5350,17 +5350,43 @@ fn region_route(
 /// Whether the claim is a bounded deadline event over a clock (no elapsed
 /// measure): the one form whose document scale is the plain LCD.
 fn plain_deadline_form(claim: &CheckedProbabilisticClaim) -> bool {
-    elapsed::query(claim).is_none()
-        && matches!(
-            &claim.form,
-            fsl_semantics::check::ProbForm::Probability {
-                event: fsl_semantics::check::Event::Formula {
-                    timed_horizon: Some(_),
-                    ..
-                },
+    use fsl_semantics::check::{CheckedInterval, Event, FormulaNode, ProbForm};
+    if elapsed::query(claim).is_some() {
+        return false;
+    }
+    let ProbForm::Probability {
+        event:
+            Event::Formula {
+                formula,
+                timed_horizon: Some(_),
+                ..
+            },
+        ..
+    } = &claim.form
+    else {
+        return false;
+    };
+    // One timed operator whose window opens at zero; a nested monitor or a
+    // window opening later has no plain-deadline tail and keeps the grid walk.
+    let mut windows = formula
+        .formula()
+        .nodes()
+        .iter()
+        .filter_map(|node| match node {
+            FormulaNode::Unary {
+                interval: Some(CheckedInterval::Timed(interval)),
                 ..
             }
-        )
+            | FormulaNode::Binary {
+                interval: Some(CheckedInterval::Timed(interval)),
+                ..
+            } => Some(interval),
+            _ => None,
+        });
+    match (windows.next(), windows.next()) {
+        (Some(interval), None) => interval.lower().is_zero(),
+        _ => false,
+    }
 }
 
 /// The integer grid the checker walks: the document's `scale` refined by the

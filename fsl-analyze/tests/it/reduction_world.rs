@@ -238,7 +238,7 @@ impl World {
         keys: &[&str],
         mode: CheckMode,
     ) -> Self {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = document(shape);
         let packages = package_input([document.as_slice()]).unwrap();
         let has_undefined_mod = clauses
@@ -281,7 +281,8 @@ impl World {
              model M = \"{PACKAGE}\";\n\
              function Noop using v(): Boolean pure {{ true }}\n{body}{function}{declared}"
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("agent-ix", "reduction"),
             "reduction.native",
             text.as_bytes(),

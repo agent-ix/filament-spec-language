@@ -1493,7 +1493,6 @@ fn a_stopped_exploration_leaves_sampled_witnesses_unchecked() {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn a_state_limit_below_the_initial_states_decides_nothing() {
-
     let world = config_world(REACHES_TWO, &[(0, 0), (1, 1), (2, 2)]);
     let end = stopped_at(ModelCheckLimit::MaxStates, 1);
     let result = run(world.request(
@@ -1521,7 +1520,6 @@ fn a_state_limit_below_the_initial_states_decides_nothing() {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn state_graph_symmetry_closure_respects_max_states_before_sampling() {
-
     let keys = &["a", "b", "c"];
     let world = crate::graph_world::symmetric_config_world_over(
         "",
@@ -1598,7 +1596,6 @@ fn state_graph_symmetry_closure_keeps_concrete_initial_roots() {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn sampled_state_graph_generates_each_initial_state_once() {
-
     let starts = [(0, 0), (1, 1), (1, 2), (2, 2)];
     let world = config_world(REACHES_TWO, &starts);
     let limits = ModelCheckLimits {
@@ -1608,7 +1605,10 @@ fn sampled_state_graph_generates_each_initial_state_once() {
     let mut request = world.request(AB, vec![world.item("ReachesTwo")], limits);
     request.max_depth = Some(0);
     let result = run(request);
-    assert_eq!(result.graph.stats.generated_model_initial_states, starts.len() as u64);
+    assert_eq!(
+        result.graph.stats.generated_model_initial_states,
+        starts.len() as u64
+    );
     assert_eq!(result.graph.initial().len(), starts.len());
     for instance in &result.items[0] {
         assert_eq!(instance.sampled.len(), starts.len());

@@ -2800,7 +2800,9 @@ fn package_with_temporal_selections_impl(
     selections: &[fsl_package::TemporalClockSelection],
     limits: PackageLimits,
     cancel: &Cancel,
-    #[cfg(feature = "test-support")] mut probe: Option<&mut dyn fsl_package::test_support::EmitProbe>,
+    #[cfg(feature = "test-support")] mut probe: Option<
+        &mut dyn fsl_package::test_support::EmitProbe,
+    >,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     stage(
         cancel,

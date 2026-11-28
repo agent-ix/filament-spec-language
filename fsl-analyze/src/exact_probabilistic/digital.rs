@@ -116,7 +116,7 @@ pub(super) fn build<'s, 'a>(
     };
     // A plain deadline form on the region route takes the symbolic tail
     // (FR-196 item 1): one `EnterIdleTail` move to a decided entry state.
-    let plain_tail = subdivisions > 1 && matches!(form, Form::Deadline { .. });
+    let plain_tail = subdivisions > 1 && plain_form(&form);
     let maximise = matches!(
         &claim.form,
         ProbForm::Probability {
@@ -665,11 +665,18 @@ pub(super) fn certificate_scale(
     let (base, subdivisions) = scale_of(system, timed, claim, &form)?;
     // A plain deadline form states the plain LCD (FR-920 "Keys"); the grid the
     // walk of the other forms refines is the producer's own representative.
-    if matches!(form, Form::Deadline { .. }) {
+    if plain_form(&form) {
         return Ok(base);
     }
     base.checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))
+}
+
+/// Whether the form is a plain deadline monitor: one `eventually`, `until` or
+/// `always` over a window opening at zero (FR-196 "Idle tail of a plain
+/// deadline monitor"). A window not opening at zero keeps the grid walk.
+fn plain_form(form: &Form<'_>) -> bool {
+    matches!(form, Form::Deadline { lower, .. } if lower.numerator().as_big().is_zero())
 }
 
 /// A rational time constant as a count of digital units.

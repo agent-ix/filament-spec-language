@@ -1303,11 +1303,17 @@ mod tp4 {
         };
         let tested = TerminalRecord::tested(index, BackendId::new("cvc5"));
         assert_eq!(
-            tested.clone().with_cross_check(z3("z3")).map_err(|e| e.refusal),
+            tested
+                .clone()
+                .with_cross_check(z3("z3"))
+                .map_err(|e| e.refusal),
             Err(CrossCheckRefusal::NoTableRow)
         );
         assert_eq!(
-            tested.clone().with_cross_check(z3("")).map_err(|e| e.refusal),
+            tested
+                .clone()
+                .with_cross_check(z3(""))
+                .map_err(|e| e.refusal),
             Err(CrossCheckRefusal::EmptyTool)
         );
         assert_eq!(

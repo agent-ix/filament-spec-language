@@ -765,7 +765,7 @@ fn temporal_clock_selections(
         bytes,
         fsl_cst::Limits::default(),
     )
-        .expect("the test source parses");
+    .expect("the test source parses");
     let unit = fsl_forms::build_unit(&parsed).expect("the test source forms");
     let profiles = &unit.selections().profiles;
     unit.forms()

@@ -68,8 +68,14 @@ fn compose(
         limits,
     )?;
     let parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&parser_context, identity.clone(), path, bytes, limits.source)
-        .expect("the original fixture passed S1");
+    let parsed = fsl_cst::parse(
+        &parser_context,
+        identity.clone(),
+        path,
+        bytes,
+        limits.source,
+    )
+    .expect("the original fixture passed S1");
     let formatted = fsl_cst::format::format_with_limit(&parsed, usize::MAX)
         .expect("the admitted private fixture formats");
     let mut formatted_limits = limits;

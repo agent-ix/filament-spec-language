@@ -47,7 +47,8 @@ fn enum_fixture() -> (String, Vec<u8>) {
     let enum_source = b"language \"ix:native\" edition \"1-draft\";\n\
                         domain \"test/link\";\n\
                         enum Loss { Lost, Delivered }\n";
-    let parsed = cst::parse(&qsl3309_parser_context,
+    let parsed = cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "link/spec"),
         "spec.fspec",
         enum_source,
