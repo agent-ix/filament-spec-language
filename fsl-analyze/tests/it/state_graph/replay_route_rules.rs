@@ -263,7 +263,10 @@ fn a_graph_replay_takes_the_requests_i2_input_bytes() {
     };
     assert!(run(size).is_ok(), "a bound at the size replays");
     assert!(
-        matches!(run(size - 1), Err(ReplayRefusal::PackageWithIdentity { .. })),
+        matches!(
+            run(size - 1),
+            Err(ReplayRefusal::PackageWithIdentity { .. })
+        ),
         "one byte under refuses at the package read"
     );
 }
