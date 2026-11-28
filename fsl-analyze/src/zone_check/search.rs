@@ -2120,7 +2120,15 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             Some(finding) => Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
                 TimedStop::Undefined(Box::new(finding)),
             ))),
-            None => Ok(expanded.steps),
+            // A refused contract conjunction leaves the successor relation
+            // not exactly known (ADR-018 V-6): the node is undecided on
+            // every route, and nothing is settled from its steps.
+            None => match expanded.refused {
+                Some(finding) => Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
+                    TimedStop::Undefined(Box::new(finding)),
+                ))),
+                None => Ok(expanded.steps),
+            },
         }
     }
 
