@@ -14,7 +14,7 @@ Check the CLI and install the default schema modules:
 
 ```sh
 quire --version
-quoin plugin ensure-defaults
+quoin module ensure-defaults
 ```
 
 Quire discovers the installed modules when `--module` is omitted.

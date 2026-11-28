@@ -19,10 +19,10 @@ MATRIX_FORMAT ?= json
 
 .PHONY: trace matrix
 trace:
-	$(QUIRE) trace --scope "$(WORKSPACE_ROOT)" $(TRACE_ARGS)
+	@$(QUIRE) trace --scope "$(WORKSPACE_ROOT)" $(TRACE_ARGS)
 
 matrix:
-	$(QUIRE) matrix --scope "$(WORKSPACE_ROOT)" --format "$(MATRIX_FORMAT)"
+	@$(QUIRE) matrix --scope "$(WORKSPACE_ROOT)" --format "$(MATRIX_FORMAT)"
 
 .PHONY: check-spec-validation
 check-spec-validation:
