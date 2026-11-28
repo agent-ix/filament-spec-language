@@ -1475,6 +1475,10 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// # Errors
     ///
     /// An internal fault when the claim has no written predicate of `role`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface",
+    )]
     fn evaluate_state_graph_predicate(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
@@ -1508,6 +1512,10 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// # Errors
     ///
     /// As [`Self::evaluate_state_graph_predicate`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface",
+    )]
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
