@@ -256,6 +256,9 @@ pub enum PackageRunError {
     /// The package's model-check input retained its typed refusal.
     #[error(transparent)]
     Input(#[from] PendingPackageForm),
+    /// A source-object operation has no unique joined FR-496 effect row.
+    #[error("the package source operation effect row is invalid: {0}")]
+    SourceOperationEffect(fsl_package::SourceModelFault),
     /// A selected clause's admitted facts could not rebuild its checked form.
     #[error("package clause at {node:?} could not rebuild: {refusal}")]
     ClauseBuild {
@@ -494,11 +497,8 @@ fn settle_package_run_inner(
     let explicit_items = items.is_some();
     let defaults = items.is_none().then(|| default_selections(package));
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
-    if let Some(refusal) =
-        probabilistic_source_refusal(package, binding.packages, limits.normalization, items)?
-    {
-        return Err(PackageRunError::Pending(refusal));
-    }
+    let source_object_probability =
+        source_object_probability_route(package, binding.packages, limits.normalization, items)?;
     let named = if let Some((function, call_items)) = call {
         if call_items.len() != items.len() {
             return Err(AnalyzeDocumentError::Fault.into());
@@ -522,7 +522,17 @@ fn settle_package_run_inner(
     // The input is built only for an item that runs, so a request whose
     // items all settle by name settles as the source route's does.
     let input = runnable
-        .then(|| PackageModelInput::of(package, binding.packages, limits.normalization))
+        .then(|| {
+            if source_object_probability {
+                PackageModelInput::of_source_objects(
+                    package,
+                    binding.packages,
+                    limits.normalization,
+                )
+            } else {
+                PackageModelInput::of(package, binding.packages, limits.normalization)
+            }
+        })
         .transpose()
         .map_err(input_refusal)?;
     // FR-1044: each composition the default items select, read from its
@@ -1128,69 +1138,74 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
     }
 }
 
-/// FSL FR-740, FR-940-AC-6: the located refusal of the first item that names
-/// a probabilistic claim of a package with source objects.
-///
-/// The package's source-object rows rebuild the probabilistic model
-/// ([`PackageModelInput::source_object_probabilistic_model`]) but carry no
-/// effect frame, field or population, so no engine steps the model and no
-/// probabilistic item runs: a claim whose model rebuilds is refused
-/// [`PendingFamily::ProbabilisticSourceModel`], and one whose model does not
-/// [`PendingFamily::ProbabilisticClaimUnresolved`], each at the claim's node.
-/// `None` for a package with no source objects and for a request that names
-/// no probabilistic claim, whose items settle as every other item does. A
-/// package fault the model-check input would give is the same fault here.
-fn probabilistic_source_refusal(
+/// Select the complete source-object model input only for a request consisting
+/// of probabilistic claims. Other source-object item families keep the
+/// existing located refusal until their own route is admitted.
+#[implements("FR-940-AC-39")]
+fn source_object_probability_route(
     package: &BarePackage<'_>,
     packages: &fsl_semantics::model::intake::PackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     items: &[ItemSelection],
-) -> Result<Option<PendingPackageFamily>, PackageRunError> {
+) -> Result<bool, PackageRunError> {
     if !matches!(
         package.first_unread_model_form(),
         Some((UnreadModelForm::SourceObject, _))
     ) {
-        return Ok(None);
+        return Ok(false);
     }
     let view: &dyn AnalysisView = package;
     let declared = view.declared_names();
-    let Some((index, name, node)) = items.iter().enumerate().find_map(|(position, item)| {
-        let name = item.claim.as_deref()?;
+    let mut claims = Vec::new();
+    for (position, item) in items.iter().enumerate() {
+        let Some(name) = item.claim.as_deref() else {
+            continue;
+        };
         let node = declared
             .iter()
             .find(|(declared, _)| declared == name)
             .map(|(_, node)| (*node).clone())
-            .or_else(|| view.claim_name(name).map(|found| found.declaration))?;
-        view.package()
+            .or_else(|| view.claim_name(name).map(|found| found.declaration));
+        let Some(node) = node else {
+            continue;
+        };
+        let probabilistic = view
+            .package()
             .probabilistic_claims()
             .iter()
-            .any(|claim| same_claim_node(&claim.node, &node))
-            .then(|| (RequestIndex::new(position), name, node))
-    }) else {
-        return Ok(None);
+            .any(|claim| same_claim_node(&claim.node, &node));
+        if probabilistic {
+            claims.push((RequestIndex::new(position), name, node));
+        }
+    }
+    let Some((index, name, node)) = claims.first().cloned() else {
+        return Ok(false);
     };
-    let (family, note) = match PackageModelInput::source_object_probabilistic_model(
-        package,
-        packages,
-        normalization,
-    ) {
-        Ok(_) => (PendingFamily::ProbabilisticSourceModel, format!("`{name}`")),
+    if claims.len() != items.len() {
+        return Err(PackageRunError::Pending(PendingPackageFamily {
+            request_index: Some(index),
+            note: Some(format!("`{name}`")),
+            family: PendingFamily::ProbabilisticSourceModel,
+            node: Some(node),
+        }));
+    }
+    match PackageModelInput::source_object_probabilistic_model(package, packages, normalization) {
+        Ok(_) => Ok(true),
+        Err(PendingPackageForm::SourceModel(fault)) if fault.operation_effect_cause().is_some() => {
+            Err(PackageRunError::SourceOperationEffect(fault))
+        }
         Err(refusal) => match unresolved_reason(&refusal) {
-            Some(reason) => (
-                PendingFamily::ProbabilisticClaimUnresolved,
-                format!("`{name}` ({reason})"),
-            ),
+            Some(reason) => Err(PackageRunError::Pending(PendingPackageFamily {
+                request_index: Some(index),
+                note: Some(format!("`{name}` ({reason})")),
+                family: PendingFamily::ProbabilisticClaimUnresolved,
+                node: Some(node),
+            })),
             // The same faults `PackageModelInput::of` gives settle as a
             // fault, not as a gap of the route.
-            None => return Err(PackageRunError::Document(AnalyzeDocumentError::Fault)),
+            None => Err(PackageRunError::Document(AnalyzeDocumentError::Fault)),
         },
-    };
-    Ok(Some(PendingPackageFamily {
-        request_index: Some(index),
-        note: Some(note),
-        family,
-        node: Some(node),
-    }))
+    }
 }
 
 /// Whether two ids name one claim node: the read of a node's path spells its
@@ -4031,6 +4046,9 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
             family: PendingFamily::ModelForm(form),
             node: Some(node),
         }),
+        PendingPackageForm::SourceModel(fault) if fault.operation_effect_cause().is_some() => {
+            PackageRunError::SourceOperationEffect(fault)
+        }
         refusal @ (PendingPackageForm::World(_)
         | PendingPackageForm::Model(_)
         | PendingPackageForm::Operations(_)

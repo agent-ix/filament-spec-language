@@ -109,17 +109,24 @@ impl BarePackage<'_> {
     /// rows describe holds no field, population or effect frame
     /// ([`BarePackage::source_model`]), so no input that steps it is built.
     pub fn first_unread_model_form(&self) -> Option<(UnreadModelForm, &CheckedNodeId)> {
-        self.first_unread_observation_form(false)
+        self.first_unread_observation_form(false, false)
     }
 
     /// Unread forms for a supplied timed trace, whose stamps replace timed-model stepping.
     pub fn first_unread_timed_trace_form(&self) -> Option<(UnreadModelForm, &CheckedNodeId)> {
-        self.first_unread_observation_form(true)
+        self.first_unread_observation_form(true, false)
+    }
+
+    /// The first unread node form when the caller is specifically rebuilding
+    /// a source-object model from its authenticated rows.
+    pub fn first_unread_source_object_form(&self) -> Option<(UnreadModelForm, &CheckedNodeId)> {
+        self.first_unread_observation_form(false, true)
     }
 
     fn first_unread_observation_form(
         &self,
         timed_trace: bool,
+        source_objects: bool,
     ) -> Option<(UnreadModelForm, &CheckedNodeId)> {
         let found = self
             .package()
@@ -133,6 +140,9 @@ impl BarePackage<'_> {
             });
         if found.is_some() {
             return found;
+        }
+        if source_objects {
+            return None;
         }
         let rows = self.supply()?.identities;
         rows.source_objects()

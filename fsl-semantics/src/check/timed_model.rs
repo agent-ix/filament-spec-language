@@ -27,7 +27,7 @@
 //! one object type the model's populations range over.
 
 use fsl_foundation::source::node_table::{
-    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
+    DebugTable, DebugWith, NodeKeyDebug, NodeList, With, standalone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,23 +40,23 @@ use fsl_forms::{
     BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, StateClauseKind,
     TimeInvariantForm, TypeFormHead, UrgentForm, UrgentTarget,
 };
-use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::Span;
+use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use ix_trace_rs::implements;
 
 pub use self::collection_write::{CollectionWrite, Written};
 use super::assemble::TimedDeclaration;
 use super::check::NamedScope;
 use super::ir::{CheckedBody, CheckedNode};
-use super::lowering::{strictly_below, AdmittedModel, CollectionShape, PlaceStep};
+use super::lowering::{AdmittedModel, CollectionShape, PlaceStep, strictly_below};
 use super::refusal::TimedConstruct;
 use super::refusal::{
     CheckCause, ExcludedClauseForm, SemanticCheckRefusal, TemporalCause, TimedOmission,
     UnwrittenTimedMember,
 };
 use super::state_clause::{
-    check_clause, check_clause_named, population_of, ClauseDeclarations, ClauseOperation,
-    ClauseView, PopulationDomain, StateClauseDeclaration,
+    ClauseDeclarations, ClauseOperation, ClauseView, PopulationDomain, StateClauseDeclaration,
+    check_clause, check_clause_named, population_of,
 };
 use super::state_graph_claim::StatePredicate;
 use super::temporal_clause::{ModelTimeSource, TimeSourceKind};
@@ -3885,11 +3885,7 @@ fn part_predicate(
                 | DataLiteral::Presence(_)
                 | DataLiteral::ElementPresence(..) => return None,
             };
-            if positive {
-                Some(cut)
-            } else {
-                cut.negated()
-            }
+            if positive { Some(cut) } else { cut.negated() }
         })
         .collect::<Option<Vec<_>>>()?;
     ExpressionForm::conjunction(operands)
@@ -6455,14 +6451,47 @@ pub(crate) fn not_emitted(model: &TimedModel) -> Option<SemanticCheckRefusal> {
 
 #[cfg(test)]
 mod tests {
-    use fsl_forms::{parse_clause_text, ExpressionForm, ExpressionSpans};
+    use fsl_forms::{ExpressionForm, ExpressionSpans, parse_clause_text};
     use ix_trace_rs::trace;
 
     use super::DataLiteral;
 
+    /// FR-940-AC-39: a source guard cannot be constructed from an empty
+    /// disjunction; package-only fallible clause attachment cannot narrow it.
+    #[trace("FR-940-AC-39")]
+    #[test]
+    fn source_guard_constructor_rejects_empty_alternatives() {
+        let context = filament_exact::EffectiveId::new(
+            None,
+            filament_exact::OriginalDeclarationKey::new("source/test", "ix://source/test/Call"),
+        );
+        let operation = super::ClauseOperation {
+            declaring: context.clone(),
+            declaration: crate::model::operation::OperationDeclaration::new(
+                "send",
+                Vec::new(),
+                None,
+                crate::model::domain_package::OperationEffect::default(),
+            ),
+        };
+
+        let guard = super::ClockGuard::from_parts(
+            "Send".to_owned(),
+            operation,
+            Vec::new(),
+            0,
+            context,
+            fsl_foundation::source::Span { start: 0, end: 0 },
+            None,
+        );
+
+        assert!(guard.is_none(), "an empty guard disjunction is refused");
+    }
+
     /// The data literal that the clause text `text` spells.
     fn literal(parser: &fsl_forms::cst::ParserContext, text: &str) -> (DataLiteral, bool) {
-        let expression = parse_clause_text(parser, text, fsl_cst::Limits::default()).expect("one clause");
+        let expression =
+            parse_clause_text(parser, text, fsl_cst::Limits::default()).expect("one clause");
         let spans = ExpressionSpans::at_point(&expression, 0).expect("spans fit");
         (
             DataLiteral::EmptyCollection(ExpressionForm { expression, spans }),
@@ -6477,10 +6506,16 @@ mod tests {
     #[test]
     fn two_spellings_of_one_text_dedup_to_one_data_literal() {
         let parser = fsl_forms::cst::ParserContext::new();
-        let mut same = vec![literal(&parser, "x = \"\u{e9}\""), literal(&parser, "x = \"\\u00e9\"")];
+        let mut same = vec![
+            literal(&parser, "x = \"\u{e9}\""),
+            literal(&parser, "x = \"\\u00e9\""),
+        ];
         same.dedup();
         assert_eq!(same.len(), 1);
-        let mut different = vec![literal(&parser, "x = \"\u{e9}\""), literal(&parser, "x = \"e\\u0301\"")];
+        let mut different = vec![
+            literal(&parser, "x = \"\u{e9}\""),
+            literal(&parser, "x = \"e\\u0301\""),
+        ];
         different.dedup();
         assert_eq!(different.len(), 2);
     }

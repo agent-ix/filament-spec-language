@@ -23,10 +23,10 @@ use fsl_package::{
     TerminalResolveRefusal, UnreadModelForm,
 };
 use fsl_semantics::check::footprint::{
-    derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
-    derive_constraint_reads, derive_footprint, derive_guard_reads, derive_node_reads,
+    FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation, derive_atom_reads,
+    derive_attempt_footprint_fallback_with_reference_literals, derive_constraint_reads,
+    derive_footprint, derive_guard_reads, derive_node_reads,
     derive_selected_footprint_with_reference_literals, derive_slot_reads, reference_literals_of,
-    FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
 use fsl_semantics::check::{
     CheckedBody, CheckedHyperClause, CheckedNode, CheckedProbabilisticModel, CheckedProtocol,
@@ -683,7 +683,22 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, false)
+        Self::of_trace_input(package, packages, normalization, false, false)
+    }
+
+    /// Build a probabilistic model-check input over source-object rows and
+    /// their uniquely joined FR-496 operation effects.
+    ///
+    /// # Errors
+    /// The same typed package-form errors as [`Self::of`], including a named
+    /// source-model refusal when an operation has no unique effect row.
+    #[implements("FR-940-AC-39")]
+    pub fn of_source_objects(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::PackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::of_trace_input(package, packages, normalization, false, true)
     }
 
     /// Build the model world for supplied timed observations, without simulating time.
@@ -697,7 +712,7 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     ) -> Result<Self, PendingPackageForm> {
-        Self::of_trace_input(package, packages, normalization, true)
+        Self::of_trace_input(package, packages, normalization, true, false)
     }
 
     #[ix_trace_rs::string_edge]
@@ -706,10 +721,15 @@ impl<'p> PackageModelInput<'p> {
         packages: &fsl_semantics::model::intake::PackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         timed_trace: bool,
+        source_objects: bool,
     ) -> Result<Self, PendingPackageForm> {
         // Timed nodes are validated in full below before a simulation input
         // is published. Supplied trace stamps keep their existing route.
-        let unread = package.first_unread_timed_trace_form();
+        let unread = if source_objects {
+            package.first_unread_source_object_form()
+        } else {
+            package.first_unread_timed_trace_form()
+        };
         if let Some((form, node)) = unread {
             return Err(PendingPackageForm::Form {
                 form,
@@ -723,7 +743,7 @@ impl<'p> PackageModelInput<'p> {
             operations,
             mut probabilistic,
             unit_names,
-        } = ProbabilisticParts::read(package, packages, normalization, false)?;
+        } = ProbabilisticParts::read(package, packages, normalization, source_objects)?;
         for row in package.package().claim_names().unwrap_or_default() {
             if !package.package().resolved_graph().nodes.iter().any(|node| {
                 node.node_id == row.declaration
@@ -1942,12 +1962,7 @@ impl ModelEvaluator for CheckedPackage {
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         fresh_meter: &mut dyn FnMut() -> Meter,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        crate::value::evaluate_clause_set(
-            self,
-            clauses,
-            self.graph().scope().types(),
-            fresh_meter,
-        )
+        crate::value::evaluate_clause_set(self, clauses, self.graph().scope().types(), fresh_meter)
     }
 
     fn evaluate_holds(
@@ -3453,7 +3468,7 @@ fn source_predicate<'p>(
 
 #[cfg(test)]
 mod tests {
-    use super::{receiver_slots, ClauseBinder};
+    use super::{ClauseBinder, receiver_slots};
     use ix_trace_rs::trace;
 
     /// FR-940-AC-11, FR-156: a package term gives frame slots to the binders
