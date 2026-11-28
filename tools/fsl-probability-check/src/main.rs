@@ -316,6 +316,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::MalformedMember(_)
             | Document::Malformed
             | Document::MissingMember(_)
+            | Document::MissingMemberAt { .. }
+            | Document::UnknownMember { .. }
             | Document::Noncanonical
             | Document::IdentityMismatch
             | Document::ObjectiveMismatch
