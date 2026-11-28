@@ -54,7 +54,7 @@ pub use model_based_test::{
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
     ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedCounterexample,
     ModelBasedCoverage, ModelBasedPartitionCoverage, ModelBasedProvenance,
-    ModelBasedContract, ModelBasedContractEvidence, ModelBasedRetainedDisposition, ModelBasedTraceEvidence, ModelBasedRunLimits, ModelBasedSizeBoundedRoot,
+    ModelBasedContractEvidence, ModelBasedRetainedDisposition, ModelBasedTraceEvidence, ModelBasedRunLimits, ModelBasedSizeBoundedRoot,
     ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts, ModelBasedTestDefect,
     ModelBasedTestDiscardCount, ModelBasedTestDiscardReason, ModelBasedTestError,
     ModelBasedTestEvidence, ModelBasedTestRecord, ModelBasedTestRefusal, ModelBasedTestRequest,

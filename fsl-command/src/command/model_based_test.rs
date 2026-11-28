@@ -279,17 +279,8 @@ fn counterexample_record(
             let evidence = result.trace_evidence.as_ref().ok_or_else(|| {
                 invalid("model_based_test", "a retained trace names no initial state")
             })?;
-            match &evidence.contract {
-                Some(fsl_eval::simulation::model::ModelBasedContract::Written(contract)) => {
-                    return contract_counterexample_record(result, contract).map(Some);
-                }
-                Some(fsl_eval::simulation::model::ModelBasedContract::Unwritten(reason)) => {
-                    return Err(invalid(
-                        "model_based_test",
-                        format!("FR-190 gives this contract refutation no counterexample form: {reason}"),
-                    ));
-                }
-                None => {}
+            if let Some(contract) = &evidence.contract {
+                return contract_counterexample_record(result, contract).map(Some);
             }
             let steps: Vec<fsl_replay::ModelStep> = trace
                 .trace
