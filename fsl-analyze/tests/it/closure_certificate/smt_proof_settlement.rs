@@ -2,13 +2,14 @@
 
 use std::{ffi::OsString, num::NonZeroUsize, path::Path, time::Duration};
 
-use filament_contract_codegen::smt::temporal::{
-    run_and_settle_temporal_smt_proof, TemporalSmtProofResult,
-};
 use filament_contract_codegen::smt::ProcessLimits;
+use filament_contract_codegen::smt::temporal::{
+    TemporalSmtProofResult, run_and_settle_temporal_smt_proof,
+};
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
-    settle_run_with_smt_proofs, AnalyzeRun, ResolvedClaim, ResolvedItem, SubjectSelection,
+    AnalyzeRun, ResolvedClaim, ResolvedItem, SettledRun, SubjectSelection,
+    TemporalSmtOutcomeRefusal, settle_run_with_temporal_smt_outcomes,
 };
 use fsl_analyze::analyze::{
     AnalyzeLimits, ClaimItem, DeadlineSupply, Engines, ItemForm, ItemOptions, SourceProvision,
@@ -16,7 +17,11 @@ use fsl_analyze::analyze::{
 };
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay::{CertificateCheckLimits, ModelCheckItem, SmtProofBasis, SmtQueryKind};
+use fsl_replay::{
+    CertificateCheckLimits, Certification, InconclusiveCause, ModelCheckItem, Operation,
+    OutcomeDocument, OutcomeItem, OutcomeStage, SmtProofBasis, SmtProofOutcome, SmtQueryKind,
+    TerminalRecord, TerminalValue,
+};
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
@@ -80,6 +85,13 @@ fn counter_refutation(query: &[u8]) -> String {
     proof
 }
 
+fn assert_item_round_trip(settled: &SettledRun, item_index: usize) {
+    let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+    let read_back = fsl_replay::read_outcome_document(&serialized)
+        .expect("the serialized FR-621 document reads back strictly");
+    assert_eq!(read_back.items()[item_index], settled.items[item_index]);
+}
+
 #[trace("FR-314-AC-23", "TC-774", "TC-1642", "FR-290-AC-16", "FR-290-AC-21")]
 #[test]
 fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
@@ -88,7 +100,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         &world.documents.document,
         &[
             ("Bounded", "", "always[0,3] holds(c.value <= 3)"),
-            ("BoundedOther", "", "always[0,3] holds(c.value <= 2)"),
+            ("BoundedOther", "", "always[0,3] holds(c.value >= 1)"),
         ],
     );
     let clause_node = &package.graph().temporal_clauses()[0];
@@ -164,7 +176,11 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let subject = SubjectSelection::default_over(&world.documents.snapshots);
     let source = crate::counter::unit_text("")
         + &crate::counter::clause_text("Bounded", "", "always[0,3] holds(c.value <= 3)")
-        + &crate::counter::clause_text("BoundedOther", "", "always[0,3] holds(c.value <= 2)");
+        + &crate::counter::clause_text("BoundedOther", "", "always[0,3] holds(c.value >= 1)");
+    let source = source.replace(
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    );
     let claim_item = ClaimItem {
         request_index: RequestIndex::new(0),
         claim: claim.clone(),
@@ -184,18 +200,17 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         request,
     )
     .expect("the proof request is bound to the exact temporal claim");
-    let evidence = fsl_analyze::model_check::smt::settle_temporal_smt_proof(
+    let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &bound_request,
-        &cg_settlement.outcome,
-        // CG's Z3 run for the same query, handed beside cvc5's outcome.
-        Some(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+        Some(&cg_settlement.outcome),
+        vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
             tool: "z3".to_owned(),
             verdict: fsl_replay::CrossCheckVerdict::Refuted,
-        })),
+        })],
         &CertificateCheckLimits::default(),
         &cancel,
     );
-    let evidence: std::collections::BTreeMap<_, _> = [(RequestIndex::new(0), evidence)].into();
+    let evidence = vec![evidence];
     let second_node = &package.graph().temporal_clauses()[1];
     let second_item = ClaimItem {
         request_index: RequestIndex::new(1),
@@ -210,6 +225,27 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         },
         form: Some(ItemForm::Temporal(TemporalItem::default())),
     };
+    let second_clause_node = &package.graph().temporal_clauses()[1];
+    let second_letters = crate::counter::Letters {
+        atom: |value| Some(value >= 1),
+    };
+    let second_temporal_clock_selections = fsl_replay::RequestClocks::model_selections(&package)
+        .expect("the model temporal declarations have valid clock selections");
+    let mut second_request = world.request_in(
+        &package,
+        ModelCheckItem::Clause {
+            clause: second_clause_node.clause(),
+            letters: &second_letters,
+        },
+        UNLIMITED,
+    );
+    second_request.temporal_clock_selections = &second_temporal_clock_selections;
+    let second_bound_request = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(
+        &second_item,
+        backend.clone(),
+        second_request,
+    )
+    .expect("the second proof request is bound to its temporal claim");
     let binding = SubjectBinding {
         packages: &world.documents.packages,
         snapshots: &world.documents.snapshots,
@@ -246,27 +282,142 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
         certification: Default::default(),
     };
-    let mismapped = [(
-        RequestIndex::new(1),
-        evidence[&RequestIndex::new(0)].clone(),
-    )]
-    .into();
+    let base_run = settle_run_with_temporal_smt_outcomes(
+        make_run(),
+        &crate::analyze_cli_support::Fr290,
+        &cancel,
+        &[],
+    )
+    .expect("the base FSL records settle before SMT outcomes are applied");
+    let duplicated = [evidence[0].clone(), evidence[0].clone()];
     assert!(matches!(
-        settle_run_with_smt_proofs(
+        settle_run_with_temporal_smt_outcomes(
             make_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &mismapped,
+            &duplicated,
         ),
-        Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Fault)
+        Err(
+            fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
+                TemporalSmtOutcomeRefusal::DuplicateRequestIndex { request_index }
+            )
+        ) if request_index == RequestIndex::new(0)
     ));
-    let settled = settle_run_with_smt_proofs(
+
+    let multiple_runs = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+        &bound_request,
+        Some(&cg_settlement.outcome),
+        vec![
+            fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict: fsl_replay::CrossCheckVerdict::Proved,
+            }),
+            fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict: fsl_replay::CrossCheckVerdict::Refuted,
+            }),
+        ],
+        &CertificateCheckLimits::default(),
+        &cancel,
+    );
+    assert!(matches!(
+        settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[multiple_runs],
+        ),
+        Err(
+            fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
+                TemporalSmtOutcomeRefusal::MultipleCrossCheckRuns { request_index }
+            )
+        ) if request_index == RequestIndex::new(0)
+    ));
+
+    let mut unknown_item = claim_item.clone();
+    unknown_item.request_index = RequestIndex::new(99);
+    let unknown_letters = crate::counter::Letters {
+        atom: |value| Some(value <= 3),
+    };
+    let mut unknown_request = world.request_in(
+        &package,
+        ModelCheckItem::Clause {
+            clause: clause_node.clause(),
+            letters: &unknown_letters,
+        },
+        UNLIMITED,
+    );
+    unknown_request.temporal_clock_selections = &temporal_clock_selections;
+    let unknown_bound = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(
+        &unknown_item,
+        backend.clone(),
+        unknown_request,
+    )
+    .expect("the unknown item still binds to its checked temporal claim");
+    let unknown_evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+        &unknown_bound,
+        None,
+        Vec::new(),
+        &CertificateCheckLimits::default(),
+        &cancel,
+    );
+    assert!(matches!(
+        settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[unknown_evidence],
+        ),
+        Err(
+            fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
+                TemporalSmtOutcomeRefusal::UnknownRequestIndex { request_index }
+            )
+        ) if request_index == RequestIndex::new(99)
+    ));
+
+    let non_temporal_item = ClaimItem {
+        kind: Capability::ValueValidity,
+        form: None,
+        candidates: Vec::new(),
+        ..claim_item.clone()
+    };
+    let non_temporal_run = || AnalyzeRun {
+        selections: &[],
+        package: &package,
+        binding: binding.clone(),
+        provision: SourceProvision::single(package.graph().source(), source.as_bytes()),
+        items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
+            item: non_temporal_item.clone(),
+            claim_name: "Bounded".to_owned(),
+            candidates: candidates.clone(),
+            subject: subject.clone(),
+            unrouted: false,
+        }))],
+        engines: &engines,
+        limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        certification: Default::default(),
+    };
+    assert!(matches!(
+        settle_run_with_temporal_smt_outcomes(
+            non_temporal_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &evidence,
+        ),
+        Err(
+            fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
+                TemporalSmtOutcomeRefusal::NotTemporalRequest { request_index }
+            )
+        ) if request_index == RequestIndex::new(0)
+    ));
+    let settled = settle_run_with_temporal_smt_outcomes(
         make_run(),
         &crate::analyze_cli_support::Fr290,
         &cancel,
         &evidence,
     )
     .expect("the full FR-621 writer settles the SMT evidence");
+    assert_item_round_trip(&settled, 0);
     let serialized = settled.to_bytes().expect("the FR-621 document serializes");
     let document: serde_json::Value =
         serde_json::from_slice(&serialized).expect("the serialized document parses");
@@ -281,21 +432,248 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     assert_eq!(document["items"][0]["certificate"]["checker"], "smt-proof");
     assert_eq!(document["items"][0]["certificate"]["accepted"], true);
 
-    let absent_evidence = fsl_analyze::model_check::smt::settle_temporal_smt_proof(
+    for verdict in [
+        fsl_replay::CrossCheckVerdict::Proved,
+        fsl_replay::CrossCheckVerdict::Inconclusive,
+    ] {
+        let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+            &bound_request,
+            Some(&cg_settlement.outcome),
+            vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict,
+            })],
+            &CertificateCheckLimits::default(),
+            &cancel,
+        );
+        let settled = settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[evidence],
+        )
+        .expect("certified proof settles beside each Z3 verdict");
+        assert_item_round_trip(&settled, 0);
+        let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+        let document: serde_json::Value =
+            serde_json::from_slice(&serialized).expect("the serialized document parses");
+        let expected_verdict = match verdict {
+            fsl_replay::CrossCheckVerdict::Proved => "proved",
+            fsl_replay::CrossCheckVerdict::Inconclusive => "inconclusive",
+            fsl_replay::CrossCheckVerdict::Refuted => unreachable!(),
+        };
+        assert_eq!(document["items"][0]["record"]["result"], "proved");
+        assert_eq!(
+            document["items"][0]["record"]["cross_check"]["verdict"],
+            expected_verdict
+        );
+        assert_eq!(document["items"][0]["certificate"]["accepted"], true);
+    }
+
+    let uncertified_outcome = SmtProofOutcome {
+        basis: SmtProofBasis::BoundedComplete { depth: 3 },
+        certificate: None,
+    };
+    for (verdict, expected_result) in [
+        (fsl_replay::CrossCheckVerdict::Proved, "proved"),
+        (fsl_replay::CrossCheckVerdict::Refuted, "inconclusive"),
+    ] {
+        let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+            &bound_request,
+            Some(&uncertified_outcome),
+            vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict,
+            })],
+            &CertificateCheckLimits::default(),
+            &cancel,
+        );
+        let settled = settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[evidence],
+        )
+        .expect("FSL derives the uncertified SMT proof then applies the AC-16 table");
+        assert_item_round_trip(&settled, 0);
+        assert_eq!(
+            settled.records[0].value(),
+            &TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::BoundedComplete { depth: 3 },
+                certification: Certification::Uncertified,
+            }
+        );
+        let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+        let document: serde_json::Value =
+            serde_json::from_slice(&serialized).expect("the serialized document parses");
+        assert_eq!(document["items"][0]["record"]["result"], expected_result);
+        if verdict == fsl_replay::CrossCheckVerdict::Proved {
+            assert_eq!(
+                document["items"][0]["record"]["certification"],
+                "uncertified"
+            );
+        } else {
+            assert_eq!(
+                document["items"][0]["record"]["cause"]["kind"],
+                "cross-check-disagreement"
+            );
+        }
+    }
+
+    for (verdict, expected_result) in [
+        (fsl_replay::CrossCheckVerdict::Proved, "inconclusive"),
+        (fsl_replay::CrossCheckVerdict::Refuted, "refuted"),
+    ] {
+        let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+            &second_bound_request,
+            None,
+            vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict,
+            })],
+            &CertificateCheckLimits::default(),
+            &cancel,
+        );
+        let settled = settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[evidence],
+        )
+        .expect("the FSL refutation settles through the AC-16 table");
+        assert_item_round_trip(&settled, 1);
+        let expected_record = base_run.records[1]
+            .clone()
+            .with_cross_check(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict,
+            }))
+            .expect("the base FSL record has an AC-16 row");
+        assert_eq!(settled.records[1], expected_record);
+        let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+        let document: serde_json::Value =
+            serde_json::from_slice(&serialized).expect("the serialized document parses");
+        assert_eq!(
+            document["items"][1]["record"]["result"], expected_result,
+            "item record: {}",
+            document["items"][1]["record"]
+        );
+        if verdict == fsl_replay::CrossCheckVerdict::Proved {
+            assert_eq!(
+                document["items"][1]["record"]["cause"]["kind"],
+                "cross-check-disagreement"
+            );
+        } else {
+            assert!(document["items"][1]["record"].get("cross_check").is_none());
+        }
+    }
+
+    // FR-290-AC-16: the FSL-owned typed primary for cvc5's undecided result
+    // uses the same cross-check table even though the AnalyzeRun API cannot
+    // inject an external temporal provider result.
+    for verdict in [
+        fsl_replay::CrossCheckVerdict::Proved,
+        fsl_replay::CrossCheckVerdict::Refuted,
+        fsl_replay::CrossCheckVerdict::Inconclusive,
+    ] {
+        let record = TerminalRecord::inconclusive(
+            RequestIndex::new(0),
+            backend.clone(),
+            InconclusiveCause::SolverInconclusive {
+                trace: None,
+                replay: None,
+            },
+        );
+        let record = record
+            .with_cross_check(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict,
+            }))
+            .expect("the FSL terminal record has an FR-290-AC-16 row");
+        let document = OutcomeDocument::settled(
+            Operation::Analyze,
+            Some(OutcomeStage::S4),
+            vec![OutcomeItem::from_terminal(&record)],
+        )
+        .with_empty_analyze_members();
+        let serialized = document
+            .to_bytes()
+            .expect("the typed FR-290 row serializes");
+        let read_back = fsl_replay::read_outcome_document(&serialized)
+            .expect("the typed FR-290 row reads back strictly");
+        assert_eq!(
+            read_back.items()[0],
+            serde_json::to_value(OutcomeItem::from_terminal(&record))
+                .expect("the terminal record projects")
+        );
+        let item = &read_back.items()[0];
+        assert_eq!(item["result"], "inconclusive");
+        if verdict == fsl_replay::CrossCheckVerdict::Inconclusive {
+            assert_eq!(item["cause"]["kind"], "solver-inconclusive");
+            assert!(item.get("cross_check").is_none());
+        } else {
+            assert_eq!(item["cause"]["kind"], "cross-check-disagreement");
+            assert_eq!(item["cause"]["primary"], "inconclusive");
+        }
+    }
+
+    for verdict in [
+        fsl_replay::CrossCheckVerdict::Proved,
+        fsl_replay::CrossCheckVerdict::Refuted,
+    ] {
+        let record = TerminalRecord::proved_by_provider(
+            RequestIndex::new(0),
+            backend.clone(),
+            Certification::Uncertified,
+        );
+        let record = record
+            .with_cross_check(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict,
+            }))
+            .expect("the uncertified FSL terminal has an AC-16 row");
+        let document = OutcomeDocument::settled(
+            Operation::Analyze,
+            Some(OutcomeStage::S4),
+            vec![OutcomeItem::from_terminal(&record)],
+        )
+        .with_empty_analyze_members();
+        let serialized = document
+            .to_bytes()
+            .expect("the uncertified FR-290 row serializes");
+        let read_back = fsl_replay::read_outcome_document(&serialized)
+            .expect("the uncertified FR-290 row reads back strictly");
+        let item = &read_back.items()[0];
+        assert_eq!(
+            item["result"],
+            if verdict == fsl_replay::CrossCheckVerdict::Proved {
+                "proved"
+            } else {
+                "inconclusive"
+            }
+        );
+        assert_eq!(item["certification"], "uncertified");
+        if verdict == fsl_replay::CrossCheckVerdict::Refuted {
+            assert_eq!(item["cause"]["kind"], "cross-check-disagreement");
+        }
+    }
+
+    let absent_evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &bound_request,
-        &cg_settlement.outcome,
-        None,
+        Some(&cg_settlement.outcome),
+        Vec::new(),
         &CertificateCheckLimits::default(),
         &cancel,
     );
-    let absent_evidence = [(RequestIndex::new(0), absent_evidence)].into();
-    let settled = settle_run_with_smt_proofs(
+    let absent_evidence = [absent_evidence];
+    let settled = settle_run_with_temporal_smt_outcomes(
         make_run(),
         &crate::analyze_cli_support::Fr290,
         &cancel,
         &absent_evidence,
     )
     .expect("the full FR-621 writer settles the absent Z3 handoff");
+    assert_item_round_trip(&settled, 0);
     let serialized = settled.to_bytes().expect("the FR-621 document serializes");
     let document: serde_json::Value =
         serde_json::from_slice(&serialized).expect("the serialized document parses");
@@ -305,4 +683,11 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         serde_json::json!([{"code": "cross-check-absent", "tool": "z3"}])
     );
     assert!(document["items"][0]["record"].get("cross_check").is_none());
+    let read = fsl_replay::read_outcome_document(&serialized)
+        .expect("the writer's outcome reads back strictly");
+    assert_eq!(
+        read.items()[0]["record"]["warnings"],
+        serde_json::json!([{"code": "cross-check-absent", "tool": "z3"}])
+    );
+    assert_eq!(read.items()[0], settled.items[0]);
 }
