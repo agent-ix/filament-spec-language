@@ -13,6 +13,8 @@ use ix_trace_rs::implements;
 
 use crate::error::{Error, Result};
 
+mod driver;
+
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
 const EMIT_SKIP: [&str; 2] = [
@@ -36,8 +38,7 @@ const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
         "fsl-analyze/tests/it_refinement_cx1.rs",
     ),
 ];
-const USAGE: &str =
-    "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] <changed-path>...";
+const USAGE: &str = "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] [--affected] [--run --jobs N --owner <owner> --ticket <ticket> --class <class>] <changed-path>...";
 const BUILD_INPUT_PATHS: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
@@ -1333,9 +1334,16 @@ impl CommandRunner for SystemCommandRunner {
 /// test binaries are built once, then each filter is checked with normal and
 /// ignored `--list` invocations. A filter that selects no non-ignored tests
 /// fails closed.
-#[implements("NFR-142-AC-1")]
+/// `--run` executes the recipe through bounded ix-build leases and resumes
+/// successful results for this head. `--affected` retains commands in the
+/// PR's dependency and trace closure; full selection remains the default.
+#[implements("NFR-142-AC-1", "NFR-142-AC-11", "NFR-142-AC-12", "NFR-142-AC-13")]
 pub fn run(workspace_root: &Path, operands: &[OsString]) -> Result<String> {
     let (selected_root, selected_operands) = select_workspace(workspace_root, operands)?;
+    let (options, mut selected_operands) = driver::Options::parse(&selected_operands)?;
+    if options.affected && selected_operands.is_empty() {
+        selected_operands = driver::diff_paths(&selected_root)?;
+    }
     let paths = changed_paths(&selected_operands)?;
     let mut recipe = plan_paths(&selected_root, &paths)?;
     augment_recipe(&selected_root, &paths, &mut recipe, &SystemCommandRunner)?;
@@ -1346,13 +1354,16 @@ pub fn run(workspace_root: &Path, operands: &[OsString]) -> Result<String> {
         &mut recipe,
         &SystemCommandRunner,
     )?;
-    run_with_verified_main(
+    let head = verification.head.clone();
+    let merge_base = verification.merge_base.clone();
+    let output = run_with_verified_main(
         &selected_root,
         &selected_operands,
         &SystemCommandRunner,
         recipe,
         verification,
-    )
+    )?;
+    driver::finish(&selected_root, &paths, &head, &merge_base, &options, output)
 }
 
 #[implements("NFR-142-AC-1")]
@@ -2715,7 +2726,7 @@ fn compile_targets(recipe: &Recipe) -> BTreeMap<(String, TestTarget), Vec<String
         .collect()
 }
 
-/// The cargo features a `cargo test` command must enable to build `target`,
+/// The cargo features the `[[test]]` target `target` requires,
 /// read from the `required-features` of the matching `[[test]]` target in
 /// `cargo metadata` output. Library targets declare none.
 fn target_required_features(
@@ -2749,6 +2760,9 @@ fn target_required_features(
     features.into_iter().collect()
 }
 
+/// Gives every selector of a package the union of the required features of
+/// that package's selected targets, so every printed command and the preflight
+/// build compile the same feature set.
 fn apply_required_features(
     workspace_root: &Path,
     recipe: &mut Recipe,
@@ -2770,11 +2784,24 @@ fn apply_required_features(
     }
     let metadata = serde_json::from_slice::<serde_json::Value>(&output.stdout)
         .map_err(|error| Error::MergeGateRecipe(format!("cargo metadata is not JSON: {error}")))?;
+    let mut package_features = BTreeMap::<String, BTreeSet<String>>::new();
+    for selector in &recipe.selectors {
+        package_features
+            .entry(selector.package.clone())
+            .or_default()
+            .extend(target_required_features(
+                &metadata,
+                &selector.package,
+                &selector.target,
+            ));
+    }
     recipe.selectors = std::mem::take(&mut recipe.selectors)
         .into_iter()
         .map(|mut selector| {
-            selector.features =
-                target_required_features(&metadata, &selector.package, &selector.target);
+            selector.features = package_features[&selector.package]
+                .iter()
+                .cloned()
+                .collect();
             selector
         })
         .collect();
@@ -4383,7 +4410,7 @@ mod tests {
     }
 
     #[test]
-    fn default_run_prints_recipe_without_invoking_cargo() {
+    fn default_run_prints_recipe_with_only_git_and_metadata_calls() {
         let runner = FakeRunner::new();
         let result = run_with_runner(
             workspace_root(),
@@ -4866,6 +4893,51 @@ mod tests {
             "{output}"
         );
         for line in output.lines().filter(|line| line.contains("-p fsl-source")) {
+            assert!(line.contains("--features quire-extraction"), "{line}");
+        }
+    }
+
+    #[test]
+    fn required_features_apply_to_every_line_of_the_package() {
+        let selector = |target: TestTarget, filter: &str| TestSelector {
+            package: "fsl-source".to_owned(),
+            target,
+            filter: Some(filter.to_owned()),
+            exact: false,
+            skip: Vec::new(),
+            timed: false,
+            threads: None,
+            no_match_is_note: false,
+            features: Vec::new(),
+        };
+        let recipe = Recipe {
+            selectors: BTreeSet::from([
+                selector(TestTarget::Library, "quire::"),
+                selector(TestTarget::Integration("it".to_owned()), "quire_source"),
+            ]),
+            notes: BTreeSet::new(),
+        };
+        let fake = FakeRunner::new();
+        let runner = MetadataRunner { inner: &fake };
+        let output = run_with_verified_main(
+            workspace_root(),
+            &[OsString::from("fixture.rs")],
+            &runner,
+            recipe,
+            MainCheck {
+                head: "h".to_owned(),
+                main: "m".to_owned(),
+                merge_base: "b".to_owned(),
+                overlaps: BTreeSet::new(),
+            },
+        )
+        .expect("recipe");
+        let lines = output
+            .lines()
+            .filter(|line| line.starts_with("cargo test") && line.contains("-p fsl-source"))
+            .collect::<Vec<_>>();
+        assert_eq!(lines.len(), 4, "{output}");
+        for line in lines {
             assert!(line.contains("--features quire-extraction"), "{line}");
         }
     }

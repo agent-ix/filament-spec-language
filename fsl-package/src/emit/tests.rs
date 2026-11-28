@@ -301,7 +301,13 @@ fn emit_checked(package: &CheckedPackage) -> Result<Emission, EmitRefusal> {
 
 fn emit_checked_with_typed_graph(
     package: &CheckedPackage,
-) -> (Emission, (Vec<filament_contract_model::CheckedSemanticNodeV2>, Vec<filament_contract_model::CheckedSourceMapEntry>)) {
+) -> (
+    Emission,
+    (
+        Vec<filament_contract_model::CheckedSemanticNodeV2>,
+        Vec<filament_contract_model::CheckedSourceMapEntry>,
+    ),
+) {
     let mut typed_graph = None;
     let mut observer = |event: crate::test_support::EmitProbeEvent<'_>| {
         if let crate::test_support::EmitProbeEvent::TypedGraph(nodes, map) = event {
@@ -309,9 +315,12 @@ fn emit_checked_with_typed_graph(
         }
     };
     let mut probe = crate::test_support::EmissionProbe::new(&mut observer);
-    let emission = super::emit_checked_with_probe(package, ceiling(), &mut probe)
-        .expect("the package emits");
-    (emission, typed_graph.expect("the observer received the typed graph"))
+    let emission =
+        super::emit_checked_with_probe(package, ceiling(), &mut probe).expect("the package emits");
+    (
+        emission,
+        typed_graph.expect("the observer received the typed graph"),
+    )
 }
 
 /// The entry with an explicit ceiling for a measured large fixture.
@@ -485,11 +494,14 @@ fn operand_slot_numbering_visits_only_identity_paths_in_canonical_order() {
     let expected_rows = rows.clone();
     assert_eq!(nodes[0].body, foreign);
     assert!(!rows[0].contains(&CheckedOperandEntry::Node(99)));
-    let restored = document_nodes(CheckedSemanticGraphV2 {
-        graph_version: GRAPH_V2.into(),
-        nodes,
-        operand_rows: rows,
-    }, &mut NoopEmitProbe)
+    let restored = document_nodes(
+        CheckedSemanticGraphV2 {
+            graph_version: GRAPH_V2.into(),
+            nodes,
+            operand_rows: rows,
+        },
+        &mut NoopEmitProbe,
+    )
     .unwrap();
     assert_eq!(restored[0].body, foreign);
     let mut authored = json!({"semantic_graph": {"nodes": restored}});

@@ -793,7 +793,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=727f4a456995af132b31bcf2a819a5ab1897e17f#727f4a456995af132b31bcf2a819a5ab1897e17f"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=af3244ec0fc18536bbd18908aa26d7bd2045ccb5#af3244ec0fc18536bbd18908aa26d7bd2045ccb5"
 dependencies = [
  "filament-contract-ir",
  "filament-contract-model",
@@ -1391,6 +1391,7 @@ dependencies = [
  "fsl-analyze",
  "fsl-certificate-mutation",
  "fsl-command",
+ "fsl-cst",
  "fsl-eval",
  "fsl-foundation",
  "fsl-package",
