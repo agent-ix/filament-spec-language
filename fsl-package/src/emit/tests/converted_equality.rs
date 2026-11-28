@@ -227,6 +227,85 @@ fn float_equality_schedule_roundtrips_as_float() {
     }
 }
 
+/// A Float64 model field and the exact result of its arithmetic share float
+/// equality semantics without changing the member's wire type identity.
+#[ix_trace_rs::trace(
+    "TC-3005",
+    "FR-056-AC-57",
+    "FSpec-TC-1926",
+    "FSpec-FR-322-AC-31",
+    "FSpec-FR-322-AC-288"
+)]
+#[test]
+fn model_float_member_arithmetic_equality_reads_back_its_float_witness() {
+    use filament_contract_model::NativeJoinBudget;
+    use filament_semantic_value::declaration::EqualitySchedule;
+
+    let mut model: Value = serde_json::from_slice(SPINE_MODEL_DOCUMENT)
+        .expect("the model fixture is JSON");
+    let widget = model["types"]
+        .as_array_mut()
+        .expect("model types")
+        .iter_mut()
+        .find(|declaration| declaration["identity"] == "ix://acme/orders/Widget")
+        .expect("the model declares Widget");
+    let field = widget["fields"]
+        .as_array_mut()
+        .expect("Widget fields")
+        .iter_mut()
+        .find(|field| field["name"] == "code")
+        .expect("Widget declares code");
+    field["typeRef"] = serde_json::json!("ix://filament/native/Float64");
+    let model = crate::emit::tests::wire_bytes(&model).expect("canonical model bytes");
+    let packages = fsl_semantics::model::intake::package_input([model.as_slice()])
+        .expect("the Float64 model package is admitted");
+    let source = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        model M = \"acme/orders\";\n\
+        invariant Probe using v on M::Widget at current { self.code + self.code = self.code }\n";
+    let declarations = assemble_with_models(source.as_bytes(), &packages)
+        .expect("the model member source assembles");
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("exact Float64 member arithmetic checks against the member");
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
+    let wire = wire(&emission);
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in wire["lock"]["required_features"]
+        .as_array()
+        .expect("required features")
+    {
+        evidence.support_feature(feature.as_str().expect("feature name"));
+    }
+    evidence
+        .insert_domain_package_document("acme/orders", model.as_slice())
+        .expect("the model is strict-read evidence");
+    let Read::Verified { admitted, .. } = read_v2(
+        emission.package.bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    ) else {
+        panic!("the model-member package strictly reads back");
+    };
+    let [row] = emission.equality_producer_identity_rows() else {
+        panic!("the model invariant has one equality witness row");
+    };
+    let decision = emission
+        .admitted_equality(
+            &admitted,
+            row.checked_node(),
+            row.occurrence(),
+            &mut NativeJoinBudget::new(1_000_000, 1_000_000),
+        )
+        .expect("the admitted equality has a readable witness");
+    assert_eq!(decision.schedule(), EqualitySchedule::Float);
+}
+
 /// FSpec FR-290: the equality expression's producer identity remains keyed by
 /// its expression occurrence when the Boolean function body also carries
 /// claim and declaration occurrences at the same node and location.
