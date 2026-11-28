@@ -1298,7 +1298,7 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
                     _ => None,
                 })
             },
-            |typed| match typed.reader_failure.as_ref() {
+            |typed| match typed.reader_failure.as_deref() {
                 Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
                     NotAdmitted::HostAllocationFailed(*failure)
                 }

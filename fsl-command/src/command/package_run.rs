@@ -146,7 +146,7 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 #[ix_trace_rs::string_edge]
 fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
-        refusal.reader_failure.as_ref()
+        refusal.reader_failure.as_deref()
     {
         return RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
@@ -159,7 +159,7 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
         };
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
-        refusal.reader_failure.as_ref()
+        refusal.reader_failure.as_deref()
     {
         return RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
@@ -625,7 +625,7 @@ mod reader_failure_tests {
             cause,
             pointer: None,
             identity: None,
-            reader_failure: Some(failure),
+            reader_failure: Some(Box::new(failure)),
         }
     }
 
@@ -1018,7 +1018,10 @@ pub(super) fn admit_files(
                 &std::collections::BTreeMap::new(),
             )
             .map_err(package_refusal)?;
-            let mut budget = limits.native_join_limits().budget();
+            let mut budget = limits
+                .native_join_limits()
+                .budget()
+                .with_read_storage_limit(u64::MAX);
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,

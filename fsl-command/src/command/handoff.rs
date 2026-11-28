@@ -153,7 +153,7 @@ pub(super) fn read_file(
 
 fn package_failure(file: &str, error: fsl_package::PackageAdmissionRefusal) -> RunCause {
     if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
-        error.reader_failure.as_ref()
+        error.reader_failure.as_deref()
     {
         return RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
@@ -166,7 +166,7 @@ fn package_failure(file: &str, error: fsl_package::PackageAdmissionRefusal) -> R
         };
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(catalog_error)) =
-        error.reader_failure.as_ref()
+        error.reader_failure.as_deref()
     {
         return RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
@@ -604,7 +604,7 @@ mod tests {
             cause,
             pointer: None,
             identity: None,
-            reader_failure: Some(reader_failure),
+            reader_failure: Some(Box::new(reader_failure)),
         };
         vec![
             (

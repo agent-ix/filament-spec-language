@@ -35,7 +35,7 @@ pub struct PackageAdmissionRefusal {
     pub identity: Option<String>,
     /// The reader outcome that was not an input judgement, retained as a
     /// typed failure through request and replay routing.
-    pub reader_failure: Option<PackageAdmissionReaderFailure>,
+    pub reader_failure: Option<Box<PackageAdmissionReaderFailure>>,
 }
 
 /// A non-refusal outcome from the checked-package reader.
@@ -124,7 +124,9 @@ fn reader_ceiling_refusal(
             .as_ref()
             .map(|path| path.as_str().to_owned()),
         identity: None,
-        reader_failure: Some(PackageAdmissionReaderFailure::Incomplete(incomplete)),
+        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::Incomplete(
+            incomplete,
+        ))),
     }
 }
 
@@ -139,7 +141,9 @@ fn host_allocation_failed(
         cause: None,
         pointer: None,
         identity: None,
-        reader_failure: Some(PackageAdmissionReaderFailure::HostAllocationFailed(failure)),
+        reader_failure: Some(Box::new(
+            PackageAdmissionReaderFailure::HostAllocationFailed(failure),
+        )),
     }
 }
 
@@ -281,7 +285,9 @@ fn unavailable_catalog_refusal(
         cause: None,
         pointer: None,
         identity: None,
-        reader_failure: Some(PackageAdmissionReaderFailure::CatalogUnavailable(error)),
+        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::CatalogUnavailable(
+            error,
+        ))),
     }
 }
 
@@ -301,7 +307,9 @@ fn budget_incomplete_refusal(
             .as_ref()
             .map(|path| path.as_str().to_owned()),
         identity: None,
-        reader_failure: Some(PackageAdmissionReaderFailure::BudgetIncomplete(incomplete)),
+        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::BudgetIncomplete(
+            incomplete,
+        ))),
     }
 }
 
@@ -319,7 +327,9 @@ fn budget_exhausted_refusal(
         cause: Some(CheckedPackageRefusalCause::InsufficientNextCharge),
         pointer: None,
         identity: None,
-        reader_failure: Some(PackageAdmissionReaderFailure::Exhausted(exhausted)),
+        reader_failure: Some(Box::new(PackageAdmissionReaderFailure::Exhausted(
+            exhausted,
+        ))),
     }
 }
 
@@ -412,7 +422,7 @@ impl PackageAdmissionRefusal {
             .and_then(|cause| cause_spelling(cause).ok())
             .or_else(|| {
                 matches!(
-                    self.reader_failure.as_ref(),
+                    self.reader_failure.as_deref(),
                     Some(PackageAdmissionReaderFailure::CatalogUnavailable(_))
                 )
                 .then_some("operation-catalog-unavailable")
@@ -424,7 +434,7 @@ impl PackageAdmissionRefusal {
     #[must_use]
     pub fn label(&self) -> String {
         if let Some(PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
-            self.reader_failure.as_ref()
+            self.reader_failure.as_deref()
         {
             return format!(
                 "host allocation failed at {:?}, requested {} bytes (consumed {})",
@@ -432,7 +442,7 @@ impl PackageAdmissionRefusal {
             );
         }
         if let Some(PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
-            self.reader_failure.as_ref()
+            self.reader_failure.as_deref()
         {
             return format!("operation-catalog-unavailable: {error}");
         }
@@ -703,7 +713,9 @@ mod host_allocation_tests {
         assert_eq!(refusal.identity, None);
         assert_eq!(
             refusal.reader_failure,
-            Some(PackageAdmissionReaderFailure::HostAllocationFailed(failure))
+            Some(Box::new(
+                PackageAdmissionReaderFailure::HostAllocationFailed(failure)
+            ))
         );
         assert!(refusal.label().contains("Envelope"));
         assert!(refusal.label().contains("32 bytes"));

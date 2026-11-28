@@ -1011,7 +1011,7 @@ impl HandoffSupply<'_> {
 
 #[implements("FR-110-AC-16")]
 fn admission_replay_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> ReplayRefusal {
-    match refusal.reader_failure.as_ref() {
+    match refusal.reader_failure.as_deref() {
         Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
             return ReplayRefusal::HostAllocationFailed(*failure);
         }
@@ -1133,11 +1133,11 @@ mod host_allocation_admission_tests {
                         cause: None,
                         pointer: None,
                         identity: None,
-                        reader_failure: Some(
+                        reader_failure: Some(Box::new(
                             fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(
                                 failure,
                             ),
-                        ),
+                        )),
                     })
                 },
             )
@@ -1179,7 +1179,7 @@ mod host_allocation_admission_tests {
             cause,
             pointer: None,
             identity: None,
-            reader_failure: Some(reader_failure),
+            reader_failure: Some(Box::new(reader_failure)),
         };
         let cases = [
             (

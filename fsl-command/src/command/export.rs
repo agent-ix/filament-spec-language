@@ -596,7 +596,11 @@ fn compile_and_map(
                 &std::collections::BTreeMap::new(),
             )
             .map_err(admission_cause)?;
-            let mut budget = spine_limits.imports.native_join_limits().budget();
+            let mut budget = spine_limits
+                .imports
+                .native_join_limits()
+                .budget()
+                .with_read_storage_limit(u64::MAX);
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 emitted.package().bytes(),
                 &evidence,
@@ -832,7 +836,7 @@ fn assembled(
 /// own catalogued code, typed cause and pointer, and the identity at fault.
 fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
-        refusal.reader_failure.as_ref()
+        refusal.reader_failure.as_deref()
     {
         return RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
@@ -845,7 +849,7 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
         };
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(error)) =
-        refusal.reader_failure.as_ref()
+        refusal.reader_failure.as_deref()
     {
         return RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
