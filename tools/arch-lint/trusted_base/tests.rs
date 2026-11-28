@@ -573,6 +573,7 @@ const fn shared(row: &'static str, item: &'static str) -> Entry {
         rule: Rule::SharedSemantics,
         item,
         takes: "",
+        count: 1,
     }
 }
 
@@ -606,6 +607,80 @@ fn an_entry_covers_its_finding_and_a_stale_entry_fails() {
     );
 }
 
+const fn counted(count: usize) -> Entry {
+    Entry {
+        count,
+        ..shared("S-3", "fsl_eval::probabilistic::step")
+    }
+}
+
+#[trace("FR-1051-AC-23")]
+#[test]
+fn a_call_site_count_that_rises_fails_naming_the_entry_and_both_counts() {
+    const ONE: &[Entry] = &[counted(1)];
+    let policy = Policy {
+        exceptions: SHARED_ROWS,
+        entries: ONE,
+        ..BARE
+    };
+    let fixture = Fixture::new();
+    fixture.checker("pub fn f() {\n    fsl_eval::probabilistic::step();\n}\n");
+    let held = fixture.run(&policy);
+    assert!(held.passed(), "{}", held.report());
+
+    fixture.checker(
+        "pub fn f() {\n    fsl_eval::probabilistic::step();\n    fsl_eval::probabilistic::step();\n}\n",
+    );
+    let outcome = fixture.run(&policy);
+    assert!(!outcome.passed(), "{}", outcome.report());
+    assert!(
+        has(
+            &outcome.findings,
+            "entry S-3 fsl_eval::probabilistic::step: 2 call sites, the recorded count is 1"
+        ),
+        "{}",
+        outcome.report()
+    );
+
+    fixture.checker("pub fn f() {}\n");
+    let fallen = fixture.run(&policy);
+    assert!(fallen.findings.is_empty(), "{}", fallen.report());
+}
+
+#[trace("FR-1051-AC-23")]
+#[test]
+fn an_entry_with_a_count_of_zero_is_stale() {
+    const ZERO: &[Entry] = &[counted(0)];
+    let fixture = Fixture::new();
+    fixture.checker("pub fn f() {\n    fsl_eval::probabilistic::step();\n}\n");
+    let outcome = fixture.run(&Policy {
+        exceptions: SHARED_ROWS,
+        entries: ZERO,
+        ..BARE
+    });
+    assert!(
+        has(
+            &outcome.errors,
+            "stale entry: row S-3 fsl_eval::probabilistic::step has a call-site count of zero"
+        ),
+        "{}",
+        outcome.report()
+    );
+}
+
+#[trace("FR-1051-AC-7", "FR-1051-AC-10")]
+#[test]
+fn every_work_scope_checker_function_is_recorded() {
+    let outcome = check(repository(), &data::FSL).unwrap();
+    let blind: Vec<&String> = outcome
+        .findings
+        .iter()
+        .chain(&outcome.errors)
+        .filter(|line| line.contains("_with_work_scope"))
+        .collect();
+    assert_eq!(blind, Vec::<&String>::new());
+}
+
 #[trace("FR-1051-AC-8")]
 #[test]
 fn wrong_data_is_named() {
@@ -618,6 +693,7 @@ fn wrong_data_is_named() {
             rule: Rule::ProducerCall,
             item: "fsl_eval::probabilistic::step",
             takes: "",
+            count: 1,
         },
         shared("S-14", "fsl_eval::planned::item"),
         Entry {
@@ -625,6 +701,7 @@ fn wrong_data_is_named() {
             rule: Rule::ProducerObject,
             item: "fsl_eval::probabilistic::step",
             takes: "ModelSystem",
+            count: 1,
         },
     ];
     const ROWS: &[ExceptionRow] = &[
@@ -761,6 +838,7 @@ fn settling_code_naming_an_undeclared_checker_function_fails() {
         rule: Rule::ProducerCall,
         item: "fsl_replay::certificate::derive_rank",
         takes: "",
+        count: 1,
     }];
     let outcome = fixture.run(&Policy {
         exceptions: ROWS,

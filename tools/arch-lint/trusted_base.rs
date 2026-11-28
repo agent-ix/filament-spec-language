@@ -99,6 +99,8 @@ pub(crate) struct Entry {
     pub(crate) item: &'static str,
     /// For [`Rule::ProducerObject`], the producer-built type taken.
     pub(crate) takes: &'static str,
+    /// The call sites the entry covers (FR-1051-AC-23).
+    pub(crate) count: usize,
 }
 
 /// The classes of code (FR-1051 "Classes of code"). A crate is named by its

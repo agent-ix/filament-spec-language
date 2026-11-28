@@ -9,6 +9,7 @@ const fn shared(row: &'static str, item: &'static str) -> Entry {
         rule: Rule::SharedSemantics,
         item,
         takes: "",
+        count: 0,
     }
 }
 
@@ -18,6 +19,7 @@ const fn call(row: &'static str, item: &'static str) -> Entry {
         rule: Rule::ProducerCall,
         item,
         takes: "",
+        count: 0,
     }
 }
 
@@ -27,6 +29,7 @@ const fn object(row: &'static str, item: &'static str, takes: &'static str) -> E
         rule: Rule::ProducerObject,
         item,
         takes,
+        count: 0,
     }
 }
 
