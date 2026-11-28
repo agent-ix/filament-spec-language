@@ -1266,7 +1266,15 @@ here. The same refusal, naming the alias as the bounded member, applies where
 such a constant is written into a source position typed by the model alias
 itself (FSpec FR-154-AC-31): the value of a `let` annotated with the alias, an
 argument to a source parameter typed by it, and the body of a source function
-whose result is typed by it. No position is typed `Quantity<u>[min, max]`.
+whose result is typed by it, each also where the type is a `Sequence`, `Set`,
+`Bag`, `OrderedSet` or `Option` of the alias (the element or payload is the
+constant, so `sequence[5 ms, 11 ms]` refuses at `11 ms`); an alias of the alias
+carries the bounds of both. A conjunct `self.f = c` of a postcondition whose
+operation modifies the bounded field `f` is the same position: the constant `c`
+is refused there, and `self.f = c` anywhere else is a comparison and is not. The
+refusal carries `expected`, the bounded type the position takes, spelled
+`Quantity<u>[min, max]` with the tightest bound of each keyword and `*` for an
+absent one. No position is typed `Quantity<u>[min, max]` beyond these.
 
 ## Constraints
 
