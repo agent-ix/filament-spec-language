@@ -310,6 +310,39 @@ fn a_conformance_recording_settles_as_the_source_route() {
     assert_equal(&source, &package);
 }
 
+/// TC-2410 / FR-850-AC-2: seeded small source models settle alike after the
+/// source route and the checked-package route.
+#[trace("TC-2410", "FR-850-AC-2")]
+#[test]
+fn generated_source_and_package_routes_agree() {
+    const SEED: u64 = 0x5145_4C2D_3334_3534;
+    let snapshots = keyed_core_snapshots("0");
+    let items = json!([{"claim": "Flow", "kind": "global-conformance"}]);
+    for index in 0..8_u64 {
+        let predicate = format!("generated_{index}");
+        let argument = if (SEED ^ index.wrapping_mul(0x9E37_79B9)) & 1 == 0 {
+            "true"
+        } else {
+            "false"
+        };
+        let protocol = format!(
+            "function {predicate} using v(x: Boolean): Boolean pure {{ x }}\n{}",
+            order_protocol(true).replace(
+                "send Placed via Order as (placed: Ack) { true }",
+                &format!("send Placed via Order as (placed: Ack) {{ {predicate}({argument}) }}"),
+            )
+        );
+        let (source, package) = both_routes_for_unit_with_snapshots(
+            &format!("generated-source-package-{SEED}-{index}"),
+            &protocol,
+            items.clone(),
+            &snapshots,
+            None,
+        );
+        assert_equal(&source, &package);
+    }
+}
+
 /// FR-125-AC-13 and FR-990: the source and checked-package conformance routes
 /// both report the hand-computed NoInstance cause for an empty admitted set.
 #[trace("TC-2410", "FR-125-AC-13", "FR-990-AC-11")]
