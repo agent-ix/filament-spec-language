@@ -83,6 +83,8 @@ pub use relationships::{
     unknown_snapshot_relationship, ReadError as RelationshipReadError, RelationshipSelection,
 };
 mod subject;
+#[cfg(feature = "test-support")]
+pub use lifecycle::package_with_temporal_selections_and_probe;
 pub use lifecycle::{
     admit_parsed_unit_list, check, check_units, check_units_with_integer_division,
     check_units_with_refinement_internals, check_with_execution_points,
@@ -100,8 +102,6 @@ pub use lifecycle::{
     ProfileCheckInputs, ProtocolCheckSite, SourceInputs, TypeDeclaration, TypeReport,
     TypeRequirement,
 };
-#[cfg(feature = "test-support")]
-pub use lifecycle::package_with_temporal_selections_and_probe;
 pub(crate) use lifecycle::{
     check_for_continuation, check_units_with_options, parse_for_continuation, ContinuationInputs,
     ExternalPackageBytes, UnitCheckOptions,
@@ -795,6 +795,9 @@ impl CompileRefusal {
                 | Setting::ExactProbMaxRationalBits
                 | Setting::ExactProbMaxPolicyIterations
                 | Setting::ExactProbMaxWitnessPaths
+                | Setting::ExactProbMaxClocks
+                | Setting::ExactProbMaxClockScale
+                | Setting::ExactProbMaxClockCap
                 | Setting::StatisticalMaxSamples
                 | Setting::StatisticalMaxDraws
                 | Setting::StatisticalMaxCycleSteps

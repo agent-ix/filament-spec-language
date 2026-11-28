@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_exact::Cancel;
+use fsl_foundation::wire_format::WireFormat;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -440,7 +441,7 @@ impl Generated {
                 .map(|claim| json!({"claim": claim})),
         );
         let request = json!({
-            "format": "native-analyze/1",
+            "format": WireFormat::AnalyzeRequest.as_str(),
             "request": {
                 "program": {"source": {"file": "flow.fsl", "authority": "fsl-flow", "identity": "generated-flow", "document": "Flow", "formal_revision": 1}},
                 "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "model.json", "authority": "fsl-flow", "identity": "generated-model", "document": "FlowModel", "formal_revision": 1}}],

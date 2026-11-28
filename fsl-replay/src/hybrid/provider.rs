@@ -15,12 +15,12 @@ use serde_json::Value;
 
 use super::{SolverBudget, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop};
 use crate::hybrid_replay::{
-    CertificateRefusal, Expect, ExpressionSite, HybridCertificate, HybridCounterexample,
-    RefusalCode, TermLocus, read_certificate,
+    read_certificate, CertificateRefusal, Expect, ExpressionSite, HybridCertificate,
+    HybridCounterexample, RefusalCode, TermLocus,
 };
 use crate::proof_result::{
-    InconclusiveCause, PluginResultRefusal, ProofBasis, ValueFault, read_plugin_basis,
-    read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause_over,
+    read_plugin_basis, read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause_over,
+    InconclusiveCause, PluginResultRefusal, ProofBasis, ValueFault,
 };
 
 /// One hybrid item's solve request (FR-750): the checked claim and the model

@@ -316,6 +316,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::MalformedMember(_)
             | Document::Malformed
             | Document::MissingMember(_)
+            | Document::MissingMemberAt { .. }
+            | Document::UnknownMember { .. }
             | Document::Noncanonical
             | Document::IdentityMismatch
             | Document::ObjectiveMismatch
@@ -462,4 +464,48 @@ fn main() {
         std::process::exit(3);
     }
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_replay::{ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus};
+
+    fn locus(member: &str) -> ProbabilityDocumentWireLocus {
+        ProbabilityDocumentWireLocus {
+            path: vec![ProbabilityDocumentPathSegment::Member(member.into())],
+        }
+    }
+
+    /// A closed-profile wire defect refuses with no accepted evidence, like
+    /// `MissingMember`, and the reason carries the structured locus.
+    #[test]
+    fn a_missing_member_at_a_locus_is_refused_with_its_locus() {
+        let value = source_failure(ProbabilitySourceError::Document(
+            ProbabilityDocumentError::MissingMemberAt {
+                locus: locus("objective"),
+            },
+        ))
+        .unwrap();
+        assert_eq!(value["status"], "refused");
+        assert!(value["reason"].as_str().unwrap().contains("objective"));
+        assert!(value["reason"].as_str().unwrap().contains("missing"));
+        assert!(value["limit"].is_null());
+        assert!(value.get("at").is_none());
+    }
+
+    #[test]
+    fn an_unknown_member_at_a_locus_is_refused_with_its_locus() {
+        let value = source_failure(ProbabilitySourceError::Document(
+            ProbabilityDocumentError::UnknownMember {
+                locus: locus("unexpected"),
+            },
+        ))
+        .unwrap();
+        assert_eq!(value["status"], "refused");
+        assert!(value["reason"].as_str().unwrap().contains("unexpected"));
+        assert!(value["reason"].as_str().unwrap().contains("unknown"));
+        assert!(value["limit"].is_null());
+        assert!(value.get("at").is_none());
+    }
 }

@@ -38,7 +38,7 @@ const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
         "fsl-analyze/tests/it_refinement_cx1.rs",
     ),
 ];
-const USAGE: &str = "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] [--affected] [--run --jobs N --owner <owner> --ticket <ticket> --class <class>] <changed-path>...";
+const USAGE: &str = "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] [--affected [--requirement-tests]] [--run --jobs N --owner <owner> --ticket <ticket> --class <class>] <changed-path>...";
 const BUILD_INPUT_PATHS: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
@@ -1336,8 +1336,16 @@ impl CommandRunner for SystemCommandRunner {
 /// fails closed.
 /// `--run` executes the recipe through bounded ix-build leases and resumes
 /// successful results for this head. `--affected` retains commands in the
-/// PR's dependency and trace closure; full selection remains the default.
-#[implements("NFR-142-AC-1", "NFR-142-AC-11", "NFR-142-AC-12", "NFR-142-AC-13")]
+/// PR's dependency and trace closure; `--requirement-tests` further narrows
+/// test selectors to exact criterion verifier claims. Full selection remains
+/// the default.
+#[implements(
+    "NFR-142-AC-1",
+    "NFR-142-AC-11",
+    "NFR-142-AC-12",
+    "NFR-142-AC-13",
+    "NFR-142-AC-14"
+)]
 pub fn run(workspace_root: &Path, operands: &[OsString]) -> Result<String> {
     let (selected_root, selected_operands) = select_workspace(workspace_root, operands)?;
     let (options, mut selected_operands) = driver::Options::parse(&selected_operands)?;

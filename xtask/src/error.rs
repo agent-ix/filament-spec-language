@@ -330,6 +330,19 @@ pub enum Error {
         /// The missing member.
         what: &'static str,
     },
+    /// FR-272-AC-9: the file that owns a wire type does not resolve to exactly
+    /// one scanned file, so the wire rules cannot be applied.
+    #[error("canonical-types: the owner of `{owner}` (module `{module}` of crate `{krate}`) resolves to {found} scanned files, not one")]
+    CanonicalTypesWireOwner {
+        /// The wire type whose owner file is sought.
+        owner: String,
+        /// The crate the type's path names.
+        krate: String,
+        /// The module path inside the crate.
+        module: String,
+        /// How many scanned files the path resolves to.
+        found: usize,
+    },
     /// FR-761: an input file could not be read.
     #[error("consumer-facades: cannot read {path}: {source}")]
     ConsumerFacadesRead {
@@ -513,7 +526,8 @@ impl Error {
             Self::CanonicalTypesSpawn { .. }
             | Self::CanonicalTypesCargoMetadata { .. }
             | Self::CanonicalTypesMetadataJson { .. }
-            | Self::CanonicalTypesMetadata { .. } => Code::Metadata,
+            | Self::CanonicalTypesMetadata { .. }
+            | Self::CanonicalTypesWireOwner { .. } => Code::Metadata,
             Self::ConsumerFacadesRead { .. }
             | Self::ConsumerFacadesInventoryMissing(_)
             | Self::ConsumerFacadesJson { .. }

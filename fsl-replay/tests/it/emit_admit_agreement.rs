@@ -17,6 +17,10 @@
 //! provide and are not written here.
 use std::collections::BTreeMap;
 
+#[path = "../../../tests/support/catalog_bound_mutations.rs"]
+#[allow(dead_code)]
+mod catalog_bound_mutations;
+
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2,
@@ -55,6 +59,20 @@ fn emit(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
     )?
     .into_value();
     Ok(spine::package(&checked, PackageLimits::default(), &cancel)?.into_value())
+}
+
+fn admit_with_catalog(
+    bytes: &[u8],
+    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    limits: fsl_package::V2ReadLimits,
+) -> Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal> {
+    let evidence = fsl_package::checked_package_evidence(&BTreeMap::new(), &BTreeMap::new())
+        .expect("empty evidence admits");
+    let mut budget = limits
+        .native_join_limits()
+        .budget()
+        .with_read_storage_limit(u64::MAX);
+    fsl_package::admit_checked_package_with_catalog(bytes, &evidence, catalog, limits, &mut budget)
 }
 
 fn read(emitted: &EmittedUnit) -> CheckedPackageDispatchResult {
@@ -163,56 +181,9 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         .expect("floor law authority")
         .to_owned();
 
-    fn replace_pair(
-        value: &mut serde_json::Value,
-        old_authority: &str,
-        old_identity: &str,
-        new_authority: &str,
-        new_identity: &str,
-    ) -> usize {
-        match value {
-            serde_json::Value::Object(object) => {
-                let matched = object.get("authority").and_then(serde_json::Value::as_str)
-                    == Some(old_authority)
-                    && object.get("identity").and_then(serde_json::Value::as_str)
-                        == Some(old_identity);
-                if matched {
-                    object.insert("authority".to_owned(), new_authority.into());
-                    object.insert("identity".to_owned(), new_identity.into());
-                }
-                usize::from(matched)
-                    + object
-                        .values_mut()
-                        .map(|child| {
-                            replace_pair(
-                                child,
-                                old_authority,
-                                old_identity,
-                                new_authority,
-                                new_identity,
-                            )
-                        })
-                        .sum::<usize>()
-            }
-            serde_json::Value::Array(values) => values
-                .iter_mut()
-                .map(|child| {
-                    replace_pair(
-                        child,
-                        old_authority,
-                        old_identity,
-                        new_authority,
-                        new_identity,
-                    )
-                })
-                .sum(),
-            _ => 0,
-        }
-    }
-
     let mut paired = original.clone();
     assert!(
-        replace_pair(
+        catalog_bound_mutations::replace_definition_pair(
             &mut paired,
             &floor_authority,
             floor_identity,
@@ -249,7 +220,7 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
 
     let mut unlisted_pair = original.clone();
     assert!(
-        replace_pair(
+        catalog_bound_mutations::replace_definition_pair(
             &mut unlisted_pair,
             &floor_authority,
             floor_identity,
@@ -275,6 +246,25 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         refusal.cause,
         Some(filament_contract_model::CheckedPackageRefusalCause::OperationLawMismatch)
     );
+    let catalog_refusal = admit_with_catalog(
+        &unlisted_bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("paired uncatalogued law mutation must retain its operation-law refusal");
+    assert_eq!(catalog_refusal.code, fsl_foundation::Code::InvalidPackage);
+    assert_eq!(
+        catalog_refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::OperationLawMismatch)
+    );
+    assert!(
+        catalog_refusal
+            .pointer
+            .as_deref()
+            .is_some_and(|path| path.ends_with("/operation/laws/0/definition")),
+        "{}",
+        catalog_refusal.pointer.as_deref().unwrap_or("<no pointer>")
+    );
 
     let mut lock_only = original;
     let row = lock_only["lock"]["definition_selections"]
@@ -297,6 +287,113 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     assert_eq!(
         refusal.cause,
         Some(filament_contract_model::CheckedPackageRefusalCause::OperationLawUnselected)
+    );
+}
+
+/// FR-110-AC-16: a catalog-bound package read locates an unknown law at its lock row.
+#[test]
+#[trace("FR-110-AC-16", "TC-3217")]
+fn catalog_bound_package_reader_rejects_unknown_law_at_lock_row() {
+    const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile d = \"filament.value.integer-division.floor/v1\";\nfunction q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\n";
+    let emitted = emit(SOURCE).expect("emit floor law package");
+    admit_with_catalog(
+        emitted.package().bytes(),
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect("the unchanged floor package remains admitted");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(emitted.package().bytes()).expect("package JSON");
+    let selections = value["lock"]["definition_selections"]
+        .as_array_mut()
+        .expect("definition selections");
+    let (index, row) = selections
+        .iter_mut()
+        .enumerate()
+        .find(|(_, row)| {
+            row["identity"] == fsl_replay::DefinitionRole::IntegerDivisionFloor.identity()
+        })
+        .expect("floor law row");
+    row["identity"] = "filament.value.integer-division.ceiling/v1".into();
+    let bytes = serde_json::to_vec(&value).expect("serialize lock-only mutation");
+    let refusal = admit_with_catalog(
+        &bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("unknown law must be refused by the catalog-bound reader");
+    assert_eq!(refusal.code, fsl_foundation::Code::UnknownProfile);
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::UnsupportedSelection)
+    );
+    assert_eq!(
+        refusal.pointer.as_deref(),
+        Some(format!("/lock/definition_selections/{index}").as_str())
+    );
+
+    let mut two_defects = value.clone();
+    assert_ne!(index, 0, "the floor law follows the header selections");
+    two_defects["lock"]["definition_selections"][0]["identity"] =
+        "test:uncatalogued-first-row".into();
+    two_defects["lock"]["definition_selections"][index]["authority"] = "another-authority".into();
+    let bytes = serde_json::to_vec(&two_defects).expect("serialize two defects");
+    let refusal = admit_with_catalog(
+        &bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("the first bad definition row must win");
+    assert_eq!(refusal.code, fsl_foundation::Code::UnknownProfile);
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::UnsupportedSelection)
+    );
+    assert_eq!(
+        refusal.pointer.as_deref(),
+        Some("/lock/definition_selections/0")
+    );
+
+    let mut wrong_authority = value.clone();
+    wrong_authority["lock"]["definition_selections"][index]["authority"] =
+        "another-authority".into();
+    let bytes = serde_json::to_vec(&wrong_authority).expect("serialize authority mutation");
+    let refusal = admit_with_catalog(
+        &bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("unknown law authority must be refused");
+    assert_eq!(refusal.code, fsl_foundation::Code::UnknownProfile);
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::UnsupportedSelection)
+    );
+    assert_eq!(
+        refusal.pointer.as_deref(),
+        Some(format!("/lock/definition_selections/{index}").as_str())
+    );
+
+    let mut wrong_role = value;
+    wrong_role["lock"]["definition_selections"][index]["identity"] =
+        fsl_semantics::value::layer::HeaderLayer::ValueComplete
+            .identity()
+            .into();
+    let bytes = serde_json::to_vec(&wrong_role).expect("serialize layer-role mutation");
+    let refusal = admit_with_catalog(
+        &bytes,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        fsl_package::V2ReadLimits::bounded(u64::MAX),
+    )
+    .expect_err("layer identity in a law row must be refused");
+    assert_eq!(refusal.code, fsl_foundation::Code::UnknownProfile);
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::WrongSelectionRole)
+    );
+    assert_eq!(
+        refusal.pointer.as_deref(),
+        Some(format!("/lock/definition_selections/{index}").as_str())
     );
 }
 
@@ -427,7 +524,14 @@ fn corrupted_package_is_refused() {
             CheckedPackageDispatchResult::AdmittedV2(package) => {
                 if format!("{package:?}") == original {
                     same += 1;
-                    eprintln!("admitted although corrupted, reads back equal, at {at}: {:?} -> {:?} in {:?}", bytes[at] as char, corrupt[at] as char, String::from_utf8_lossy(&bytes[at.saturating_sub(40)..(at + 40).min(bytes.len())]));
+                    eprintln!(
+                        "admitted although corrupted, reads back equal, at {at}: {:?} -> {:?} in {:?}",
+                        bytes[at] as char,
+                        corrupt[at] as char,
+                        String::from_utf8_lossy(
+                            &bytes[at.saturating_sub(40)..(at + 40).min(bytes.len())]
+                        )
+                    );
                 } else {
                     different.push((at, corrupt));
                 }

@@ -9,6 +9,7 @@
 
 use fsl_analyze::analyze::AnalyzeRecord;
 use fsl_replay::{ProofBasis, TerminalValue};
+use ix_trace_rs::trace;
 
 use super::{settle, PROFILES};
 use crate::timed_world::{self, World};
@@ -233,5 +234,55 @@ fn the_tickets_claims_are_refuted() {
             .map(|(_, _, formula)| (*formula, "refuted".to_owned()))
             .collect::<Vec<_>>();
         assert_eq!(observed, expected);
+    }
+}
+
+/// FR-196-AC-22: the producer and the checker read one rule for which claims
+/// are plain deadline monitors. A claim the producer takes as plain must get
+/// the checker's plain-LCD scale and tail rule, and one it does not must keep
+/// the grid walk; a one-sided change makes the certificate rejected, which
+/// settles `Inconclusive` instead of a verdict. A plain window, an `until` and
+/// a window opening later, each on both sides. A nested monitor is held off
+/// the strict grid walk on both sides until QSL-3324's window monitor, and
+/// settles `incomplete` with no verdict; the wiring commit that removes that
+/// guard returns it to the verdict list.
+#[trace("FR-196-AC-22")]
+#[test]
+fn plain_and_non_plain_claims_are_certified_by_the_matching_checker_rule() {
+    let formulas = [
+        "eventually[0 ms, 3 ms] holds(c.late)",
+        "always[0 ms, 3 ms] holds(not c.late)",
+        "holds(not c.late) until[0 ms, 3 ms] holds(c.late)",
+        "eventually[1 ms, 2 ms] holds(c.late)",
+        "always[2 ms, 3 ms] holds(not c.late)",
+    ];
+    let nested = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
+    let claims = formulas
+        .iter()
+        .enumerate()
+        .flat_map(|(index, formula)| {
+            [
+                (format!("Low{index}"), ">= 0.001".to_owned(), *formula),
+                (format!("High{index}"), "<= 0.999".to_owned(), *formula),
+            ]
+        })
+        .chain([
+            ("LowNested".to_owned(), ">= 0.001".to_owned(), nested),
+            ("HighNested".to_owned(), "<= 0.999".to_owned(), nested),
+        ])
+        .collect::<Vec<_>>();
+    let world = one_step(UNFORCED, &claims);
+    for (index, formula) in formulas.iter().enumerate() {
+        for side in ["Low", "High"] {
+            let settled = outcome(&settle(&world, &format!("{side}{index}")));
+            assert!(
+                settled == "refuted" || settled.starts_with("proved "),
+                "{side} {formula}: {settled}"
+            );
+        }
+    }
+    for side in ["Low", "High"] {
+        let settled = outcome(&settle(&world, &format!("{side}Nested")));
+        assert_eq!(settled, "Incomplete(UnresolvedDynamics)", "{side} {nested}");
     }
 }
