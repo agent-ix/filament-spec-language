@@ -857,8 +857,7 @@ fn step_for_step_value(
 /// FR-1030-AC-1: the exit code of a transfer run is 0 when every clause's
 /// transfer settled `proved`, and 22 otherwise.
 #[implements("FR-1030-AC-1")]
-fn transfer_exit_code(values: impl Iterator<Item = PlannerValue>) -> u8 {
-    let mut values = values;
+fn transfer_exit_code(mut values: impl Iterator<Item = PlannerValue>) -> u8 {
     if values.all(|value| value == PlannerValue::Proved) {
         0
     } else {
