@@ -3981,90 +3981,13 @@ impl CheckCause {
                 Code::UnsupportedConstruct
             }
             Self::UntypedMember(_) => Code::IllTyped,
-            Self::StateModel(cause) => match &cause.cause {
-                Self::UnknownField { .. } => Code::MissingDeclaration,
-                inner @ (Self::TypeCheckAllocation(_)
-                | Self::TypeCheckCapacity(_)
-                | Self::ProfileProhibitedOperator(_)
-                | Self::LayerEquality { .. }
-                | Self::StateModel(_)
-                | Self::TypeInvariant(_)
-                | Self::Probabilistic(_)
-                | Self::RewardEvaluation(_)
-                | Self::Terminal(_)
-                | Self::TerminalWithoutObjectType { .. }
-                | Self::UntypedMember(_)
-                | Self::Abstraction(_)
-                | Self::Extension(_)
-                | Self::Refinement(_)
-                | Self::RefinementNotEmitted { .. }
-                | Self::TimedNotChecked { .. }
-                | Self::PlanUnsupported { .. }
-                | Self::PlanUnknownField { .. }
-                | Self::SynthesisUnboundedDomain { .. }
-                | Self::PlanUnboundedParameter { .. }
-                | Self::ModelConformance(_)
-                | Self::ModelIncomplete(_)
-                | Self::TypeAdmission { .. }
-                | Self::EmptyPackage { .. }
-                | Self::UnitBound { .. }
-                | Self::IllTyped(_)
-                | Self::NullExpression
-                | Self::UndeclaredVariantCase { .. }
-                | Self::OperandTypeMismatch { .. }
-                | Self::WrongSnapshot(_)
-                | Self::MissingName(_)
-                | Self::ExecutionPointBinding(_)
-                | Self::ClockReadingCall(_)
-                | Self::DuplicateClockDeclaration(_)
-                | Self::AmbiguousClockDeclaration(_)
-                | Self::MissingQualifiedName(_)
-                | Self::UnresolvedUnitName { .. }
-                | Self::MissingSegment { .. }
-                | Self::MissingSelf
-                | Self::AmbiguousName { .. }
-                | Self::AmbiguousMember(_)
-                | Self::ReservedSlotName(_)
-                | Self::AmbiguousQualified(_)
-                | Self::UnsupportedNavigation(_)
-                | Self::ObjectReadInValueInvariant
-                | Self::PopulationFormOutsideRefinement
-                | Self::PopulationFormNotChecked { .. }
-                | Self::IntegerOutsideI128(_)
-                | Self::MalformedUuidLiteral { .. }
-                | Self::TextLiteralOutsideBounds { .. }
-                | Self::ReferenceLiteralTypeMismatch { .. }
-                | Self::EmptyReferenceLiteralKey { .. }
-                | Self::IdentityObservingForm(_)
-                | Self::NonBooleanRoot
-                | Self::UnitMismatch
-                | Self::UnanchoredResult { .. }
-                | Self::Unproved(_)
-                | Self::SumCase(_)
-                | Self::UnprovedDecrease { .. }
-                | Self::ResourceExhausted(_)
-                | Self::IeeeProfileNotAdmitted
-                | Self::ReservedIntrinsicConflict(_)
-                | Self::UnrepresentableBound
-                | Self::DefinitionCycle { .. }
-                | Self::DuplicateVerificationStep { .. }
-                | Self::VerificationPlanBoundZero { .. }
-                | Self::VerificationPlanInapplicableMethod { .. }
-                | Self::InvalidDispatchDeclaration(_)
-                | Self::MissingSelection { .. }
-                | Self::UnsupportedFeature { .. }
-                | Self::InternalFault(_)
-                | Self::NodePreimage(_)
-                | Self::Identity(_)
-                | Self::ProtocolAnchor(_)
-                | Self::ProtocolReference(_)
-                | Self::Temporal(_)
-                | Self::Hyper(_)
-                | Self::StateGraph(_)
-                | Self::Hybrid(_)
-                | Self::ProtocolObligation(_)
-                | Self::DispatchLink(_)) => inner.code(),
-            },
+            Self::StateModel(cause) => {
+                if let Self::UnknownField { .. } = &cause.cause {
+                    Code::MissingDeclaration
+                } else {
+                    cause.cause.code()
+                }
+            }
             Self::TypeInvariant(cause) => cause.cause.code(),
             Self::Terminal(cause) => cause.cause.code(),
             Self::TerminalWithoutObjectType { .. }
@@ -4405,6 +4328,29 @@ impl SemanticCheckRefusal {
 mod tests {
     use super::{CheckCause, CheckingLimitKind, CheckingStage, KeyFault, Setting, StageLimitCause};
     use fsl_foundation::diagnostic::Code;
+    use ix_trace_rs::trace;
+
+    /// A state-model refusal reports the code of the cause it wraps, except
+    /// an unknown field, which is a missing declaration there.
+    #[test]
+    #[trace("FR-363-AC-9")]
+    fn state_model_refusal_maps_its_inner_cause() {
+        use crate::check::state_model::StateModelRefusal;
+
+        let wrap = |cause| {
+            CheckCause::StateModel(Box::new(StateModelRefusal {
+                cause,
+                receiver: None,
+            }))
+        };
+        let unknown_field = CheckCause::UnknownField {
+            owner: "Owner".into(),
+            field: "field".into(),
+            span: None,
+        };
+        assert_eq!(wrap(unknown_field).code(), Code::MissingDeclaration);
+        assert_eq!(wrap(CheckCause::NullExpression).code(), Code::IllTyped);
+    }
 
     /// Clippy's `result_large_err` default threshold: an `Err` type of this
     /// many bytes or more is reported at every function and closure that
