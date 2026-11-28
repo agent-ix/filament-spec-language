@@ -21,6 +21,7 @@ mod liveness_support;
 mod long_run_support;
 mod prob_world;
 mod probabilistic_request_support;
+mod probability_forgery_support;
 mod provider_schema_support;
 mod relation_claims_support;
 mod source_value_support;
@@ -69,6 +70,7 @@ mod package_probabilistic_source;
 mod probabilistic_replay;
 mod probabilistic_request_items;
 mod probability_from_source;
+mod probability_value_guard;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod reward_evaluator_port;
