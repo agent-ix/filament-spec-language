@@ -314,6 +314,7 @@ fn requests_for(
         emit: limits.package.emit(),
     };
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
+    let subject = checker(package, &simulation);
     let binding = fsl_replay::claim_binding(&system, claim).unwrap();
     if let Some(over) = claim.over.as_ref() {
         if matches!(
@@ -365,15 +366,8 @@ fn requests_for(
             evidence.item,
             fsl_replay::probabilistic_claim_identity(claim).unwrap()
         );
-        let fsl_replay::ProbabilityWitnessReplay::Reproduced(replayed) =
-            fsl_replay::replay_probabilistic_witness(
-                package,
-                &system,
-                &evidence.item,
-                evidence,
-                &exact,
-                &cancel,
-            )
+        let fsl_replay::ProbabilityWitnessReplay::Reproduced(replayed) = subject
+            .replay_witness(&evidence.item, evidence, &exact, &cancel)
             .expect("the retained native evidence independently replays")
         else {
             panic!("native refutation evidence must reproduce");
@@ -639,7 +633,7 @@ pub(super) fn check_kernel_document(
     let snapshots = [(initial.clone(), snapshot)].into_iter().collect();
     let universe = &request["universes"][0];
     let stages = SpineLimits::default();
-    let system = fsl_eval::simulation::model::ModelSystem::new(ModelSimulationRequest {
+    let simulation = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
         packages: &packages,
         normalization: stages.model,
@@ -666,8 +660,8 @@ pub(super) fn check_kernel_document(
         },
         meter: fsl_replay::AccountingLimits::default().0,
         emit: stages.package.emit(),
-    })
-    .unwrap();
+    };
+    let subject = checker(checked.package(), &simulation);
     let claims = checked.package().graph().probabilistic_model().claims();
     let item = fsl_replay::probabilistic_claim_identity(
         checked
@@ -678,14 +672,36 @@ pub(super) fn check_kernel_document(
             .unwrap(),
     )
     .unwrap();
-    fsl_replay::check_probability_certificate_document(
-        &system,
+    subject.check_document(
         claims,
         &item,
         request["certificate"].as_str().unwrap().as_bytes(),
         document_limits(request),
         cancel,
     )
+}
+
+/// The checker subject of `package` over the subject fields of `simulation`.
+pub(super) fn checker<'p>(
+    package: &'p fsl_package::CheckedPackage,
+    simulation: &ModelSimulationRequest<'p>,
+) -> fsl_replay::ProbabilityCheckSubject<'p> {
+    fsl_replay::ProbabilityCheckSubject::from_checked(
+        package,
+        fsl_replay::ProbabilitySubjectInput {
+            packages: simulation.packages,
+            normalization: simulation.normalization,
+            snapshots: simulation.snapshots,
+            initial: simulation.initial.clone(),
+            universes: simulation.universes.clone(),
+            observation: simulation.observation,
+            expansion: simulation.expansion,
+            meter: simulation.meter,
+            emit: simulation.emit,
+        },
+        &Cancel::new(),
+    )
+    .expect("the checker subject admits")
 }
 
 pub(super) fn run(request: &Value) -> (i32, Value) {

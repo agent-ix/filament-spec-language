@@ -105,7 +105,7 @@ fn compile_source(
 fn proof_request_with(
     claim: &str,
     inspect: impl FnOnce(
-        &ModelSystem<'_>,
+        &fsl_replay::ProbabilityCheckSubject<'_>,
         &[fsl_semantics::check::CheckedProbabilisticClaim],
         &ObligationIdentity,
         &[u8],
@@ -119,7 +119,7 @@ fn proof_request_with(
 fn proof_source_request(
     source: &str,
     inspect: impl FnOnce(
-        &ModelSystem<'_>,
+        &fsl_replay::ProbabilityCheckSubject<'_>,
         &[fsl_semantics::check::CheckedProbabilisticClaim],
         &ObligationIdentity,
         &[u8],
@@ -170,6 +170,7 @@ fn proof_source_request(
         emit: limits.package.emit(),
     };
     let system = ModelSystem::new(simulation.clone()).unwrap();
+    let subject = super::bounded::checker(package, &simulation);
     let engines = Engines::fsl().unwrap();
     let mut records = analyze_items(
         &engines,
@@ -262,7 +263,7 @@ fn proof_source_request(
     );
     let certificate = retained.to_vec();
     inspect(
-        &system,
+        &subject,
         package.graph().probabilistic_model().claims(),
         &item,
         &certificate,
@@ -293,14 +294,12 @@ fn source_request(source: &str, item: &ObligationIdentity, certificate: String) 
 #[test]
 fn cancelling_at_every_observed_document_graph_and_arithmetic_poll_returns_no_acceptance() {
     use filament_exact::CancelCause;
-    use fsl_replay::{check_probability_certificate_document, ExactProbabilityCertificateCheck};
+    use fsl_replay::ExactProbabilityCertificateCheck;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, OnceLock};
 
-    proof_request_with(CLAIM, |system, claims, item, bytes, limits| {
-        let check = |cancel: &Cancel| {
-            check_probability_certificate_document(system, claims, item, bytes, limits, cancel)
-        };
+    proof_request_with(CLAIM, |subject, claims, item, bytes, limits| {
+        let check = |cancel: &Cancel| subject.check_document(claims, item, bytes, limits, cancel);
         let live = Cancel::new();
         let _counting = live.count_charges();
         assert!(matches!(
@@ -1270,11 +1269,8 @@ fn alter_long_run_keys(document: &mut Value, change: impl Fn(&mut Value)) {
 #[trace("TC-1401", "FR-201-AC-29")]
 #[test]
 fn long_run_foreign_and_model_only_keys_cannot_alias_the_checked_subject() {
-    use fsl_replay::{
-        check_probability_certificate_document, read_long_run_probability_certificate,
-        ProbabilityDocumentError as Error,
-    };
-    let original = proof_request_with(LONG_RUN, |system, claims, item, bytes, limits| {
+    use fsl_replay::{read_long_run_probability_certificate, ProbabilityDocumentError as Error};
+    let original = proof_request_with(LONG_RUN, |subject, claims, item, bytes, limits| {
         let original: Value = serde_json::from_slice(bytes).unwrap();
         for shape in [
             "foreign binding",
@@ -1314,14 +1310,7 @@ fn long_run_foreign_and_model_only_keys_cannot_alias_the_checked_subject() {
                     "{shape} must reach semantic checking"
                 );
                 assert_eq!(
-                    check_probability_certificate_document(
-                        system,
-                        claims,
-                        item,
-                        &bytes,
-                        limits,
-                        &Cancel::new()
-                    ),
+                    subject.check_document(claims, item, &bytes, limits, &Cancel::new()),
                     Err(Error::ObjectiveMismatch),
                     "{shape}"
                 );
