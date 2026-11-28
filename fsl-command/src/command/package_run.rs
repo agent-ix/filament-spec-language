@@ -603,149 +603,6 @@ fn execute_clause(
     output::clause_report(report, &work.selection)
 }
 
-#[cfg(test)]
-mod reader_failure_tests {
-    use super::{package_refusal, RunCause};
-    use filament_contract_model::{
-        CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
-        CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
-        CheckedPackageRefusalCause, NativeJoinLocus, NativeJoinLocusSource,
-        PackageReadDeniedCharge, PackageReadResource, PackageReadStage,
-    };
-    use fsl_foundation::Code;
-    use fsl_package::{
-        PackageAdmissionReaderFailure as Failure, PackageAdmissionRefusal as Refusal,
-    };
-    use ix_trace_rs::trace;
-
-    fn refusal(failure: Failure, code: Code, cause: Option<CheckedPackageRefusalCause>) -> Refusal {
-        Refusal {
-            limit: None,
-            code,
-            cause,
-            pointer: None,
-            identity: None,
-            reader_failure: Some(Box::new(failure)),
-        }
-    }
-
-    fn reader_failures() -> Vec<(&'static str, Refusal, Code, Option<&'static str>)> {
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-            form: "package_bytes",
-        };
-        let denied = PackageReadDeniedCharge {
-            resource: PackageReadResource::Work,
-            amount: 1,
-        };
-        vec![
-            (
-                "catalog unavailable",
-                refusal(
-                    Failure::CatalogUnavailable(CatalogReadError::new(
-                        "operations[0].kind",
-                        "injected catalog failure",
-                    )),
-                    Code::RuntimeInvariant,
-                    None,
-                ),
-                Code::RuntimeInvariant,
-                Some("operation-catalog-unavailable"),
-            ),
-            (
-                "reader incomplete",
-                refusal(
-                    Failure::Incomplete(CheckedPackageIncomplete {
-                        limit_kind: CheckedPackageLimit::Bytes,
-                        limit: 1,
-                        consumed: 1,
-                        path: None,
-                    }),
-                    Code::ResourceExhausted,
-                    None,
-                ),
-                Code::ResourceExhausted,
-                None,
-            ),
-            (
-                "budget incomplete",
-                refusal(
-                    Failure::BudgetIncomplete(CheckedPackageBudgetIncomplete {
-                        denied: PackageReadDeniedCharge {
-                            resource: PackageReadResource::Work,
-                            amount: 1,
-                        },
-                        limit: 0,
-                        consumed: 0,
-                        path: None,
-                    }),
-                    Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-                ),
-                Code::StageLimitExceeded,
-                Some("insufficient-next-charge"),
-            ),
-            (
-                "diagnostic budget exhausted",
-                refusal(
-                    Failure::Exhausted(CheckedPackageReadExhausted {
-                        denied,
-                        configured_bound: 0,
-                        locus,
-                        pending: None,
-                    }),
-                    Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-                ),
-                Code::StageLimitExceeded,
-                Some("insufficient-next-charge"),
-            ),
-            (
-                "host allocation failed",
-                refusal(
-                    Failure::HostAllocationFailed(CheckedPackageHostAllocationFailed {
-                        stage: PackageReadStage::Envelope,
-                        locus,
-                        requested: 32,
-                        consumed: 64,
-                    }),
-                    Code::RuntimeInvariant,
-                    None,
-                ),
-                Code::RuntimeInvariant,
-                None,
-            ),
-        ]
-    }
-
-    /// The native-run file route preserves each typed reader outcome in its
-    /// request result, including the non-package catalog skew.
-    #[trace("FR-110-AC-16")]
-    #[test]
-    fn file_route_keeps_each_typed_reader_failure_class() {
-        for (kind, refusal, expected_code, expected_cause) in reader_failures() {
-            let cause = package_refusal(refusal);
-            let RunCause::AnalyzePackage {
-                code,
-                cause: actual_cause,
-                pointer,
-                message,
-            } = cause
-            else {
-                panic!("{kind} must remain a typed package outcome");
-            };
-            assert_eq!(code, expected_code, "{kind}");
-            assert_eq!(actual_cause.as_deref(), expected_cause, "{kind}");
-            assert_eq!(
-                pointer.is_some(),
-                expected_code != Code::RuntimeInvariant,
-                "{kind}"
-            );
-            assert!(!message.is_empty(), "{kind}");
-        }
-    }
-}
-
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
@@ -1627,4 +1484,147 @@ fn settle_value_call(
         }
         other => invalid("call.requirements", other.to_string()),
     })
+}
+
+#[cfg(test)]
+mod reader_failure_tests {
+    use super::{package_refusal, RunCause};
+    use filament_contract_model::{
+        CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
+        CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
+        CheckedPackageRefusalCause, NativeJoinLocus, NativeJoinLocusSource,
+        PackageReadDeniedCharge, PackageReadResource, PackageReadStage,
+    };
+    use fsl_foundation::Code;
+    use fsl_package::{
+        PackageAdmissionReaderFailure as Failure, PackageAdmissionRefusal as Refusal,
+    };
+    use ix_trace_rs::trace;
+
+    fn refusal(failure: Failure, code: Code, cause: Option<CheckedPackageRefusalCause>) -> Refusal {
+        Refusal {
+            limit: None,
+            code,
+            cause,
+            pointer: None,
+            identity: None,
+            reader_failure: Some(Box::new(failure)),
+        }
+    }
+
+    fn reader_failures() -> Vec<(&'static str, Refusal, Code, Option<&'static str>)> {
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
+            form: "package_bytes",
+        };
+        let denied = PackageReadDeniedCharge {
+            resource: PackageReadResource::Work,
+            amount: 1,
+        };
+        vec![
+            (
+                "catalog unavailable",
+                refusal(
+                    Failure::CatalogUnavailable(CatalogReadError::new(
+                        "operations[0].kind",
+                        "injected catalog failure",
+                    )),
+                    Code::RuntimeInvariant,
+                    None,
+                ),
+                Code::RuntimeInvariant,
+                Some("operation-catalog-unavailable"),
+            ),
+            (
+                "reader incomplete",
+                refusal(
+                    Failure::Incomplete(CheckedPackageIncomplete {
+                        limit_kind: CheckedPackageLimit::Bytes,
+                        limit: 1,
+                        consumed: 1,
+                        path: None,
+                    }),
+                    Code::ResourceExhausted,
+                    None,
+                ),
+                Code::ResourceExhausted,
+                None,
+            ),
+            (
+                "budget incomplete",
+                refusal(
+                    Failure::BudgetIncomplete(CheckedPackageBudgetIncomplete {
+                        denied: PackageReadDeniedCharge {
+                            resource: PackageReadResource::Work,
+                            amount: 1,
+                        },
+                        limit: 0,
+                        consumed: 0,
+                        path: None,
+                    }),
+                    Code::StageLimitExceeded,
+                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+                ),
+                Code::StageLimitExceeded,
+                Some("insufficient-next-charge"),
+            ),
+            (
+                "diagnostic budget exhausted",
+                refusal(
+                    Failure::Exhausted(CheckedPackageReadExhausted {
+                        denied,
+                        configured_bound: 0,
+                        locus,
+                        pending: None,
+                    }),
+                    Code::StageLimitExceeded,
+                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
+                ),
+                Code::StageLimitExceeded,
+                Some("insufficient-next-charge"),
+            ),
+            (
+                "host allocation failed",
+                refusal(
+                    Failure::HostAllocationFailed(CheckedPackageHostAllocationFailed {
+                        stage: PackageReadStage::Envelope,
+                        locus,
+                        requested: 32,
+                        consumed: 64,
+                    }),
+                    Code::RuntimeInvariant,
+                    None,
+                ),
+                Code::RuntimeInvariant,
+                None,
+            ),
+        ]
+    }
+
+    /// The native-run file route preserves each typed reader outcome in its
+    /// request result, including the non-package catalog skew.
+    #[trace("FR-110-AC-16")]
+    #[test]
+    fn file_route_keeps_each_typed_reader_failure_class() {
+        for (kind, refusal, expected_code, expected_cause) in reader_failures() {
+            let cause = package_refusal(refusal);
+            let RunCause::AnalyzePackage {
+                code,
+                cause: actual_cause,
+                pointer,
+                message,
+            } = cause
+            else {
+                panic!("{kind} must remain a typed package outcome");
+            };
+            assert_eq!(code, expected_code, "{kind}");
+            assert_eq!(actual_cause.as_deref(), expected_cause, "{kind}");
+            assert_eq!(
+                pointer.is_some(),
+                expected_code != Code::RuntimeInvariant,
+                "{kind}"
+            );
+            assert!(!message.is_empty(), "{kind}");
+        }
+    }
 }
