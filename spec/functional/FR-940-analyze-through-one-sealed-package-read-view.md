@@ -833,6 +833,7 @@ FSpec FR-825 defines generated operation-contract items owned by a
 obligations, not source requirement records. The producer SHALL NOT emit a
 `requirement_items` row or `claim`/`operation_contract` record node for either
 kind of generated item. Their item kind remains `operation-contract`.
+Selecting a named refinement with the operation-contract kind selects every generated simulation item of that refinement, in ordinal order, on source and package routes alike.
 
 - For a `claim`/`step_relation` whose every execution has an implementation
   binding, the package route SHALL resolve the generated code-claim item by
