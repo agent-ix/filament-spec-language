@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-752 model-based run results and native state-invariant execution.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
-use filament_exact::{Integer, IntegerInterval, Meter, NodeKey, Outcome, Value, ValueType};
+use filament_exact::{
+    Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType,
+};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::selection::DefinitionRef;
@@ -27,10 +29,10 @@ use super::domain::{admitted_text_value, Domain};
 use super::{
     model_operation_coverage, sample_model_with_omitted_clause,
     shrink_model_trace_with_omitted_clause, ModelBoundaryPartition, ModelCheckInput, ModelFinding,
-    ModelOperation, ModelOperationCase, ModelOperationCoverageEntry, ModelOperationCoverageLimit,
-    ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
+    ModelEnabledAt, ModelOperation, ModelOperationCase, ModelOperationCoverageEntry,
+    ModelOperationCoverageLimit, ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
     ModelOperationCoverageSummaryStatus, ModelPartitionStatus, ModelPartitionUncoveredReason,
-    ModelSampleError, ModelShrinkError, ModelSimState, ModelSimulationRequest, ModelSystem,
+    ModelSampleError, ModelShrinkError, ModelSimState, ModelStoppedBy, ModelSimulationRequest, ModelSystem,
     ModelTrace,
 };
 use super::{AdmissionFailure, ClauseOutcome, ContractClause, ContractClauseKind};
@@ -193,11 +195,40 @@ pub struct ModelBasedValueBoundCut {
     pub state: String,
 }
 
+/// What FSpec FR-364 writes of a retained test trace beyond its steps.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelBasedTraceEvidence {
+    /// The index of the trace's initial state in the subject's ordered list
+    /// of initial states.
+    pub initial_state: usize,
+    /// The typed reference the clause's `over` parameter is bound to;
+    /// `None` for a clause with no `over` parameter.
+    pub over: Option<ObjectReference>,
+    /// Whether the refutation is the lasso whose loop is the one terminal
+    /// stutter step (the trace ended at a terminal state and the clause is
+    /// false on that lasso).
+    pub terminal_stutter: bool,
+}
+
+/// The first value-bound cut: the shortest enabled prefix, in canonical step
+/// order, to the application that was cut (FSpec FR-190).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelBasedFirstValueBoundCut {
+    /// The index of the prefix's initial state in the ordered initial states.
+    pub initial_state: usize,
+    /// The canonical FR-181 transition identity of each prefix step.
+    pub prefix: Vec<String>,
+    /// The canonical FR-181 transition identity of the cut application.
+    pub transition: String,
+}
+
 /// Value-bound cut provenance and its total count.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ModelBasedValueBoundCuts {
     /// Number of value-bound cuts observed.
     pub count: u64,
+    /// The first cut, `None` exactly when `count` is 0.
+    pub first: Option<ModelBasedFirstValueBoundCut>,
     /// The operation/state pairs that caused those cuts.
     pub entries: Vec<ModelBasedValueBoundCut>,
 }
@@ -382,6 +413,9 @@ pub struct ModelBasedTestResult {
     /// What the retained counterexample's shrink preserved; `Some` exactly
     /// with `counterexample`.
     pub retained: Option<ModelBasedRetainedDisposition>,
+    /// What the FR-364 test-trace counterexample adds to the trace's steps;
+    /// `Some` for a retained state-clause or temporal-clause trace.
+    pub trace_evidence: Option<ModelBasedTraceEvidence>,
     /// Runtime resource bounds that produced this evidence.
     pub limits: ModelBasedRunLimits,
     /// The checked clause selected by the run.
@@ -871,6 +905,7 @@ pub fn run_model_based_state_invariant_with_value_bits(
     }
 
     system.reset_value_bound_cuts();
+    let detail = RefCell::new(None);
     run_model_based_with_oracle(
         system,
         clause,
@@ -885,7 +920,8 @@ pub fn run_model_based_state_invariant_with_value_bits(
         None,
         None,
         &RunStops::default(),
-        |trace, _| invariant_result(system, trace, clause),
+        &detail,
+        |trace, _| invariant_result(system, trace, clause, &detail),
     )
 }
 
@@ -1359,15 +1395,9 @@ fn limit_record(
     reached: ExpansionLimit,
     limit: u64,
 ) -> ModelBasedTestResult {
-    let (coverage_limit, setting) = match reached {
-        ExpansionLimit::EvaluationMeter(kind) => (
-            ModelOperationCoverageLimit::Accounting(kind),
-            format!("accounting.{}", kind.as_str()),
-        ),
-        ExpansionLimit::MaxCandidates => (
-            ModelOperationCoverageLimit::Candidates,
-            Setting::ExpansionMaxCandidates.name().to_owned(),
-        ),
+    let coverage_limit = match reached {
+        ExpansionLimit::EvaluationMeter(kind) => ModelOperationCoverageLimit::Accounting(kind),
+        ExpansionLimit::MaxCandidates => ModelOperationCoverageLimit::Candidates,
     };
     let operations = model.map(|system| {
         system
@@ -1380,8 +1410,7 @@ fn limit_record(
                 },
                 status: super::ModelOperationCoverageStatus::NotCovered {
                     reason: ModelOperationCoverageReason::Undetermined {
-                        limit: coverage_limit,
-                        value: u128::from(limit),
+                        stopped_by: coverage_limit.stopped_by(u128::from(limit)),
                     },
                 },
             })
@@ -1407,6 +1436,7 @@ fn limit_record(
         assignment: None,
         clause_node: None,
         retained: None,
+        trace_evidence: None,
         limits,
         clause,
         profile: sampler.clone(),
@@ -1434,7 +1464,10 @@ fn limit_record(
         cause: Some(ModelBasedTestCause::LimitReached {
             limit: reached,
             value: limit,
-            setting,
+            setting: match reached {
+                ExpansionLimit::EvaluationMeter(kind) => format!("accounting.{}", kind.as_str()),
+                ExpansionLimit::MaxCandidates => Setting::ExpansionMaxCandidates.name().to_owned(),
+            },
         }),
         counterexample: None,
     }
@@ -1985,6 +2018,7 @@ fn run_model_based_value_function(
         assignment,
         clause_node: None,
         retained: counterexample_disposition.map(|text| retained_disposition(&text)),
+        trace_evidence: None,
         limits: run_limits,
         clause: name,
         profile: sampler.clone(),
@@ -2155,6 +2189,7 @@ fn run_model_based_temporal_clause(
     step_cut: Option<u64>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
     system.reset_value_bound_cuts();
+    let detail = RefCell::new(None);
     run_model_based_with_oracle(
         system,
         clause.clause().name(),
@@ -2169,7 +2204,8 @@ fn run_model_based_temporal_clause(
         None,
         step_cut,
         &RunStops::default(),
-        |trace, truncated| temporal_result(system, clause, trace, truncated),
+        &detail,
+        |trace, truncated| temporal_result(system, clause, trace, truncated, &detail),
     )
 }
 
@@ -2249,6 +2285,7 @@ fn run_model_based_contract_clause(
         Some(partitions),
         None,
         &stops,
+        &RefCell::new(None),
         |trace, _| contract_result(system, clause, &identity, trace, &stops),
     )
 }
@@ -2278,6 +2315,7 @@ fn run_model_based_with_oracle<F>(
     partition_cases: Option<Vec<PartitionRunCase>>,
     step_cut: Option<u64>,
     stops: &RunStops,
+    detail: &RefCell<Option<ModelBasedTraceEvidence>>,
     mut oracle: F,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError>
 where
@@ -2311,6 +2349,7 @@ where
     let mut discarded_by = discard_counts();
     let mut counterexample = None;
     let mut counterexample_disposition: Option<String> = None;
+    let mut trace_evidence = None;
     let mut cut_by_steps = None;
 
     let mut case_index = 0_u64;
@@ -2414,6 +2453,8 @@ where
                     if let Some(run_error) = error {
                         return Err(run_error);
                     }
+                    oracle(&minimized, false)?;
+                    trace_evidence = detail.take();
                     counterexample_disposition = Some(disposition.clone());
                     counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
                 }
@@ -2520,6 +2561,11 @@ where
                 if let Some(run_error) = error {
                     return Err(run_error);
                 }
+                oracle(
+                    &minimized,
+                    truncated || stopped_short(&minimized, max_trace_length),
+                )?;
+                trace_evidence = detail.take();
                 counterexample_disposition = Some(disposition.clone());
                 counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
                 break;
@@ -2561,6 +2607,7 @@ where
     } else {
         (ModelBasedTestEvidence::Tested, None)
     };
+    let first_cut = first_value_bound_cut(system, max_trace_length, reachability_limits)?;
     let value_bound_cuts = system.value_bound_cuts();
 
     Ok(ModelBasedTestResult {
@@ -2568,6 +2615,7 @@ where
         assignment: None,
         clause_node: None,
         retained: counterexample_disposition.map(|text| retained_disposition(&text)),
+        trace_evidence,
         limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
         clause: clause.to_owned(),
         profile: sampler.clone(),
@@ -2585,6 +2633,7 @@ where
             size_bounded: model_size_bounded_roots(system, max_value_bits),
             value_bound_cuts: ModelBasedValueBoundCuts {
                 count: u64::try_from(value_bound_cuts.len()).unwrap_or(u64::MAX),
+                first: first_cut,
                 entries: value_bound_cuts,
             },
             cases: provenance,
@@ -3178,9 +3227,9 @@ fn contract_partition_cases(
                             discard: None,
                         });
                     }
-                    PathSearch::Undetermined { limit, value } => {
+                    PathSearch::Undetermined(stopped_by) => {
                         partition.status = Some(ModelPartitionStatus::Uncovered {
-                            reason: ModelPartitionUncoveredReason::Undetermined { limit, value },
+                            reason: ModelPartitionUncoveredReason::Undetermined { stopped_by },
                             bounds: Vec::new(),
                         });
                         cases.push(PartitionRunCase {
@@ -3245,9 +3294,9 @@ fn contract_partition_cases(
                             discard: Some(ModelBasedTestDiscardReason::PreconditionFalse),
                         });
                     }
-                    PathSearch::Undetermined { limit, value } => {
+                    PathSearch::Undetermined(stopped_by) => {
                         partition.status = Some(ModelPartitionStatus::Uncovered {
-                            reason: ModelPartitionUncoveredReason::Undetermined { limit, value },
+                            reason: ModelPartitionUncoveredReason::Undetermined { stopped_by },
                             bounds: Vec::new(),
                         });
                         cases.push(PartitionRunCase {
@@ -3372,6 +3421,7 @@ fn tool_failure_record(
     let (reachability, _) = operation_reachability(system, max_trace_length, reachability_limits)?;
     let operation_coverage = model_operation_coverage(&declared, &[], &reachability)
         .ok_or(ModelBasedTestError::Coverage)?;
+    let first_cut = first_value_bound_cut(system, max_trace_length, reachability_limits)?;
     let value_bound_cuts = system.value_bound_cuts();
     let evidence = ModelBasedTestEvidence::Failed;
     Ok(ModelBasedTestResult {
@@ -3379,6 +3429,7 @@ fn tool_failure_record(
         assignment: None,
         clause_node: None,
         retained: None,
+        trace_evidence: None,
         limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
         clause: clause.to_owned(),
         profile: sampler.clone(),
@@ -3396,6 +3447,7 @@ fn tool_failure_record(
             size_bounded: model_size_bounded_roots(system, max_value_bits),
             value_bound_cuts: ModelBasedValueBoundCuts {
                 count: u64::try_from(value_bound_cuts.len()).unwrap_or(u64::MAX),
+                first: first_cut,
                 entries: value_bound_cuts,
             },
             cases: Vec::new(),
@@ -3416,7 +3468,7 @@ enum PathSearch {
     Found(ModelTrace),
     Attempted(ModelTrace),
     Unreachable { bounds: Vec<String> },
-    Undetermined { limit: String, value: u128 },
+    Undetermined(ModelStoppedBy),
 }
 
 fn first_partition_attempt(
@@ -3515,11 +3567,22 @@ fn shortest_partition_path(
                     successors
                 }
                 Ok(Expanded::Stopped(stop)) => {
-                    let limit = format!("{:?}", stop.limit);
+                    let stopped_by = match stop.limit {
+                        Some(ExpansionLimit::EvaluationMeter(kind)) => {
+                            ModelOperationCoverageLimit::Accounting(kind).stopped_by(
+                                u128::from(scalar_limit(&system.meter_limits(), kind)),
+                            )
+                        }
+                        Some(ExpansionLimit::MaxCandidates) => {
+                            ModelOperationCoverageLimit::Candidates
+                                .stopped_by(u128::from(system.limits.max_candidates))
+                        }
+                        None => return Err(ModelBasedTestError::Expansion(stop)),
+                    };
                     if stop.limit == Some(ExpansionLimit::MaxCandidates) {
                         stops.note(stop);
                     }
-                    return Ok(PathSearch::Undetermined { limit, value: 0 });
+                    return Ok(PathSearch::Undetermined(stopped_by));
                 }
                 Err(error) => return Err(ModelBasedTestError::Key(error)),
             };
@@ -3584,17 +3647,17 @@ fn shortest_partition_path(
         for (successor_index, successor) in expanded.iter().enumerate() {
             transitions = transitions.saturating_add(1);
             if transitions > limits.max_transitions {
-                return Ok(PathSearch::Undetermined {
-                    limit: "transitions".to_owned(),
-                    value: transitions as u128,
-                });
+                return Ok(PathSearch::Undetermined(
+                    ModelOperationCoverageLimit::Transitions
+                        .stopped_by(u128::try_from(limits.max_transitions).unwrap_or(u128::MAX)),
+                ));
             }
             if !visited.contains(&successor.key) {
                 if visited.len() >= limits.max_states {
-                    return Ok(PathSearch::Undetermined {
-                        limit: "states".to_owned(),
-                        value: u128::try_from(limits.max_states).unwrap_or(u128::MAX),
-                    });
+                    return Ok(PathSearch::Undetermined(
+                        ModelOperationCoverageLimit::States
+                            .stopped_by(u128::try_from(limits.max_states).unwrap_or(u128::MAX)),
+                    ));
                 }
                 visited.insert(successor.key.clone());
                 let mut steps = current.steps.clone();
@@ -3923,7 +3986,9 @@ fn invariant_result(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
     clause: &str,
+    detail: &RefCell<Option<ModelBasedTraceEvidence>>,
 ) -> Result<CaseResult, ModelBasedTestError> {
+    detail.replace(None);
     let Some((_, states)) = super::rebuild_model_trace(
         system,
         &trace.trace.initial,
@@ -3937,14 +4002,20 @@ fn invariant_result(
         ));
     };
     let mut failed = false;
+    let mut over = None;
     for state in &states {
         let findings = system
             .invariant_finding_alone(state, clause)
             .map_err(ModelBasedTestError::Expansion)?;
         for finding in findings {
             match finding {
-                ModelFinding::InvariantViolated { clause: found, .. } if found == clause => {
+                ModelFinding::InvariantViolated {
+                    clause: found,
+                    self_object,
+                    ..
+                } if found == clause => {
                     failed = true;
+                    over.get_or_insert(self_object);
                 }
                 ModelFinding::InvariantUndetermined {
                     clause: found,
@@ -3962,11 +4033,30 @@ fn invariant_result(
             }
         }
     }
+    if failed {
+        detail.replace(Some(ModelBasedTraceEvidence {
+            initial_state: initial_state_index(system, trace)?,
+            over,
+            terminal_stutter: false,
+        }));
+    }
     Ok(if failed {
         CaseResult::Fail("invariant-violated".to_owned())
     } else {
         CaseResult::Pass
     })
+}
+
+/// The index of `trace`'s initial state in the subject's ordered initial
+/// states (FSpec FR-364 `initial_state`).
+fn initial_state_index(
+    system: &ModelSystem<'_>,
+    trace: &ModelTrace,
+) -> Result<usize, ModelBasedTestError> {
+    ordered_initial_states(system)?
+        .iter()
+        .position(|initial| initial.key == trace.trace.initial)
+        .ok_or(ModelBasedTestError::Coverage)
 }
 
 /// What `node` says of `trace`: under closed finite-trace semantics, or,
@@ -3978,7 +4068,9 @@ fn temporal_result(
     node: &TemporalClauseNode,
     trace: &ModelTrace,
     truncated: bool,
+    detail: &RefCell<Option<ModelBasedTraceEvidence>>,
 ) -> Result<CaseResult, ModelBasedTestError> {
+    detail.replace(None);
     let Some((_, states)) = super::rebuild_model_trace(
         system,
         &trace.trace.initial,
@@ -4004,20 +4096,45 @@ fn temporal_result(
     })?;
     let mut failing = None;
     let mut discarded = false;
+    let infinite =
+        node.clause().profile() == fsl_semantics::check::TemporalProfile::InfiniteTrace;
+    // An infinite-trace clause reads a trace that ends at a terminal state as
+    // the lasso whose loop is the one terminal stutter step, and a trace cut
+    // at a state with successors as a prefix of an unknown continuation.
+    let terminal = infinite
+        && !truncated
+        && match states.last() {
+            Some(last) => matches!(
+                crate::simulation::order::expand(system, last, super::identity_limits())?,
+                Expanded::Successors { ref successors, .. } if successors.is_empty()
+            ),
+            None => false,
+        };
+    let open = truncated || (infinite && !terminal);
     for instance in instances {
         let mut letters = system.clause_letters(node)?;
         let mut temporal_letters = ModelTemporalLetters {
             letters: &mut letters,
-            instance,
+            instance: instance.clone(),
             states: &states,
             node,
             capture_values: BTreeMap::new(),
         };
         let mut meter = Meter::new(system.meter_limits());
-        let outcome = if truncated {
+        let outcome = if open {
             crate::temporal::evaluate_open_prefix(
                 node.clause(),
                 len,
+                &mut temporal_letters,
+                &mut meter,
+            )?
+        } else if terminal {
+            crate::temporal::evaluate(
+                node.clause(),
+                crate::temporal::TemporalTrace::Lasso {
+                    prefix: len.saturating_sub(1),
+                    loop_len: 1,
+                },
                 &mut temporal_letters,
                 &mut meter,
             )?
@@ -4041,6 +4158,20 @@ fn temporal_result(
                     _ => "temporal-violation",
                 };
                 failing = Some(disposition.to_owned());
+                let over_type = node.clause().over().1.clone();
+                let over = match over_type {
+                    ValueType::Reference(ref parameter) => Some(
+                        system
+                            .written_reference(parameter.clone(), &instance)
+                            .map_err(|_| ModelBasedTestError::Coverage)?,
+                    ),
+                    _ => None,
+                };
+                detail.replace(Some(ModelBasedTraceEvidence {
+                    initial_state: initial_state_index(system, trace)?,
+                    over,
+                    terminal_stutter: terminal,
+                }));
                 break;
             }
             Category::Undefined
@@ -4377,16 +4508,17 @@ fn operation_reachability(
     struct Pending {
         state: super::ModelSimState,
         initial: crate::simulation::StateKey,
+        initial_state: usize,
         steps: Vec<Step<ModelTransition>>,
     }
 
     let operations = system.operations();
-    let mut enabled = BTreeMap::<String, Vec<String>>::new();
+    let mut enabled = BTreeMap::<String, ModelEnabledAt>::new();
     let mut visited = HashMap::<Vec<u8>, usize>::new();
     let mut queue = VecDeque::new();
     let mut stopped = None;
     let mut candidate_stop = None;
-    for initial in ordered_initial_states(system)? {
+    for (initial_state, initial) in ordered_initial_states(system)?.into_iter().enumerate() {
         let (key, _) =
             system.state_key(&initial.state, fsl_foundation::IdentityLimits::default())?;
         if visited.contains_key(&key) {
@@ -4403,6 +4535,7 @@ fn operation_reachability(
         queue.push_back(Pending {
             state: initial.state,
             initial: initial.key,
+            initial_state,
             steps: Vec::new(),
         });
     }
@@ -4448,7 +4581,13 @@ fn operation_reachability(
             previous = Some(successor.transition.clone());
             if !enabled.contains_key(successor.transition.operation()) {
                 let prefix = replayed_invocation_prefix(system, &current.initial, &current.steps)?;
-                enabled.insert(successor.transition.operation().to_owned(), prefix);
+                enabled.insert(
+                    successor.transition.operation().to_owned(),
+                    ModelEnabledAt {
+                        initial_state: current.initial_state,
+                        prefix,
+                    },
+                );
             }
             if enabled.len() == operations.len() {
                 queue.clear();
@@ -4477,6 +4616,7 @@ fn operation_reachability(
             queue.push_back(Pending {
                 state: successor.state,
                 initial: current.initial.clone(),
+                initial_state: current.initial_state,
                 steps,
             });
         }
@@ -4498,7 +4638,9 @@ fn operation_reachability(
                     enabled_at: path.clone(),
                 }
             } else if let Some((limit, value)) = stopped {
-                ModelOperationCoverageReason::Undetermined { limit, value }
+                ModelOperationCoverageReason::Undetermined {
+                    stopped_by: limit.stopped_by(value),
+                }
             } else if bounded || size_bounded {
                 let mut bounds = Vec::new();
                 if bounded {
@@ -4515,6 +4657,102 @@ fn operation_reachability(
         })
         .collect();
     Ok((reasons, candidate_stop))
+}
+
+/// FSpec FR-190 `value_bound_cuts.first`: when the run counted a cut, the
+/// shortest prefix, in canonical step order, to a state whose expansion cut
+/// an application, with that application's transition identity.
+fn first_value_bound_cut(
+    system: &ModelSystem<'_>,
+    max_depth: usize,
+    limits: Limits,
+) -> Result<Option<ModelBasedFirstValueBoundCut>, ModelBasedTestError> {
+    if system.value_bound_cuts().is_empty() {
+        return Ok(None);
+    }
+    struct Pending {
+        state: super::ModelSimState,
+        initial: crate::simulation::StateKey,
+        initial_state: usize,
+        steps: Vec<Step<ModelTransition>>,
+    }
+    system.forget_applications();
+    let mut visited = HashSet::<Vec<u8>>::new();
+    let mut queue = VecDeque::new();
+    for (initial_state, initial) in ordered_initial_states(system)?.into_iter().enumerate() {
+        let (key, _) =
+            system.state_key(&initial.state, fsl_foundation::IdentityLimits::default())?;
+        if visited.len() >= limits.max_states || !visited.insert(key) {
+            continue;
+        }
+        queue.push_back(Pending {
+            state: initial.state,
+            initial: initial.key,
+            initial_state,
+            steps: Vec::new(),
+        });
+    }
+    let mut transitions = 0_usize;
+    let mut found = None;
+    'search: while let Some(current) = queue.pop_front() {
+        system.capture_cut_transitions(true);
+        let expanded = crate::simulation::order::expand(
+            system,
+            &current.state,
+            super::identity_limits(),
+        );
+        let cut = system.capture_cut_transitions(false);
+        let successors = match expanded? {
+            Expanded::Successors { successors, .. } => successors,
+            Expanded::Stopped(stop) => return Err(ModelBasedTestError::Expansion(stop)),
+        };
+        if let Some(transition) = cut.into_iter().next() {
+            let prefix = replayed_invocation_prefix(system, &current.initial, &current.steps)?;
+            let transition = String::from_utf8(system.transition_key(&transition)?)
+                .map_err(|_| ModelBasedTestError::Coverage)?;
+            found = Some(ModelBasedFirstValueBoundCut {
+                initial_state: current.initial_state,
+                prefix,
+                transition,
+            });
+            break 'search;
+        }
+        if current.steps.len() >= max_depth {
+            continue;
+        }
+        let mut previous = None;
+        let mut ordinal = 0_usize;
+        for successor in successors {
+            transitions = transitions.saturating_add(1);
+            if transitions > limits.max_transitions {
+                break 'search;
+            }
+            ordinal = if previous.as_ref() == Some(&successor.transition) {
+                ordinal.saturating_add(1)
+            } else {
+                0
+            };
+            previous = Some(successor.transition.clone());
+            let (key, _) =
+                system.state_key(&successor.state, fsl_foundation::IdentityLimits::default())?;
+            if visited.len() >= limits.max_states || !visited.insert(key) {
+                continue;
+            }
+            let mut steps = current.steps.clone();
+            steps.push(Step {
+                transition: successor.transition,
+                ordinal,
+                key: successor.key,
+            });
+            queue.push_back(Pending {
+                state: successor.state,
+                initial: current.initial.clone(),
+                initial_state: current.initial_state,
+                steps,
+            });
+        }
+    }
+    found.map(Some).ok_or(ModelBasedTestError::Coverage)
 }
 
 fn replayed_invocation_prefix(

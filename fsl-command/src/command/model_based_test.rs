@@ -146,7 +146,7 @@ fn partition_record(
 ) -> wire::model_based_test_result::Partition {
     use fsl_eval::simulation::model::{ModelPartitionStatus, ModelPartitionUncoveredReason};
     use wire::model_based_test_result::{
-        NodeId, Partition, Root, StoppedBy, TypedValue, UncoveredReason,
+        NodeId, Partition, Root, TypedValue, UncoveredReason,
     };
     let root = Root {
         node: NodeId(partition.node.clone()),
@@ -186,14 +186,9 @@ fn partition_record(
                 ModelPartitionUncoveredReason::NotGenerated => {
                     (UncoveredReason::NotGenerated, None)
                 }
-                ModelPartitionUncoveredReason::Undetermined { limit, value } => (
-                    UncoveredReason::Undetermined,
-                    Some(StoppedBy::LimitReached {
-                        limit: limit.clone(),
-                        value: *value,
-                        setting: exploration_setting(limit),
-                    }),
-                ),
+                ModelPartitionUncoveredReason::Undetermined { stopped_by } => {
+                    (UncoveredReason::Undetermined, Some(stopped_by.clone()))
+                }
             };
             Partition::Uncovered {
                 root,
@@ -215,43 +210,55 @@ fn partition_record(
     }
 }
 
-/// The setting that raises a coverage exploration's limit.
-fn exploration_setting(limit: &str) -> String {
-    match limit {
-        "states" => "model_check.max_states".to_owned(),
-        "transitions" => "model_check.max_transitions".to_owned(),
-        other => format!("accounting.{other}"),
-    }
-}
-
 fn counterexample_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
-) -> Option<wire::model_based_test_result::Counterexample> {
+) -> Result<Option<wire::model_based_test_result::Counterexample>> {
     use fsl_eval::simulation::model::ModelBasedCounterexample;
     use wire::model_based_test_result::{
-        AssignedValue, AssignmentsCounterexample, AssignmentsTag, Counterexample, Invocation,
-        NodeId, TraceCounterexample,
+        AssignedValue, AssignmentsCounterexample, AssignmentsTag, Counterexample, NodeId,
+        TraceCounterexample,
     };
-    Some(match result.counterexample.as_ref()? {
-        ModelBasedCounterexample::Trace(trace) => Counterexample::Trace(TraceCounterexample {
-            initial: trace.trace.initial.hex(),
-            invocations: trace
+    let Some(counterexample) = result.counterexample.as_ref() else {
+        return Ok(None);
+    };
+    Ok(Some(match counterexample {
+        ModelBasedCounterexample::Trace(trace) => {
+            let evidence = result.trace_evidence.as_ref().ok_or_else(|| {
+                invalid("model_based_test", "a retained trace names no initial state")
+            })?;
+            let steps: Vec<fsl_replay::ModelStep> = trace
                 .trace
                 .steps
                 .iter()
-                .map(|step| Invocation {
-                    operation: step.transition.operation().to_owned(),
-                    receiver: step.transition.receiver().map(str::to_owned),
-                    arguments: step.transition.arguments().to_vec(),
+                .map(|step| fsl_replay::ModelStep {
+                    transition: step.transition.clone(),
+                    post_state: step.key.clone(),
+                    delay: None,
                 })
-                .collect(),
-        }),
+                .collect();
+            let last = trace
+                .trace
+                .steps
+                .last()
+                .map_or(&trace.trace.initial, |step| &step.key);
+            Counterexample::Trace(TraceCounterexample(
+                fsl_replay::test_trace_wire(
+                    evidence.initial_state,
+                    steps,
+                    evidence.over.as_ref(),
+                    evidence.terminal_stutter,
+                    last,
+                )
+                .map_err(|error| invalid("model_based_test", error.to_string()))?,
+            ))
+        }
         ModelBasedCounterexample::ValueAssignment(_) => {
+            let Some(assignment) = result.assignment.as_ref() else {
+                return Ok(None);
+            };
             Counterexample::Assignments(AssignmentsCounterexample {
                 kind: AssignmentsTag::Assignments,
-                values: result
-                    .assignment
-                    .as_ref()?
+                values: assignment
                     .iter()
                     .map(|assigned| AssignedValue {
                         parameter: NodeId(assigned.parameter.clone()),
@@ -260,7 +267,7 @@ fn counterexample_record(
                     .collect(),
             })
         }
-    })
+    }))
 }
 
 fn retained_record(
@@ -351,7 +358,7 @@ pub(super) fn result_record(
         result: result.evidence,
         cause: result.cause.as_ref().and_then(cause_record),
         diagnostic,
-        counterexample: counterexample_record(result),
+        counterexample: counterexample_record(result)?,
         retained: retained_record(result),
         cases: Cases {
             generated: result.counts.generated,
@@ -397,16 +404,43 @@ pub(super) fn result_record(
                     values: root.values.clone(),
                 })
                 .collect(),
-            value_bound_cuts: state_model.then(|| ValueBoundCuts {
-                count: result.provenance.value_bound_cuts.count,
-                first: None,
-            }),
+            value_bound_cuts: if state_model {
+                Some(ValueBoundCuts {
+                    count: result.provenance.value_bound_cuts.count,
+                    first: first_cut_record(result)?,
+                })
+            } else {
+                None
+            },
         },
         partitions: result.partitions.iter().map(partition_record).collect(),
         partition_coverage: result.partition_coverage.clone(),
         operations: state_model.then(|| result.operations.clone()),
         coverage: state_model.then(|| result.coverage.clone()),
     })
+}
+
+/// The first value-bound cut as the record writes it, each transition
+/// identity read back from its canonical text.
+fn first_cut_record(
+    result: &fsl_eval::simulation::model::ModelBasedTestResult,
+) -> Result<Option<wire::model_based_test_result::FirstCut>> {
+    let Some(first) = result.provenance.value_bound_cuts.first.as_ref() else {
+        return Ok(None);
+    };
+    let identity = |text: &String| {
+        serde_json::from_str::<Value>(text).map_err(|_| {
+            invalid(
+                "model_based_test",
+                "a transition identity is not canonical JSON text",
+            )
+        })
+    };
+    Ok(Some(wire::model_based_test_result::FirstCut {
+        initial_state: u64::try_from(first.initial_state).unwrap_or(u64::MAX),
+        prefix: first.prefix.iter().map(identity).collect::<Result<_>>()?,
+        transition: identity(&first.transition)?,
+    }))
 }
 
 /// The run-level inputs shared with every other `run` route.

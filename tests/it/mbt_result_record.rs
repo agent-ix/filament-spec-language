@@ -213,7 +213,7 @@ fn the_strict_reader_refuses_a_record_that_deviates_from_the_table() {
         edit(&mut changed["model_based_test"]);
         match read_model_based_test_result(&canonical(&changed), NativeRunLimits::UNBOUNDED) {
             Err(error) => error.to_string(),
-            Ok(_) => panic!("the deviating record was read: {changed}"),
+            Ok(_) => panic!("the deviating record was read: {}", changed["model_based_test"]),
         }
     };
     for (name, edit) in [

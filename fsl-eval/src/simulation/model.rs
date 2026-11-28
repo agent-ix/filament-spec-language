@@ -44,9 +44,9 @@ pub use outcome::{
 mod operation_coverage;
 pub use operation_coverage::{
     model_operation_coverage, ModelOperation, ModelOperationCase, ModelOperationCoverage,
-    ModelOperationCoverageEntry, ModelOperationCoverageLimit, ModelOperationCoverageLimits,
+    ModelEnabledAt, ModelOperationCoverageEntry, ModelOperationCoverageLimit, ModelOperationCoverageLimits,
     ModelOperationCoverageReason, ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
-    ModelOperationCoverageSummaryStatus,
+    ModelOperationCoverageSummaryStatus, ModelCancelSource, ModelStoppedBy,
 };
 mod model_based_test;
 pub use model_based_test::{
@@ -54,11 +54,11 @@ pub use model_based_test::{
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
     ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedCounterexample,
     ModelBasedCoverage, ModelBasedPartitionCoverage, ModelBasedProvenance,
-    ModelBasedRetainedDisposition, ModelBasedRunLimits, ModelBasedSizeBoundedRoot,
+    ModelBasedRetainedDisposition, ModelBasedTraceEvidence, ModelBasedRunLimits, ModelBasedSizeBoundedRoot,
     ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts, ModelBasedTestDefect,
     ModelBasedTestDiscardCount, ModelBasedTestDiscardReason, ModelBasedTestError,
     ModelBasedTestEvidence, ModelBasedTestRecord, ModelBasedTestRefusal, ModelBasedTestRequest,
-    ModelBasedTestResult, ModelBasedTestSubject, ModelBasedValueBoundCut, ModelBasedValueBoundCuts,
+    ModelBasedTestResult, ModelBasedTestSubject, ModelBasedFirstValueBoundCut, ModelBasedValueBoundCut, ModelBasedValueBoundCuts,
     NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
@@ -713,10 +713,8 @@ pub enum ModelPartitionUncoveredReason {
     NotGenerated,
     /// Reachability stopped at the named exploration limit.
     Undetermined {
-        /// The FR-461 limit that stopped exploration.
-        limit: String,
-        /// The value charged against that limit.
-        value: u128,
+        /// The FR-331 cause that stopped exploration.
+        stopped_by: ModelStoppedBy,
     },
 }
 
@@ -904,6 +902,9 @@ pub struct ModelSystem<'a> {
     max_value_bits: std::sync::atomic::AtomicU8,
     /// FR-752: value-bound cuts observed while building this run's successors.
     value_bound_cuts: std::sync::Mutex<Vec<ModelBasedValueBoundCut>>,
+    /// The transitions whose application was cut, in the order met, while a
+    /// first-cut search is capturing them.
+    cut_capture: std::sync::Mutex<Option<Vec<ModelTransition>>>,
     /// The canonical writer of this system's keys, with the identities it
     /// has already encoded.
     canonical: encode::Canonicalizer,
@@ -1893,6 +1894,7 @@ impl<'a> ModelSystem<'a> {
             key_names: encode::KeyNames::default(),
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
+            cut_capture: std::sync::Mutex::new(None),
             canonical: encode::Canonicalizer::default(),
             probabilistic,
             member_bounds,
@@ -2286,7 +2288,32 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
-    pub(super) fn record_value_bound_cut(&self, operation: &str, state: &str) {
+    /// Start (or stop, with `false`) capturing the transitions of cut
+    /// applications, returning those captured so far.
+    pub(super) fn capture_cut_transitions(&self, on: bool) -> Vec<ModelTransition> {
+        self.cut_capture
+            .lock()
+            .map(|mut capture| {
+                let taken = capture.take().unwrap_or_default();
+                if on {
+                    *capture = Some(Vec::new());
+                }
+                taken
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn record_value_bound_cut(
+        &self,
+        operation: &str,
+        state: &str,
+        transition: &ModelTransition,
+    ) {
+        if let Ok(mut capture) = self.cut_capture.lock() {
+            if let Some(captured) = capture.as_mut() {
+                captured.push(transition.clone());
+            }
+        }
         let entry = ModelBasedValueBoundCut {
             operation: operation.to_owned(),
             state: state.to_owned(),

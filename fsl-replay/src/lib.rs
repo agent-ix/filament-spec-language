@@ -471,7 +471,7 @@ pub use outcome::{
     read_temporal_counterexample, replay_model_trace_document, replay_task_product_trace,
     sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, ClauseRunNotAnItem, ConformanceClosureOutput,
+    task_transition_wire, temporal_wire, test_trace_wire, ClauseRunNotAnItem, ConformanceClosureOutput,
     ConformanceGlobalOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
     ConformancePrefixOutput, ConformanceProjectionOutput, ConformanceRecordingIdentity,
     ConformanceReplayOutput, CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel,

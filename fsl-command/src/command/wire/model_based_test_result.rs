@@ -357,20 +357,9 @@ pub enum TypedValue {
     },
 }
 
-/// The FR-331 incomplete cause that stopped a coverage exploration.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum StoppedBy {
-    /// An FR-461 limit stopped it.
-    LimitReached {
-        /// The limit's name.
-        limit: String,
-        /// The configured value.
-        value: u128,
-        /// The setting that raises the limit.
-        setting: String,
-    },
-}
+/// The FR-331 incomplete cause that stopped a coverage exploration: the one
+/// type the operation entries share.
+pub use fsl_eval::simulation::model::ModelStoppedBy as StoppedBy;
 
 /// Why a partition has no covering case.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -478,27 +467,27 @@ pub struct Retained {
     pub disposition: Disposition,
 }
 
-/// One invocation of a trace counterexample.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Invocation {
-    /// The operation identity.
-    pub operation: String,
-    /// The receiver, `null` when none.
-    #[serde(deserialize_with = "nullable")]
-    pub receiver: Option<String>,
-    /// The argument texts.
-    pub arguments: Vec<String>,
-}
+/// An FSpec FR-364 `TemporalCounterexample` of a test trace, the shared
+/// document replay writes and reads: the reader refuses it exactly where
+/// replay's strict model-alphabet reader does.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct TraceCounterexample(pub serde_json::Value);
 
-/// A shrunk, replayed trace.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TraceCounterexample {
-    /// The initial state key, in hex.
-    pub initial: String,
-    /// The invocations in step order.
-    pub invocations: Vec<Invocation>,
+impl<'de> Deserialize<'de> for TraceCounterexample {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let document = serde_json::Value::deserialize(deserializer)?;
+        fsl_replay::replay_model_trace_document(
+            &document,
+            fsl_replay::TraceAlphabet::Model,
+            |_| Ok(true),
+        )
+        .map_err(|refusal| serde::de::Error::custom(format!("counterexample: {refusal:?}")))?;
+        Ok(Self(document))
+    }
 }
 
 /// The only `type` of an assignments counterexample.
@@ -556,7 +545,7 @@ mod operations_member {
 
 /// The result record of a model-based test run.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct ModelBasedTestResultRecord {
     /// The package the run is over.
     pub package: String,
@@ -621,6 +610,76 @@ pub struct ModelBasedTestResultRecord {
         deserialize_with = "operations_member::deserialize"
     )]
     pub coverage: Option<Option<ModelBasedCoverage>>,
+}
+
+impl Serialize for ModelBasedTestResultRecord {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ModelBasedTestResultRecord {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let record = Self::deserialize(deserializer)?;
+        record.check_presence().map_err(serde::de::Error::custom)?;
+        Ok(record)
+    }
+}
+
+impl ModelBasedTestResultRecord {
+    /// FSpec FR-190 "Result record" presence rules that span members: the
+    /// state-model members come together, `counterexample` and `retained`
+    /// come with `refuted`, and `cause` and `diagnostic` follow the result.
+    /// The refusal names the member.
+    fn check_presence(&self) -> Result<(), String> {
+        let state_model = self.limits.max_trace_length.is_some();
+        let present = |member: &'static str, found: bool, wanted: bool| {
+            if found == wanted {
+                Ok(())
+            } else if wanted {
+                Err(format!("missing member `{member}`"))
+            } else {
+                Err(format!("unexpected member `{member}`"))
+            }
+        };
+        present("operations", self.operations.is_some(), state_model)?;
+        present("coverage", self.coverage.is_some(), state_model)?;
+        present(
+            "provenance.value_bound_cuts",
+            self.provenance.value_bound_cuts.is_some(),
+            state_model,
+        )?;
+        let operations_null = matches!(self.operations, Some(None));
+        let coverage_null = matches!(self.coverage, Some(None));
+        if operations_null != coverage_null {
+            return Err("`operations` and `coverage` are `null` together".to_owned());
+        }
+        let refuted = self.result == ModelBasedTestEvidence::Refuted;
+        present("counterexample", self.counterexample.is_some(), refuted)?;
+        present("retained", self.retained.is_some(), refuted)?;
+        let unsupported = self.result == ModelBasedTestEvidence::Unsupported;
+        present("diagnostic", self.diagnostic.is_some(), unsupported)?;
+        let cause_result = match self.cause {
+            None => None,
+            Some(Cause::NoEvaluatedCase) => Some(ModelBasedTestEvidence::Inconclusive),
+            Some(Cause::LimitReached { .. }) => Some(ModelBasedTestEvidence::Incomplete),
+            Some(Cause::ToolFailure { .. }) => Some(ModelBasedTestEvidence::Failed),
+        };
+        present(
+            "cause",
+            self.cause.is_some(),
+            matches!(
+                self.result,
+                ModelBasedTestEvidence::Inconclusive
+                    | ModelBasedTestEvidence::Incomplete
+                    | ModelBasedTestEvidence::Failed
+            ),
+        )?;
+        if cause_result.is_some_and(|result| result != self.result) {
+            return Err("unexpected member `cause` for this `result`".to_owned());
+        }
+        Ok(())
+    }
 }
 
 /// Read the result of a direct model-based test run: its own document, or the

@@ -169,11 +169,22 @@ fn a_failing_clause_retains_a_one_minimal_replayed_counterexample() {
             "disposition": "invariant-violated"}),
         "{value}"
     );
-    assert_eq!(
-        result["counterexample"]["invocations"],
-        json!([]),
-        "{value}"
-    );
+    assert_zero_step_test_trace(&result["counterexample"], &value);
+}
+
+/// FSpec FR-190 "Result record": the FR-364 test trace of a state clause false
+/// at its initial state has no step, no loop and no fairness, a null
+/// `interval`, and the first state of the ordered list as `initial_state`.
+fn assert_zero_step_test_trace(counterexample: &Value, value: &Value) {
+    assert_eq!(counterexample["trace"], "model", "{value}");
+    assert_eq!(counterexample["kind"], "formula", "{value}");
+    assert_eq!(counterexample["initial_state"], 0, "{value}");
+    assert_eq!(counterexample["prefix"], json!([]), "{value}");
+    assert_eq!(counterexample["loop"], json!([]), "{value}");
+    assert_eq!(counterexample["fairness"], json!([]), "{value}");
+    assert_eq!(counterexample["interval"], Value::Null, "{value}");
+    assert_eq!(counterexample["trace_position"], 0, "{value}");
+    assert!(counterexample["over_binding"].is_object(), "{value}");
 }
 
 /// A false initial state remains a replayable 1-minimal counterexample for a
@@ -202,11 +213,7 @@ fn false_initial_state_remains_one_minimal_across_seeds() {
                 "disposition": "invariant-violated"}),
             "{value}"
         );
-        assert_eq!(
-            result["counterexample"]["invocations"],
-            json!([]),
-            "{value}"
-        );
+        assert_zero_step_test_trace(&result["counterexample"], &value);
     }
 }
 
@@ -4783,16 +4790,14 @@ fn assert_refuted_past_the_candidate_bound(record: &Value, value: &Value) {
     assert_eq!(record["result"], "refuted", "{value}");
     assert_eq!(record["retained"]["minimality"], "1-minimal", "{value}");
     assert_eq!(record["retained"]["replay"], "reproduced", "{value}");
-    assert_eq!(
-        record["counterexample"]["invocations"],
-        json!([]),
-        "{value}"
-    );
+    assert_zero_step_test_trace(&record["counterexample"], value);
     let operation = &record["operations"][0];
     assert_eq!(operation["status"], "uncovered", "{value}");
     assert_eq!(operation["reason"], "undetermined", "{value}");
-    assert_eq!(operation["limit"], "candidates", "{value}");
-    assert_eq!(operation["value"], 200_000, "{value}");
+    assert_eq!(operation["stopped_by"], candidate_limit_reached(), "{value}");
+    for member in ["limit", "value", "setting"] {
+        assert!(operation.get(member).is_none(), "{member}: {value}");
+    }
 }
 
 /// FR-752-AC-17: the direct member keeps its counterexample past the bound.

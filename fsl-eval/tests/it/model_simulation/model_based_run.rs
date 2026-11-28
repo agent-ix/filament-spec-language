@@ -229,95 +229,96 @@ fn bounded_run_reports_unreachable_within_bound() {
     );
 }
 
+fn add_big_world() -> World {
+    let clauses = "pre CanAdd using v on M::Counter::add { true }\n\
+                   post Add using v on M::Counter::add { self.value = pre(self.value) + amount }\n\
+                   pre CanBig using v on M::Counter::big { self.value >= 300 }\n\
+                   post Big using v on M::Counter::big { true }\n\
+                   invariant Safe using v on M::Counter at current { true }";
+    let mut amount_type = bound_type("Amount", 100);
+    amount_type["constraints"][0]["operands"]["value"] = json!("1");
+    let mut document: Json = serde_json::from_slice(&counters_document(
+        vec![
+            operation(
+                "add",
+                &[("amount", &ident("Amount"))],
+                None,
+                frame(&["value"], false, false),
+            ),
+            operation("big", &[], None, frame(&[], false, false)),
+        ],
+        false,
+    ))
+    .expect("fixture JSON");
+    let counter = document["types"]
+        .as_array_mut()
+        .expect("types array")
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .expect("Counter declaration");
+    counter["fields"] = json!([wire_field(
+        "value",
+        "ix://filament/native/Integer",
+        "required"
+    )]);
+    document["types"]
+        .as_array_mut()
+        .expect("types array")
+        .push(amount_type);
+    build_world_document(
+        serde_json::to_vec(&document).expect("fixture serializes"),
+        clauses,
+        false,
+        false,
+    )
+    .expect("unbounded integer model and clauses check")
+}
+
+fn add_big_run(bits: u64, max_cases: u64) -> fsl_eval::simulation::model::ModelBasedTestResult {
+    let mut world = add_big_world();
+    let bytes = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "s0"},
+        "observation": "current",
+        "model": world.header.clone(),
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [{"population": ident("counters"), "complete": true,
+            "objects": [{"key": "c1", "type": ident("Counter"),
+                "fields": {"value": {"integer": "0"}}}]}],
+    })
+    .to_string()
+    .into_bytes();
+    let reference = fsl_semantics::model::observation::document_reference(&bytes)
+        .expect("a document names itself");
+    world.snapshots.insert(reference, bytes);
+    let initial = DocumentRef {
+        authority: "test".to_owned(),
+        identity: "s0".to_owned(),
+    };
+    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    run_model_based_state_invariant_with_value_bits(
+        &system,
+        "Safe",
+        &sampler(),
+        7,
+        max_cases,
+        8,
+        Some(bits),
+        10_000,
+        Limits::default()
+            .with_max_states(1_000)
+            .with_max_transitions(50_000),
+    )
+    .expect("the size-bounded native model run")
+}
+
 /// FR-752-AC-6: size-bounded operation results stop at a value cut and keep
 /// the corresponding operation unreachable only within that bound.
 #[trace("TC-2956", "FR-752-AC-6")]
 #[trace("FSpec-TC-2004", "FSpec-FR-190-AC-12")]
 #[test]
 fn unbounded_model_roots_report_value_bound_cuts_in_operation_coverage() {
-    let make_world = || {
-        let clauses = "pre CanAdd using v on M::Counter::add { true }\n\
-                       post Add using v on M::Counter::add { self.value = pre(self.value) + amount }\n\
-                       pre CanBig using v on M::Counter::big { self.value >= 300 }\n\
-                       post Big using v on M::Counter::big { true }\n\
-                       invariant Safe using v on M::Counter at current { true }";
-        let mut amount_type = bound_type("Amount", 100);
-        amount_type["constraints"][0]["operands"]["value"] = json!("1");
-        let mut document: Json = serde_json::from_slice(&counters_document(
-            vec![
-                operation(
-                    "add",
-                    &[("amount", &ident("Amount"))],
-                    None,
-                    frame(&["value"], false, false),
-                ),
-                operation("big", &[], None, frame(&[], false, false)),
-            ],
-            false,
-        ))
-        .expect("fixture JSON");
-        let counter = document["types"]
-            .as_array_mut()
-            .expect("types array")
-            .iter_mut()
-            .find(|ty| ty["identity"] == ident("Counter"))
-            .expect("Counter declaration");
-        counter["fields"] = json!([wire_field(
-            "value",
-            "ix://filament/native/Integer",
-            "required"
-        )]);
-        document["types"]
-            .as_array_mut()
-            .expect("types array")
-            .push(amount_type);
-        build_world_document(
-            serde_json::to_vec(&document).expect("fixture serializes"),
-            clauses,
-            false,
-            false,
-        )
-        .expect("unbounded integer model and clauses check")
-    };
-    let run = |bits| {
-        let mut world = make_world();
-        let bytes = json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": {"authority": "test", "identity": "s0"},
-            "observation": "current",
-            "model": world.header.clone(),
-            "anchor": {"kind": "initialization", "name": "start"},
-            "populations": [{"population": ident("counters"), "complete": true,
-                "objects": [{"key": "c1", "type": ident("Counter"),
-                    "fields": {"value": {"integer": "0"}}}]}],
-        })
-        .to_string()
-        .into_bytes();
-        let reference = fsl_semantics::model::observation::document_reference(&bytes)
-            .expect("a document names itself");
-        world.snapshots.insert(reference, bytes);
-        let initial = DocumentRef {
-            authority: "test".to_owned(),
-            identity: "s0".to_owned(),
-        };
-        let system = system(&world, vec![initial], &["c1"], UNLIMITED);
-        run_model_based_state_invariant_with_value_bits(
-            &system,
-            "Safe",
-            &sampler(),
-            7,
-            100,
-            8,
-            Some(bits),
-            10_000,
-            Limits::default()
-                .with_max_states(1_000)
-                .with_max_transitions(50_000),
-        )
-        .expect("the size-bounded native model run")
-    };
-
-    let narrow = run(8);
+    let narrow = add_big_run(8, 100);
     assert_eq!(narrow.evidence, ModelBasedTestEvidence::Tested);
     assert!(narrow.provenance.value_bound_cuts.count >= 1);
     assert_eq!(narrow.provenance.max_value_bits, Some(8));
@@ -337,7 +338,7 @@ fn unbounded_model_roots_report_value_bound_cuts_in_operation_coverage() {
         }
     );
 
-    let wide = run(10);
+    let wide = add_big_run(10, 100);
     assert_eq!(wide.evidence, ModelBasedTestEvidence::Tested);
     let big = wide
         .operations
@@ -351,8 +352,9 @@ fn unbounded_model_roots_report_value_bound_cuts_in_operation_coverage() {
         ModelOperationCoverageStatus::NotCovered {
             reason: ModelOperationCoverageReason::NotGenerated { enabled_at },
         } => {
+            assert_eq!(enabled_at.initial_state, 0);
             assert_eq!(
-                enabled_at.len(),
+                enabled_at.prefix.len(),
                 3,
                 "three additions are the shortest enabling prefix"
             );
@@ -364,7 +366,7 @@ fn unbounded_model_roots_report_value_bound_cuts_in_operation_coverage() {
                 .find(|entry| entry.operation.name == "add")
                 .expect("add is declared");
             let mut total = 0_u64;
-            for invocation in enabled_at {
+            for invocation in &enabled_at.prefix {
                 let value: Json =
                     serde_json::from_str(invocation).expect("canonical invocation identity");
                 assert_eq!(value["type"], "transition");
@@ -1878,8 +1880,11 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         Some(
             fsl_eval::simulation::model::ModelPartitionStatus::Uncovered {
                 reason: fsl_eval::simulation::model::ModelPartitionUncoveredReason::Undetermined {
-                    limit: "states".to_owned(),
-                    value: 1,
+                    stopped_by: fsl_eval::simulation::model::ModelStoppedBy::LimitReached {
+                        limit: "max_states".to_owned(),
+                        value: 1,
+                        setting: "explore.states".to_owned(),
+                    },
                 },
                 bounds: Vec::new(),
             }
@@ -1896,8 +1901,11 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         jam.status,
         ModelOperationCoverageStatus::NotCovered {
             reason: ModelOperationCoverageReason::Undetermined {
-                limit: fsl_eval::simulation::model::ModelOperationCoverageLimit::States,
-                value: 1,
+                stopped_by: fsl_eval::simulation::model::ModelStoppedBy::LimitReached {
+                    limit: "max_states".to_owned(),
+                    value: 1,
+                    setting: "explore.states".to_owned(),
+                },
             },
         }
     );
@@ -2577,4 +2585,285 @@ fn a_trace_cut_by_the_step_setting_is_not_judged_as_a_closed_trace() {
     let uncut = stepped_temporal_run(8);
     assert_eq!(uncut.counterexample, None);
     assert_eq!(uncut.evidence, ModelBasedTestEvidence::Tested);
+}
+
+/// FSpec FR-190-AC-46: `big` of the AC-17 model with `max_value_bits` 10 and
+/// `max_cases` 1 is `uncovered`, `not-generated`, with `enabled_at`
+/// `{"initial_state": 0, "prefix": [A, A, A]}`, `A` the FR-181 identity of
+/// `add` with the argument 100: three additions of 100 are the only prefix of
+/// length 3 that reaches `value >= 300`.
+#[trace("FSpec-TC-2004", "FSpec-FR-190-AC-46")]
+#[test]
+fn an_ungenerated_operation_names_its_enabling_state_by_initial_state_and_prefix() {
+    let result = add_big_run(10, 1);
+    let operations = result.operations.as_ref().expect("operation coverage");
+    let entry = |name: &str| {
+        serde_json::to_value(
+            operations
+                .iter()
+                .find(|entry| entry.operation.name == name)
+                .unwrap_or_else(|| panic!("{name} is declared")),
+        )
+        .expect("entries serialize")
+    };
+    let (big, add) = (entry("big"), entry("add"));
+    let receiver = big["enabled_at"]["prefix"][0]["receiver"].clone();
+    let a = json!({
+        "type": "transition",
+        "operation": add["operation"]["identity"],
+        "receiver": receiver,
+        "arguments": [{"type": "integer", "value": "100"}],
+    });
+    assert_eq!(
+        big,
+        json!({
+            "operation": big["operation"],
+            "status": "uncovered",
+            "reason": "not-generated",
+            "enabled_at": {"initial_state": 0, "prefix": [a, a, a]},
+        })
+    );
+}
+
+/// FSpec FR-190-AC-44: a work-limited coverage exploration writes `reset`
+/// `{operation, status: "uncovered", reason: "undetermined", stopped_by}`,
+/// `stopped_by` a `limit-reached` cause naming the limit, its value and its
+/// setting (`max_states` 1, set by `explore.states`), and no `limit`, `value`
+/// or `setting` member beside it.
+#[trace("FSpec-TC-2004", "FSpec-FR-190-AC-44")]
+#[test]
+fn an_undetermined_operation_carries_stopped_by_alone() {
+    let mut world = counter_run_world("Safe", "self.value <= 5");
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let result = run_model_based_state_invariant(
+        &system,
+        "Safe",
+        &sampler(),
+        7,
+        100,
+        8,
+        10_000,
+        Limits::default()
+            .with_max_states(1)
+            .with_max_transitions(1_000),
+    )
+    .expect("the coverage limit leaves the run tested");
+    let reset = serde_json::to_value(
+        result
+            .operations
+            .as_ref()
+            .expect("operation coverage")
+            .iter()
+            .find(|entry| entry.operation.name == "reset")
+            .expect("reset is declared"),
+    )
+    .expect("entries serialize");
+    assert_eq!(
+        reset,
+        json!({
+            "operation": reset["operation"],
+            "status": "uncovered",
+            "reason": "undetermined",
+            "stopped_by": {"type": "limit-reached", "limit": "max_states",
+                "value": 1, "setting": "explore.states"},
+        })
+    );
+}
+
+/// FSpec FR-190-AC-43: in the AC-17 run with `max_value_bits` 8,
+/// `provenance.value_bound_cuts.first` has `initial_state` 0, a `prefix` of
+/// `add` identities and an `add` `transition`, from whose pre-state
+/// `value + by` exceeds 255. One addition reaches at most 100 and cuts
+/// nothing (100 + 100 <= 255), so the shortest prefix has two additions.
+#[trace("FSpec-TC-2004", "FSpec-FR-190-AC-43")]
+#[test]
+fn the_first_value_bound_cut_names_its_prefix_and_application() {
+    let result = add_big_run(8, 100);
+    let cuts = &result.provenance.value_bound_cuts;
+    assert!(cuts.count >= 1);
+    let first = cuts.first.as_ref().expect("a counted cut has a first");
+    assert_eq!(first.initial_state, 0);
+    assert_eq!(first.prefix.len(), 2);
+    let amount = |text: &str| {
+        let value: Json = serde_json::from_str(text).expect("a canonical transition identity");
+        assert_eq!(value["type"], "transition");
+        assert!(value["operation"].as_str().unwrap().ends_with("/add"));
+        value["arguments"][0]["value"]
+            .as_str()
+            .expect("exact integer")
+            .parse::<u64>()
+            .expect("a bounded amount")
+    };
+    let before: u64 = first.prefix.iter().map(|text| amount(text)).sum();
+    assert!(before + amount(&first.transition) > 255);
+}
+
+/// FSpec FR-190-AC-32 (the evidence an FR-364 test trace adds to its steps):
+/// FR-190-AC-6's run retains four `inc` steps from the first initial state,
+/// whose `over` binding is the object `c1` the clause is false for, and no
+/// terminal-stutter loop.
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-32")]
+#[test]
+fn a_state_clause_trace_names_its_initial_state_and_bound_object() {
+    let mut world = counter_run_world("Low", "self.value <= 3");
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let result = run_model_based_state_invariant(
+        &system,
+        "Low",
+        &sampler(),
+        7,
+        100,
+        8,
+        10_000,
+        Limits::default()
+            .with_max_states(100)
+            .with_max_transitions(1_000),
+    )
+    .expect("the failing invariant run and native shrink");
+    let evidence = result
+        .trace_evidence
+        .as_ref()
+        .expect("a retained trace carries its FR-364 evidence");
+    assert_eq!(evidence.initial_state, 0);
+    assert!(!evidence.terminal_stutter);
+    let over = evidence.over.as_ref().expect("an invariant is over its object");
+    assert_eq!(over.object().as_str(), "c1");
+    assert_eq!(
+        result.retained,
+        Some(fsl_eval::simulation::model::ModelBasedRetainedDisposition::InvariantViolated)
+    );
+}
+
+fn infinite_trace_world(formula: &str) -> World {
+    let clauses = format!(
+        "{INC}\n{RESET}\n{JAM}\n\
+         temporal Liveness using inf over (c: M::Counter) {{ {formula} }}"
+    );
+    let mut document: Json = serde_json::from_slice(&counters_document(
+        vec![
+            operation("inc", &[], None, frame(&["value"], false, false)),
+            operation("reset", &[], None, frame(&["value"], false, false)),
+            operation("jam", &[], None, frame(&["value"], false, false)),
+        ],
+        false,
+    ))
+    .expect("fixture JSON");
+    let level = document["types"]
+        .as_array_mut()
+        .expect("types array")
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Level"))
+        .expect("Level declaration");
+    *level = bound_type("Level", 5);
+    build_world_document_with_header(
+        serde_json::to_vec(&document).expect("fixture serializes"),
+        &clauses,
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        false,
+        false,
+    )
+    .expect("the infinite-trace fixture checks")
+}
+
+/// FSpec FR-190-AC-34: over AC-11's model, which is never terminal, the
+/// infinite-trace liveness clause `eventually holds(value = 6)` settles
+/// `tested` with no counterexample: every trace ends at a non-terminal state,
+/// where the verdict is unknown, never false.
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-34")]
+#[test]
+fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
+    let mut world = infinite_trace_world("eventually holds(c.value = 6)");
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let node = world
+        .package
+        .graph()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.clause().name() == "Liveness")
+        .expect("the checked temporal clause");
+    let result = run_model_based_test(
+        &system,
+        &node.identity(),
+        &sampler(),
+        7,
+        30,
+        8,
+        10_000,
+        Limits::default()
+            .with_max_states(100)
+            .with_max_transitions(1_000),
+    )
+    .expect("the liveness clause is evaluated");
+    assert_eq!(result.evidence, ModelBasedTestEvidence::Tested);
+    assert!(result.counterexample.is_none());
+    assert_eq!(result.counts.failing, 0);
+}
+
+/// FSpec FR-190-AC-33: over a state model with `value` in `Int[0, 2]`
+/// (initial 0) and `inc` (enabled when `value < 2`), the infinite-trace
+/// clause `eventually holds(value = 3)`, seed 7, `max_cases` 30 and
+/// `max_trace_length` 8 settles `refuted`; the counterexample's steps are two
+/// `inc` and its loop is the one terminal stutter, so the evidence carries
+/// `terminal_stutter` and a trace of two steps.
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-33")]
+#[test]
+fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
+    let clauses = "pre CanInc using v on M::Counter::inc { self.value < 2 }\n\
+         post Inc using v on M::Counter::inc { self.value = pre(self.value) + 1 }\n\
+         temporal Liveness using inf over (c: M::Counter) { eventually holds(c.value = 3) }";
+    let mut document: Json = serde_json::from_slice(&counters_document(
+        vec![operation("inc", &[], None, frame(&["value"], false, false))],
+        false,
+    ))
+    .expect("fixture JSON");
+    let level = document["types"]
+        .as_array_mut()
+        .expect("types array")
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Level"))
+        .expect("Level declaration");
+    *level = bound_type("Level", 2);
+    let mut world = build_world_document_with_header(
+        serde_json::to_vec(&document).expect("fixture serializes"),
+        clauses,
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        false,
+        false,
+    )
+    .expect("the terminal fixture checks");
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = system(&world, vec![initial], &["c1"], UNLIMITED);
+    let node = world
+        .package
+        .graph()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.clause().name() == "Liveness")
+        .expect("the checked temporal clause");
+    let result = run_model_based_test(
+        &system,
+        &node.identity(),
+        &sampler(),
+        7,
+        30,
+        8,
+        10_000,
+        Limits::default()
+            .with_max_states(100)
+            .with_max_transitions(1_000),
+    )
+    .expect("the liveness clause is evaluated");
+    assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
+    let ModelBasedCounterexample::Trace(trace) =
+        result.counterexample.as_ref().expect("a refutation")
+    else {
+        panic!("a temporal failure retains a trace counterexample");
+    };
+    assert_eq!(trace.trace.steps.len(), 2);
+    let evidence = result.trace_evidence.as_ref().expect("FR-364 evidence");
+    assert!(evidence.terminal_stutter);
+    assert_eq!(evidence.initial_state, 0);
 }
