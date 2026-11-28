@@ -4487,6 +4487,7 @@ fn equality_fact_witness_rows(
 /// FR-322's wire sidecar. The structural graph supplies operand type nodes;
 /// the producer rows supply the schedule and occurrence-specific decision.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-322-AC-288")]
 fn checked_equality_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -4507,6 +4508,46 @@ fn checked_equality_term_data(
         .collect::<HashMap<_, _>>();
     let mut equality_decisions = Vec::with_capacity(rows.len());
     for row in rows {
+        if row.producer_data.schedule()
+            == filament_semantic_value::declaration::EqualitySchedule::Float
+        {
+            let mut source_types = row
+                .producer_data
+                .operand_type_facts()
+                .iter()
+                .filter(|fact| {
+                    fact.role == fsl_semantics::check::EqualityUnitOperandRole::Source
+                });
+            let Some(left_fact) = source_types
+                .next()
+                .filter(|fact| fact.operand_position == 0)
+            else {
+                return Err(EmitRefusal::MissingEqualityIdentityContext {
+                    application: row.application.clone(),
+                });
+            };
+            let Some(right_fact) = source_types
+                .next()
+                .filter(|fact| fact.operand_position == 1)
+            else {
+                return Err(EmitRefusal::MissingEqualityIdentityContext {
+                    application: row.application.clone(),
+                });
+            };
+            if source_types.next().is_some()
+                || !matches!(
+                    (
+                        fsl_semantics::check::resolve_float_type(&left_fact.value_type),
+                        fsl_semantics::check::resolve_float_type(&right_fact.value_type),
+                    ),
+                    (Some(left), Some(right)) if left == right
+                )
+            {
+                return Err(EmitRefusal::MissingEqualityIdentityContext {
+                    application: row.application.clone(),
+                });
+            }
+        }
         let Some(application) = graph_nodes.get(row.application()) else {
             return Err(EmitRefusal::MissingEqualityIdentityContext {
                 application: row.application().clone(),

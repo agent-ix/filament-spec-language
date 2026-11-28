@@ -274,6 +274,38 @@ fn model_float_member_arithmetic_equality_reads_back_its_float_witness() {
         .expect("exact Float64 member arithmetic checks against the member");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
     let wire = wire(&emission);
+    let [wire_decision] = wire["checked_term_data"]["equality_decisions"]
+        .as_array()
+        .expect("the equality sidecar is emitted")
+        .as_slice()
+    else {
+        panic!("the model invariant has one equality sidecar");
+    };
+    assert_ne!(
+        wire_decision["left"]["source_type"], wire_decision["right"]["source_type"],
+        "the exact arithmetic result and scalar model member keep their source node identities"
+    );
+    let source_form = |side: &str| {
+        let source_type = &wire_decision[side]["source_type"];
+        let type_node = wire["semantic_graph"]["nodes"]
+            .as_array()
+            .expect("semantic nodes are emitted")
+            .iter()
+            .find(|node| &node["node_id"] == source_type)
+            .expect("the source type node remains in the semantic graph");
+        (
+            type_node["node_tag"].as_str().expect("type node tag"),
+            type_node["semantic_form"].as_str().expect("type node form"),
+        )
+    };
+    assert_eq!(
+        [source_form("left"), source_form("right")],
+        [
+            ("bounded_domain", "float_rounding"),
+            ("scalar_type", "float64")
+        ],
+        "the expression keeps its exact type node while the model member keeps its scalar node"
+    );
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"]
         .as_array()

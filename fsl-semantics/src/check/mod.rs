@@ -276,7 +276,7 @@ use facts::Definedness;
 use filament_exact::Identifier;
 
 use crate::family::FamilyContract;
-use filament_exact::{Cancel, ValueType};
+use filament_exact::{Cancel, FloatType, ValueType};
 use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
 use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::node_table::{
@@ -287,6 +287,20 @@ use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
 use std::fmt;
 
 pub use check::Scope;
+
+/// Resolve a checked value type to its semantic IEEE width and rounding mode.
+///
+/// Returns `None` for non-float types. Float model members and exact float
+/// expressions may use different wire type nodes while sharing this semantic
+/// type.
+#[implements("FR-056-AC-57")]
+pub fn resolve_float_type(value_type: &ValueType) -> Option<FloatType> {
+    match value_type {
+        ValueType::Float(float_type) => Some(float_type.clone()),
+        _ => None,
+    }
+}
+
 pub use claims::{
     ClaimSite, PathGuard, RequirementMap, RequirementRecord, ResultBound, SiteGuard, ValueClaim,
 };

@@ -4655,38 +4655,6 @@ impl<'a> Lowering<'a> {
         self.scalar(scalar, node.location()).map(NodeRef::from)
     }
 
-    /// The literal term of `operand` where the floating equality `node` is
-    /// authored, `operand` is a float constant and `other`, the operand it is
-    /// compared with, is typed at a bare float scalar node: a float model
-    /// member read, through `pre` and one negation. The constant is typed at
-    /// that same node, since FSpec FR-322's `float` schedule joins two
-    /// operands of one type node. `None` for any other operand, which lowers
-    /// at its own checked type; so does an operand of the `numericEqual`
-    /// intrinsic, which records no equality decision.
-    fn member_compared_literal(
-        &mut self,
-        node: CheckedNode<'_>,
-        operand: CheckedNode<'_>,
-        other: CheckedNode<'_>,
-    ) -> Result<Option<LeafTerm>, SemanticCheckRefusal> {
-        if node.equality_producer().is_none() {
-            return Ok(None);
-        }
-        let NodeKind::Literal(CheckedLiteral(value @ Value::Float(_))) = operand.kind() else {
-            return Ok(None);
-        };
-        // A negation takes its operand's type node (`Self::application`).
-        let other = match other.kind() {
-            NodeKind::Negate(negated) => other.at(*negated),
-            _ => other,
-        };
-        let Some(scalar) = float_member_scalar(under_pre(other)) else {
-            return Ok(None);
-        };
-        self.literal_as(operand, value, operand.value_type(), Some(scalar))
-            .map(Some)
-    }
-
     /// Key an application node for checked `node` and return a reference to
     /// it.
     #[implements("FR-495-AC-25")]
@@ -6480,6 +6448,7 @@ impl<'a> Lowering<'a> {
 
     /// Descend into `frame`'s next operand, or key its node once every
     /// operand is lowered.
+    #[implements("FSpec-FR-322-AC-288")]
     fn next_operand<'n>(
         &mut self,
         mut frame: Box<OperandsFrame<'n>>,
@@ -6508,15 +6477,6 @@ impl<'a> Lowering<'a> {
                         frame.terms.push(term);
                         return self.next_operand(frame, frames);
                     }
-                }
-            }
-            let node = frame.node;
-            if let NodeKind::IeeeNumericEquality(left, right) = node.kind() {
-                let other = if frame.next == 1 { right } else { left };
-                if let Some(term) = self.member_compared_literal(node, operand, node.at(*other))? {
-                    self.retain_checked_node(operand, &term);
-                    frame.terms.push(term);
-                    return self.next_operand(frame, frames);
                 }
             }
             frames.push(LowerFrame::Operands(frame));

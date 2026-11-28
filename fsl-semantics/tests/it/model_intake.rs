@@ -3407,6 +3407,14 @@ mod float_members {
             assert_eq!(check_clause(clause), Ok(()), "{clause}");
         }
         let comparison = graph_for_clause("self.reading <= self.limit");
+        let [invariant] = comparison.type_invariants() else {
+            panic!("the comparison fixture has one checked type invariant");
+        };
+        assert_eq!(
+            invariant.body().value_type(),
+            &ValueType::Boolean,
+            "the admitted model-member ordering has a Boolean checked result"
+        );
         assert_ieee_law(&comparison);
         let strict_sum = graph_for_clause("self.reading + self.limit = self.limit");
         assert_ieee_law(&strict_sum);

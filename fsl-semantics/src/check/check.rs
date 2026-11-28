@@ -4438,6 +4438,7 @@ impl<'a> Typer<'a> {
     /// is admitted or refused as such; the stored equality then compares the
     /// operands as they are typed, a converted operand being its own
     /// `ConvertScalar` node.
+    #[implements("FR-056-AC-57")]
     fn equality(
         &mut self,
         operator: EqualityOperator,
@@ -4461,12 +4462,12 @@ impl<'a> Typer<'a> {
             EqualityOperator::Equal => fsl_forms::BinaryOperator::Equal,
             EqualityOperator::NotEqual => fsl_forms::BinaryOperator::NotEqual,
         };
-        if matches!(&left.node.value_type, ValueType::Float(_))
-            || matches!(&right.node.value_type, ValueType::Float(_))
-        {
+        let left_float_type = super::resolve_float_type(&left.node.value_type);
+        let right_float_type = super::resolve_float_type(&right.node.value_type);
+        if left_float_type.is_some() || right_float_type.is_some() {
             let same_float_type = matches!(
-                (&left.node.value_type, &right.node.value_type),
-                (ValueType::Float(left), ValueType::Float(right)) if left == right
+                (&left_float_type, &right_float_type),
+                (Some(left), Some(right)) if left == right
             );
             if !same_float_type
                 || left.conversion_target.is_some()
@@ -4480,9 +4481,7 @@ impl<'a> Typer<'a> {
                 ));
             }
         }
-        if let (ValueType::Float(left_type), ValueType::Float(right_type)) =
-            (&left.node.value_type, &right.node.value_type)
-        {
+        if let (Some(left_type), Some(right_type)) = (left_float_type, right_float_type) {
             if left_type != right_type {
                 return Err(mismatch(location));
             }
@@ -4790,6 +4789,7 @@ impl<'a> Typer<'a> {
     /// numericEqual(a, b))` and `a <= b` is `N(a) and N(b) and
     /// (totalOrder(a, b) or numericEqual(a, b))`; `a > b` and `a >= b` are
     /// `b < a` and `b <= a` over the same operand nodes.
+    #[implements("FR-056-AC-57")]
     fn float_ordering(
         &mut self,
         operator: OrderingOperator,
@@ -4797,9 +4797,10 @@ impl<'a> Typer<'a> {
         right: Node,
         location: &Location,
     ) -> Result<Node, SemanticCheckRefusal> {
-        let (ValueType::Float(left_type), ValueType::Float(right_type)) =
-            (&left.value_type, &right.value_type)
-        else {
+        let (Some(left_type), Some(right_type)) = (
+            super::resolve_float_type(&left.value_type),
+            super::resolve_float_type(&right.value_type),
+        ) else {
             return Err(operand_mismatch(
                 location,
                 ordering_binary_operator(operator),

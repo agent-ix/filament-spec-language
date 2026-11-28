@@ -80,9 +80,28 @@ fn operand_forms(wire: &Value) -> Vec<[&str; 2]> {
 
 #[trace("FR-056-AC-57", "TC-3005")]
 #[test]
-fn exact_float_member_arithmetic_compares_with_an_exact_float_member() {
+fn exact_float_member_arithmetic_keeps_distinct_source_type_nodes() {
     let wire = admitted(&invariant("self.a + self.a = self.a"));
-    assert_eq!(operand_forms(&wire), [["float64", "float64"]]);
+    assert_eq!(operand_forms(&wire), [["float64", "float_rounding"]]);
+    let [decision] = wire["checked_term_data"]["equality_decisions"]
+        .as_array()
+        .expect("the equality decision is emitted")
+        .as_slice()
+    else {
+        panic!("the invariant has one equality decision");
+    };
+    assert_ne!(
+        decision["left"]["source_type"], decision["right"]["source_type"],
+        "the arithmetic result and model member retain distinct source type identities"
+    );
+}
+
+#[trace("FR-056-AC-57", "FSpec-FR-322-AC-288")]
+#[test]
+fn a_float_model_member_combines_with_a_bare_float_parameter() {
+    let wire =
+        admitted("function same using v(g: Config::Gauge, x: Float64): Boolean pure { g.a = x }\n");
+    assert_eq!(operand_forms(&wire), [["float64", "float_rounding"]]);
 }
 
 #[trace("FSpec-TC-1926", "FSpec-FR-322-AC-288")]
@@ -124,9 +143,20 @@ fn admitted_float_member_equality_reads_back_its_witness() {
 
 #[trace("FSpec-TC-1926", "FSpec-FR-322-AC-288")]
 #[test]
-fn a_member_equal_to_a_constant_compares_at_the_scalar_type() {
+fn a_member_equal_to_a_constant_keeps_its_exact_source_type() {
     let wire = admitted(&invariant(&format!("self.a = {NAN}")));
-    assert_eq!(operand_forms(&wire), [["float64", "float64"]]);
+    assert_eq!(operand_forms(&wire), [["float64", "float_rounding"]]);
+    let [decision] = wire["checked_term_data"]["equality_decisions"]
+        .as_array()
+        .expect("the equality decision is emitted")
+        .as_slice()
+    else {
+        panic!("the invariant has one equality decision");
+    };
+    assert_ne!(
+        decision["left"]["source_type"], decision["right"]["source_type"],
+        "the model member and float literal retain distinct source type identities"
+    );
 }
 
 #[trace("FSpec-TC-1926", "FSpec-FR-322-AC-288")]
