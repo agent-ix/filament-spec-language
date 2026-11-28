@@ -527,6 +527,15 @@ impl ProbabilisticLimits {
                 if let Some(bound) = engines.get(S::ExactProbMaxWitnessPaths) {
                     limits.max_witness_paths = bound;
                 }
+                if let Some(bound) = engines.get(S::ExactProbMaxClocks) {
+                    limits.max_clocks = bound;
+                }
+                if let Some(bound) = engines.get(S::ExactProbMaxClockScale) {
+                    limits.max_clock_scale = bound;
+                }
+                if let Some(bound) = engines.get(S::ExactProbMaxClockCap) {
+                    limits.max_clock_cap = bound;
+                }
                 Self::Exact(limits)
             }
         }
@@ -607,6 +616,7 @@ pub(crate) fn analyze_bound<'a>(
         package,
         binding.packages,
         limits.emit,
+        limits.read,
         &selections,
     ) {
         Ok(read) => Some(read),
@@ -652,7 +662,12 @@ pub(crate) fn analyze_bound<'a>(
         if dependency_graphs.contains_key(&name) {
             continue;
         }
-        let graph = match crate::provider::read_package(dependency, binding.packages, limits.emit) {
+        let graph = match crate::provider::read_package(
+            dependency,
+            binding.packages,
+            limits.emit,
+            limits.read,
+        ) {
             Ok(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 return Err(StageFailure::Refused(super::AnalyzeRefusal::Package(
@@ -1427,6 +1442,7 @@ fn work<'a>(
                 super::hybrid_item::Spelling {
                     packages: binding.packages,
                     emit: limits.emit,
+                    read: limits.read,
                     shared,
                 },
             )
@@ -1484,6 +1500,7 @@ fn work<'a>(
                         claim: &item.claim,
                         routed,
                         emit: limits.emit,
+                        read: limits.read,
                         selection,
                     },
                     shared,
@@ -1592,7 +1609,7 @@ fn work<'a>(
                 package,
                 binding.packages,
                 routed,
-                limits.emit,
+                (limits.emit, limits.read),
                 selection,
                 shared,
                 &item.claim,
@@ -1660,7 +1677,7 @@ fn work<'a>(
                         backend.id(),
                         package,
                         binding.packages,
-                        (routed, limits.emit),
+                        (routed, limits.emit, limits.read),
                         crate::provider::CompositionTarget::new(
                             item.claim.clone(),
                             form.premises.clone(),
@@ -2135,7 +2152,7 @@ mod caller_limit_tests {
         use crate::exact_probabilistic::ExactProbLimits;
         let base = ExactProbLimits::default();
         type ExactLimitReader = fn(&ExactProbLimits) -> u64;
-        let rows: [(Setting, ExactLimitReader); 9] = [
+        let rows: [(Setting, ExactLimitReader); 12] = [
             (Setting::ExactProbMaxStates, |l| {
                 l.model.limits.max_states as u64
             }),
@@ -2157,6 +2174,9 @@ mod caller_limit_tests {
                 l.max_policy_iterations
             }),
             (Setting::ExactProbMaxWitnessPaths, |l| l.max_witness_paths),
+            (Setting::ExactProbMaxClocks, |l| l.max_clocks),
+            (Setting::ExactProbMaxClockScale, |l| l.max_clock_scale),
+            (Setting::ExactProbMaxClockCap, |l| l.max_clock_cap),
         ];
         for (setting, read) in rows {
             let bound = 7;

@@ -260,7 +260,7 @@ impl World {
         starts: &[&[Object<'_>]],
         mode: CheckMode,
     ) -> Self {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = model.document();
         let packages = package_input([document.as_slice()]).unwrap();
         let text = format!(
@@ -269,7 +269,8 @@ impl World {
              model {} = \"{}\";\n{body}",
             model.alias, model.package
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("agent-ix", "graph"),
             "graph.native",
             text.as_bytes(),
