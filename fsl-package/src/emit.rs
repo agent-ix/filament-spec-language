@@ -122,6 +122,13 @@ pub enum S4Phase {
 
 #[derive(Clone, Copy, Debug, Default)]
 #[allow(missing_docs)]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    allow(
+        dead_code,
+        reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
+    )
+)]
 pub struct WriteIndexDiagnostics {
     pub linear_work_units: usize,
     pub repeated_scan_work_units: usize,
@@ -132,6 +139,13 @@ pub struct WriteIndexDiagnostics {
 
 #[derive(Clone, Copy, Debug, Default)]
 #[allow(missing_docs)]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    allow(
+        dead_code,
+        reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
+    )
+)]
 pub struct DocumentNodeDiagnostics {
     pub linear_work_units: usize,
     pub repeated_scan_work_units: usize,
@@ -142,6 +156,13 @@ pub struct DocumentNodeDiagnostics {
 
 #[derive(Clone, Copy, Debug, Default)]
 #[allow(missing_docs)]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    allow(
+        dead_code,
+        reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
+    )
+)]
 pub struct S4RetainedCounts {
     pub graph_node_count: usize,
     pub exact_declaration_count: usize,
@@ -152,6 +173,13 @@ pub struct S4RetainedCounts {
 
 #[derive(Clone, Copy)]
 #[allow(missing_docs)]
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    allow(
+        dead_code,
+        reason = "read only by test-support observers; shipped builds pass NoopEmitProbe"
+    )
+)]
 pub enum EmitProbeEvent<'a> {
     NodeIdSlotVisited,
     ReadIndexWork(usize),

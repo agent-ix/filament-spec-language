@@ -635,7 +635,7 @@ fn place_of<'w>(wire: &'w Value, name: &str) -> &'w Value {
 #[trace("FSpec-FR-322-AC-155", "FSpec-FR-322-AC-261")]
 #[test]
 fn a_presence_reads_the_place_template_at_its_owner() {
-    let (unit, wire, graph) = emitted_with_graph(
+    let (unit, wire, typed) = emitted_with_graph(
         &presence_document(),
         "pre Armed using v on Config::ConfigVersion::attemptUpdate { \
          present(self.v) and value(self.v) >= 1 ms }\n\
@@ -649,7 +649,7 @@ fn a_presence_reads_the_place_template_at_its_owner() {
     for place in &places {
         // The held timed graph is the emitter's, in structural ids.
         let id = crate::emit::checked_node_id_of(&graph.key_of_value(&place["node_id"]).unwrap());
-        let node = graph
+        let node = typed
             .0
             .iter()
             .find(|node| node.node_id == id)
@@ -723,7 +723,7 @@ fn a_presence_reads_the_place_template_at_its_owner() {
             );
         }
     }
-    assert_declared_order(&graph);
+    assert_declared_order(&typed);
 }
 
 /// FR-230-AC-55, FSpec FR-322-AC-295 and FR-415-AC-24: bounded `forall`
