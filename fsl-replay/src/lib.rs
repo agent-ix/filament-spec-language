@@ -491,6 +491,7 @@ pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
+pub use probability_certificate::FairnessRecord;
 pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 #[cfg(feature = "test-support")]
 pub use probability_certificate::PhaseProbe;

@@ -63,7 +63,7 @@ pub(crate) use claim_subject::{claim_binding, claim_identity};
 #[cfg(feature = "test-support")]
 pub use claim_subject::{claim_binding, claim_identity, monitor_context};
 #[cfg(feature = "test-support")]
-pub use fairness_records::fairness_records;
+pub use fairness_records::{admit_fair_profile, fairness_records};
 #[cfg(feature = "test-support")]
 pub use long_run_subject::{long_run_subject, LongRunSubject};
 #[cfg(feature = "test-support")]

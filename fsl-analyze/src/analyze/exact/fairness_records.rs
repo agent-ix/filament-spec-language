@@ -19,11 +19,68 @@ use fsl_replay::{
     ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityKeyAdmission,
 };
-use fsl_semantics::check::CheckedProbabilisticClaim;
+use fsl_semantics::check::{
+    CheckedProbabilisticClaim, Event, FormulaNode, ProbForm, ProbScheduler, ReachTarget,
+    TemporalProfile, UnaryTemporal,
+};
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Sink, Writer};
 
 use super::model_graph::poll;
+
+/// Whether `claim` is one of the fair profiles a fairness set may ride on:
+/// non-empty fairness under every scheduler, with the temporal profile its
+/// form needs. The checker reads the same form with its own code before it
+/// reads the records; neither calls the other.
+///
+/// # Errors
+/// `Unsupported` for any other claim.
+#[implements("FR-201-AC-48")]
+pub fn admit_fair_profile(claim: &CheckedProbabilisticClaim) -> Result<(), ProbabilityDocumentError> {
+    let profile = TemporalProfile::from_identity(claim.profile.identity());
+    let fair = !claim.fairness.is_empty() && matches!(claim.scheduler, ProbScheduler::Every);
+    let admitted = match &claim.form {
+        ProbForm::MeanTime { .. }
+        | ProbForm::Reach {
+            target: ReachTarget::Eventually(_),
+            ..
+        } => fair && profile == Some(TemporalProfile::InfiniteTrace),
+        ProbForm::Quantile { .. }
+        | ProbForm::MeanOfFraction { .. }
+        | ProbForm::Probability {
+            event: Event::Compare { .. },
+            ..
+        } => fair && profile == Some(TemporalProfile::EventPositionFalseExtension),
+        ProbForm::Probability {
+            event:
+                Event::Formula {
+                    formula,
+                    timed_horizon: None,
+                    ..
+                },
+            ..
+        } => {
+            fair && profile.is_some_and(|profile| {
+                fsl_eval::automaton::QualifiedBoundedMonitor::supports(formula.formula(), profile)
+            }) && matches!(
+                formula
+                    .formula()
+                    .nodes()
+                    .get(formula.formula().root().index()),
+                Some(FormulaNode::Unary {
+                    operator: UnaryTemporal::Eventually,
+                    ..
+                })
+            )
+        }
+        _ => false,
+    };
+    if admitted {
+        Ok(())
+    } else {
+        Err(ProbabilityDocumentError::Unsupported)
+    }
+}
 
 /// The claim's fairness set as canonical record octets, strictly ascending.
 ///

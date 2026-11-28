@@ -59,8 +59,13 @@ impl<'a> Control<'a> {
     }
 }
 
+/// One checked fairness record: the closed model-operation target FR-201
+/// writes into a fair profile's objective. It is shared data: the checker
+/// reads it from the wire and the producer builds it from the canonical octets
+/// it derived, through [`Record::from_canonical_bytes`], so both sides hold
+/// one type.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Record {
+pub struct Record {
     kind: FairnessKind,
     granularity: FairnessGranularity,
     declaration: NodeKey,
@@ -90,6 +95,33 @@ impl Encode for Record {
         writer.string(self.name.as_str())?;
         writer.end_object()?;
         writer.end_object()
+    }
+}
+
+impl Record {
+    /// The record the canonical octets `bytes` write, under the checker's own
+    /// reading of a fairness record (the closed model-operation target and
+    /// its identifier and key rules).
+    ///
+    /// # Errors
+    /// `MalformedMember` for octets that are not one fairness record; the key
+    /// owner's storage or work refusal; or the cancellation cause.
+    pub fn from_canonical_bytes(
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+        meter: &mut filament_exact::Meter,
+        storage: &mut u64,
+    ) -> Result<Self, ProbabilityDocumentError> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
+        let raw = serde_json::value::RawValue::from_string(text.to_owned())
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
+        let mut records = read(&[raw], limits, cancel, meter, storage)?;
+        match (records.pop(), records.is_empty()) {
+            (Some(record), true) => Ok(record),
+            _ => Err(ProbabilityDocumentError::MalformedMember("objective")),
+        }
     }
 }
 

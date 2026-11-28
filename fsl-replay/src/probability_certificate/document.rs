@@ -23,6 +23,7 @@ mod fairness;
 pub(super) mod instances;
 #[cfg(feature = "test-support")]
 pub use fairness::BoundedFairProbabilityPhase;
+pub use fairness::Record as FairnessRecord;
 pub use instances::{
     on_each_has_instance, on_each_outcome, on_each_outcome_with_work_scope, OnEachOutcome,
 };

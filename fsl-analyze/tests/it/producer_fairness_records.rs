@@ -7,9 +7,9 @@ use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use crate::timed_world;
 use filament_exact::{Cancel, CancelCause, Meter};
-use fsl_analyze::analyze::{fairness_records, long_run_subject};
+use fsl_analyze::analyze::{admit_fair_profile, fairness_records, long_run_subject};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_replay::ProbabilityDocumentError;
+use fsl_replay::{FairnessRecord, ProbabilityDocumentError};
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::trace;
 
@@ -268,4 +268,82 @@ fn long_run_subject_refusals() {
         read(&fair, "Growth", &stopped),
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
     );
+}
+
+const CYCLIC_FAIR: &str = "probabilistic Fair using inf on M over (m: M::Msg) under every scheduler fair strong Msg::send_a on origin { probability >= 0.5 [ eventually holds(m.delivered) ] }\n";
+
+/// The fair-profile form, written from FR-201's fair profiles: fairness must
+/// be non-empty, the scheduler `every`, and the temporal profile the form's
+/// own. A bounded `eventually[0,h]` formula and an unbounded `eventually`
+/// reachability are admitted; the same claims without a fairness clause, and
+/// the long-run form (read through its own subject), are not.
+#[trace("FR-201-AC-48")]
+#[test]
+fn the_fair_profile_form_check_admits_fair_eventualities_only() {
+    let admitted = [
+        ("bounded formula", prob_world::link(BOUNDED_FAIR), "Likely"),
+        ("unbounded reach", prob_world::link(CYCLIC_FAIR), "Fair"),
+    ];
+    for (name, source, claim) in admitted {
+        let world = World::new(&source);
+        assert_eq!(admit_fair_profile(world.claim(claim)), Ok(()), "{name}");
+    }
+    let unfair = BOUNDED_FAIR
+        .replace(" fair weak Msg::send_a", "")
+        .replace(" fair strong each Msg::send_b", "");
+    let world = World::new(&prob_world::link(&unfair));
+    assert_eq!(
+        admit_fair_profile(world.claim("Likely")),
+        Err(ProbabilityDocumentError::Unsupported),
+        "no fairness clause"
+    );
+    let world = World::new(&prob_world::link(&CYCLIC_FAIR.replace(" fair strong Msg::send_a", "")));
+    assert_eq!(
+        admit_fair_profile(world.claim("Fair")),
+        Err(ProbabilityDocumentError::Unsupported),
+        "no fairness clause on an unbounded reach"
+    );
+    let world = growth(
+        "probabilistic Growth using inf on M over (s: M::Server) under every scheduler fair weak Server::grow on origin { long_run_fraction holds(s.level = 99) >= rational(1,2) }",
+    );
+    assert_eq!(
+        admit_fair_profile(world.claim("Growth")),
+        Err(ProbabilityDocumentError::Unsupported),
+        "the long-run form has its own subject"
+    );
+}
+
+/// The producer's octets read back as the checker's one record type, and
+/// octets that are not one record are refused.
+#[trace("FR-201-AC-48")]
+#[test]
+fn producer_octets_read_back_as_the_checkers_record() {
+    let world = World::new(&prob_world::link(BOUNDED_FAIR));
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let claim = world.claim("Likely");
+    let octets = derive(&system, claim, &Cancel::new()).unwrap();
+    assert_eq!(octets.len(), 2);
+    let cancel = Cancel::new();
+    let limits = limits();
+    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let mut storage = 0;
+    let record =
+        FairnessRecord::from_canonical_bytes(&octets[0], limits, &cancel, &mut meter, &mut storage)
+            .unwrap();
+    // Re-reading the same octets yields an equal record, one type.
+    let again =
+        FairnessRecord::from_canonical_bytes(&octets[0], limits, &cancel, &mut meter, &mut storage)
+            .unwrap();
+    assert_eq!(record, again);
+    assert_ne!(
+        record,
+        FairnessRecord::from_canonical_bytes(&octets[1], limits, &cancel, &mut meter, &mut storage)
+            .unwrap()
+    );
+    for bad in [&b"[]"[..], b"{}", b"not json", &[0xff][..]] {
+        assert!(matches!(
+            FairnessRecord::from_canonical_bytes(bad, limits, &cancel, &mut meter, &mut storage),
+            Err(ProbabilityDocumentError::MalformedMember("objective"))
+        ));
+    }
 }
