@@ -294,6 +294,10 @@ pub struct ClockConstraint {
 impl ClockConstraint {
     /// Construct a normalized clock constraint shared by source and package
     /// timed-model inputs.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is one normalized constraint component shared by both routes",
+    )]
     #[implements("FR-940-AC-39")]
     pub fn from_parts(
         clock: ClockId,
@@ -318,6 +322,10 @@ impl ClockConstraint {
     }
 
     /// Construct a clock constraint whose origin is an admitted package node.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is one normalized constraint component shared by both routes",
+    )]
     #[implements("FR-940-AC-39")]
     pub fn from_package_parts(
         clock: ClockId,

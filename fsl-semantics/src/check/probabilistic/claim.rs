@@ -647,7 +647,7 @@ pub enum PackageProbabilityClaimBody {
         /// The horizon in the subject's declared time unit.
         within: Rational,
         /// The threshold in the subject's declared time unit.
-        threshold: Bound,
+        threshold: Box<Bound>,
     },
     /// `expected elapsed until holds(B) op c`.
     MeanTime {
@@ -724,7 +724,7 @@ impl CheckedProbabilisticClaim {
                     until: Box::new(package_predicate(until, until_slots)),
                     within,
                 },
-                threshold,
+                threshold: *threshold,
             },
         };
         Self {

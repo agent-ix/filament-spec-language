@@ -271,7 +271,7 @@ impl BarePackage<'_> {
                         .map_err(|_| malformed())?,
                 },
                 within,
-                threshold: bound,
+                threshold: Box::new(bound),
             }
         } else if mean_time {
             PackageProbabilityClaimBody::MeanTime {
