@@ -285,7 +285,7 @@ impl Fixture {
         objects: &[Obj],
         universes: &[(&str, &[&str])],
     ) -> Self {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let document = document(types, populations);
         let packages = package_input([document.as_slice()]).unwrap();
         let declared = clauses
@@ -306,7 +306,8 @@ impl Fixture {
              function Noop using v(): Boolean pure {{ true }}\n{}\n{declared}",
             contracts.join("\n"),
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("agent-ix", "por"),
             "por.native",
             text.as_bytes(),

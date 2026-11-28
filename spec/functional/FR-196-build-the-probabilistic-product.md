@@ -1016,6 +1016,37 @@ syntactic admission alone supplies no model state or authority. Budgets
 stop explicitly under FR-203/FR-259 and produce no truncated key,
 default monitor, default accumulator or fabricated pending data.
 
+#### Idle tail of a plain deadline monitor
+
+A claim whose monitor is one deadline clock (`eventually[0, D] B`,
+`until[0, D](A, B)`, and `always[0, D] B` as the complement of `eventually[0,
+D] not B`) has no `["window",residual]` and no obligation list. Over the
+region route its quiescent state `q` takes the same single `EnterIdleTail`
+move (item 1 above, with the key `q`'s key at `tail` `"idle-entry"`), and the
+value of `e(q)` is a function of the key alone: the monitor state, the place of
+the deadline clock `z`, and the letter of `q`.
+
+The tail repeats `q`'s letter at stamps in any region reachable from `q`'s
+region by a positive delay, including a delay that stays inside an open region
+(time passes inside an open or unbounded region; that is not a region move).
+A quiescent state has no time invariant, so a scheduler may place no
+observation stutter in the window `[0, D]` (one jump past `D`), and may place
+one when the window is still reachable. Write "window reachable" for `z <= D`
+and "decided" for a monitor that has already accepted or violated from the
+positions read so far. The stutter letter is `q`'s letter, so a body that fails
+at `q` fails at every stutter.
+
+| Monitor | Maximum (the scheduler wants acceptance) | Minimum (the scheduler wants rejection) |
+| --- | --- | --- |
+| `eventually[0, D] B` | decided accepted: 1. Otherwise 1 when `B` holds at `q` and the window is reachable, else 0 | decided accepted: 1. Otherwise 0 |
+| `until[0, D](A, B)` | decided accepted: 1. Otherwise 1 when `B` holds at `q`, `A` holds at every earlier position and the window is reachable, else 0 | decided accepted: 1. Otherwise 0 |
+| `always[0, D] B` | decided violated: 0. Otherwise 1 | decided violated: 0. Otherwise 0 when `B` fails at `q` and the window is reachable, and 1 when `B` holds at `q` |
+
+The `until` row's "`A` holds at every earlier position" is carried by the monitor phase, not by an argument of the tail value: a pending `until` has read `A` true at every position so far, and a position where `A` fails has already moved the monitor to violated before the tail. The tail value therefore takes no `A` reading (FR-196-AC-22).
+
+The producer and the checker each compute the value from the key alone and do
+not share the function (FR-921).
+
 ### Worked canonical vectors
 
 Hold the actual rederived binding B, model form M, checked reward/model/unit
@@ -1257,6 +1288,7 @@ result.
 | FR-196-AC-19 | Over `Retx` of FR-204-AC-1, for `always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(m.delivered)` on the region route, the behaviour whose first attempt at 1 ms is delivered reaches a quiescent running state `q` whose residual is `["and",["always","0","1","0"],["eventually","1","0","0"],["eventually","1","1","0"]]`. The product has no `"idle-ready"` or `"idle-delayed"` state; `q`'s idle-tail alternative is one move to the decided state with `q`'s key and `tail` `"idle-entry"`. Its tail value is `0` for the minimum, decided at layer `L_0` (a delay past 2 ms with no stutter rejects), and `1` for the maximum, decided at layer `L_5` (stutters at 2, 3, 4, 5 and 6 ms; no tail with fewer stutters accepts). EN-5 and FR-921's checker give these values for that key in the minimum's and the maximum's documents, and the overall values remain FR-204-AC-21's minimum `0` and maximum `99/100`. A document with that row's value changed is rejected `InequalityFails` at that key. For the maximum's item (`probability <= 0.99`), let `N` be the run's count of item 6 recorded by an instrumented run with the default limits; with `exact_prob.max_states` set to `N - 1` the item stops `Incomplete(LimitReached{MaxStates, N - 1, exact_prob.max_states})` with no truth value and no certificate, and with `N` it settles `proved` as FR-204-AC-21 states; the producer and the checker record the same `N`. Stop (c) is not exercised (see the rule's unproved list). | Test |
 | FR-196-AC-20 | Over a timed probabilistic subject where `go` fires at `y >= 5 ms`, `copy` writes `self.ts = pre(self.us)` and `work` is guarded by `forall(e in self.ts: e.x >= 5 ms)` (or `e.x > 4 ms`), the clock cap follows the carried clock to the constant 5: `probability >= 0.5 [ eventually[0 ms, 10 ms] holds(c.late) ]` under every scheduler settles with the value 1 and its certificate is accepted, and `probability <= 0.5` is refuted, over the digital product (closed guard) and the region product (strict guard). | Test |
 | FR-196-AC-21 | Over the `Cell` model whose `inc` precondition `undefined_remainder(1 - self.v) >= 0` (`6 mod x`) has no value at the reachable state `v = 1`, a claim decided before that state is expanded, `probability >= 0.99 [ eventually holds(c.v = 0) ]` under every scheduler or under a workload, is never `Proved` (ADR-018 UE-6, ADR-028 XV-8): the build expands a state of decided control once, adds no edge or successor, and the undefined contract conjunction ends the build with an `Undefined` path whose read is the `pre` clause, and the item settles `Refuted` with `UndefinedEvaluation{where: (position, the clause, the guarded transition), cause}` whose replay re-expands the last state and reproduces the same clause and cause. A conjunction that was refused, not undefined, settles `UndecidedSuccessor` where the build expands that state, which a workload does past decided control; every scheduler never expands a decided state and ignores a refused conjunction beyond it. A bounded event reads the positions below its horizon, so `eventually[0,2] holds(c.v = 0)` decided at position 0 still refutes at position 1. A claim whose form reads only positions before the state, `always[0,0] holds(c.v >= 0)`, stays `Proved`, and `always[0,0] holds(undefined_remainder(c.v) >= 0)` is `Refuted` at position 0. A bounded measure or fraction keeps `UndecidedSuccessor` until its undefined replay reads a contract site. | Test |
+| FR-196-AC-22 | For a plain deadline claim on the region route, the value of the tail-entry state of a quiescent state is the table's: for each of `eventually[0, D] B`, `until[0, D](A, B)` and `always[0, D] B`, each of maximum and minimum, each of the deadline clock at most `D` and above `D`, and `B` true and false at `q`, the value equals the table's entry (24 hand rows), and no `"idle-ready"` or `"idle-delayed"` state is built. | Test (TC-631) |
 
 ## Dependencies
 

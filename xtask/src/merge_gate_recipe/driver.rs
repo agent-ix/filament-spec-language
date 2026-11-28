@@ -203,18 +203,35 @@ impl GateCommand {
 
 // Cargo owns this extensible metadata format; only the fields used here are read.
 #[derive(Deserialize)]
-struct Metadata {
-    packages: Vec<Package>,
+pub(super) struct Metadata {
+    pub(super) packages: Vec<Package>,
 }
 #[derive(Deserialize)]
-struct Package {
-    name: String,
+pub(super) struct Package {
+    pub(super) name: String,
     manifest_path: PathBuf,
     dependencies: Vec<Dependency>,
+    pub(super) targets: Vec<Target>,
 }
 #[derive(Deserialize)]
 struct Dependency {
     name: String,
+}
+#[derive(Deserialize)]
+pub(super) struct Target {
+    pub(super) name: String,
+    pub(super) kind: Vec<TargetKind>,
+    /// Cargo omits the key when the target requires no feature.
+    #[serde(rename = "required-features", default)]
+    pub(super) required_features: Vec<String>,
+}
+/// The kind of a Cargo target; only `test` is told apart here.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum TargetKind {
+    Test,
+    #[serde(other)]
+    Other,
 }
 
 // ix-build owns this extensible status response.
@@ -827,6 +844,7 @@ mod tests {
                 name: "source".into(),
                 manifest_path: "/repo/source/Cargo.toml".into(),
                 dependencies: vec![],
+                targets: Vec::new(),
             },
             Package {
                 name: "consumer".into(),
@@ -834,6 +852,7 @@ mod tests {
                 dependencies: vec![Dependency {
                     name: "source".into(),
                 }],
+                targets: Vec::new(),
             },
             Package {
                 name: "last".into(),
@@ -841,11 +860,13 @@ mod tests {
                 dependencies: vec![Dependency {
                     name: "consumer".into(),
                 }],
+                targets: Vec::new(),
             },
             Package {
                 name: "unrelated".into(),
                 manifest_path: "/repo/unrelated/Cargo.toml".into(),
                 dependencies: vec![],
+                targets: Vec::new(),
             },
         ];
         let selected = closure(BTreeSet::from(["source".to_owned()]), &packages);
@@ -998,6 +1019,7 @@ mod tests {
                 } else {
                     vec![]
                 },
+                targets: Vec::new(),
             });
         }
         fs::write(
@@ -1055,11 +1077,13 @@ mod tests {
                 name: "filament-spec-language".into(),
                 manifest_path: temp.path().join("Cargo.toml"),
                 dependencies: vec![],
+                targets: Vec::new(),
             },
             Package {
                 name: "fsl-eval".into(),
                 manifest_path: temp.path().join("fsl-eval/Cargo.toml"),
                 dependencies: vec![],
+                targets: Vec::new(),
             },
         ];
         let impact = impact_with_packages(

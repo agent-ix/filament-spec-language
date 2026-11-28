@@ -188,13 +188,34 @@ fn probe_eval(functions: usize) -> ExitCode {
 /// time and process peak RSS retained for the size.
 #[string_edge]
 fn probe_package(axis: &str, count: usize) -> ExitCode {
-    if axis == "replay/request" {
-        return probe_isolated_replay(count);
+    match axis {
+        "replay/request" => probe_isolated_replay(count),
+        "emit" => probe_package_fixture(PackageAxis::Emit, count),
+        "read" => probe_package_fixture(PackageAxis::Read, count),
+        _ => {
+            eprintln!("unknown package axis: {axis}");
+            ExitCode::from(2)
+        }
     }
-    probe_package_fixture(axis, count)
 }
 
-fn probe_package_fixture(axis: &str, count: usize) -> ExitCode {
+/// A package axis the probe measures on a prepared fixture.
+#[derive(Clone, Copy, Debug)]
+enum PackageAxis {
+    Emit,
+    Read,
+}
+
+impl std::fmt::Display for PackageAxis {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Emit => "emit",
+            Self::Read => "read",
+        })
+    }
+}
+
+fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     let fixture = match package::fixture(count) {
         Ok(fixture) => fixture,
         Err(error) => {
@@ -210,13 +231,13 @@ fn probe_package_fixture(axis: &str, count: usize) -> ExitCode {
     let parse_calls: Option<u64> = None;
     let checked_package = fixture.checked.package();
     let succeeded = match axis {
-        "emit" => fsl_package::emit_package(
+        PackageAxis::Emit => fsl_package::emit_package(
             checked_package,
             |location| checked_package.graph().region(location),
             fsl_package::EmitLimits::new(1 << 32),
         )
         .is_ok(),
-        "read" => fsl_package::read_evaluation_emission(
+        PackageAxis::Read => fsl_package::read_evaluation_emission(
             checked_package,
             &fixture.emission,
             read_identity,
@@ -226,10 +247,6 @@ fn probe_package_fixture(axis: &str, count: usize) -> ExitCode {
             witness_supplier,
         )
         .is_ok(),
-        _ => {
-            eprintln!("unknown package axis: {axis}");
-            return ExitCode::from(2);
-        }
     };
     let elapsed_ms = started.elapsed().as_secs_f64() * 1e3;
     let peak_rss = rss();
@@ -302,13 +319,9 @@ fn probe_isolated_replay(count: usize) -> ExitCode {
     if !replay.status.success() {
         eprint!("{}", String::from_utf8_lossy(&replay.stderr));
     }
-    let row = report
-        .lines()
-        .find(|line| line.starts_with("axis=replay/request "));
-    let write_result = row.map_or_else(
-        || Err("isolated replay worker did not emit a report row".to_owned()),
-        |row| write_replay_probe_report(count, row),
-    );
+    let write_result = package::ReplayProbeRow::find(&report)
+        .map_err(|error| format!("isolated replay worker did not emit a report row: {error}"))
+        .and_then(|row| write_replay_probe_report(count, &row.to_string()));
     let _ = std::fs::remove_dir_all(&artifact_dir);
     if let Err(error) = write_result {
         eprintln!("write replay probe report: {error}");
@@ -360,17 +373,20 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
     let (result, parse_calls) = fsl_bench::counters::replay_with_parse_calls(request, limits);
     #[cfg(not(feature = "counters"))]
     let (result, parse_calls) = (fsl_replay::replay(request, limits), 0_u64);
-    let elapsed_ms = started.elapsed().as_secs_f64() * 1e3;
-    let peak_rss = rss();
-    let succeeded = result.is_ok();
-    println!(
-        "axis=replay/request M={count} wall_ms={elapsed_ms:.6} peak_rss_kib={peak_rss} parse_calls_per_source_document={parse_calls} source_documents=1 succeeded={succeeded}"
-    );
-    if peak_rss == "unavailable" {
+    let row = package::ReplayProbeRow {
+        count,
+        wall_ms: started.elapsed().as_secs_f64() * 1e3,
+        peak_rss_kib: peak_rss_kib(),
+        parse_calls_per_source_document: parse_calls,
+        source_documents: 1,
+        succeeded: result.is_ok(),
+    };
+    println!("{row}");
+    if row.peak_rss_kib.is_none() {
         eprintln!("replay/request requires a numeric peak RSS measurement");
         return ExitCode::FAILURE;
     }
-    if succeeded {
+    if row.succeeded {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

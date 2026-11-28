@@ -2730,32 +2730,22 @@ fn compile_targets(recipe: &Recipe) -> BTreeMap<(String, TestTarget), Vec<String
 /// read from the `required-features` of the matching `[[test]]` target in
 /// `cargo metadata` output. Library targets declare none.
 fn target_required_features(
-    metadata: &serde_json::Value,
+    metadata: &driver::Metadata,
     package: &str,
     target: &TestTarget,
 ) -> Vec<String> {
     let TestTarget::Integration(name) = target else {
         return Vec::new();
     };
-    let features = metadata["packages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|candidate| candidate["name"].as_str() == Some(package))
-        .flat_map(|candidate| candidate["targets"].as_array().into_iter().flatten())
+    let features = metadata
+        .packages
+        .iter()
+        .filter(|candidate| candidate.name == package)
+        .flat_map(|candidate| &candidate.targets)
         .filter(|candidate| {
-            candidate["name"].as_str() == Some(name)
-                && candidate["kind"]
-                    .as_array()
-                    .is_some_and(|kinds| kinds.iter().any(|kind| kind == "test"))
+            candidate.name == *name && candidate.kind.contains(&driver::TargetKind::Test)
         })
-        .flat_map(|candidate| {
-            candidate["required-features"]
-                .as_array()
-                .into_iter()
-                .flatten()
-        })
-        .filter_map(|feature| feature.as_str().map(str::to_owned))
+        .flat_map(|candidate| candidate.required_features.iter().cloned())
         .collect::<BTreeSet<_>>();
     features.into_iter().collect()
 }
@@ -2782,8 +2772,9 @@ fn apply_required_features(
             String::from_utf8_lossy(&output.stderr)
         )));
     }
-    let metadata = serde_json::from_slice::<serde_json::Value>(&output.stdout)
-        .map_err(|error| Error::MergeGateRecipe(format!("cargo metadata is not JSON: {error}")))?;
+    let metadata = serde_json::from_slice::<driver::Metadata>(&output.stdout).map_err(|error| {
+        Error::MergeGateRecipe(format!("cargo metadata is not readable: {error}"))
+    })?;
     let mut package_features = BTreeMap::<String, BTreeSet<String>>::new();
     for selector in &recipe.selectors {
         package_features

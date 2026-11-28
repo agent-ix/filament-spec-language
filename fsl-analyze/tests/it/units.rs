@@ -143,7 +143,8 @@ pub(crate) fn checked_with_mode(
 ) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([domain.document.as_slice()]).unwrap();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "units"),
         "units.native",
         text.as_bytes(),

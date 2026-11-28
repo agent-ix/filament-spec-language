@@ -2322,7 +2322,6 @@ fn one_state() -> ModelCheckLimits {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn check_model_refuses_at_max_states_before_keying_the_later_initial_states() {
-
     let world = two_state_world();
     let both = || universes(&[("P1", &["l", "s"])]);
     let before = fsl_analyze::model_check::keyed_initial_states();
@@ -2376,7 +2375,6 @@ fn check_model_refuses_at_max_states_before_keying_the_later_initial_states() {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn state_graph_refuses_at_max_states_before_keying_the_later_initial_states() {
-
     let world = two_state_world();
     let before = fsl_analyze::model_check::keyed_initial_states();
     let run = world
