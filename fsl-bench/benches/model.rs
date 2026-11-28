@@ -8,7 +8,9 @@
 //!   (the one parse intake makes), `intake::admit` (which
 //!   includes that parse) and `intake::read_records` (FCD's validator and
 //!   the per-node reader, over the parsed document).
-//! - `model/normalize/<n>`: FR-150 normalization under the default limits (NFR-012).
+//! - `model/normalize/<n>`: FR-150 normalization; the widening fixture raises
+//!   work and ancestry ceilings so the benchmark measures its scaling rather
+//!   than the production refusal boundary.
 //! - `model/admit_binding/<n>` and `model/admit_invocation/<n>`: FR-153
 //!   admission of a fixed 100-member population, directly and as one
 //!   unchanged invocation (pre and post). Admission reads its object
@@ -248,12 +250,10 @@ fn widening_redefinitions(c: &mut Criterion) {
         let domain_package = Arc::new(
             intake(&offer(document)).expect("the widening-redefinition package passes intake"),
         );
-        let _normalized = model::view_with_limits(
-            &domain_package,
-            ModelNormalizationLimits::default()
-                .with_work_units(u64::MAX)
-                .with_ancestor_steps(u64::MAX),
-        );
+        let limits = ModelNormalizationLimits::default()
+            .with_work_units(u64::MAX)
+            .with_ancestor_steps(u64::MAX);
+        let _normalized = model::view_with_limits(&domain_package, limits);
         assert_eq!(
             domain_package.records.len(),
             types * 2,
@@ -267,7 +267,7 @@ fn widening_redefinitions(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("normalize", types),
             &domain_package,
-            |b, package| b.iter(|| black_box(view(black_box(package)))),
+            |b, package| b.iter(|| black_box(model::view_with_limits(black_box(package), limits))),
         );
         group.bench_with_input(
             BenchmarkId::new("assemble", types),

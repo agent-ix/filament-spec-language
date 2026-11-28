@@ -119,6 +119,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{length_amount, Cancel, Presence};
 use fsl_foundation::diagnostic::{Code, JsonPointer};
+use ix_trace_rs::implements;
 
 /// Re-exported from [`crate::model::refusal`] (#141 finding 4): that module
 /// is lower-level than this one so [`crate::model::key`] can depend on the
@@ -1897,18 +1898,6 @@ fn owned_member(owner: &DeclarationKey, member: MemberPath) -> OwnedMemberPath {
     }
 }
 
-/// Whether some record of `package` declares `key`, whatever its meaning.
-fn declares(package: &DomainPackage, key: &DeclarationKey) -> bool {
-    package.records.iter().any(|record| record.key() == key)
-}
-
-fn is_ordinary_object_type(package: &DomainPackage, key: &DeclarationKey) -> bool {
-    package.records.iter().any(|record| {
-        matches!(record, DomainPackageRecord::ObjectType(object)
-            if &object.key == key && object.interface_features.is_none())
-    })
-}
-
 /// A `malformed-declaration` cause at `key`'s node and `member`, retaining the
 /// node's FCD origin when the package kept one (FR-154: every declaration
 /// refusal keeps the node identity and its origin). A package built without
@@ -2030,6 +2019,7 @@ fn signature_type_refusal(
 /// already failed -- a node's own dangling references do not exempt it from
 /// also being reported as a duplicate key.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-1")]
 fn check_node<'a>(
     record: &'a DomainPackageRecord,
     index: &RecordIndex,
@@ -2228,17 +2218,10 @@ fn check_node<'a>(
         }
         DomainPackageRecord::Process(_) => {}
         DomainPackageRecord::Clause(clause) => {
-            let operation_owner = domain_package
-                .records
-                .iter()
-                .find_map(|record| match record {
-                    DomainPackageRecord::OperationMember(operation)
-                        if operation.key == clause.owner =>
-                    {
-                        Some(&operation.owner)
-                    }
-                    _ => None,
-                });
+            let operation_owner = index
+                .is_operation_member(&clause.owner)
+                .then(|| index.member_owner(&clause.owner))
+                .flatten();
             let contract_owner = operation_owner.unwrap_or(&clause.owner);
             let container_meaning = if index.is_namespace(contract_owner) {
                 Some(crate::model::intake::meaning::NAMESPACE)
@@ -2285,20 +2268,12 @@ fn check_node<'a>(
                 && !index.is_state_machine(&clause.owner)
                 && container_meaning.is_none()
                 && !operation_owner.is_some_and(|owner| {
-                    is_ordinary_object_type(domain_package, owner)
+                    index.is_ordinary_object_type(owner)
                         || index.is_state_machine(owner)
-                        || domain_package.records.iter().any(|record| {
-                            matches!(record,
-                            DomainPackageRecord::Process(process) if &process.key == owner)
-                        })
+                        || index.is_process(owner)
                 })
-                && !domain_package.records.iter().any(|record| match record {
-                    DomainPackageRecord::ObjectType(object) => {
-                        object.key == clause.owner && object.interface_features.is_none()
-                    }
-                    DomainPackageRecord::Process(process) => process.key == clause.owner,
-                    _ => false,
-                })
+                && !index.is_ordinary_object_type(&clause.owner)
+                && !index.is_process(&clause.owner)
             {
                 refusals.push(ModelRefusal {
                     code: Code::DanglingReference,
@@ -2330,11 +2305,7 @@ fn check_node<'a>(
                             namespace.key.node, member.node
                         ),
                     });
-                } else if !domain_package
-                    .records
-                    .iter()
-                    .any(|record| record.key() == member)
-                {
+                } else if !index.declares(member) {
                     refusals.push(ModelRefusal {
                         code: Code::DanglingReference,
                         cause: ModelRefusalCause::UnknownMember {
@@ -2380,7 +2351,7 @@ fn check_node<'a>(
             // here; only a package value type is checked.
             for (position, parameter) in op.parameters.iter().enumerate() {
                 if let Some(value_type) = parameter.value_type.as_package() {
-                    if !is_ordinary_object_type(domain_package, value_type)
+                    if !index.is_ordinary_object_type(value_type)
                         && !domain_package.foreign.contains(value_type)
                         && !index.is_scalar_type(value_type)
                         && !index.is_variant_type(value_type)
@@ -2399,7 +2370,7 @@ fn check_node<'a>(
             }
             if let Some(result) = &op.result {
                 if let Some(value_type) = result.value_type.as_package() {
-                    if !is_ordinary_object_type(domain_package, value_type)
+                    if !index.is_ordinary_object_type(value_type)
                         && !domain_package.foreign.contains(value_type)
                         && !index.is_scalar_type(value_type)
                         && !index.is_variant_type(value_type)
@@ -2516,7 +2487,7 @@ fn check_node<'a>(
                     if index.is_object_type(&end.type_identity) {
                         continue;
                     }
-                    if !declares(domain_package, &end.type_identity) {
+                    if !index.declares(&end.type_identity) {
                         let member = MemberPath::new(MemberRoot::Relationship).name(label);
                         refusals.push(ModelRefusal {
                             code: Code::MissingDeclaration,
@@ -2575,7 +2546,7 @@ fn check_node<'a>(
         // and one naming nothing refuses `missing_declaration`/`missing-name`.
         DomainPackageRecord::Population(population) => {
             for (position, type_name) in population.member_types.iter().enumerate() {
-                if !index.is_object_type(type_name) && declares(domain_package, type_name) {
+                if !index.is_object_type(type_name) && index.declares(type_name) {
                     refusals.push(ModelRefusal {
                         code: Code::InvalidModelBinding,
                         cause: malformed_at(
