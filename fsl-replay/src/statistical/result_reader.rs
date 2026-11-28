@@ -143,29 +143,41 @@ fn statistical_verdict_schema(
     static SCHEMA: OnceLock<Result<jsonschema::JSONSchema, String>> = OnceLock::new();
     SCHEMA
         .get_or_init(|| {
-            let bytes = filament_specification::published_file(
-                "proposals/backend-provider-v1/schema.json",
-            )
-            .ok_or_else(|| "the pinned backend-provider schema is not published".to_owned())?;
+            let bytes =
+                filament_specification::published_file("proposals/backend-provider-v1/schema.json")
+                    .ok_or_else(|| {
+                        "the pinned backend-provider schema is not published".to_owned()
+                    })?;
             let published: Value = serde_json::from_slice(bytes)
                 .map_err(|error| format!("the published schema is invalid JSON: {error}"))?;
-            let definitions = published
+            if published
                 .get("$defs")
-                .cloned()
-                .ok_or_else(|| "the published schema has no $defs".to_owned())?;
-            if definitions.get("StatisticalVerdict").is_none() {
+                .and_then(|definitions| definitions.get("StatisticalVerdict"))
+                .is_none()
+            {
                 return Err("the published schema has no StatisticalVerdict definition".to_owned());
             }
-            let schema = json!({
-                "$schema": published.get("$schema").cloned().unwrap_or_else(|| {
-                    json!("https://json-schema.org/draft/2020-12/schema")
-                }),
-                "$ref": "#/$defs/StatisticalVerdict",
-                "$defs": definitions,
-            });
-            jsonschema::JSONSchema::options()
+            let checked_package_bytes =
+                filament_specification::published_file("proposals/checked-package-v2/schema.json")
+                    .ok_or_else(|| {
+                        "the pinned checked-package schema is not published".to_owned()
+                    })?;
+            let checked_package: Value =
+                serde_json::from_slice(checked_package_bytes).map_err(|error| {
+                    format!("the published checked-package schema is invalid JSON: {error}")
+                })?;
+            let mut options = jsonschema::JSONSchema::options();
+            options
                 .with_draft(jsonschema::Draft::Draft202012)
-                .compile(&schema)
+                .with_document("urn:filament:backend-provider:v1".to_owned(), published)
+                .with_document(
+                    "urn:filament:checked-package:v2".to_owned(),
+                    checked_package,
+                );
+            options
+                .compile(&json!({
+                    "$ref": "urn:filament:backend-provider:v1#/$defs/StatisticalVerdict"
+                }))
                 .map_err(|error| format!("the StatisticalVerdict schema cannot compile: {error}"))
         })
         .as_ref()

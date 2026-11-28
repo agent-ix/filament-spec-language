@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed checked-subject replay and EN-5 refutation integration.
 use crate::prob_world::{self, World};
+use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::source_value_support::source_color;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, Undefined, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -18,7 +19,6 @@ use fsl_replay::{
 use fsl_semantics::check::EnumBinding;
 use ix_trace_rs::trace;
 use serde_json::json;
-use crate::provider_schema_support::{assert_valid, provider_definition};
 
 const CLAIMS: &str = "
 probabilistic TooMuch using inf on M over (m: M::Msg) under every scheduler on origin

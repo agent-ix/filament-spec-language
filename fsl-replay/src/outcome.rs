@@ -4260,7 +4260,13 @@ mod tests {
         let read = statistical::read_statistical_verdict(&witnessed, &expected)
             .expect("a schema-valid witnessed verdict is admitted");
         assert_eq!(read.decision(), Decision::Rejected);
-        assert_eq!(witnessed["witnesses"].as_array().expect("witness list").len(), 1);
+        assert_eq!(
+            witnessed["witnesses"]
+                .as_array()
+                .expect("witness list")
+                .len(),
+            1
+        );
     }
 
     /// FR-286-AC-28: each diagnostic constructor attaches the exact catalog hint.
