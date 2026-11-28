@@ -7,8 +7,8 @@ use ix_trace_rs::trace;
 use tempfile::TempDir;
 
 use super::{
-    check, data, index::Index, spec, BaseRow, Classes, Entry, ExceptionRow, Extent, Outcome,
-    Policy, Rule, Subject,
+    check, data, index::Index, spec, BaseRow, Classes, Entry, ExceptionRow, Extent, NamedFrom,
+    Outcome, Policy, Rule, Subject,
 };
 
 /// The base rows the fixtures use, with nothing recorded.
@@ -51,6 +51,7 @@ const BARE: Policy = Policy {
     codec_classes: data::FSL.codec_classes,
     entries: &[],
     subjects: &[],
+    named_from: &[],
 };
 
 const EVAL: &str = "pub mod simulation {
@@ -810,6 +811,138 @@ fn wrong_subject_data_is_named() {
     assert!(any_line(
         &outcome.errors,
         "subject constructor fsl_replay::certificate::Subject::check: no route R-9 in FR-1051"
+    ));
+}
+
+const AUTOMATON: &str = "pub mod simulation {
+    pub mod model { pub struct ModelSystem; }
+}
+pub mod automaton {
+    pub struct Key;
+    pub fn translate() {}
+    pub struct Monitor;
+    impl Monitor {
+        pub fn new() {}
+        pub fn other() {}
+    }
+}
+";
+
+const S_1: &[ExceptionRow] = &[ExceptionRow {
+    id: "S-1",
+    rule: Rule::SharedSemantics,
+    concerns: &[("fsl_eval::automaton", &["fsl_eval::automaton"])],
+    planned: false,
+}];
+
+const S_1_KEY: Entry = shared("S-1", "fsl_eval::automaton::Key");
+const S_1_MONITOR: Entry = shared("S-1", "fsl_eval::automaton::Monitor");
+const S_1_MONITOR_TWICE: Entry = Entry {
+    count: 2,
+    ..S_1_MONITOR
+};
+const S_1_TRANSLATE: Entry = shared("S-1", "fsl_eval::automaton::translate");
+const S_1_NEW: Entry = shared("S-1", "fsl_eval::automaton::Monitor::new");
+const S_1_OTHER: Entry = shared("S-1", "fsl_eval::automaton::Monitor::other");
+
+const S_1_RULE: &[NamedFrom] = &[NamedFrom {
+    row: "S-1",
+    files: &["probability_certificate.rs", "probability_certificate/**"],
+    allowed: &[("fsl_eval::automaton::Monitor::new", "QSL-3654")],
+}];
+
+const NONE_ALLOWED: &[NamedFrom] = &[NamedFrom {
+    allowed: &[],
+    ..S_1_RULE[0]
+}];
+
+fn s_1_fixture(checker: &str, producer: &str) -> Fixture {
+    let fixture = Fixture::new();
+    fixture
+        .write("fsl-eval/src/lib.rs", AUTOMATON)
+        .write(
+            "fsl-replay/src/lib.rs",
+            "pub mod probability_certificate;\n",
+        )
+        .write("fsl-replay/src/probability_certificate.rs", checker);
+    fixture.analyze(producer);
+    fixture
+}
+
+#[trace("FR-1051-AC-7")]
+#[test]
+fn checker_code_in_the_probability_certificate_names_only_the_allowed_s_1_functions() {
+    let policy = Policy {
+        exceptions: S_1,
+        entries: &[],
+        named_from: S_1_RULE,
+        ..BARE
+    };
+    let producer = "pub fn p() {
+    fsl_eval::automaton::translate();
+    fsl_eval::automaton::Monitor::new();
+    fsl_eval::automaton::Monitor::other();
+}
+";
+
+    // The allowed function, and an S-1 type, pass.
+    let allowed = s_1_fixture(
+        "pub fn f() {\n    fsl_eval::automaton::Monitor::new();\n    let _ = fsl_eval::automaton::Key;\n}\n",
+        producer,
+    );
+    let outcome = allowed.run(&Policy {
+        entries: &[S_1_KEY, S_1_MONITOR, S_1_NEW],
+        ..policy
+    });
+    assert!(outcome.passed(), "{}", outcome.report());
+
+    // A recorded function that is not on the allow-list fails, naming the
+    // item and the site.
+    let translate = s_1_fixture(
+        "pub fn f() {\n    fsl_eval::automaton::translate();\n}\n",
+        producer,
+    );
+    let outcome = translate.run(&Policy {
+        entries: &[S_1_TRANSLATE],
+        named_from: NONE_ALLOWED,
+        ..policy
+    });
+    assert!(
+        has(
+            &outcome.findings,
+            "checker code names fsl_eval::automaton::translate, recorded under S-1, from \
+             probability_certificate.rs, probability_certificate/**: \
+             fsl-replay/src/probability_certificate.rs:2"
+        ),
+        "{}",
+        outcome.report()
+    );
+
+    // A fifth function (not the allowed one) fails even with the allowed
+    // one named.
+    let other = s_1_fixture(
+        "pub fn f() {\n    fsl_eval::automaton::Monitor::new();\n    fsl_eval::automaton::Monitor::other();\n}\n",
+        producer,
+    );
+    let outcome = other.run(&Policy {
+        entries: &[S_1_MONITOR_TWICE, S_1_NEW, S_1_OTHER],
+        ..policy
+    });
+    assert_eq!(outcome.findings.len(), 1, "{}", outcome.report());
+    assert!(any_line(
+        &outcome.findings,
+        "names fsl_eval::automaton::Monitor::other, recorded under S-1"
+    ));
+
+    // An allowed item that checker code no longer names is stale.
+    let none = s_1_fixture("pub fn f() {}\n", "pub fn p() {}\n");
+    let outcome = none.run(&Policy {
+        entries: &[S_1_NEW],
+        ..policy
+    });
+    assert!(any_line(
+        &outcome.errors,
+        "row S-1 allowed item fsl_eval::automaton::Monitor::new (QSL-3654): no longer named from"
     ));
 }
 

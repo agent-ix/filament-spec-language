@@ -104,6 +104,19 @@ pub(crate) struct Entry {
     pub(crate) count: usize,
 }
 
+/// A rule over what checker code may name of a row's recorded functions
+/// (FR-1051 "Removal order": the S-1 data rule).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NamedFrom {
+    /// The row whose recorded functions and methods the rule covers.
+    pub(crate) row: &'static str,
+    /// The checker files the rule governs, as the class lists write them.
+    pub(crate) files: &'static [&'static str],
+    /// The recorded items still allowed, each with the ticket that removes
+    /// it.
+    pub(crate) allowed: &'static [(&'static str, &'static str)],
+}
+
 /// A checker subject (FR-1051 "No producer objects"): a type of checker
 /// code that holds a `ModelSystem` the checker built itself.
 #[derive(Clone, Copy, Debug)]
@@ -149,6 +162,8 @@ pub(crate) struct Policy {
     pub(crate) entries: &'static [Entry],
     /// The checker subjects.
     pub(crate) subjects: &'static [Subject],
+    /// Rules over the functions a row records.
+    pub(crate) named_from: &'static [NamedFrom],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -864,6 +879,9 @@ impl Check<'_> {
                 ));
             }
         }
+        for rule in self.policy.named_from {
+            self.named_from(rule, &sites, &mut outcome);
+        }
         for (check_entry, takes, at) in self.objects() {
             if cover(
                 Rule::ProducerObject,
@@ -908,6 +926,72 @@ impl Check<'_> {
             }
         }
         outcome
+    }
+}
+
+impl Check<'_> {
+    /// Fail for each function recorded under `rule.row` that checker code in
+    /// `rule.files` names and the rule does not allow; fail an allowed item
+    /// that is not recorded under the row, or no longer named from the files.
+    #[implements("FR-1051-AC-7")]
+    fn named_from(&self, rule: &NamedFrom, sites: &BTreeMap<String, Sites>, outcome: &mut Outcome) {
+        let source = format!("{}/src/", self.policy.classes.by_file);
+        let recorded = |path: &str| {
+            self.policy.entries.iter().any(|entry| {
+                entry.row == rule.row && entry.rule == Rule::SharedSemantics && entry.item == path
+            })
+        };
+        let governed = |site: &str| {
+            let file = site.rsplit_once(':').map_or(site, |(file, _)| file);
+            file.strip_prefix(source.as_str()).is_some_and(|relative| {
+                rule.files
+                    .iter()
+                    .any(|pattern| matches_file(pattern, relative))
+            })
+        };
+        let mut named_allowed = BTreeSet::new();
+        for (path, record) in sites {
+            if record.named.kind != Some(Kind::Function) || !recorded(path) {
+                continue;
+            }
+            let here: BTreeSet<String> = record
+                .checker
+                .iter()
+                .filter(|site| governed(site))
+                .cloned()
+                .collect();
+            if here.is_empty() {
+                continue;
+            }
+            if rule.allowed.iter().any(|(item, _)| item == path) {
+                named_allowed.insert(path.as_str());
+                continue;
+            }
+            let first = here.iter().next().cloned().unwrap_or_default();
+            outcome.findings.push(format!(
+                "checker code names {path}, recorded under {}, from {}: {first}{}",
+                rule.row,
+                rule.files.join(", "),
+                match here.len() {
+                    1 => String::new(),
+                    more => format!(" (+{} more)", more - 1),
+                }
+            ));
+        }
+        for (item, ticket) in rule.allowed {
+            if !recorded(item) {
+                outcome.errors.push(format!(
+                    "row {} allowed item {item}: not a function recorded under the row",
+                    rule.row
+                ));
+            } else if !named_allowed.contains(item) {
+                outcome.errors.push(format!(
+                    "row {} allowed item {item} ({ticket}): no longer named from {}; delete it from the allow-list",
+                    rule.row,
+                    rule.files.join(", ")
+                ));
+            }
+        }
     }
 }
 

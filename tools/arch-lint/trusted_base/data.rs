@@ -2,7 +2,7 @@
 //! FR-1051's classes, trusted base, exception rows and routes, and the
 //! item-level lists the requirement leaves to this check.
 
-use super::{BaseRow, Classes, ExceptionRow, Extent, Policy, Rule};
+use super::{BaseRow, Classes, ExceptionRow, Extent, NamedFrom, Policy, Rule};
 
 mod entries;
 mod lists;
@@ -855,4 +855,26 @@ pub(crate) const FSL: Policy = Policy {
     codec_classes: &["C-1", "C-2", "C-3", "C-4"],
     entries: entries::ENTRIES,
     subjects: &[],
+    named_from: &[NamedFrom {
+        row: "S-1",
+        files: &["probability_certificate.rs", "probability_certificate/**"],
+        allowed: &[
+            (
+                "fsl_eval::automaton::key::ContextBinding::instance",
+                "QSL-3654",
+            ),
+            (
+                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::for_observations",
+                "QSL-3654",
+            ),
+            (
+                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::new",
+                "QSL-3654",
+            ),
+            (
+                "fsl_eval::automaton::qualified_bounded::QualifiedBoundedMonitor::supports",
+                "QSL-3654",
+            ),
+        ],
+    }],
 };
