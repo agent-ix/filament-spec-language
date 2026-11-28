@@ -5,10 +5,10 @@
 mod refinement_fixture;
 
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::analyze_cli_support::{
-    analyze, label, package_selection, request_members, Workspace, HANDOFF,
+    HANDOFF, Workspace, analyze, label, package_selection, request_members,
 };
 
 fn refinement_request(
@@ -35,9 +35,10 @@ fn refinement_request(
             }})
         })
         .collect();
-    let mut request = request_members(Some(json!([
-        {"claim": "CasRefinesCounter", "kind": "operation-contract"}
-    ])));
+    let mut request = request_members(Some(json!([{
+        "claim": "CasRefinesCounter",
+        "kind": "operation-contract"
+    }])));
     request["models"] = Value::Array(model_files);
 
     let snapshots: Vec<Value> = world
@@ -52,11 +53,8 @@ fn refinement_request(
         .collect();
     request["documents"] = Value::Array(snapshots);
 
-    let program = refinement_fixture::unit_text(
-        &refinement_fixture::packages(variant),
-        refinement,
-        variant,
-    );
+    let program =
+        refinement_fixture::unit_text(&refinement_fixture::packages(variant), refinement, variant);
     ws.write("program.fsl", program.as_bytes());
     let request_path = ws.write(
         "analyze.json",
@@ -72,14 +70,21 @@ fn refinement_request(
     (source, members, package, world)
 }
 
-fn operation_contract_record_count(package: &fsl_package::CheckedPackage) -> usize {
+fn generated_operation_contract_record_count(
+    package: &fsl_package::CheckedPackage,
+    refinement_node: &filament_exact::NodeKey,
+) -> usize {
     use fsl_semantics::check::Capability;
 
     package
         .graph()
         .requirements()
         .iter()
-        .filter(|(_, record)| record.requirements().kind() == Capability::OperationContract)
+        .filter(|(occurrence, record)| {
+            occurrence.node() == refinement_node
+                && occurrence.origin().role().as_str() == "generated"
+                && record.requirements().kind() == Capability::OperationContract
+        })
         .count()
 }
 
@@ -88,9 +93,7 @@ fn operation_contract_nodes(wire: &Value) -> usize {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|node| {
-            node["node_tag"] == "claim" && node["semantic_form"] == "operation_contract"
-        })
+        .filter(|node| node["node_tag"] == "claim" && node["semantic_form"] == "operation_contract")
         .count()
 }
 
@@ -98,12 +101,14 @@ fn package_analyze(ws: &Workspace, members: &Value) -> crate::analyze_cli_suppor
     std::fs::remove_file(ws.path("program.fsl")).expect("source program is removed");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
         .expect("retained sources are removed");
-    analyze(&ws.write(
-        "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
-            .to_string()
-            .as_bytes(),
-    ))
+    analyze(
+        &ws.write(
+            "package-analyze.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    )
 }
 
 /// The name-plus-kind selector expands to the generated initial obligation
@@ -135,32 +140,49 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
         .map(|(occurrence, _)| occurrence.origin().ordinal())
         .collect();
     generated.sort_unstable();
-    assert_eq!(generated.first(), Some(&0), "ordinal 0 is the initial occurrence");
-    assert_eq!(generated.get(1), Some(&1), "the first step has ordinal 1");
-    assert!(generated
-        .iter()
-        .enumerate()
-        .all(|(step, ordinal)| *ordinal == step as u64));
     assert_eq!(
-        operation_contract_record_count(world.package()),
+        generated.first(),
+        Some(&0),
+        "ordinal 0 is the initial occurrence"
+    );
+    assert_eq!(generated.get(1), Some(&1), "the first step has ordinal 1");
+    assert!(
+        generated
+            .iter()
+            .enumerate()
+            .all(|(step, ordinal)| *ordinal == step as u64)
+    );
+    assert_eq!(
+        generated_operation_contract_record_count(world.package(), &refinement_node),
         generated.len(),
         "the checked source graph exposes the generated initial and step records"
     );
 
     let wire: Value = serde_json::from_slice(&bytes).expect("emitted package JSON");
     assert_eq!(operation_contract_nodes(&wire), 0);
-    assert!(wire["requirement_items"]
-        .as_array()
-        .expect("requirement rows")
-        .iter()
-        .all(|row| row["kind"] != "operation-contract"));
+    assert!(
+        wire["requirement_items"]
+            .as_array()
+            .expect("requirement rows")
+            .iter()
+            .all(|row| row["kind"] != "operation-contract")
+    );
 
     let package = package_analyze(&ws, &members);
     assert_eq!(package.exit, source.exit);
-    assert_eq!(package.document()["items"].as_array().map(Vec::len), Some(generated.len()));
+    assert_eq!(
+        package.document()["items"].as_array().map(Vec::len),
+        Some(generated.len())
+    );
     assert_eq!(package.stdout, source.stdout);
-    for item in package.document()["items"].as_array().expect("settled items") {
-        assert!(label(item) == "proved" || label(item) == "unsupported", "{item}");
+    for item in package.document()["items"]
+        .as_array()
+        .expect("settled items")
+    {
+        assert!(
+            label(item) == "proved" || label(item) == "unsupported",
+            "{item}"
+        );
     }
 }
 
@@ -187,12 +209,14 @@ fn any_refinement_operation_contract_is_unsupported_without_contract_reading() {
         for item in items {
             assert_eq!(label(item), "unsupported", "{item}");
             assert_eq!(
-                item["record"]["diagnostic"]["detail"]["reason"],
-                "no-contract-level-reading",
+                item["record"]["diagnostic"]["detail"]["reason"], "no-contract-level-reading",
                 "{item}"
             );
             assert!(item.get("check").is_none(), "no check ran: {item}");
-            assert!(item.get("counterexample").is_none(), "no counterexample: {item}");
+            assert!(
+                item.get("counterexample").is_none(),
+                "no counterexample: {item}"
+            );
         }
     }
 }

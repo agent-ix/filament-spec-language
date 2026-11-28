@@ -3,20 +3,20 @@
 //! isolation, retaining siblings and typed owner-form refusals.
 
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 
 use fsl_analyze::analyze::{BackendTool, Engine};
 use fsl_analyze::provider::{ExternalProvider, ProviderRequest, ProviderVerdict};
 use fsl_foundation::BackendId;
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::analyze_cli_support::{
-    analyze, analyze_with_providers, label, package_selection, request_over, Workspace,
+    Workspace, analyze, analyze_with_providers, label, package_selection, request_over,
 };
-use crate::graph_world::{config_version, CONFIG_CONTRACT};
+use crate::graph_world::{CONFIG_CONTRACT, config_version};
 
 const OPERATION_CONTRACT: &str = r#"abstraction A using v {
   type Config::ConfigVersion to "store::Version" { versionNumber to "number"; };
@@ -88,6 +88,35 @@ fn forget_source(ws: &Workspace) {
     std::fs::remove_dir_all(ws.path("handoff/sources")).expect("delete handoff sources");
 }
 
+fn has_operation_contract_node_for_claim(wire: &Value, claim: &Value) -> bool {
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic nodes");
+    let owner_index = nodes
+        .iter()
+        .position(|node| node["node_id"] == claim["node"])
+        .expect("claim identifies its emitted owner node");
+    let role = claim["occurrence"]["role"]
+        .as_str()
+        .expect("claim occurrence role");
+    let ordinal = claim["occurrence"]["ordinal"]
+        .as_u64()
+        .expect("claim occurrence ordinal")
+        .to_string();
+    nodes.iter().any(|node| {
+        let path = node["node_id"]["path"].as_array();
+        node["node_tag"] == "claim"
+            && node["semantic_form"] == "operation_contract"
+            && path.is_some_and(|path| {
+                path.get(0) == Some(&json!("claim"))
+                    && path.get(1) == Some(&json!("operation_contract"))
+                    && path.get(2) == Some(&json!({"node": owner_index}))
+                    && path.get(3) == Some(&json!(role))
+                    && path.get(4) == Some(&json!(ordinal))
+            })
+    })
+}
+
 #[derive(Debug)]
 struct CheckerCalls(Arc<AtomicUsize>);
 
@@ -137,7 +166,7 @@ fn unsupported_generated_operation_contract_keeps_its_model_claim_sibling() {
     let ws = Workspace::new("generated-contract-sibling-isolation");
     let items = json!([
         {"claim": "Det", "kind": "temporal-satisfaction"},
-        {"claim": "Det", "kind": "operation-contract"}
+        {"claim": "Det", "kind": "operation-contract", "backend": "contract-checker"}
     ]);
     let path = request(&ws, items);
     let source = analyze(&path);
@@ -162,7 +191,7 @@ fn unsupported_generated_operation_contract_keeps_its_model_claim_sibling() {
         source.document()
     );
     assert_eq!(
-        source_contract["record"]["diagnostic"]["detail"]["reason"],
+        source_contract["record"]["cause"]["refusal"],
         "no-implementation-engine",
         "{}",
         source.document()
@@ -176,18 +205,21 @@ fn unsupported_generated_operation_contract_keeps_its_model_claim_sibling() {
     let rows = package_wire["requirement_items"]
         .as_array()
         .expect("requirement rows");
+    let relation_model_row = rows
+        .iter()
+        .find(|row| {
+            row["kind"] == "temporal-satisfaction" && row["claim"]["node"]["path"] == json!(["Det"])
+        })
+        .expect("relation model claim row");
+    let relation_claim = &relation_model_row["claim"];
     assert!(
-        rows.iter().all(|row| row["kind"] != "operation-contract"),
-        "generated relation code claim has no FR-825 source row: {package_wire}"
+        rows.iter()
+            .all(|row| { row["kind"] != "operation-contract" || row["claim"] != *relation_claim }),
+        "generated relation code claim has no FR-825 source row for its owner/occurrence: {package_wire}"
     );
     assert!(
-        package_wire["semantic_graph"]["nodes"]
-            .as_array()
-            .expect("semantic nodes")
-            .iter()
-            .all(|node| !(node["node_tag"] == "claim"
-                && node["semantic_form"] == "operation_contract")),
-        "generated relation code claim has no FR-825 record node: {package_wire}"
+        !has_operation_contract_node_for_claim(&package_wire, relation_claim),
+        "generated relation code claim has no FR-825 record node for its owner/occurrence: {package_wire}"
     );
 
     forget_source(&ws);
@@ -286,12 +318,17 @@ fn missing_relation_owner_fact_is_a_typed_refusal_before_contract_checker() {
     assert_eq!(package_items_len(&document), 1, "{document}");
     let item = package.item(0);
     assert_eq!(label(&item), "unsupported", "{document}");
+    let diagnostic = &item["record"]["diagnostic"];
+    assert_eq!(diagnostic["code"], "unknown_required_feature", "{document}");
+    assert_eq!(diagnostic["cause"], "unsupported-feature", "{document}");
+    let detail = &diagnostic["detail"];
     assert_eq!(
-        item["record"]["diagnostic"],
-        json!({"code": "unknown_required_feature", "cause": "unsupported-feature",
-            "detail": {"reason": "missing-subject-declaration-order"}}),
+        detail["reason"], "missing-subject-declaration-order",
         "{document}"
     );
+    assert_eq!(detail["package"], "analyze-unit", "{document}");
+    assert_eq!(detail["node"], detail["locus"], "{document}");
+    assert_eq!(detail["node"]["path"], json!(["Det"]), "{document}");
     assert!(
         !item["record"].get("counterexample").is_some(),
         "{document}"
