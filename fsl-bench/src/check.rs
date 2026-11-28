@@ -48,13 +48,15 @@ pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     let bytes = crate::model::widening_redefinitions_document(types);
     let packages = package_input([bytes.as_slice()]).expect("the benchmark package reads");
     let text = b"language \"ix:native\" edition \"1-draft\";\nmodel Bench = \"bench/model\";\n";
-    let parsed = fsl_cst::parse(
-        fsl_foundation::SourceIdentity::new("agent-ix", "fsl-bench"),
-        "widening.native",
-        text,
-        fsl_cst::Limits::default(),
-    )
-    .expect("the benchmark unit reads");
+    let parser_context = fsl_cst::ParserContext::new();
+    let parsed = parser_context
+        .parse(
+            fsl_foundation::SourceIdentity::new("agent-ix", "fsl-bench"),
+            "widening.native",
+            text.as_bytes(),
+            fsl_cst::Limits::default(),
+        )
+        .expect("the benchmark unit reads");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("the benchmark unit builds");
     let selections = [unit.selections().models.as_slice()];
