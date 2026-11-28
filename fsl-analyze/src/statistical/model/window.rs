@@ -6,10 +6,10 @@
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
-    sample_timed_from, PredicateReading, TimedPosition, TimedRaceStop, TimedSample, TimedSampleEnd,
+    sample_timed_from, PredicateReading, TimedPosition, TimedRaceStop, TimedSample,
     TimedSampleStop, TimedState, TimedStop,
 };
-use fsl_eval::simulation::{ChoicePoint, SampledStep};
+use fsl_eval::simulation::{ChoicePoint, SampleEnd, SampledStep};
 use fsl_eval::temporal::{
     evaluate_timed_formula_at, idle_tail_fraction, idle_tail_stutters, timed_accumulate,
     timed_delay_fraction, timed_elapsed, timed_fraction, timed_steps, timed_weighted_fraction,
@@ -51,11 +51,12 @@ fn sample_halt(
     })
 }
 
-/// `sample` read as `reading`, with the steps the run took.
+/// `sample` read as `reading`, with the steps the run took and its end.
 fn drawn(run: TimedSample, reading: Sample) -> Drawn {
     Drawn {
         sample: reading,
         steps: run.steps,
+        end: Some(run.end),
     }
 }
 
@@ -373,7 +374,7 @@ impl Shared<'_, '_, '_> {
         let Some(run) = self.timed_run(test, binding, seed, trace, horizon, None)? else {
             return Ok(undecided());
         };
-        let locked = matches!(run.end, TimedSampleEnd::TimeLock { .. });
+        let locked = matches!(run.end, SampleEnd::TimeLock { .. });
         let reads = [(
             UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
             &fraction.predicate,
@@ -392,7 +393,7 @@ impl Shared<'_, '_, '_> {
             // A locked run counts 0 in numerator and denominator under every
             // weighting (FR-420-AC-19).
             _ if locked => Ok(MeasureReading::Value(zero())),
-            None if run.end == TimedSampleEnd::DenseIdleTail => {
+            None if run.end == SampleEnd::DenseIdleTail => {
                 let held = holds.iter().filter(|held| **held).count();
                 let held = u64::try_from(held).map_err(|_| broken())?;
                 let positions = u64::try_from(holds.len()).map_err(|_| broken())?;
@@ -412,10 +413,10 @@ impl Shared<'_, '_, '_> {
             // dense idle tail gives one value.
             Some(Weighting::Reward(name)) => {
                 let crossing = match &run.end {
-                    TimedSampleEnd::Crossing(step) => Some(step.as_ref()),
-                    TimedSampleEnd::DenseIdleTail
-                    | TimedSampleEnd::Complete
-                    | TimedSampleEnd::TimeLock { .. } => None,
+                    SampleEnd::Crossing(step) => Some(step.as_ref()),
+                    SampleEnd::DenseIdleTail | SampleEnd::Complete | SampleEnd::TimeLock { .. } => {
+                        None
+                    }
                 };
                 let leaving: Vec<&SampledStep> = run.steps.iter().chain(crossing).collect();
                 let mut weights = Vec::with_capacity(run.run.positions().len());
@@ -487,7 +488,7 @@ impl Shared<'_, '_, '_> {
         let Some(run) = self.timed_run(test, binding, seed, trace, horizon, None)? else {
             return Ok(undecided());
         };
-        if run.end != TimedSampleEnd::DenseIdleTail {
+        if run.end != SampleEnd::DenseIdleTail {
             let sample = self.completion(&run, binding, formula, &[])?;
             return Ok(drawn(run, sample));
         }

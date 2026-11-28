@@ -63,7 +63,7 @@ mod race;
 pub use race::{
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, TimedAdvance,
     TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleDisagreement,
-    TimedSampleEnd, TimedSampleStop, TimedSchedulerChoice,
+    TimedSampleStop, TimedSchedulerChoice,
 };
 
 /// One clock of the subject: a clock field of one object of its universe.

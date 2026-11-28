@@ -63,9 +63,9 @@ pub use sample::{
     SampleSuccessorRef, SampleSuccessors,
 };
 pub use sampled::{
-    draw_timed_delay, replay_sampled, sample_probabilistic, ProbabilisticSampler, SampleStop,
-    SampledBehaviour, SampledDisagreement, SampledPosition, SampledRecord, SampledReplay,
-    SampledReplayRefusal, SampledStep, StepAt, TimedDelayDraw, TimedDelayRefusal,
+    draw_timed_delay, replay_sampled, sample_probabilistic, Draw, DrawValue, ProbabilisticSampler,
+    SampleEnd, SampleStop, SampledBehaviour, SampledDisagreement, SampledPosition, SampledRecord,
+    SampledReplay, SampledReplayRefusal, SampledStep, StepAt, TimedDelayDraw, TimedDelayRefusal,
 };
 pub use subject::{
     Bounded, ConstraintError, Cut, InitialStateRefusal, SubjectSystem, SubjectTransition,

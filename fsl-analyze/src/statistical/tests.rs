@@ -179,6 +179,7 @@ impl<T: ClaimSampler> BehaviourSampler for T {
         self.read(test, seed, trace).map(|sample| Drawn {
             sample,
             steps: Vec::new(),
+            end: None,
         })
     }
 
@@ -2009,7 +2010,14 @@ impl BehaviourSampler for ServiceSteps {
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
                     b"\"attempt\"".to_vec(),
                 ),
-                choices: vec![u32::try_from(duration).expect("small"), u32::from(failed)],
+                draws: [u32::try_from(duration).expect("small"), u32::from(failed)]
+                    .into_iter()
+                    .zip(0..)
+                    .map(|(selected, choice)| fsl_eval::simulation::Draw {
+                        choice: Some(choice),
+                        value: fsl_eval::simulation::DrawValue::Item { selected },
+                    })
+                    .collect(),
                 random: vec![
                     filament_exact::Value::Integer(Integer::from(MILLISECONDS[duration])),
                     filament_exact::Value::Boolean(!failed),
@@ -2018,7 +2026,11 @@ impl BehaviourSampler for ServiceSteps {
                 rewards: Vec::new(),
             })
             .collect();
-        Ok(Drawn { sample, steps })
+        Ok(Drawn {
+            sample,
+            steps,
+            end: None,
+        })
     }
 
     fn sample_batch(

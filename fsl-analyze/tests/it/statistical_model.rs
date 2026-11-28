@@ -186,6 +186,7 @@ impl TraceSampler {
                 value: MeasureValue::Value(if holds { ratio(4, 1) } else { ratio(6, 1) }),
             },
             steps: Vec::new(),
+            end: None,
         }
     }
 
@@ -4105,13 +4106,14 @@ fn two_laws_over_points_draw_independently() {
             for trace in 0..32 {
                 let race = first_race(&world, trace, q);
                 let step = &race.steps[0];
-                match step.choices.as_slice() {
-                    [0 | 1] => {
+                let indices: Vec<_> = step.draws.iter().map(|draw| draw.choice).collect();
+                match indices.as_slice() {
+                    [Some(0), Some(1)] => {
                         assert_eq!(step.probability, ratio(1, 4), "{law} {trace}");
                         assert_eq!(step.delay, ratio(1, 1), "{law} {trace}");
                         seen[0] = true;
                     }
-                    [0 | 1, 2] => {
+                    [Some(0), Some(1), Some(2)] => {
                         assert_eq!(step.probability, ratio(1, 8), "{law} {trace}");
                         seen[1] = true;
                     }
@@ -4120,6 +4122,89 @@ fn two_laws_over_points_draw_independently() {
             }
         }
         assert_eq!(seen, [true, true], "{law}: both an untied and a tied race");
+    }
+}
+
+/// A race's first step records the delay draw of every racer, the loser's
+/// included, at consecutive choice indices, then its tie-break draw (FSpec
+/// FR-410 "Sampled witness"). The law's items are `[1 ms, 3 ms]`, and each
+/// weighted choice of two selects `v mod 2` of its draw-0 digest `v`. At seed
+/// 7, step 0: on trace 0, choice 0 is odd and choice 1 even, so the first
+/// racer draws 3 ms and the second 1 ms and wins untied; on trace 1 both are
+/// even, both draw 1 ms, and the tie-break at choice 2, odd, selects the
+/// second racer, whose step disables the first.
+#[trace("TC-709", "FR-193-AC-7")]
+#[test]
+fn a_two_racer_step_records_both_delays_at_consecutive_indices() {
+    use fsl_eval::simulation::{Draw, DrawValue};
+    let world = two_point_world(
+        "discrete { 1 ms: 1, 3 ms: 1 }",
+        "probability >= 0.65 [eventually[0 ms, 2 ms] not holds(c.phase = 0)]",
+        "0.05",
+    );
+    for q in [0, 64] {
+        let race = first_race(&world, 0, q);
+        let [step] = &race.steps[..] else {
+            panic!("q = {q}: one step: {:?}", race.steps);
+        };
+        let [Draw {
+            choice: Some(0),
+            value:
+                DrawValue::Delay {
+                    identity: first,
+                    delay: first_delay,
+                },
+        }, Draw {
+            choice: Some(1),
+            value:
+                DrawValue::Delay {
+                    identity: second,
+                    delay: second_delay,
+                },
+        }] = &step.draws[..]
+        else {
+            panic!("q = {q}: two delay draws: {:?}", step.draws);
+        };
+        assert_ne!(first, second, "q = {q}");
+        assert_eq!(*first_delay, ratio(3, 1), "q = {q}");
+        assert_eq!(*second_delay, ratio(1, 1), "q = {q}");
+        assert_eq!(step.transition, *second, "q = {q}");
+        assert_eq!(step.delay, ratio(1, 1), "q = {q}");
+
+        let race = first_race(&world, 1, q);
+        let [step] = &race.steps[..] else {
+            panic!("q = {q}: one step: {:?}", race.steps);
+        };
+        let [Draw {
+            choice: Some(0),
+            value:
+                DrawValue::Delay {
+                    identity: first,
+                    delay: first_delay,
+                },
+        }, Draw {
+            choice: Some(1),
+            value:
+                DrawValue::Delay {
+                    identity: second,
+                    delay: second_delay,
+                },
+        }, tie] = &step.draws[..]
+        else {
+            panic!("q = {q}: two delay draws and a tie-break: {:?}", step.draws);
+        };
+        assert_ne!(first, second, "q = {q}");
+        assert_eq!(*first_delay, ratio(1, 1), "q = {q}");
+        assert_eq!(*second_delay, ratio(1, 1), "q = {q}");
+        assert_eq!(
+            *tie,
+            Draw {
+                choice: Some(2),
+                value: DrawValue::Item { selected: 1 },
+            },
+            "q = {q}"
+        );
+        assert_eq!(step.transition, *second, "q = {q}");
     }
 }
 
@@ -4145,7 +4230,8 @@ fn a_law_over_one_delay_consumes_no_choice() {
     for q in [0, 64] {
         let race = first_race(&world, 0, q);
         assert_eq!(race.steps[0].delay, ratio(2, 1), "q = {q}");
-        assert_eq!(race.steps[0].choices, [0], "q = {q}");
+        let indices: Vec<_> = race.steps[0].draws.iter().map(|draw| draw.choice).collect();
+        assert_eq!(indices, [None, None, Some(0)], "q = {q}");
         assert_eq!(race.steps[0].probability, ratio(1, 2), "q = {q}");
     }
 }

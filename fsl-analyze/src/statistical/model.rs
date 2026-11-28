@@ -1005,6 +1005,7 @@ fn undecided() -> Drawn {
     Drawn {
         sample: Sample::UndecidedSuccessor,
         steps: Vec::new(),
+        end: None,
     }
 }
 
@@ -1058,6 +1059,7 @@ impl<'c> Shared<'_, '_, 'c> {
         Ok(Drawn {
             sample,
             steps: cursor.steps,
+            end: None,
         })
     }
 
@@ -1462,7 +1464,7 @@ impl ModelWalk<'_, '_, '_> {
             transition: TransitionId::Operation(leaving.transition),
             delay: Some(leaving.delay.clone()),
             post_state: post.clone(),
-            choices: leaving.choices,
+            draws: leaving.draws,
             random: Vec::new(),
             probability: leaving.probability,
             rewards,
@@ -1724,7 +1726,7 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
                 steps: Vec::new(),
             });
         }
-        let Drawn { sample, steps } = self.shared.borrow_mut().sample(&subject, seed, trace)?;
+        let Drawn { sample, steps, .. } = self.shared.borrow_mut().sample(&subject, seed, trace)?;
         let value = match sample {
             Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
             other => violating(&self.bound, &other),
@@ -1746,7 +1748,7 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
         };
         let mut shared = self.shared.borrow_mut();
         shared.timed_sampling = sampling;
-        let Drawn { sample, steps } =
+        let Drawn { sample, steps, .. } =
             shared
                 .sample(&subject, seed, trace)
                 .map_err(|halt| match halt {

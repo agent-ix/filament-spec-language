@@ -8,7 +8,7 @@ use fsl_foundation::selection::DefinitionRef;
 use ix_trace_rs::trace;
 
 use super::world::{self, field, initial, World};
-use super::{sample_counted, SampleStop, SampledBehaviour, Sampling};
+use super::{sample_counted, Draw, DrawValue, SampleStop, SampledBehaviour, Sampling};
 use crate::simulation::choice::{DrawPreimage, TotalAboveDrawRange};
 use crate::simulation::key::plain_digest;
 use crate::simulation::model::probabilistic::{same_rewards, same_values};
@@ -68,7 +68,7 @@ fn one_item_choices_draw_nothing() {
     let behaviour = result.expect("Lone samples");
     assert_eq!(behaviour.steps.len(), 2);
     for step in &behaviour.steps {
-        assert!(step.choices.is_empty());
+        assert!(step.draws.is_empty());
         assert!(step.random.is_empty());
         assert!(matches!(step.transition, TransitionId::Operation(_)));
     }
@@ -107,7 +107,13 @@ fn a_random_parameter_takes_the_first_choice_index() {
     let [step] = &behaviour.steps[..] else {
         panic!("one step: {behaviour:?}");
     };
-    assert_eq!(step.choices, [0]);
+    assert_eq!(
+        step.draws,
+        [Draw {
+            choice: Some(0),
+            value: DrawValue::Item { selected: 0 },
+        }]
+    );
     assert!(same_values(&step.random, &[Value::Boolean(false)]));
     assert_eq!(digests, 1);
 }
@@ -200,10 +206,11 @@ fn service_samples_reproduce_and_follow_the_step_structure() {
             assert!(matches!(ok, Value::Boolean(_)));
             assert_eq!(duration, d);
             // One enabled operation and identity: the two draws only.
-            assert_eq!(step.choices.len(), 2);
+            let indices: Vec<_> = step.draws.iter().map(|draw| draw.choice).collect();
+            assert_eq!(indices, [Some(0), Some(1)]);
         } else {
             assert!(step.random.is_empty());
-            assert!(step.choices.is_empty());
+            assert!(step.draws.is_empty());
             assert_eq!(duration, 0);
         }
     }
@@ -244,7 +251,7 @@ fn a_terminal_state_continues_on_stutter_steps() {
     assert_eq!(behaviour.steps.len(), 5);
     let last = behaviour.steps.last().expect("a step");
     assert_eq!(last.transition, TransitionId::Stutter);
-    assert!(last.choices.is_empty());
+    assert!(last.draws.is_empty());
     assert_eq!(
         last.probability,
         filament_exact::Rational::from_integer(Integer::one())
