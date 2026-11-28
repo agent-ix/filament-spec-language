@@ -7,13 +7,13 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    check_claim_exact_reachability, check_probability_certificate_package,
-    check_probability_certificate_source, spine, ByteProvision, CertificateRole,
-    DefinitionSourceRef, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, ExactProbabilityValue, ProbabilityBoundSide,
-    ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
-    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityPackageRequest,
-    ProbabilityProductKey, ProbabilitySourceError, ProbabilitySourceLimits,
+    check_probability_certificate_package, check_probability_certificate_source, spine,
+    ByteProvision, CertificateRole, DefinitionSourceRef, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ExactProbabilityValue,
+    ProbabilityBoundSide, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
+    ProbabilityCertificateRule, ProbabilityCheckSubject, ProbabilityDocumentError,
+    ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilityProductKey,
+    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySubjectInput,
 };
 use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, ProbForm, ReachTarget};
 use ix_trace_rs::trace;
@@ -97,11 +97,29 @@ fn node_of(claim: &CheckedProbabilisticClaim) -> NodeKey {
         .clone()
 }
 
-/// The model system, and its single initial state's FR-196 v1 product key.
-fn system_and_root(world: &World) -> (ModelSystem<'_>, ProbabilityProductKey) {
+/// The checker subject over the model system, and its single initial state's
+/// FR-196 v1 product key.
+fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityProductKey) {
     let mut subject = world.subject();
     subject.simulation.initial.truncate(1);
     let system = ModelSystem::new(subject.simulation.clone()).expect("model admits");
+    let simulation = subject.simulation;
+    let checker = ProbabilityCheckSubject::from_checked(
+        simulation.input.source.expect("a source-route subject"),
+        ProbabilitySubjectInput {
+            packages: simulation.packages,
+            normalization: simulation.normalization,
+            snapshots: simulation.snapshots,
+            initial: simulation.initial,
+            universes: simulation.universes,
+            observation: simulation.observation,
+            expansion: simulation.expansion,
+            meter: simulation.meter,
+            emit: simulation.emit,
+        },
+        &Cancel::new(),
+    )
+    .expect("model admits");
     let initial = system.initial().into_iter().next().expect("one initial");
     let model_key = system
         .state_key(&initial, fsl_foundation::IdentityLimits::default())
@@ -109,7 +127,7 @@ fn system_and_root(world: &World) -> (ModelSystem<'_>, ProbabilityProductKey) {
         .0;
     let product = ProbabilityProductKey::for_model_state(None, &model_key)
         .expect("the owner form is embedded");
-    (system, product)
+    (checker, product)
 }
 
 fn one() -> Rational {
@@ -126,13 +144,12 @@ fn rooted(root: &ProbabilityProductKey, value: Rational) -> ExactProbabilityCert
 }
 
 fn check(
-    system: &ModelSystem<'_>,
+    subject: &ProbabilityCheckSubject<'_>,
     claims: &[CheckedProbabilisticClaim],
     node: &NodeKey,
     certificate: &ExactProbabilityCertificate,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
-    check_claim_exact_reachability(
-        system,
+    subject.check_exact_reachability(
         claims,
         &ObligationIdentity::new(node.clone(), None, 0),
         certificate,
@@ -578,15 +595,7 @@ fn cancelled_checker_preserves_cause_before_and_during_graph_reconstruction() {
     let certificate = ExactProbabilityCertificate { values: Vec::new() };
     let item = ObligationIdentity::new(node_of(threshold(&world, at_least, 1, 4)), None, 0);
     let run = |cancel: &Cancel| {
-        check_claim_exact_reachability(
-            &system,
-            claims(&world),
-            &item,
-            &certificate,
-            128,
-            1024,
-            cancel,
-        )
+        system.check_exact_reachability(claims(&world), &item, &certificate, 128, 1024, cancel)
     };
     let live = Cancel::new();
     let _counting = live.count_charges();
