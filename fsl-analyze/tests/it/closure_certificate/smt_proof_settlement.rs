@@ -18,9 +18,8 @@ use fsl_analyze::analyze::{
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CertificateCheckLimits, Certification, InconclusiveCause, ModelCheckItem, Operation,
-    OutcomeDocument, OutcomeItem, OutcomeStage, SmtProofBasis, SmtProofOutcome, SmtQueryKind,
-    TerminalRecord, TerminalValue,
+    CertificateCheckLimits, Certification, ModelCheckItem, Operation, OutcomeDocument, OutcomeItem,
+    OutcomeStage, SmtProofBasis, SmtProofOutcome, SmtQueryKind, TerminalRecord, TerminalValue,
 };
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::check::Capability;
@@ -202,7 +201,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     .expect("the proof request is bound to the exact temporal claim");
     let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &bound_request,
-        Some(&cg_settlement.outcome),
+        Ok(&cg_settlement.outcome),
         vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
             tool: "z3".to_owned(),
             verdict: fsl_replay::CrossCheckVerdict::Refuted,
@@ -306,7 +305,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
 
     let multiple_runs = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &bound_request,
-        Some(&cg_settlement.outcome),
+        Ok(&cg_settlement.outcome),
         vec![
             fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
                 tool: "z3".to_owned(),
@@ -356,7 +355,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     .expect("the unknown item still binds to its checked temporal claim");
     let unknown_evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &unknown_bound,
-        None,
+        Err(fsl_analyze::model_check::smt::SolverStatus::Unknown),
         Vec::new(),
         &CertificateCheckLimits::default(),
         &cancel,
@@ -438,7 +437,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     ] {
         let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
             &bound_request,
-            Some(&cg_settlement.outcome),
+            Ok(&cg_settlement.outcome),
             vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
                 tool: "z3".to_owned(),
                 verdict,
@@ -480,7 +479,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     ] {
         let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
             &bound_request,
-            Some(&uncertified_outcome),
+            Ok(&uncertified_outcome),
             vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
                 tool: "z3".to_owned(),
                 verdict,
@@ -496,13 +495,26 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         )
         .expect("FSL derives the uncertified SMT proof then applies the AC-16 table");
         assert_item_round_trip(&settled, 0);
-        assert_eq!(
-            settled.records[0].value(),
-            &TerminalValue::Proved {
-                basis: fsl_replay::ProofBasis::BoundedComplete { depth: 3 },
-                certification: Certification::Uncertified,
-            }
-        );
+        if verdict == fsl_replay::CrossCheckVerdict::Proved {
+            assert_eq!(
+                settled.records[0].value(),
+                &TerminalValue::Proved {
+                    basis: fsl_replay::ProofBasis::BoundedComplete { depth: 3 },
+                    certification: Certification::Uncertified,
+                }
+            );
+        } else {
+            assert!(matches!(
+                settled.records[0].value(),
+                TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CrossCheckDisagreement {
+                        primary: fsl_replay::CrossCheckVerdict::Proved,
+                        cross_check: fsl_replay::CrossCheckVerdict::Refuted,
+                        ..
+                    }
+                )
+            ));
+        }
         let serialized = settled.to_bytes().expect("the FR-621 document serializes");
         let document: serde_json::Value =
             serde_json::from_slice(&serialized).expect("the serialized document parses");
@@ -526,7 +538,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     ] {
         let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
             &second_bound_request,
-            None,
+            Err(fsl_analyze::model_check::smt::SolverStatus::Sat),
             vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
                 tool: "z3".to_owned(),
                 verdict,
@@ -568,54 +580,134 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         }
     }
 
-    // FR-290-AC-16: the FSL-owned typed primary for cvc5's undecided result
-    // uses the same cross-check table even though the AnalyzeRun API cannot
-    // inject an external temporal provider result.
+    let sat_without_replay = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+        &bound_request,
+        Err(fsl_analyze::model_check::smt::SolverStatus::Sat),
+        vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+            tool: "z3".to_owned(),
+            verdict: fsl_replay::CrossCheckVerdict::Proved,
+        })],
+        &CertificateCheckLimits::default(),
+        &cancel,
+    );
+    assert!(matches!(
+        settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[sat_without_replay],
+        ),
+        Err(
+            fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
+                TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                    status: fsl_analyze::model_check::smt::SolverStatus::Sat,
+                    ..
+                }
+            )
+        )
+    ));
+
+    let missing_tool = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+        &bound_request,
+        Err(fsl_analyze::model_check::smt::SolverStatus::MissingTool),
+        vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+            tool: "z3".to_owned(),
+            verdict: fsl_replay::CrossCheckVerdict::Proved,
+        })],
+        &CertificateCheckLimits::default(),
+        &cancel,
+    );
+    assert!(matches!(
+        settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[missing_tool],
+        ),
+        Err(
+            fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
+                TemporalSmtOutcomeRefusal::NonProofCrossCheckRefused {
+                    status: fsl_analyze::model_check::smt::SolverStatus::MissingTool,
+                    refusal: fsl_replay::CrossCheckRefusal::NotAnSmtProof,
+                    ..
+                }
+            )
+        )
+    ));
+
+    // FR-290-AC-16: NonProof(Unknown) becomes an FSL-owned
+    // SolverInconclusive primary at the production writer.
     for verdict in [
         fsl_replay::CrossCheckVerdict::Proved,
         fsl_replay::CrossCheckVerdict::Refuted,
         fsl_replay::CrossCheckVerdict::Inconclusive,
     ] {
-        let record = TerminalRecord::inconclusive(
-            RequestIndex::new(0),
-            backend.clone(),
-            InconclusiveCause::SolverInconclusive {
-                trace: None,
-                replay: None,
-            },
-        );
-        let record = record
-            .with_cross_check(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+        let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+            &bound_request,
+            Err(fsl_analyze::model_check::smt::SolverStatus::Unknown),
+            vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
                 tool: "z3".to_owned(),
                 verdict,
-            }))
-            .expect("the FSL terminal record has an FR-290-AC-16 row");
-        let document = OutcomeDocument::settled(
-            Operation::Analyze,
-            Some(OutcomeStage::S4),
-            vec![OutcomeItem::from_terminal(&record)],
-        )
-        .with_empty_analyze_members();
-        let serialized = document
-            .to_bytes()
-            .expect("the typed FR-290 row serializes");
-        let read_back = fsl_replay::read_outcome_document(&serialized)
-            .expect("the typed FR-290 row reads back strictly");
-        assert_eq!(
-            read_back.items()[0],
-            serde_json::to_value(OutcomeItem::from_terminal(&record))
-                .expect("the terminal record projects")
+            })],
+            &CertificateCheckLimits::default(),
+            &cancel,
         );
-        let item = &read_back.items()[0];
-        assert_eq!(item["result"], "inconclusive");
+        let settled = settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[evidence],
+        )
+        .expect("NonProof(Unknown) settles through the FR-621 writer");
+        assert_item_round_trip(&settled, 0);
         if verdict == fsl_replay::CrossCheckVerdict::Inconclusive {
-            assert_eq!(item["cause"]["kind"], "solver-inconclusive");
-            assert!(item.get("cross_check").is_none());
+            assert!(matches!(
+                settled.records[0].value(),
+                TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::SolverInconclusive { .. }
+                )
+            ));
         } else {
-            assert_eq!(item["cause"]["kind"], "cross-check-disagreement");
-            assert_eq!(item["cause"]["primary"], "inconclusive");
+            assert!(matches!(
+                settled.records[0].value(),
+                TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CrossCheckDisagreement {
+                        primary: fsl_replay::CrossCheckVerdict::Inconclusive,
+                        ..
+                    }
+                )
+            ));
+        }
+        let item = &settled.items[0];
+        assert_eq!(item["record"]["result"], "inconclusive");
+        if verdict == fsl_replay::CrossCheckVerdict::Inconclusive {
+            assert_eq!(item["record"]["cause"]["kind"], "solver-inconclusive");
+            assert!(item["record"].get("cross_check").is_none());
+        } else {
+            assert_eq!(item["record"]["cause"]["kind"], "cross-check-disagreement");
+            assert_eq!(item["record"]["cause"]["primary"], "inconclusive");
         }
     }
+
+    let inconclusive_absent = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+        &bound_request,
+        Err(fsl_analyze::model_check::smt::SolverStatus::Unknown),
+        Vec::new(),
+        &CertificateCheckLimits::default(),
+        &cancel,
+    );
+    let settled = settle_run_with_temporal_smt_outcomes(
+        make_run(),
+        &crate::analyze_cli_support::Fr290,
+        &cancel,
+        &[inconclusive_absent],
+    )
+    .expect("NonProof(Unknown) keeps the FR-290 absent warning");
+    assert_item_round_trip(&settled, 0);
+    assert_eq!(
+        settled.items[0]["record"]["warnings"],
+        serde_json::json!([{"code": "cross-check-absent", "tool": "z3"}])
+    );
 
     for verdict in [
         fsl_replay::CrossCheckVerdict::Proved,
@@ -652,15 +744,16 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 "inconclusive"
             }
         );
-        assert_eq!(item["certification"], "uncertified");
-        if verdict == fsl_replay::CrossCheckVerdict::Refuted {
+        if verdict == fsl_replay::CrossCheckVerdict::Proved {
+            assert_eq!(item["certification"], "uncertified");
+        } else {
             assert_eq!(item["cause"]["kind"], "cross-check-disagreement");
         }
     }
 
     let absent_evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &bound_request,
-        Some(&cg_settlement.outcome),
+        Ok(&cg_settlement.outcome),
         Vec::new(),
         &CertificateCheckLimits::default(),
         &cancel,

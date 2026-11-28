@@ -38,7 +38,7 @@ use super::{
     AnalyzeLimits, ClaimItem, Diagnostic, Engines, ItemForm, ItemOptions, NegotiatedItem,
     SourceProvision, SubjectBinding, TemporalItem,
 };
-pub use crate::model_check::smt::TemporalSmtOutcomeEvidence;
+pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 use fsl_eval::simulation::model::PopulationUniverse;
 
 pub mod effect_decision;
@@ -4107,6 +4107,24 @@ pub enum TemporalSmtOutcomeRefusal {
         /// Why FR-290 refused the primary result and cross-check pair.
         refusal: CrossCheckRefusal,
     },
+    /// A non-proof status did not match the FSL-owned primary record.
+    #[error("request {request_index:?} has no matching primary for solver status {status:?}")]
+    NonProofPrimaryMismatch {
+        /// The request index whose record did not match the observed status.
+        request_index: RequestIndex,
+        /// The observed solver status.
+        status: SolverStatus,
+    },
+    /// FR-290 refused a cross-check beside a non-proof status.
+    #[error("request {request_index:?} solver status {status:?} was refused by FR-290: {refusal}")]
+    NonProofCrossCheckRefused {
+        /// The request index whose table row was refused.
+        request_index: RequestIndex,
+        /// The observed solver status, preserved for the caller.
+        status: SolverStatus,
+        /// Why FR-290 refused the primary result and cross-check pair.
+        refusal: CrossCheckRefusal,
+    },
 }
 
 /// Negotiate `run`'s items with `negotiate`, analyze them under `cancel`
@@ -4514,7 +4532,51 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 refusal: refused.refusal,
             })?
         } else {
-            base_record.clone()
+            match evidence.non_proof_status() {
+                Some(SolverStatus::Unknown) => fsl_replay::TerminalRecord::inconclusive(
+                    index,
+                    evidence.backend().clone(),
+                    InconclusiveCause::SolverInconclusive {
+                        trace: None,
+                        replay: None,
+                    },
+                ),
+                Some(SolverStatus::Sat) => {
+                    let has_reproduced_counterexample = outcome.counterexamples.iter().any(
+                        |counterexample| {
+                            counterexample.request_index == index
+                                && counterexample.backend == *evidence.backend()
+                        },
+                    );
+                    if base_record.value() != &TerminalValue::Refuted
+                        || !has_reproduced_counterexample
+                    {
+                        return Err(TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                            request_index: index,
+                            status: SolverStatus::Sat,
+                        }
+                        .into());
+                    }
+                    base_record.clone()
+                }
+                Some(SolverStatus::Unsat) => {
+                    return Err(TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                        request_index: index,
+                        status: SolverStatus::Unsat,
+                    }
+                    .into());
+                }
+                Some(
+                    SolverStatus::MissingTool
+                    | SolverStatus::StoppedAtInputLimit
+                    | SolverStatus::StoppedAtWallClockLimit
+                    | SolverStatus::StoppedAtOutputLimit
+                    | SolverStatus::MalformedResponse
+                    | SolverStatus::ProcessFailed
+                    | SolverStatus::Cancelled,
+                )
+                | None => base_record.clone(),
+            }
         };
         let run = evidence
             .cross_check_runs()
@@ -4524,9 +4586,17 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 tool: "z3".to_owned(),
             });
         record = record.with_cross_check(run).map_err(|refused| {
-            TemporalSmtOutcomeRefusal::CrossCheckRefused {
-                request_index: index,
-                refusal: refused.refusal,
+            if let Some(status) = evidence.non_proof_status() {
+                TemporalSmtOutcomeRefusal::NonProofCrossCheckRefused {
+                    request_index: index,
+                    status,
+                    refusal: refused.refusal,
+                }
+            } else {
+                TemporalSmtOutcomeRefusal::CrossCheckRefused {
+                    request_index: index,
+                    refusal: refused.refusal,
+                }
             }
         })?;
         replacements.insert(index, record);
