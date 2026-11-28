@@ -62,7 +62,7 @@ pub struct Draw {
 }
 pub enum TransitionId { Operation(ModelTransition), Stutter } // the terminal stutter step is no operation's
 pub struct WeightedStep { pub transition: TransitionId, pub post: ModelSimState, pub probability: Rational, pub rewards: Vec<(Identifier, Value)> }
-pub struct UndecidedSuccessor { pub state: StateKey } // a contract conjunction was undecided at the state
+pub struct UndecidedSuccessor { pub state: StateKey, pub undefined: Option<UndefinedContract> } // a contract conjunction was undecided at the state; `undefined` names the first undefined one (AC-7)
 pub enum Unsteppable { NotMarkov(Box<NotMarkov>), UndecidedSuccessor(UndecidedSuccessor) }
 pub struct NotMarkov {
     pub state: StateKey, // the canonical state key (the RFC 8785 byte string of the state)
@@ -139,6 +139,15 @@ impl ModelSystem {
   postcondition candidate during expansion (FR-120's `ContractUndetermined`
   finding), then `ModelSystem` SHALL return `UndecidedSuccessor{state}` from
   `actions` and, under `weighted_steps`, `Unsteppable::UndecidedSuccessor`.
+- If, in the same expansion, a contract conjunction evaluates undefined (no
+  truth value, with an undefined cause) and another is refused, then
+  `ModelSystem` SHALL give the undefined one precedence: the
+  `UndecidedSuccessor` it returns SHALL carry that first undefined
+  conjunction in `undefined`, and a route that reads it SHALL refute with it
+  (ADR-018 UE-6) instead of reading the state as undecided (V-6). A state
+  with only refused conjunctions SHALL return `undefined: None`. An undefined
+  contract of an abstract protocol side keeps the undecided result
+  (FR-148-AC-12, FR-142-AC-9).
 - When a state has both an undecided conjunction and a drawn vector that is
   not Markov, `ModelSystem` SHALL return the undecided result, because the
   expansion that finds it runs before any draw is judged.
@@ -167,6 +176,7 @@ rewards or measures.
 | FR-187-AC-4 | A reward `refund = n - 3` on an operation with parameter `n: Int[0, 5]`, in a checked package read from the wire whose producer S3 did not check, refuses admission with `invalid_probabilistic_model`/`negative-reward` naming the operation, `refund` and `n = 0`. Over every state of `Service`, the set of transitions with positive probability under `Steady` equals FR-120's successor set. | Test (TC-622) |
 | FR-187-AC-5 | `Service` under a workload with `Server::reset` at weight 0 and weight 1 on `Server::request` and `Server::attempt`: at every state where `reset` and another operation are enabled, `weighted_steps` gives `reset` no step and the other steps sum to 1; at a state where `reset` is the only enabled operation, its steps sum to 1; under weight 0 on all three operations every state gives the steps it gives under weight 1 on all three. A reward `refund = n - 3` over `n: Int[0, 5]` in a package that S3 checked never reaches `ModelSystem::new` (S3 refuses it, FR-185-AC-11); the same reward in a hand-built checked package read from the wire is refused at admission `invalid_probabilistic_model`/`negative-reward` naming `n = 0`. | Test (TC-2064) |
 | FR-187-AC-6 | A model whose operation `Svc::serve(n: Int[0, 4])` declares the rewards `refund = n - 3` and then `credit = n - 2`, both negative at `n = 0`, is refused `invalid_probabilistic_model`/`negative-reward` naming `operation` `Svc::serve`, `reward` `credit` and `arguments` `[0]`, the first by (operation key, reward name), and not `refund`, the first declared; the same model admitted from its checked package read from the wire is refused with the identical record. | Test (TC-2064) |
+| FR-187-AC-7 | In an expansion whose findings hold both an undefined and a refused contract conjunction, in either order, `guard_stop` returns `Undefined` naming the first undefined one (a contract with its clause, guarded transition and cause, or a protocol expression with its node and cause); with only refused conjunctions it returns `Refused`; with neither it returns none. At a state of a model with an undefined `pre` and a refused `pre`, `actions` and `weighted_steps` return `UndecidedSuccessor` whose `undefined` is the undefined contract; with only the refused `pre` it is `None`. An undefined contract of the abstract protocol side is not refuted by it: `Undefined(Protocol)` stays `relation-undetermined` (FR-148-AC-12), while an undefined concrete contract refutes (FR-142-AC-9). Every route that reads the findings gives the same result for the same findings (ADR-018 UE-6). | Test (TC-622) |
 
 ## Dependencies
 
