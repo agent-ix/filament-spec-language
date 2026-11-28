@@ -11,7 +11,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, CollectionKind, IllTypedCause, Presence, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::CompositeShape;
-use fsl_forms::{build_unit, BinaryOperator, BinderQuery, Expression};
+use fsl_forms::{BinaryOperator, BinderQuery, Expression, build_unit};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
     AssemblyLimits, CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal,
@@ -41,6 +41,7 @@ fn declarations_of(
     alias: &str,
     declarations: &str,
 ) -> (PackageDeclarations, Vec<DomainPackage>) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
     let packages = package_input([bytes.as_slice()]).unwrap();
     let source = format!(
@@ -52,6 +53,7 @@ fn declarations_of(
         package = fixture::PACKAGE,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),
@@ -244,6 +246,7 @@ fn a_variant_case_with_a_resolving_payload_is_admitted() {
 
 /// The refusals I1 reports for `document`, selected as model `Config`.
 fn intake_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::ModelRefusal> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
     let packages = package_input([bytes.as_slice()]).unwrap();
     let source = format!(
@@ -254,6 +257,7 @@ fn intake_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::Mod
         package = fixture::PACKAGE,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),
@@ -427,6 +431,7 @@ fn the_keys_of_a_variant_type_do_not_depend_on_the_alias() {
 #[trace("FR-480-AC-11")]
 #[test]
 fn a_second_alias_names_the_same_variant_record_and_object_types() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let packages = package_input([bytes.as_slice()]).unwrap();
     let source = format!(
@@ -443,6 +448,7 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
         package = fixture::PACKAGE,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "two-aliases"),
         "two-aliases.native",
         source.as_bytes(),
@@ -481,10 +487,12 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
         names(vec!["Config::Grade", "Config::Level", "Config::Tier"]),
         "each variant type is declared once, under the first alias"
     );
-    assert!(declarations
-        .types
-        .composites()
-        .all(|declared| !declared.name().starts_with("Cfg::")));
+    assert!(
+        declarations
+            .types
+            .composites()
+            .all(|declared| !declared.name().starts_with("Cfg::"))
+    );
     let tier = enum_of(&declarations, "Config", "Tier");
     let checked = declarations
         .check(
@@ -520,6 +528,7 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
 fn assemble_fixture_units(
     declarations: &[(&str, String)],
 ) -> Result<PackageDeclarations, fsl_semantics::check::AssemblyRefusal> {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
     let packages = package_input([bytes.as_slice()]).unwrap();
     let unit = |identity: &str, declarations: &str| {
@@ -528,6 +537,7 @@ fn assemble_fixture_units(
              profile v = \"filament.model.complete/v1\";\n{declarations}\n"
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("test", identity),
             "unit.native",
             source.as_bytes(),
@@ -947,14 +957,12 @@ fn each_mistyped_use_of_a_variant_type_refuses_with_its_cause() {
     }
 }
 
-/// QSL-2009: absent fields are unknown names with an owner and a token-only
-/// source span; a real arithmetic mismatch retains its existing cause.
+/// An absent record field retains its owner and token-only source span.
 #[test]
-#[trace("FR-363-AC-8", "FR-363-AC-9")]
-fn unknown_record_and_model_fields_name_their_owner_and_keep_type_mismatches() {
-    let source = "function record_field using v(s: Config::Settings): Boolean pure { s.paid = 0 }\n\
-                  function model_field using v(a: Reference<Config::Account>): Integer pure { deref(a).paid }\n\
-                  function arithmetic using v(): Integer pure { 1 + \"a\" }\n";
+#[trace("FR-363-AC-8")]
+fn unknown_record_field_names_its_owner_and_keeps_a_token_only_span() {
+    let source =
+        "function record_field using v(s: Config::Settings): Boolean pure { s.paid = 0 }\n";
     let refusals = check_refusals(source);
     let prefix = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -964,7 +972,6 @@ fn unknown_record_and_model_fields_name_their_owner_and_keep_type_mismatches() {
         fixture::PACKAGE,
     );
     let record_start = prefix.len() + source.find("s.paid").unwrap() + "s.".len();
-    let model_start = prefix.len() + source.find("deref(a).paid").unwrap() + "deref(a).".len();
 
     let record = refusals
         .iter()
@@ -990,40 +997,115 @@ fn unknown_record_and_model_fields_name_their_owner_and_keep_type_mismatches() {
         ),
         "an absent record field remains ill_typed/type-mismatch: {record:?}"
     );
+}
 
+/// QSL-3667: an absent model field is a missing declaration, while retaining
+/// the model owner, field and token-only source span.
+#[trace("FR-363-AC-9", "FR-056-AC-9")]
+#[test]
+fn unknown_model_field_reports_missing_name() {
+    let mut book_document = fixture::document();
+    replace_json_text(&mut book_document, "Account", "Book");
+
+    assert_missing_model_field(
+        &fixture::document(),
+        "Config",
+        "Config::Account",
+        "function model_field using v(a: Reference<Config::Account>): Integer pure { deref(a).paid }\n",
+        "paid",
+    );
+    assert_missing_model_field(
+        &book_document,
+        "Library",
+        "Library::Book",
+        "function book_copy using v(book: Reference<Library::Book>): Integer pure { deref(book).copy }\n",
+        "copy",
+    );
+}
+
+fn assert_missing_model_field(
+    document: &Value,
+    alias: &str,
+    owner: &str,
+    source: &str,
+    field: &str,
+) {
+    let (declarations, _) = declarations_of(document, alias, source);
+    let refusals = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::reward_evaluator::ZeroRewardEvaluator,
+        )
+        .expect_err("the absent model field refuses");
+    let prefix = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model {alias} = {:?};\n\
+         function keep using v(): Boolean pure {{ true }}\n",
+        fixture::PACKAGE,
+    );
+    let expression = source.split_once('{').unwrap().1;
+    let model_start =
+        prefix.len() + source.find(expression).unwrap() + expression.find(field).unwrap();
     let object = refusals
         .iter()
-        .find(|refusal| matches!(refusal.cause.as_ref(), CheckCause::StateModel(cause) if matches!(&cause.cause, CheckCause::UnknownField { owner, .. } if &**owner == "Config::Account")))
+        .find(|refusal| matches!(refusal.cause.as_ref(), CheckCause::StateModel(cause) if matches!(&cause.cause, CheckCause::UnknownField { owner: found, .. } if &**found == owner)))
         .unwrap_or_else(|| panic!("the absent model field is refused: {refusals:?}"));
     assert!(
         matches!(
             object.cause.as_ref(),
             CheckCause::StateModel(cause)
-                if matches!(&cause.cause, CheckCause::UnknownField { owner, field, span }
-                    if &**owner == "Config::Account" && &**field == "paid"
+                if matches!(&cause.cause, CheckCause::UnknownField { owner: found_owner, field: found_field, span }
+                    if &**found_owner == owner && &**found_field == field
                         && *span == Some(fsl_foundation::Span {
                             start: model_start,
-                            end: model_start + "paid".len(),
+                            end: model_start + field.len(),
                         }))
         ),
         "{object:?}"
     );
     assert!(object.location.path().is_empty());
     assert_eq!(
-        (object.cause.code(), object.cause.cause()),
-        (
-            fsl_foundation::diagnostic::Code::IllTyped,
-            Some("type-mismatch")
-        ),
-        "an absent model field remains ill_typed/type-mismatch: {object:?}"
+        object.cause.code(),
+        fsl_foundation::diagnostic::Code::MissingDeclaration
     );
+    assert_eq!(object.cause.cause(), Some("missing-name"));
+    let catalog = object
+        .cause
+        .catalog_code()
+        .expect("a missing-name catalog code");
+    assert_eq!(catalog.code(), "missing_declaration");
+    assert_eq!(catalog.cause(), "missing-name");
+    assert_eq!(
+        catalog.prefix(),
+        Some(fsl_semantics::family::FamilyKind::StateModel.catalog_code_prefix())
+    );
+}
 
+fn replace_json_text(value: &mut Value, from: &str, to: &str) {
+    match value {
+        Value::String(text) => *text = text.replace(from, to),
+        Value::Array(values) => values
+            .iter_mut()
+            .for_each(|value| replace_json_text(value, from, to)),
+        Value::Object(values) => values
+            .values_mut()
+            .for_each(|value| replace_json_text(value, from, to)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+/// A genuine mismatch between typed expression operands keeps its existing
+/// diagnostic.
+#[trace("FR-363-AC-9")]
+#[test]
+fn real_type_mismatch_remains_ill_typed() {
+    let refusals = check_refusals("function arithmetic using v(): Integer pure { 1 + \"a\" }");
     let arithmetic = refusals
         .iter()
-        .find(|refusal| {
-            matches!(&refusal.location.origin,
-                filament_semantic_value::location::ExpressionOwner::Body { function, .. } if function == "arithmetic")
-        })
+        .find(|refusal| matches!(&refusal.location.origin,
+            filament_semantic_value::location::ExpressionOwner::Body { function, .. } if function == "arithmetic"))
         .expect("the arithmetic body is refused");
     assert_eq!(
         (arithmetic.cause.code(), arithmetic.cause.cause()),
@@ -1142,6 +1224,7 @@ fn an_unknown_member_of_a_source_enum_refuses_type_mismatch_like_a_model_variant
 #[trace("TC-1007", "FR-360-AC-5")]
 #[test]
 fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (_, _) = declarations_of(&fixture::document(), "Config", "");
     let source_error = |declarations: &str| {
         let document = fixture::document();
@@ -1156,6 +1239,7 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
             package = fixture::PACKAGE,
         );
         let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("test", "variant-fields"),
             "variant-fields.native",
             source.as_bytes(),
@@ -1193,8 +1277,8 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
 use filament_exact::{EnumMember, FieldValue, Value as Datum};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_semantics::model::observation::{
-    admit_current_snapshot, population_universe_for, AdmissionFailure, DocumentRef,
-    ObservationLimits, PathStep,
+    AdmissionFailure, DocumentRef, ObservationLimits, PathStep, admit_current_snapshot,
+    population_universe_for,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -1714,8 +1798,8 @@ fn a_variant_typed_parameter_and_result_check_and_lower() {
 // ---------------------------------------------------------------------------
 
 use fsl_semantics::model::observation::{
-    admit_observations, AdmittedObservations, ClauseFacts, ClauseSelection, ClauseSelectionInput,
-    OperationFacts, Provisions,
+    AdmittedObservations, ClauseFacts, ClauseSelection, ClauseSelectionInput, OperationFacts,
+    Provisions, admit_observations,
 };
 
 fn identity_json(reference: &DocumentRef) -> serde_json::Value {
@@ -1888,6 +1972,7 @@ fn a_malformed_variant_form_as_a_parameter_or_result_refuses() {
 /// A unit selecting the FR-360 package as `Config` whose function `f` has the
 /// body `body`, parsed by S1.
 fn parsed_with_body(body: &str) -> (String, fsl_cst::ParsedSource) {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -1896,6 +1981,7 @@ fn parsed_with_body(body: &str) -> (String, fsl_cst::ParsedSource) {
         package = fixture::PACKAGE,
     );
     let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "variant-fields"),
         "variant-fields.native",
         source.as_bytes(),
@@ -2130,12 +2216,14 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
     );
 
     // A value of no variant type does not encode.
-    assert!(encoder
-        .encode(&Datum::Enum(EnumMember::new(
-            filament_exact::VariantId::new(fixture_key(9), "case").expect("a nonempty case"),
-            0
-        )))
-        .is_none());
+    assert!(
+        encoder
+            .encode(&Datum::Enum(EnumMember::new(
+                filament_exact::VariantId::new(fixture_key(9), "case").expect("a nonempty case"),
+                0
+            )))
+            .is_none()
+    );
 }
 
 /// FR-360-AC-7: a tuple naming a variant type checks and lowers, so its
@@ -2351,10 +2439,12 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         .expect("the collection forms")
     };
     let written = |spellings: &[&str]| {
-        json!(spellings
-            .iter()
-            .map(|spelling| json!({"integer": spelling}))
-            .collect::<Vec<_>>())
+        json!(
+            spellings
+                .iter()
+                .map(|spelling| json!({"integer": spelling}))
+                .collect::<Vec<_>>()
+        )
     };
     let set = encoder
         .encode(&integers(CollectionKind::Set, &["9", "10"], &mut meter))

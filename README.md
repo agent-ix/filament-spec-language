@@ -445,6 +445,8 @@ a pull request.
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
 For path-based, name-filtered PR controls, use the
 [merge gate recipe](docs/merge-gate-recipe.md).
+Use [requirement traceability](docs/traceability.md) to inspect code claims and
+compute the coverage matrix.
 
 Contributions require the [CLA](CLA.md).
 

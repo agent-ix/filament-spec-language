@@ -13,6 +13,8 @@ use ix_trace_rs::implements;
 
 use crate::error::{Error, Result};
 
+mod driver;
+
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
 const EMIT_SKIP: [&str; 2] = [
@@ -36,8 +38,7 @@ const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
         "fsl-analyze/tests/it_refinement_cx1.rs",
     ),
 ];
-const USAGE: &str =
-    "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] <changed-path>...";
+const USAGE: &str = "usage: cargo xtask merge-gate-recipe --workspace <path> [--preflight] [--affected] [--run --jobs N --owner <owner> --ticket <ticket> --class <class>] <changed-path>...";
 const BUILD_INPUT_PATHS: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
@@ -69,6 +70,7 @@ struct TestSelector {
     timed: bool,
     threads: Option<usize>,
     no_match_is_note: bool,
+    features: Vec<String>,
 }
 
 #[derive(Default)]
@@ -1225,6 +1227,9 @@ impl TestSelector {
         if self.package == "fsl-semantics" && matches!(&self.target, TestTarget::Integration(_)) {
             arguments.extend(["--features".to_owned(), "test-support".to_owned()]);
         }
+        if !self.features.is_empty() {
+            arguments.extend(["--features".to_owned(), self.features.join(",")]);
+        }
         match &self.target {
             TestTarget::Library => arguments.push("--lib".to_owned()),
             TestTarget::Integration(name) => {
@@ -1329,9 +1334,16 @@ impl CommandRunner for SystemCommandRunner {
 /// test binaries are built once, then each filter is checked with normal and
 /// ignored `--list` invocations. A filter that selects no non-ignored tests
 /// fails closed.
-#[implements("NFR-142-AC-1")]
+/// `--run` executes the recipe through bounded ix-build leases and resumes
+/// successful results for this head. `--affected` retains commands in the
+/// PR's dependency and trace closure; full selection remains the default.
+#[implements("NFR-142-AC-1", "NFR-142-AC-11", "NFR-142-AC-12", "NFR-142-AC-13")]
 pub fn run(workspace_root: &Path, operands: &[OsString]) -> Result<String> {
     let (selected_root, selected_operands) = select_workspace(workspace_root, operands)?;
+    let (options, mut selected_operands) = driver::Options::parse(&selected_operands)?;
+    if options.affected && selected_operands.is_empty() {
+        selected_operands = driver::diff_paths(&selected_root)?;
+    }
     let paths = changed_paths(&selected_operands)?;
     let mut recipe = plan_paths(&selected_root, &paths)?;
     augment_recipe(&selected_root, &paths, &mut recipe, &SystemCommandRunner)?;
@@ -1342,13 +1354,16 @@ pub fn run(workspace_root: &Path, operands: &[OsString]) -> Result<String> {
         &mut recipe,
         &SystemCommandRunner,
     )?;
-    run_with_verified_main(
+    let head = verification.head.clone();
+    let merge_base = verification.merge_base.clone();
+    let output = run_with_verified_main(
         &selected_root,
         &selected_operands,
         &SystemCommandRunner,
         recipe,
         verification,
-    )
+    )?;
+    driver::finish(&selected_root, &paths, &head, &merge_base, &options, output)
 }
 
 #[implements("NFR-142-AC-1")]
@@ -1631,6 +1646,7 @@ fn run_with_verified_main(
         output.push_str("NO CARGO: spec-only change.\n");
         return Ok(output);
     }
+    apply_required_features(workspace_root, &mut recipe, runner)?;
     if preflight_requested {
         let selectors = recipe.selectors.iter().cloned().collect::<Vec<_>>();
         let binaries = build_test_binaries(workspace_root, &selectors, runner)?;
@@ -1660,8 +1676,8 @@ fn run_with_verified_main(
             }
         }
     }
-    for target in compile_targets(&recipe) {
-        output.push_str(&format!("{}\n", no_run_command(&target)));
+    for (target, features) in compile_targets(&recipe) {
+        output.push_str(&format!("{}\n", no_run_command(&target, &features)));
     }
     for selector in &recipe.selectors {
         output.push_str(&format!("{}\n", selector.display()));
@@ -1959,6 +1975,7 @@ fn plan_test_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Res
                     timed: false,
                     threads: None,
                     no_match_is_note: false,
+                    features: Vec::new(),
                 },
             );
         }
@@ -2075,6 +2092,7 @@ fn apply_rule(workspace_root: &Path, path: &str, rule: &Rule, recipe: &mut Recip
                     timed: false,
                     threads: rule.threads,
                     no_match_is_note: false,
+                    features: Vec::new(),
                 },
             ),
             LibRule::NamedModules => add_named_library_modules(workspace_root, recipe, package)?,
@@ -2549,6 +2567,7 @@ fn add_library(recipe: &mut Recipe, package: &str, filter: String, no_match_is_n
             timed: false,
             threads: None,
             no_match_is_note,
+            features: Vec::new(),
         },
     );
 }
@@ -2567,6 +2586,7 @@ fn add_package_replay_controls(recipe: &mut Recipe) {
             timed: false,
             threads: None,
             no_match_is_note: true,
+            features: Vec::new(),
         },
     );
 }
@@ -2671,6 +2691,7 @@ fn add_integration_target(
             timed: false,
             threads: None,
             no_match_is_note: false,
+            features: Vec::new(),
         },
     );
 }
@@ -2687,20 +2708,102 @@ fn add_large_input(recipe: &mut Recipe, input: &LargeInput) {
             timed: true,
             threads: Some(1),
             no_match_is_note: false,
+            features: Vec::new(),
         },
     );
 }
 
-fn compile_targets(recipe: &Recipe) -> BTreeSet<(String, TestTarget)> {
+fn compile_targets(recipe: &Recipe) -> BTreeMap<(String, TestTarget), Vec<String>> {
     recipe
         .selectors
         .iter()
-        .map(|selector| (selector.package.clone(), selector.target.clone()))
+        .map(|selector| {
+            (
+                (selector.package.clone(), selector.target.clone()),
+                selector.features.clone(),
+            )
+        })
         .collect()
 }
 
-fn no_run_command(target: &(String, TestTarget)) -> String {
+/// The cargo features the `[[test]]` target `target` requires,
+/// read from the `required-features` of the matching `[[test]]` target in
+/// `cargo metadata` output. Library targets declare none.
+fn target_required_features(
+    metadata: &driver::Metadata,
+    package: &str,
+    target: &TestTarget,
+) -> Vec<String> {
+    let TestTarget::Integration(name) = target else {
+        return Vec::new();
+    };
+    let features = metadata
+        .packages
+        .iter()
+        .filter(|candidate| candidate.name == package)
+        .flat_map(|candidate| &candidate.targets)
+        .filter(|candidate| {
+            candidate.name == *name && candidate.kind.contains(&driver::TargetKind::Test)
+        })
+        .flat_map(|candidate| candidate.required_features.iter().cloned())
+        .collect::<BTreeSet<_>>();
+    features.into_iter().collect()
+}
+
+/// Gives every selector of a package the union of the required features of
+/// that package's selected targets, so every printed command and the preflight
+/// build compile the same feature set.
+fn apply_required_features(
+    workspace_root: &Path,
+    recipe: &mut Recipe,
+    runner: &dyn CommandRunner,
+) -> Result<()> {
+    if recipe.selectors.is_empty() {
+        return Ok(());
+    }
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let arguments = os_args(&["metadata", "--no-deps", "--format-version", "1"]);
+    let output = runner
+        .run(workspace_root, &cargo, &arguments)
+        .map_err(|error| Error::MergeGateRecipe(format!("cannot run cargo metadata: {error}")))?;
+    if !output.success {
+        return Err(Error::MergeGateRecipe(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    let metadata = serde_json::from_slice::<driver::Metadata>(&output.stdout).map_err(|error| {
+        Error::MergeGateRecipe(format!("cargo metadata is not readable: {error}"))
+    })?;
+    let mut package_features = BTreeMap::<String, BTreeSet<String>>::new();
+    for selector in &recipe.selectors {
+        package_features
+            .entry(selector.package.clone())
+            .or_default()
+            .extend(target_required_features(
+                &metadata,
+                &selector.package,
+                &selector.target,
+            ));
+    }
+    recipe.selectors = std::mem::take(&mut recipe.selectors)
+        .into_iter()
+        .map(|mut selector| {
+            selector.features = package_features[&selector.package]
+                .iter()
+                .cloned()
+                .collect();
+            selector
+        })
+        .collect();
+    Ok(())
+}
+
+fn no_run_command(target: &(String, TestTarget), features: &[String]) -> String {
     let mut command = format!("cargo test --locked -p {}", target.0);
+    if !features.is_empty() {
+        command.push_str(&format!(" --features {}", features.join(",")));
+    }
     match &target.1 {
         TestTarget::Library => command.push_str(" --lib"),
         TestTarget::Integration(name) => command.push_str(&format!(" --test {name}")),
@@ -3164,6 +3267,22 @@ fn build_test_binaries(
                 }
             }
         }
+        let features = package_selectors
+            .iter()
+            .flat_map(|selector| selector.features.iter())
+            .collect::<BTreeSet<_>>();
+        if !features.is_empty() {
+            arguments.extend([
+                OsString::from("--features"),
+                OsString::from(
+                    features
+                        .into_iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+            ]);
+        }
         if package == "fsl-semantics"
             && package_selectors
                 .iter()
@@ -3382,6 +3501,13 @@ mod tests {
                     || (is_git
                         && args.first().is_some_and(|arg| arg == "merge-base")
                         && self.merge_fails);
+            if !is_git && args.first().is_some_and(|arg| arg == "metadata") {
+                return Ok(ProcessOutput {
+                    success: true,
+                    stdout: b"{\"packages\":[]}".to_vec(),
+                    stderr: Vec::new(),
+                });
+            }
             if !is_git && args.contains(&"--no-run".to_owned()) {
                 let package = args
                     .windows(2)
@@ -3487,6 +3613,7 @@ mod tests {
             timed: false,
             threads: None,
             no_match_is_note: false,
+            features: Vec::new(),
         }
     }
 
@@ -4274,7 +4401,7 @@ mod tests {
     }
 
     #[test]
-    fn default_run_prints_recipe_without_invoking_cargo() {
+    fn default_run_prints_recipe_with_only_git_and_metadata_calls() {
         let runner = FakeRunner::new();
         let result = run_with_runner(
             workspace_root(),
@@ -4289,7 +4416,10 @@ mod tests {
             .calls
             .borrow()
             .iter()
-            .all(|(program, _)| program == "git"));
+            .all(|(program, arguments)| program == "git"
+                || arguments
+                    .first()
+                    .is_some_and(|argument| argument == "metadata")));
     }
 
     #[test]
@@ -4327,6 +4457,7 @@ mod tests {
             timed: false,
             threads: None,
             no_match_is_note: false,
+            features: Vec::new(),
         };
         let recipe = Recipe {
             selectors: BTreeSet::from([
@@ -4360,6 +4491,9 @@ mod tests {
                 "cargo test --locked -p fsl-analyze --test it -- alpha\n",
                 "cargo test --locked -p fsl-analyze --test it -- beta\n",
                 "cargo test --locked -p fsl-command --test it -- command\n",
+                "cargo fmt --all -- --check\n",
+                "cargo run --locked -p xtask -- string-edge\n",
+                "cargo run --locked -p xtask -- canonical-types\n",
                 "cargo check --locked --workspace --all-targets\n",
             )
         );
@@ -4424,6 +4558,7 @@ mod tests {
                 timed: false,
                 threads: None,
                 no_match_is_note: true,
+                features: Vec::new(),
             }]),
             notes: BTreeSet::new(),
         };
@@ -4446,6 +4581,9 @@ mod tests {
                 "# PR head fixture-head; origin/main fixture-main; merge-base fixture-base\n",
                 "OVERLAP: none\n",
                 "VERDICT: ACCEPT (recipe paths do not overlap main changes)\n",
+                "cargo fmt --all -- --check\n",
+                "cargo run --locked -p xtask -- string-edge\n",
+                "cargo run --locked -p xtask -- canonical-types\n",
                 "NOTE: no named tests match the local module filter Some(\"missing_local_module::\") in fsl-analyze\n",
                 "cargo check --locked --workspace --all-targets\n",
             )
@@ -4692,6 +4830,109 @@ mod tests {
             .all(|selector| selector.filter.is_some()));
     }
 
+    struct MetadataRunner<'a> {
+        inner: &'a FakeRunner,
+    }
+
+    impl CommandRunner for MetadataRunner<'_> {
+        fn run(
+            &self,
+            cwd: &Path,
+            program: &OsStr,
+            arguments: &[OsString],
+        ) -> std::io::Result<ProcessOutput> {
+            if arguments
+                .first()
+                .is_some_and(|argument| argument == "metadata")
+            {
+                let output = Command::new(program)
+                    .current_dir(cwd)
+                    .args(arguments)
+                    .output()?;
+                return Ok(ProcessOutput {
+                    success: output.status.success(),
+                    stdout: output.stdout,
+                    stderr: output.stderr,
+                });
+            }
+            self.inner.run(cwd, program, arguments)
+        }
+    }
+
+    #[test]
+    fn recipe_emits_required_features_of_test_targets() {
+        let recipe = plan(workspace_root(), &["fsl-source/tests/it/quire_source.rs"]);
+        let fake = FakeRunner::new();
+        let runner = MetadataRunner { inner: &fake };
+        let output = run_with_verified_main(
+            workspace_root(),
+            &[OsString::from("fsl-source/tests/it/quire_source.rs")],
+            &runner,
+            recipe,
+            MainCheck {
+                head: "h".to_owned(),
+                main: "m".to_owned(),
+                merge_base: "b".to_owned(),
+                overlaps: BTreeSet::new(),
+            },
+        )
+        .expect("recipe");
+        assert!(
+            output.contains(
+                "cargo test --locked -p fsl-source --features quire-extraction --test it --no-run\n"
+            ),
+            "{output}"
+        );
+        for line in output.lines().filter(|line| line.contains("-p fsl-source")) {
+            assert!(line.contains("--features quire-extraction"), "{line}");
+        }
+    }
+
+    #[test]
+    fn required_features_apply_to_every_line_of_the_package() {
+        let selector = |target: TestTarget, filter: &str| TestSelector {
+            package: "fsl-source".to_owned(),
+            target,
+            filter: Some(filter.to_owned()),
+            exact: false,
+            skip: Vec::new(),
+            timed: false,
+            threads: None,
+            no_match_is_note: false,
+            features: Vec::new(),
+        };
+        let recipe = Recipe {
+            selectors: BTreeSet::from([
+                selector(TestTarget::Library, "quire::"),
+                selector(TestTarget::Integration("it".to_owned()), "quire_source"),
+            ]),
+            notes: BTreeSet::new(),
+        };
+        let fake = FakeRunner::new();
+        let runner = MetadataRunner { inner: &fake };
+        let output = run_with_verified_main(
+            workspace_root(),
+            &[OsString::from("fixture.rs")],
+            &runner,
+            recipe,
+            MainCheck {
+                head: "h".to_owned(),
+                main: "m".to_owned(),
+                merge_base: "b".to_owned(),
+                overlaps: BTreeSet::new(),
+            },
+        )
+        .expect("recipe");
+        let lines = output
+            .lines()
+            .filter(|line| line.starts_with("cargo test") && line.contains("-p fsl-source"))
+            .collect::<Vec<_>>();
+        assert_eq!(lines.len(), 4, "{output}");
+        for line in lines {
+            assert!(line.contains("--features quire-extraction"), "{line}");
+        }
+    }
+
     #[test]
     fn semantics_integration_commands_enable_test_support() {
         let source_objects = plan(
@@ -4851,6 +5092,7 @@ mod tests {
             timed: false,
             threads: None,
             no_match_is_note: false,
+            features: Vec::new(),
         };
         assert_eq!(
             whole.command(true),

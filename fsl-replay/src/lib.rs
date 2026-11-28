@@ -70,6 +70,7 @@ mod hybrid;
 mod hybrid_replay;
 mod id_text;
 mod identity;
+mod instance_records;
 mod limits;
 mod model_check;
 mod replay_model_input;
@@ -110,7 +111,10 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
 ];
 pub mod planner;
-mod probability_certificate;
+// The module path reaches checker functions, such as
+// `timed_certificate_route`, that are not check entries, for tests only.
+#[doc(hidden)]
+pub mod probability_certificate;
 mod product_action;
 mod proof_result;
 pub mod protocol_analysis;
@@ -461,8 +465,10 @@ pub use filament_semantic_value::declaration::EqualityOperator;
 pub use axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};
+pub use instance_records::{combine_instance_records, InstanceRecord};
 pub use not_digitisable::{NotDigitisable, NotDigitisableRule};
 pub use outcome::undefined_reason;
+pub use outcome::StateGraphInstance;
 pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
     claim_locus_wire, graph_evidence_wire, hyper_counterexample_wire, omitted_witnesses,
@@ -523,7 +529,7 @@ pub use probability_certificate::{
     replay_probabilistic_undefined_with_work_scope, replay_probabilistic_witness,
     replay_probabilistic_witness_from_package,
     replay_probabilistic_witness_from_package_with_work_scope,
-    replay_probabilistic_witness_with_work_scope, timed_certificate_route,
+    replay_probabilistic_witness_with_work_scope,
     vacuous_measure_probability_certificate_document,
     vacuous_measure_probability_certificate_document_with_work_scope,
     weighted_long_run_probability_certificate_document,

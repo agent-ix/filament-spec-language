@@ -147,3 +147,42 @@ pub fn refusal_without<T: Labelled>(
         Ok(_) => panic!("{name} removed is refused"),
     }
 }
+
+/// A nested record written as the JSON array of its members in declared order
+/// (which Serde's derived struct decoder alone would accept) is refused, and
+/// the document is not read as the record.
+pub fn assert_array_refused<T: Labelled>(
+    value: &Value,
+    path: &[&str],
+    order: &[&str],
+    read: Reader<T>,
+) {
+    let mut changed = value.clone();
+    let mut at = &mut changed;
+    for step in path {
+        at = &mut at[*step];
+    }
+    let members: Vec<Value> = order
+        .iter()
+        .map(|name| {
+            at.get(*name)
+                .cloned()
+                .unwrap_or_else(|| panic!("{name} is written"))
+        })
+        .collect();
+    assert_eq!(
+        members.len(),
+        at.as_object().expect("an object").len(),
+        "all members"
+    );
+    *at = Value::Array(members);
+    match read(&canonical(&changed), NativeRunLimits::UNBOUNDED) {
+        Err(NativeRunReadError::Invalid {
+            member: "document", ..
+        }) => {}
+        other => panic!(
+            "expected the canonical-form refusal at {path:?}: {:?}",
+            other.map(drop)
+        ),
+    }
+}

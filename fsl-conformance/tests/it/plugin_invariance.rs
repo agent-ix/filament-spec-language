@@ -140,7 +140,8 @@ const GUARDED: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function q using v(a: Integer, b: Integer): Integer pure { if b != 0 then a div b else 0 }\n";
 
 fn guarded_package() -> CheckedPackage {
-    let parsed = fsl_cst::parse(
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("filament", "guarded.native"),
         "guarded.native",
         GUARDED.as_bytes(),
@@ -218,6 +219,7 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
                     Some(&BackendId::new(PLUGIN)),
                 ),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
+                read: fsl_package::V2ReadLimits::bounded(0),
                 selection: target,
             },
         )],

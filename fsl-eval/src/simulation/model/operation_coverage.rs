@@ -193,7 +193,7 @@ impl<'de> Deserialize<'de> for ModelOperationCoverageLimit {
 
 /// Reachability information for one declared operation, obtained from the
 /// generator's exploration of the model graph.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum ModelOperationCoverageReason {
     /// Exhaustive reachability proved no state enables the operation.
     Unreachable,
@@ -219,7 +219,7 @@ pub enum ModelOperationCoverageReason {
 }
 
 /// Whether an operation was applied by any evaluated, non-discarded case.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum ModelOperationCoverageStatus {
     /// A passing or failing evaluated case applied the operation.
     Covered {

@@ -384,6 +384,7 @@ fn build_world_document_with_header(
          model M = \"{PACKAGE}\";\nfunction Noop using v(): Boolean pure {{ true }}\n{clauses}\n",
     );
     let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("test", "fr-120"),
         "fr-120.native",
         unit.as_bytes(),
@@ -399,7 +400,7 @@ fn build_world_document_with_header(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(&fsl_cst::ParserContext::new(), text, fsl_cst::Limits::default())
     })
     .expect("the kept operation clauses parse");
     let declarations = PackageDeclarations::assemble(
@@ -3298,14 +3299,12 @@ fn a_refused_contract_conjunction_is_not_an_undefined_contract() {
     let undefined = findings[0].undefined_contract().expect("undefined");
     assert_eq!(undefined.guard_of.as_ref(), Some(transition));
     assert!(!findings[0].is_refused_contract());
-    for refused in [ClauseOutcome::NotBoolean] {
-        let finding = ModelFinding::ContractUndetermined {
-            transition: transition.clone(),
-            candidate: candidate.clone(),
-            clause: clause.clone(),
-            evaluation: refused,
-        };
-        assert!(finding.undefined_contract().is_none(), "{finding:?}");
-        assert!(finding.is_refused_contract(), "{finding:?}");
-    }
+    let refused = ModelFinding::ContractUndetermined {
+        transition: transition.clone(),
+        candidate: candidate.clone(),
+        clause: clause.clone(),
+        evaluation: ClauseOutcome::NotBoolean,
+    };
+    assert!(refused.undefined_contract().is_none(), "{refused:?}");
+    assert!(refused.is_refused_contract(), "{refused:?}");
 }

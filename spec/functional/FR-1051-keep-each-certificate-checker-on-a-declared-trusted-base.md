@@ -79,8 +79,8 @@ relative to `fsl-replay/src` unless they name a crate.
 | Settling code | `model_check/settle.rs`, `model_check/graph_settle.rs`, `model_check/hyper_settle.rs`, `model_check/existential_settle.rs`, `model_check/refinement_settle.rs`, `model_check/step_settle.rs`, `model_check/step_safety.rs`, `hybrid.rs`, `proof_result.rs`, `proof_result/**` |
 | Trusted-base crates | the workspace crates `fsl-foundation`, `fsl-cst`, `fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-package`, `fsl-route`, `fsl-walk-grow` and `fsl-eval` (what checker code may name of `fsl-eval` is set by the Trusted base table) |
 | Out of scope | `statistical/**`, `protocol_analysis/**` |
-| Producer code | the crates `fsl-analyze`, `fsl-hybrid-reference`, `fsl-command`, `fsl-inspect`, `fsl-conformance`, `fsl-jit`, `tools/fsl-hybrid-test-provider` and the root crate `filament-spec-language`; and, in `fsl-replay/src`, the files `admitted.rs`, `application.rs`, `axes.rs`, `backends.rs`, `bounds.rs`, `build_inventory.rs`, `call_replay_context.rs`, `call_requirements.rs`, `call_site.rs`, `canonical_atom.rs`, `clause_evaluation.rs`, `compile.rs`, `composite.rs`, `exact_probabilistic.rs`, `execute/argument.rs`, `execute/composite_domain.rs`, `execute/composite_parity.rs`, `execute/composite_site.rs`, `execute/frame.rs`, `execute/object_environment.rs`, `execute/operator_parity.rs`, `execute/parity_identity.rs`, `execute.rs`, `execute/scalar_site.rs`, `execute/state_clause.rs`, `execute/value_parity.rs`, `hybrid/locus.rs`, `hybrid/process_request.rs`, `hybrid/provider.rs`, `identity.rs`, `id_text.rs`, `lib.rs`, `limits.rs`, `model_check/counterexample.rs`, `model_check/digital_state_graph.rs`, `model_check/existential_outcome.rs`, `model_check/hyper_counterexample.rs`, `model_check/hyper_outcome.rs`, `model_check/hyper_smt_outcome.rs`, `model_check/hyper_smt_query.rs`, `model_check/identity.rs`, `model_check/item.rs`, `model_check/limits.rs`, `model_check/outcome.rs`, `model_check.rs`, `model_check/smt_query.rs`, `model_check/state_graph.rs`, `model_check/subject_identity.rs`, `monitor_plan.rs`, `object_environment.rs`, `outcome/counterexample.rs`, `outcome/hint.rs`, `outcome.rs`, `planner/admitted_declaration.rs`, `planner/compose.rs`, `planner/composition_graph.rs`, `planner/declaration.rs`, `planner/entry.rs`, `planner/from_admitted.rs`, `planner/from_package.rs`, `planner/item.rs`, `planner/json.rs`, `planner/key_build.rs`, `planner/key.rs`, `planner/mismatch.rs`, `planner/request.rs`, `planner.rs`, `planner/settle.rs`, `planner/transfer.rs`, `product_action.rs`, `protocol_analysis.rs`, `reference_budget.rs`, `reference_codec/json.rs`, `reference_codec.rs`, `reference_codec/values.rs`, `refinement_query/handoff.rs`, `refinement_query.rs`, `replay_model_input.rs`, `request/package.rs`, `request.rs`, `result.rs`, `result/wire/replay/arms.rs`, `result/wire/replay.rs`, `result/wire.rs`, `result/wire/value.rs`, `scalar.rs`, `shared_wire.rs`, `shared_wire/bound.rs`, `shared_wire/state.rs`, `shared_wire/transition.rs`, `source_inventory.rs`, `statistical.rs`, `spine/bind.rs`, `spine/call.rs`, `spine/clause/clause_state/progress.rs`, `spine/clause/clause_state.rs`, `spine/clause/clause_state/snapshot.rs`, `spine/clause/correction.rs`, `spine/clause/late_data.rs`, `spine/clause/ledger_wire.rs`, `spine/clause/model_trace.rs`, `spine/clause/package_authentication.rs`, `spine/clause/progress.rs`, `spine/clause.rs`, `spine/clause/temporal/package_selection.rs`, `spine/clause/temporal/package_window.rs`, `spine/clause/temporal.rs`, `spine/clause/temporal/source_render.rs`, `spine/clause/trace_refusal.rs`, `spine/clause/trace_subject.rs`, `spine/clocks.rs`, `spine_eval_api.rs`, `spine/identity_form.rs`, `spine/lifecycle.rs`, `spine/native_fences.rs`, `spine/native_result/protocol.rs`, `spine/native_result.rs`, `spine/native_result/temporal/model_read.rs`, `spine/native_result/temporal.rs`, `spine/package_call.rs`, `spine/protocol_premises.rs`, `spine/protocol_proof.rs`, `spine/protocol_structure.rs`, `spine/query_proof.rs`, `spine/refinement.rs`, `spine/relationships.rs`, `spine/request.rs`, `spine.rs`, `spine/run_value/canonical.rs`, `spine/run_value/references.rs`, `spine/run_value.rs`, `spine/subject.rs`, `supplied_limits.rs`, `target.rs`, `task_transition.rs`, `timed.rs`, `value_check.rs`, `witness/derivation.rs`, `witness_entry_name.rs`, `witness/frame.rs`, `witness.rs`, `witness/state_clause.rs`, `witness/value.rs`, `witness/value_text.rs`, `written_operation.rs` |
-| Tools | `xtask`, `tools/arch-lint`, `fsl-string-edge`, `fsl-proptest-policy`, `fsl-bench`, `tests/fixtures/**`, `fuzz`, the mutation harness crate and the definitional reference crate |
+| Producer code | the crates `fsl-analyze`, `fsl-hybrid-reference`, `fsl-command`, `fsl-inspect`, `fsl-conformance`, `fsl-jit`, `tools/fsl-hybrid-test-provider` and the root crate `filament-spec-language`; and, in `fsl-replay/src`, the files `admitted.rs`, `application.rs`, `axes.rs`, `backends.rs`, `bounds.rs`, `build_inventory.rs`, `call_replay_context.rs`, `call_requirements.rs`, `call_site.rs`, `canonical_atom.rs`, `clause_evaluation.rs`, `compile.rs`, `composite.rs`, `exact_probabilistic.rs`, `execute/argument.rs`, `execute/composite_domain.rs`, `execute/composite_parity.rs`, `execute/composite_site.rs`, `execute/frame.rs`, `execute/object_environment.rs`, `execute/operator_parity.rs`, `execute/parity_identity.rs`, `execute.rs`, `execute/scalar_site.rs`, `execute/state_clause.rs`, `execute/value_parity.rs`, `hybrid/locus.rs`, `hybrid/process_request.rs`, `hybrid/provider.rs`, `identity.rs`, `id_text.rs`, `instance_records.rs`, `lib.rs`, `limits.rs`, `model_check/counterexample.rs`, `model_check/digital_state_graph.rs`, `model_check/existential_outcome.rs`, `model_check/hyper_counterexample.rs`, `model_check/hyper_outcome.rs`, `model_check/hyper_smt_outcome.rs`, `model_check/hyper_smt_query.rs`, `model_check/identity.rs`, `model_check/item.rs`, `model_check/limits.rs`, `model_check/outcome.rs`, `model_check.rs`, `model_check/smt_query.rs`, `model_check/state_graph.rs`, `model_check/subject_identity.rs`, `monitor_plan.rs`, `not_digitisable.rs`, `object_environment.rs`, `outcome/counterexample.rs`, `outcome/hint.rs`, `outcome.rs`, `planner/admitted_declaration.rs`, `planner/compose.rs`, `planner/composition_graph.rs`, `planner/declaration.rs`, `planner/entry.rs`, `planner/from_admitted.rs`, `planner/from_package.rs`, `planner/item.rs`, `planner/json.rs`, `planner/key_build.rs`, `planner/key.rs`, `planner/mismatch.rs`, `planner/request.rs`, `planner.rs`, `planner/settle.rs`, `planner/transfer.rs`, `product_action.rs`, `protocol_analysis.rs`, `reference_budget.rs`, `reference_codec/json.rs`, `reference_codec.rs`, `reference_codec/values.rs`, `refinement_query/handoff.rs`, `refinement_query.rs`, `replay_model_input.rs`, `request/package.rs`, `request.rs`, `result.rs`, `result/wire/replay/arms.rs`, `result/wire/replay.rs`, `result/wire.rs`, `result/wire/value.rs`, `scalar.rs`, `shared_wire.rs`, `shared_wire/bound.rs`, `shared_wire/dbm.rs`, `shared_wire/rational.rs`, `shared_wire/state.rs`, `shared_wire/transition.rs`, `source_inventory.rs`, `statistical.rs`, `spine/bind.rs`, `spine/call.rs`, `spine/clause/clause_state/progress.rs`, `spine/clause/clause_state.rs`, `spine/clause/clause_state/snapshot.rs`, `spine/clause/correction.rs`, `spine/clause/late_data.rs`, `spine/clause/ledger_wire.rs`, `spine/clause/model_trace.rs`, `spine/clause/package_authentication.rs`, `spine/clause/progress.rs`, `spine/clause.rs`, `spine/clause/temporal/package_selection.rs`, `spine/clause/temporal/package_window.rs`, `spine/clause/temporal.rs`, `spine/clause/temporal/source_render.rs`, `spine/clause/trace_refusal.rs`, `spine/clause/trace_subject.rs`, `spine/clocks.rs`, `spine_eval_api.rs`, `spine/identity_form.rs`, `spine/lifecycle.rs`, `spine/native_fences.rs`, `spine/native_result/protocol.rs`, `spine/native_result.rs`, `spine/native_result/wire.rs`, `spine/native_result/wire/extraction.rs`, `spine/native_result/wire/locus.rs`, `spine/native_result/temporal/model_read.rs`, `spine/native_result/temporal.rs`, `spine/package_call.rs`, `spine/protocol_premises.rs`, `spine/protocol_proof.rs`, `spine/protocol_structure.rs`, `spine/query_proof.rs`, `spine/refinement.rs`, `spine/relationships.rs`, `spine/request.rs`, `spine.rs`, `spine/run_value/canonical.rs`, `spine/run_value/references.rs`, `spine/run_value.rs`, `spine/subject.rs`, `supplied_limits.rs`, `target.rs`, `task_transition.rs`, `timed.rs`, `value_check.rs`, `witness/derivation.rs`, `witness_entry_name.rs`, `witness/frame.rs`, `witness.rs`, `witness/state_clause.rs`, `witness/value.rs`, `witness/value_text.rs`, `written_operation.rs` |
+| Tools | `xtask`, `tools/arch-lint`, `fsl-string-edge`, `fsl-proptest-policy`, `fsl-bench`, `tests/fixtures/**`, `fuzz`, the mutation harness crate `fsl-certificate-mutation` and the definitional reference crate `fsl-definitional-reference` |
 
 Classes are by file, except the two items of checker code inside the producer files `refinement_query.rs` and `outcome/counterexample.rs`. The Trusted base table says what checker code may name; it does not class files, so a file of `fsl-replay` whose type items are trusted base (rows B-11, B-12) is still producer or out-of-scope code for its functions.
 
@@ -163,15 +163,17 @@ tests (AC-8).
 | B-9 | Position automaton | the position automaton of `fsl_eval::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors) | the items the check's data records under B-9 |
 | B-10 | Declared route table and locked-run mapping | `fsl-eval`: the declaration of the route admission table (its rows and the names of the conditions each row tests, FSpec FR-421 "Closed and strict conditions") and of the mapping from a claim monitor kind and reading to the value of a locked run (FSpec FR-416 "How claims read a time-lock"), as data only. No function that tests a condition or reads a subject | data items only (constants, statics, type items) |
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `spine_eval_api` | type items |
-| B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::state`, `shared_wire::transition` | type items |
+| B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
 
 Named exception (B-10): the producer and the checker read one declared route
 table and one locked-run value mapping. It is permanent and is not one of
 the recorded temporary exceptions. A wrong row or entry is a defect both
 sides carry; each side checks every row and entry against hand-written
-expectations (FR-921-AC-5). B-10's items are not on main until FSL PR #4042's
-code (QSL-3494) lands; until then the check's data records B-10 as planned,
-with no items.
+expectations (FR-921-AC-5). The locked-run mapping is on main since the
+admission table of QSL-3494 (FSL PR #4079): `LOCKED_RUN_TERMINAL` in
+`fsl_eval::simulation::model` (B-6), whose value type
+`fsl_eval::probabilistic::MonitorVerdict`, an enum, is the item the check's
+data records under B-10.
 
 The parts above are shared with producer code by design. A defect in them is
 not caught by mutation; the false-claim corpus is the evidence against them.
@@ -230,6 +232,61 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   of the protocol assumption witness the replay checks) and `UndefinedCause`
   (a member of the contract counterexample the replay checks).
 
+### Route parity and admission
+
+- Each rule a checker applies to a claim, subject or witness SHALL be one
+  checker-side function, and every route that serves the rule SHALL call that
+  function: the source route and the package (byte) route of a check entry
+  do not each carry a copy of a rule. A rule that one route applies and its
+  sibling route omits is a defect of the sibling, not a difference between
+  routes (the QSL-3414, QSL-2834 and QSL-3429 stage-limit class).
+- A route admits a claim or subject form only when the theorem the route's
+  checker rests on covers it. The checker SHALL derive that admission from
+  the theorem's conditions, on the checker side, from the checked package
+  and claim alone. The admission data of B-10 records the result for the
+  trusted base; it is not a second place the rule is written.
+- A refusal that only the producer applies before it writes a certificate
+  (for example `digital_closed_refusal` in `fsl-analyze` state-graph
+  analysis, a second copy of the checker's closed-subject rule) is not an
+  admission rule. It SHALL be one checker-side or trusted-base (B-12)
+  function that the producer calls and the checker applies, so the producer's refusal and the checker's
+  rejection cannot differ. The function names a refused form; it derives no
+  certificate member, so the one-type rule above does not forbid the producer
+  calling it. `NotDigitisable::of_state_graph` (FSpec FR-272's refusal
+  payload, in the B-12 module `not_digitisable`) is such a function, recorded
+  under B-12.
+- One admission decision differs between the spec and main: FR-243-AC-6
+  declines `always possible` and `unique path` under `digital-clocks`, and
+  the producer decides them. Arch ruled (2026-11-26) that the spec stands and
+  the producer declines. The change belongs to the timed consolidation
+  (cons-timed, with the admission table of QSL-3494), not to QSL-3499; this
+  requirement records the ruling and its owner and carries no part of it.
+
+### Removal order and call-site counts
+
+- QSL-3501 is the umbrella for the exception rows. Each row group (S, P and
+  O) SHALL have its own removal ticket and a named owner, filed under
+  QSL-3501; a row group with no owned ticket is a defect of this requirement.
+- The must-fix commits of QSL-3499 (QSL-3503, QSL-3506, QSL-3550, QSL-3551)
+  remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
+  and `dyn RefinementWorld` request fields out of `check_simulation_certificate`
+  and add the claim's refinement name; O-9 otherwise stays as written, for
+  the model evaluator. `RefinementCheckRequest`, the
+  producer's request, keeps both `dyn` types; it is not a checker request. The first QSL-3501 group is the EN-5
+  rows: S-1 (the shared EN-1 product of ADR-028 CE-7), P-1 to P-5, O-1 and
+  O-7; it is a later commit of the block or a stacked follow-on and does not
+  hold the must-fix commits. Every other S, P and O row is removed later,
+  each group by its own dated ticket. S-2 is removed by QSL-3324, outside
+  the block.
+- The check's data SHALL record, for each exception entry, the number of
+  call sites it covers, and the check SHALL fail, naming the entry, when a
+  count rises. A count that no longer equals the measured sites fails the check, so a count that falls is lowered in the same change; an entry
+  whose count reaches zero is stale (AC-7). The recorded sharing therefore
+  only shrinks. A call site is a distinct file and line that names the item
+  from the code the entry concerns (checker code for shared semantics,
+  producer and settling code for a producer call, the check entry's
+  parameters for a producer object).
+
 ### Recorded exceptions
 
 The sharing below exists on main and violates the rules above. Each row is
@@ -238,9 +295,9 @@ each entry naming the row. The change that removes a sharing SHALL delete
 the row's entries, and the row when none is left, in the same change. No
 other exception is allowed.
 
-The check's data records items, not calling files. A new caller of an item a
-row already records passes the check; the review of the change that adds the
-caller is what refuses it.
+The check's data records items and, for each entry, a call-site count (see
+"Removal order and call-site counts"), not calling files. A new caller of an
+item a row already records raises the count and fails the check (AC-23).
 
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
@@ -248,7 +305,7 @@ caller is what refuses it.
 | S-2 | Shared semantics | `fsl_eval::probabilistic` (`advance_nested_timed_deadline`) | The nested timed deadline step of `fsl-analyze` digital stepping and the timed-product checker; FR-921 item 7 already forbids it | QSL-3324 |
 | S-3 | Shared semantics | `fsl_eval::probabilistic`, `fsl_eval::probabilistic::key` (everything outside S-2) | The measure and monitor step: measure plans, payoffs, accumulators, monitor and deadline state, measure and reward keys | QSL-3501 |
 | S-4 | Shared semantics | `fsl_eval::fairness` | The fairness graph analysis, used by the zone, SCC, refinement and counterexample-replay checkers and by `fsl-analyze` | QSL-3501 |
-| S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search | QSL-3501 |
+| S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. Post-spec growth (recorded 2026-11-28, removed by QSL-3659): the closed-execution state key and first undefined reading (`closed_found_state_key`, `read_closed_undefined` and their result `ClosedRead`) shared by hyper replay and `fsl-analyze` closed hyper search, and the claim's instance tuples (`claim_instance_tuples` and its request `ParameterRequest`) shared by the product-closure checker and `fsl-analyze` hyper routing; each derives a certificate member, which the checker must re-derive with its own code | QSL-3501; the post-spec growth QSL-3659 |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-3501 |
 | S-7 | Shared semantics | `fsl_eval::smt`; `refinement_query.rs` (the refinement certificate request and step rows) | The SMT query encoders, used by the query producers and re-run by the SMT proof checker; and the refinement certificate request and step-row count, built by the same code for the encoder and `check_smt_proof` | QSL-3501 |
 | S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-3501 |
@@ -258,6 +315,7 @@ caller is what refuses it.
 | S-12 | Shared semantics | `product_action.rs` | The canonical schedule and free-delay action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-3501 |
 | S-13 | Shared semantics | `model_check/counterexample.rs` | Counterexample positions and loop (the trace position, the closure loop, step-site pointers) and the choice of the first undefined finding, derived by the same functions for the producer's writers and for counterexample replay | QSL-3501 |
 | S-14 | Shared semantics | `model_check/identity.rs` | Clause, state-graph and hyper identity derivation (`ClauseIdentity::of_admitted`, `StateGraphIdentity::resolve`, `HyperIdentity::resolve`), named by counterexample and graph replay and by `fsl-analyze` and settling code | QSL-3501 |
+| S-15 | Shared semantics | `timed.rs` | The clock-constraint walk (`clock_constraints`, `follow_carries`) named by the zone, EN-5 timed and graph-replay checkers, and the clock-constant ceiling (`model_constants`), derived by the same function for digital state-graph exploration and timed counterexample replay; recorded 2026-11-28 | QSL-3656 |
 | P-1 | Producer call into checker | `probability_certificate/document/measure.rs` | The checker's own objective plan, measure key and measure control, called by `fsl-analyze` exact measure and undefined-witness code | QSL-3501 |
 | P-2 | Producer call into checker | `probability_certificate.rs`, `probability_certificate/key_admission.rs`, `probability_certificate/document/timed.rs` | Product-key encoding (model-state, formula-state, digital and region keys, every budget and limit form), digital clock decoding and key accounting, called by `fsl-analyze` exact, candidate and digital analysis | QSL-3501 |
 | P-3 | Producer call into checker | `probability_certificate/document.rs`, `probability_certificate/document/{measure,mdp,partial,long_run}.rs`, `probability_certificate/witness.rs` | Writers that derive ranks, the objective, coverage, the bound ranking, the fair objective, fairness records, cyclic-MDP ranks and policy, partial ranks, long-run keys, optimisation and weight objective, a subsystem's base objective, or which of the ranking and the policy a value-bounds certificate keeps | QSL-3501 |
@@ -279,8 +337,8 @@ caller is what refuses it.
 | O-5 | Producer object | `model_check/hyper_replay.rs`, `model_check/finite_hyper_replay.rs`, `certificate/product.rs` | Hyper trace and match-witness replay take the producer's systems, letters and step matcher; model-relation replay takes its systems and evaluator; finite hyper replay decides with the producer's population, body closure and quantifier list; the package-hyper and model-relation closure requests carry the producer's evaluator | QSL-3501 |
 | O-6 | Producer object | `contract_check.rs` | The operation-contract replay reads the `ModelSystem` the producer opened through `self` | QSL-3501 |
 | O-7 | Producer object | `probability_certificate/document.rs`, `probability_certificate/document/mdp.rs`, `probability_certificate/document/long_run.rs`, `probability_certificate/witness.rs` | The test-support `*_observing` entries take the caller's `observe` closure, which receives each checker phase and returns nothing | QSL-3501 |
-| O-8 | Producer object | `certificate/zone_certificate.rs` | `check_zone_certificate` and `check_free_delay_zone_certificate` take the producer's `item_of` closure, which maps the certificate's obligation to the item identity the FR-245 identity check compares | QSL-3501 |
-| O-9 | Producer object | `certificate/closure.rs`, `certificate/product.rs`, `certificate/simulation.rs`, `certificate/smt.rs`, `certificate/state_graph.rs`, `certificate/zone_certificate.rs` | The zone, explicit state-graph, closure, SCC-components, protocol-closure, product-closure, SMT proof, refinement SMT proof and simulation checkers take the producer's model evaluator in the request's subject and evaluate the model's values with it | QSL-3501 |
+| O-8 | Producer object | `certificate/zone_certificate.rs` | `check_zone_certificate`, `check_state_graph_certificate` and `check_free_delay_zone_certificate` take the producer's `item_of` closure, which maps the certificate's obligation to the item identity the FR-245 identity check compares | QSL-3501 |
+| O-9 | Producer object | `certificate/closure.rs`, `certificate/product.rs`, `certificate/simulation.rs`, `certificate/smt.rs`, `certificate/state_graph.rs`, `certificate/zone_certificate.rs` | The zone, explicit state-graph, closure, SCC-components, protocol-closure, product-closure, SMT proof, refinement SMT proof and simulation checkers take the producer's model evaluator in the request's subject and evaluate the model's values with it; `check_simulation_certificate` takes no refinement object: it opens the refinement and both subjects from the checked package (source and package route), serves the abstract model of the declaring package only (a dependency abstract package, ADR-020 RM-1, is not served, so such a refinement does not open and no certificate of it is accepted), and refuses a certificate that does not name the refinement of the claim it settles (FR-149-AC-12) | QSL-3501 |
 
 ### Routes
 
@@ -451,17 +509,34 @@ part of the fragment:
 | FR-1051-AC-17 | The corpus holds the six seeds of the seed table, each on its route with the model and witness given there; for each, the reference computes false, the check entry rejects the self-consistent certificate with the semantic rule its corpus entry states, and analysis does not settle `proved`. | Test |
 | FR-1051-AC-18 | The reference crate's manifest has no direct dependency on a workspace crate other than `fsl-package`, `fsl-semantics` and `fsl-foundation`, and is a dev-dependency only; the arch-lint check fails on a reference fixture that names `fsl_eval::simulation::model::ModelSystem` or an `fsl-eval` path to a `RewardEvaluator` implementation. | Test |
 | FR-1051-AC-19 | The reference refuses, naming the construct, a corpus model with an unbounded integer field, a guard that is a disjunction, a non-literal probability weight, a clock compared with a non-integer constant, or a hybrid mode with a non-constant rate, and a quantile claim over some scheduler; it returns no truth value for it. On a two-step MDP where the optimal choice at the first state depends on the steps left, its value for a horizon-bounded some-scheduler reachability claim equals the hand-derived optimum. | Test |
+| FR-1051-AC-20 | For each rule that has a source route and a package route, one checker-side function implements the rule and both routes call it. Over fixture crates, the arch-lint check fails, naming the rule and both sites, when the two routes of a check entry each define or inline the rule, and a request that violates the rule is rejected by the source route and by the package route with the same rule. | Test |
+| FR-1051-AC-21 | A route admits a form only when the checker derives the admission from the theorem's conditions: for each admission rule, a request outside the theorem is rejected by the check entry with the rule's name, and a request inside it is accepted, on both routes, with expected values written by hand. | Test |
+| FR-1051-AC-22 | `digital_closed_refusal` and the checker's closed-subject rule are one checker-side function that the producer calls and the checker applies: over fixture crates, the check fails, naming the function and both sites, when the producer defines its own refusal of a form that a checker rule also refuses. The FR-243-AC-6 declining of `always possible` and `unique path` under `digital-clocks` is carried by the timed consolidation (cons-timed), not by this criterion. | Test |
+| FR-1051-AC-23 | The arch-lint check's data records a call-site count for each exception entry; the check fails, naming the entry and both counts, when the number of call sites on the repository differs from the recorded count (a rise, or a fall the count does not follow), and fails as stale when an entry's count is zero. | Test |
 
 ## Status
 
-AC-1 to AC-10 and AC-15 are met by `tools/arch-lint` (`trusted-base`); AC-11
-to AC-14 and AC-16 to AC-19 are PLANNED. The exception rows record the sharing
-on origin/main as of this requirement. The
-restructuring that removes S-1 and S-3 to S-14, P-1 to P-14 and O-1 to O-9
-(QSL-3501), the separate timed monitor that removes S-2 (QSL-3324), the
-shared admission data of B-10 (QSL-3494, after FSL PR #4042), the mutation
-harness (QSL-3505) and the definitional reference with its corpus (QSL-3500)
-are not yet built.
+AC-1 to AC-10, AC-15 and AC-23 are met by `tools/arch-lint` (`trusted-base`). AC-11
+to AC-14 and AC-16 to AC-19 were PLANNED when this requirement was written;
+the definitional reference (AC-18, AC-19), the certificate mutation harness
+(AC-11 to AC-14) and the first corpus (AC-16, AC-17) merged with PR #4054
+(QSL-3500, QSL-3505). That change covers the routes marked covered in the
+Routes table; the routes marked "not yet" still carry hand-derived truth in
+the corpus, and the five timed, region and hyper reference procedures with
+their seeds and AC-16 route coverage are QSL-3550, a later commit of the
+block. AC-20 to AC-22 are PLANNED: route parity and admission (this block).
+AC-23, the call-site count of the exception rows, is implemented.
+
+The exception rows record the sharing on origin/main as of this requirement.
+The restructuring that removes S-1 and S-3 to S-14, P-1 to P-14 and O-1 to O-9
+(QSL-3501, in row groups; see "Removal order and call-site counts"), the
+removal of S-5's post-spec growth (QSL-3659) and of S-15 (QSL-3656) and the
+separate timed monitor that removes S-2 (QSL-3324) are not yet built; the
+locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
+removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds; seeds QSL-3324 and QSL-3445 commit after
+the producer fixes they need (S-2 and QSL-3445), or land as expected-fail
+with the ticket named, and QSL-3468 has no seed unless one is added (the
+reason is recorded in QSL-3550).
 
 ## Dependencies
 

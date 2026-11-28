@@ -2401,6 +2401,12 @@ fn a_refinement_transfer_result_is_written_and_strictly_read() {
         "refinement_transfer",
         read_refinement_transfer_result,
     );
+    crate::support::route_result::assert_array_refused::<RefinementTransferDocument>(
+        &value,
+        &["refinement_transfer", "refinement"],
+        &["name", "node", "step_for_step"],
+        read_refinement_transfer_result,
+    );
 
     // A `result` that is not a `filament.planner-result/v1` is refused at it.
     let mut other = value.clone();

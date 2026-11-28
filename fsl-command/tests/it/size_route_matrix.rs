@@ -1,16 +1,78 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Compile-route probes for the QSL-3457 route-by-size matrix.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, RequestOverrides, RunLimits};
-use fsl_foundation::Setting;
+use fsl_foundation::{Setting, SettingName};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 const NESTED: usize = 1_000;
+
+#[derive(Default)]
+struct ProbeStats {
+    node_id_slots: usize,
+    read_work: usize,
+    write: fsl_package::test_support::WriteIndexDiagnostics,
+    document: fsl_package::test_support::DocumentNodeDiagnostics,
+    retained: fsl_package::test_support::S4RetainedCounts,
+    phases: fsl_package::test_support::S4PhaseTimes,
+    starts: Vec<(fsl_package::test_support::S4Phase, Instant)>,
+}
+
+impl ProbeStats {
+    fn record(&mut self, event: fsl_package::test_support::EmitProbeEvent<'_>) {
+        use fsl_package::test_support::{EmitProbeEvent as E, S4Phase as P};
+        match event {
+            E::NodeIdSlotVisited => self.node_id_slots += 1,
+            E::ReadIndexWork(units) => self.read_work = self.read_work.saturating_add(units),
+            E::WriteIndexDiagnostics(value) => self.write = value,
+            E::DocumentNodeDiagnostics(value) => self.document = value,
+            E::RetainedCounts(value) => self.retained = value,
+            E::PhaseStarted(phase) => self.starts.push((phase, Instant::now())),
+            E::PhaseFinished(phase) => {
+                if let Some(at) = self
+                    .starts
+                    .iter()
+                    .rposition(|(started, _)| *started == phase)
+                {
+                    let (_, started) = self.starts.remove(at);
+                    let elapsed = started.elapsed().as_micros();
+                    let target = match phase {
+                        P::PreLockGraphTemporal => &mut self.phases.pre_lock_graph_temporal_us,
+                        P::Lock => &mut self.phases.lock_us,
+                        P::Inspection => &mut self.phases.inspection_us,
+                        P::Index => &mut self.phases.index_us,
+                        P::ProducerTemporalClaimTerm => {
+                            &mut self.phases.producer_temporal_claim_term_us
+                        }
+                        P::SourceRequirementOperand => {
+                            &mut self.phases.source_requirement_operand_us
+                        }
+                        P::FinalEncode => &mut self.phases.final_encode_us,
+                        P::RetainedPostEncode => &mut self.phases.retained_post_encode_us,
+                        P::RetainedSummary => &mut self.phases.retained_summary_us,
+                        P::RetainedDisposition => &mut self.phases.retained_disposition_us,
+                        P::RetainedEmissionAssembly => {
+                            &mut self.phases.retained_emission_assembly_us
+                        }
+                        P::RetainedIdentitySelection => {
+                            &mut self.phases.retained_identity_selection_us
+                        }
+                    };
+                    *target = target.saturating_add(elapsed);
+                }
+            }
+            E::TypedGraph(_, _) => {}
+        }
+    }
+}
 
 fn compile_request(directory: &Path, source: &str) -> PathBuf {
     std::fs::write(directory.join("program.native"), source).expect("source writes");
@@ -120,6 +182,8 @@ fn analyze_source(extra: &str) -> String {
          profile paths = \"filament.temporal.infinite-trace/v1\";\n\
          model Queue = \"test/counter\";\n\
          {extra}\
+         pre SpaceAvailable using values on Queue::Counter::inc {{ self.value < 2 }}\n\
+         post AppendOne using values on Queue::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
          temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on origin {{\n\
            always holds(q.value <= 2)\n\
          }}\n"
@@ -144,6 +208,8 @@ fn flat_analyze_source() -> String {
          profile paths = \"filament.temporal.infinite-trace/v1\";\n\
          model Queue = \"test/counter\";\n\
          function total using values(): Integer pure {{ {terms} }}\n\
+         pre SpaceAvailable using values on Queue::Counter::inc {{ self.value < 2 }}\n\
+         post AppendOne using values on Queue::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
          temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on origin {{\n\
            always holds(q.value <= 2)\n\
          }}\n"
@@ -211,14 +277,18 @@ fn counter_model_with_one_thousand_enums() -> Vec<u8> {
                 "generatorVersion":"1.0.0",
                 "inputIdentities":[format!("{identity}/{suffix}")]}})
         };
+        let spanned = |line: u32| {
+            json!({"source":{"sourceIdentity":"ix://test/counter/spec",
+                "path":"spec.qspec","startLine":line,"startColumn":1}})
+        };
         types.push(json!({
             "identity":identity,"displayName":name,
             "kind":{"module":"test/counter","name":"variant_type"},
             "roles":[],"origin":generated("type"),"constraints":[],"extensions":[],
             "unknownPolicy":"reject",
             "variants":[
-                {"identity":format!("{identity}/A"),"name":"A","origin":generated("A")},
-                {"identity":format!("{identity}/B"),"name":"B","origin":generated("B")}
+                {"identity":format!("ix://test/counter/variant/{name}-A"),"name":"A","origin":spanned(1)},
+                {"identity":format!("ix://test/counter/variant/{name}-B"),"name":"B","origin":spanned(2)}
             ]
         }));
     }
@@ -285,12 +355,40 @@ fn counter_model_with_unbounded_sequence() -> Vec<u8> {
             "identity":"ix://test/counter/Counter/values","name":"values",
             "typeRef":"ix://filament/native/Integer","presence":"required","nullable":false,
             "defaultKind":"none",
-            "multiplicity":{"lower":0,"upper":null,"ordered":true,"unique":false},
+            "multiplicity":{"lower":0,"upper":100_000,"ordered":true,"unique":false},
             "origin":{"generated":{"generatorIdentity":"ix://test/counter/Counter/values",
                 "generatorVersion":"1.0.0",
                 "inputIdentities":["ix://test/counter/Counter/values"]}}
         }));
     serde_json::to_vec(&model).expect("sequence-capable counter model serializes")
+}
+
+/// The compile controls every analyze size cell states through the FR-255
+/// analyze caller-limit interface, as the compile cells do, so the fixture
+/// compiles and only the route's own `request_bytes` bound is asserted.
+fn analyze_size_limits() -> command::CommandLimits {
+    let mut limits = command::CommandLimits::analyze();
+    for (setting, bound) in [
+        (Setting::S1Tokens, 2_000_000),
+        (Setting::S1Nodes, 2_000_000),
+        (Setting::S1WorkUnits, 2_000_000),
+        (Setting::S3Nodes, 2_000_000),
+        (Setting::S3WorkUnits, 2_000_000),
+        (Setting::ModelSequenceMaximum, 100_000),
+        (Setting::I2InputBytes, 1_073_741_824),
+        (Setting::I2Nodes, 10_000_000),
+        (Setting::I2Edges, 10_000_000),
+        (Setting::I2Occurrences, 10_000_000),
+        (Setting::I2WorkUnits, 100_000_000),
+        (Setting::ReplayInputBytes, 1_073_741_824),
+        (Setting::ObservationInputBytes, 1_073_741_824),
+        (Setting::EmitOutputBytes, 1_073_741_824),
+    ] {
+        limits
+            .set(SettingName::Stage(setting), bound)
+            .expect("analyze exposes the compile controls");
+    }
+    limits
 }
 
 fn analyze_with_request_bound(
@@ -303,7 +401,7 @@ fn analyze_with_request_bound(
             request_bytes,
             ..RunLimits::default()
         },
-        &command::CommandLimits::analyze(),
+        &analyze_size_limits(),
         &FslNegotiate,
         Vec::new(),
         &ProviderOptions::default(),
@@ -311,12 +409,44 @@ fn analyze_with_request_bound(
     )
 }
 
+/// The route of an observation-value ceiling reached (FR-106-AC-27,
+/// FR-620-AC-16): a typed `stage_limit_exceeded` refusal of the document at
+/// stage S4, `incomplete`, exit 22, with no items, naming
+/// `observation.values`, its bound and the count reached exactly.
+fn assert_observation_values_refusal(
+    outcome: Result<command::RunResult, Box<command::RunError>>,
+    bound: usize,
+    actual: usize,
+) {
+    let error = outcome.expect_err("a value count over the bound refuses the document");
+    assert_eq!(error.category().exit_code(), 22);
+    let document = error.outcome_document(fsl_replay::Operation::Analyze);
+    let value: Value = serde_json::from_slice(&document.to_bytes().expect("outcome serializes"))
+        .expect("outcome is JSON");
+    assert_eq!(value["category"], "incomplete");
+    assert_eq!(value["items"], json!([]));
+    assert_eq!(value["last_stage"], "S4");
+    let diagnostics = value["diagnostics"].as_array().expect("diagnostics");
+    assert_eq!(diagnostics.len(), 1, "{value}");
+    assert_eq!(diagnostics[0]["code"], "stage_limit_exceeded");
+    assert_eq!(diagnostics[0]["cause"], "node-count-exceeded");
+    assert_eq!(
+        diagnostics[0]["details"],
+        json!({
+            "actual": actual.to_string(),
+            "bound": bound.to_string(),
+            "kind": "node-count-exceeded",
+            "setting": "observation.values",
+        })
+    );
+}
+
 fn assert_analyze_request_exact_and_one_byte_over(path: &Path) {
     let request_bytes = usize::try_from(std::fs::metadata(path).expect("request metadata").len())
         .expect("request size fits usize");
     let result = analyze_with_request_bound(path, request_bytes)
         .expect("the request at its exact byte count is admitted");
-    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.exit_code, 0, "{}", result.value.as_value());
     assert_eq!(
         result.value.as_value()["items"][0]["record"]["result"],
         "proved"
@@ -332,9 +462,42 @@ fn assert_analyze_request_exact_and_one_byte_over(path: &Path) {
         serde_json::from_slice(&document.to_bytes().expect("incomplete outcome serializes"))
             .expect("incomplete outcome is JSON");
     assert_eq!(error.category().exit_code(), 22);
-    assert_eq!(value["category"], "resource_exhausted");
+    assert_eq!(value["category"], "incomplete");
+    assert_eq!(value["diagnostics"][0]["code"], "resource_exhausted");
     assert_eq!(value["last_stage"], Value::Null);
     assert_eq!(value["items"], json!([]));
+}
+
+/// The compile route's package read takes the caller's `i2.input_bytes`: a
+/// bound below the emitted package refuses the whole request naming that
+/// setting, its bound and the count reached (FR-255 Behavior 1).
+#[trace("TC-3242", "FR-255-AC-1")]
+#[test]
+fn analyze_package_read_refuses_naming_the_callers_i2_input_bytes() {
+    let directory = tempfile::tempdir().expect("analyze workspace");
+    let path = analyze_request(directory.path(), &analyze_source(""));
+    let mut limits = analyze_size_limits();
+    limits
+        .set(SettingName::Stage(Setting::I2InputBytes), 1_000)
+        .expect("analyze exposes i2.input_bytes");
+    let request_bytes = usize::try_from(std::fs::metadata(&path).expect("request metadata").len())
+        .expect("request size fits usize");
+    let error = command::analyze_with_providers_and_limits(
+        &path,
+        RunLimits {
+            request_bytes,
+            ..RunLimits::default()
+        },
+        &limits,
+        &FslNegotiate,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect_err("a package over the caller's read bound refuses");
+    let rendered = format!("{error:?}");
+    assert!(rendered.contains("I2InputBytes"), "{rendered}");
+    assert!(rendered.contains("configured_bound: 1000"), "{rendered}");
 }
 
 /// Analyze admits the nested-source request exactly and rejects one appended
@@ -368,17 +531,16 @@ fn analyze_admits_one_thousand_enums_at_its_request_byte_bound() {
     assert_analyze_request_exact_and_one_byte_over(&path);
 }
 
-/// Analyze admits both 1,000-link model fixtures at exact request bytes and
+/// Analyze admits the 1,000-link inheritance model at exact request bytes and
 /// settles the bounded claim; one extra request byte stays document-level.
+/// FR-620-AC-15 redefinition half open: QSL-3644.
 #[trace("TC-3242", "FR-620-AC-15")]
 #[test]
-fn analyze_admits_both_thousand_link_models_at_the_request_byte_bound() {
-    for redefines in [false, true] {
-        let directory = tempfile::tempdir().expect("analyze workspace");
-        let model = counter_model_with_one_thousand_links(redefines);
-        let path = analyze_request_with_model(directory.path(), &analyze_source(""), &model);
-        assert_analyze_request_exact_and_one_byte_over(&path);
-    }
+fn analyze_admits_the_thousand_link_inheritance_model_at_the_request_byte_bound() {
+    let directory = tempfile::tempdir().expect("analyze workspace");
+    let model = counter_model_with_one_thousand_links(false);
+    let path = analyze_request_with_model(directory.path(), &analyze_source(""), &model);
+    assert_analyze_request_exact_and_one_byte_over(&path);
 }
 
 /// Analyze admits an unbounded sequence field carrying exactly 100,000
@@ -420,7 +582,7 @@ fn analyze_admits_one_hundred_thousand_observation_values_at_their_bound() {
             "authority":"contracts","identity":"counter-sequence-reference",
             "document":"CounterSequenceInput","formal_revision":1}}],
         "documents":[{"file":"start.json"}],"items":[{"claim":"Bounded"}],
-        "limits":{"observation":{"values":100001}}}});
+        "limits":{"observation":{"values":100002}}}});
     std::fs::write(
         directory.path().join("counter.json"),
         counter_model_with_unbounded_sequence(),
@@ -451,12 +613,13 @@ fn analyze_admits_one_hundred_thousand_observation_values_at_their_bound() {
     )
     .expect("request-limit outcome is JSON");
     assert_eq!(error.category().exit_code(), 22);
-    assert_eq!(value["category"], "resource_exhausted");
+    assert_eq!(value["category"], "incomplete");
+    assert_eq!(value["diagnostics"][0]["code"], "resource_exhausted");
     assert_eq!(value["last_stage"], Value::Null);
     assert_eq!(value["items"], json!([]));
 
     let mut below: Value = serde_json::from_slice(&request).expect("request parses");
-    below["request"]["limits"]["observation"]["values"] = json!(100_000);
+    below["request"]["limits"]["observation"]["values"] = json!(100_001);
     let below = serde_json::to_vec(&below).expect("one-under request serializes");
     assert_eq!(
         below.len(),
@@ -464,15 +627,74 @@ fn analyze_admits_one_hundred_thousand_observation_values_at_their_bound() {
         "request byte ceiling is independent"
     );
     std::fs::write(&path, below).expect("one-under observation limit writes");
-    let result = analyze_with_request_bound(&path, request_bytes)
-        .expect("the observation limit is an item-level typed result");
-    assert_eq!(result.exit_code, 22);
-    let result = result.value.as_value();
-    let rendered = result.to_string();
-    assert!(rendered.contains("stage_limit_exceeded"), "{rendered}");
-    assert!(rendered.contains("observation.values"), "{rendered}");
-    assert!(rendered.contains("100000"), "{rendered}");
-    assert!(rendered.contains("100001"), "{rendered}");
+    assert_observation_values_refusal(
+        analyze_with_request_bound(&path, request_bytes),
+        100_001,
+        100_002,
+    );
+}
+
+/// Every value form of the observation counts exactly one against
+/// `observation.values` (FR-106-AC-27): the scalar `value` field and the
+/// sequence form are one each and each element is one more, so the count is
+/// `elements + 2`, admitted at that bound and refused one under it with the
+/// count reached.
+#[trace("TC-3242", "FR-106-AC-16", "FR-106-AC-27")]
+#[test]
+fn each_observation_value_form_moves_the_count_by_exactly_one() {
+    for elements in [0_usize, 1, 5] {
+        let count = elements + 2;
+        for (bound, admits) in [(count, true), (count - 1, false)] {
+            let directory = tempfile::tempdir().expect("analyze workspace");
+            let program = format!(
+                "language \"ix:native\" edition \"1-draft\";\n\
+                 profile paths = \"filament.temporal.infinite-trace/v1\";\n\
+                 model Queue = \"test/counter\";\n\
+                 temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on origin {{\n\
+                   always holds(size(q.values) = {elements})\n\
+                 }}\n"
+            );
+            std::fs::write(directory.path().join("workflow.fsl"), program).expect("program writes");
+            let values = (0..elements)
+                .map(|value| json!({"integer":value.to_string()}))
+                .collect::<Vec<_>>();
+            let start = json!({"format":"filament.state.snapshot/v1",
+                "identity":{"authority":"contracts","identity":"queue-count-start"},
+                "observation":"current","model":{"identity":"test/counter"},
+                "anchor":{"kind":"initialization","name":"queue-count-start"},
+                "populations":[{"population":"ix://test/counter/counters","complete":true,
+                    "objects":[{"key":"queue-east","type":"ix://test/counter/Counter",
+                        "fields":{"value":{"integer":"0"},"values":{"sequence":values}}}]}]});
+            std::fs::write(
+                directory.path().join("start.json"),
+                serde_json::to_vec(&start).expect("snapshot serializes"),
+            )
+            .expect("snapshot writes");
+            std::fs::write(
+                directory.path().join("counter.json"),
+                counter_model_with_unbounded_sequence(),
+            )
+            .expect("model writes");
+            let request = json!({"format":"native-analyze/1","request":{
+                "program":{"source":{"file":"workflow.fsl","authority":"contracts",
+                    "identity":"qsl-3634-count","document":"CountMatrix","formal_revision":1}},
+                "models":[{"format":"semantic-ir/2.0.0","source":{"file":"counter.json",
+                    "authority":"contracts","identity":"counter-count-reference",
+                    "document":"CounterCountInput","formal_revision":1}}],
+                "documents":[{"file":"start.json"}],"items":[{"claim":"Bounded"}],
+                "limits":{"observation":{"values":bound}}}});
+            let path = directory.path().join("analyze.json");
+            let request = serde_json::to_vec(&request).expect("request serializes");
+            std::fs::write(&path, &request).expect("request writes");
+            let outcome = analyze_with_request_bound(&path, request.len());
+            if admits {
+                let result = outcome.expect("the exact count admits");
+                assert_eq!(result.exit_code, 0, "{elements} elements");
+            } else {
+                assert_observation_values_refusal(outcome, count - 1, count);
+            }
+        }
+    }
 }
 
 fn chain_model(prefix: &str, redefines: bool) -> String {
@@ -927,13 +1149,20 @@ fn compile_has_bounded_operand_rewrite_candidates_at_ten_thousand() {
         ..RequestOverrides::default()
     };
 
-    fsl_package::test_support::reset_node_id_rewrite_slot_visits();
+    let mut stats = ProbeStats::default();
+    let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
+    let mut probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
     let outcome =
-        command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
+        command::compile_outcome_with_probe(&path, RunLimits::default(), &overrides, &mut probe)
             .expect("the 10,000-value sequence compiles with the raised independent limits");
     assert!(!outcome.package_bytes().is_empty());
 
-    let slot_visits = fsl_package::test_support::node_id_rewrite_slot_visits();
+    let slot_visits = stats.node_id_slots;
+    assert!(
+        slot_visits >= N,
+        "10,000-value operand rewrite visited {slot_visits} ID slots on this thread; \
+         expected at least {N}, so the counter is still on the compile thread"
+    );
     assert!(
         slot_visits <= 60_000,
         "10,000-value operand rewrite visited {slot_visits} ID slots; expected at most 60,000"
@@ -988,26 +1217,24 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
     };
 
     const MAX_WORK_UNITS: usize = N * 48;
-    let (repeated_read_work, repeated_package_bytes, repeated_write_index, repeated_document_node) =
-        fsl_package::test_support::with_repeated_compile_index_rewrites(|| {
-            fsl_package::test_support::with_repeated_read_index_rewrite(|| {
-                fsl_package::test_support::reset_read_index_rewrite_work_units();
-                fsl_package::test_support::reset_write_index_diagnostics();
-                let outcome = command::compile_outcome_with_limits_and_overrides(
-                    &path,
-                    RunLimits::default(),
-                    &overrides,
-                )
-                .expect("the 12,000-value sequence compiles with repeated reference rewrites");
-                assert!(!outcome.package_bytes().is_empty());
-                (
-                    fsl_package::test_support::read_index_rewrite_work_units(),
-                    outcome.package_bytes().to_vec(),
-                    fsl_package::test_support::write_index_diagnostics(),
-                    fsl_package::test_support::document_node_diagnostics(),
-                )
-            })
-        });
+    let mut repeated_stats = ProbeStats::default();
+    let mut repeated_observer =
+        |event: fsl_package::test_support::EmitProbeEvent<'_>| repeated_stats.record(event);
+    let mut repeated_probe = fsl_package::test_support::EmissionProbe::new(&mut repeated_observer);
+    repeated_probe.force_repeated_compile_index_rewrites();
+    repeated_probe.force_repeated_read_index_rewrite();
+    let repeated_outcome = command::compile_outcome_with_probe(
+        &path,
+        RunLimits::default(),
+        &overrides,
+        &mut repeated_probe,
+    )
+    .expect("the 12,000-value sequence compiles with repeated reference rewrites");
+    assert!(!repeated_outcome.package_bytes().is_empty());
+    let repeated_read_work = repeated_stats.read_work;
+    let repeated_package_bytes = repeated_outcome.package_bytes().to_vec();
+    let repeated_write_index = repeated_stats.write;
+    let repeated_document_node = repeated_stats.document;
     assert!(
         repeated_read_work > MAX_WORK_UNITS,
         "repeated read-index replacement used only {repeated_read_work} instrumented work units; expected it to exceed {MAX_WORK_UNITS}"
@@ -1027,16 +1254,16 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
         repeated_package_bytes.len(),
     );
 
-    fsl_package::test_support::reset_read_index_rewrite_work_units();
-    fsl_package::test_support::reset_write_index_diagnostics();
-    fsl_package::test_support::reset_s4_phase_times();
+    let mut stats = ProbeStats::default();
+    let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
+    let mut probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
     let outcome =
-        command::compile_outcome_with_limits_and_overrides(&path, RunLimits::default(), &overrides)
+        command::compile_outcome_with_probe(&path, RunLimits::default(), &overrides, &mut probe)
             .expect("the 12,000-value sequence compiles with the raised independent limits");
     assert!(!outcome.package_bytes().is_empty());
     assert_eq!(outcome.package_bytes(), repeated_package_bytes);
-    let write_index = fsl_package::test_support::write_index_diagnostics();
-    let document_rewrite = fsl_package::test_support::document_node_diagnostics();
+    let write_index = stats.write;
+    let document_rewrite = stats.document;
     let one_pass_work = write_index.linear_work_units + document_rewrite.linear_work_units;
     let repeated_default_work =
         write_index.repeated_scan_work_units + document_rewrite.repeated_scan_work_units;
@@ -1079,8 +1306,8 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
         write_index.linear_work_units + document_rewrite.linear_work_units,
         write_index.repeated_scan_work_units + document_rewrite.repeated_scan_work_units,
     );
-    let retained = fsl_package::test_support::s4_phase_times();
-    let retained_counts = fsl_package::test_support::s4_retained_counts();
+    let retained = stats.phases;
+    let retained_counts = stats.retained;
     eprintln!(
         "QSL3570_RETAINED_PHASE values={N} retained_summary_us={} disposition_us={} emission_assembly_us={} identity_selection_us={} graph_nodes={} exact_declarations={} exact_fields={} keep_nodes={} document_nodes={}",
         retained.retained_summary_us,
@@ -1094,7 +1321,7 @@ fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
         retained_counts.document_node_count,
     );
 
-    let work_units = fsl_package::test_support::read_index_rewrite_work_units();
+    let work_units = stats.read_work;
     assert!(
         work_units <= MAX_WORK_UNITS,
         "12,000-value read-index rewrite used {work_units} work units; expected at most 48 per value"

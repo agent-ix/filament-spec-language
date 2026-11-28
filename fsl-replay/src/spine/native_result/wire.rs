@@ -40,21 +40,7 @@ pub use extraction::{
 pub(super) use locus::source_identity_uri;
 pub use locus::{DocumentObject, Located, RefusalLocus, SourceRef};
 
-pub(super) use fsl_foundation::serde_object::present;
-
-/// A member present as a JSON value other than `null`: an absent optional
-/// member is omitted, never written as `null` (FSpec FR-352-AC-8).
-fn present_non_null<'de, D>(decoder: D) -> Result<Option<serde_json::Value>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    match serde_json::Value::deserialize(decoder)? {
-        serde_json::Value::Null => Err(serde::de::Error::custom(
-            "an absent optional member is omitted, never `null`",
-        )),
-        value => Ok(Some(value)),
-    }
-}
+pub(super) use fsl_foundation::serde_object::{omitted_not_null, present};
 
 /// A member present as a closed JSON object (Serde's derived struct decoder
 /// also accepts a positional array).
@@ -1137,7 +1123,7 @@ pub(super) struct ClauseRunDocument {
     pub input_identity: Option<String>,
     #[serde(
         default,
-        deserialize_with = "present_non_null",
+        deserialize_with = "omitted_not_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub relation: Option<serde_json::Value>,
@@ -1149,7 +1135,7 @@ pub(super) struct ClauseRunDocument {
     pub lineage: Option<u64>,
     #[serde(
         default,
-        deserialize_with = "present_non_null",
+        deserialize_with = "omitted_not_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub evidence_ledger: Option<serde_json::Value>,

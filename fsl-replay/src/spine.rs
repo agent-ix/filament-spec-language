@@ -91,13 +91,17 @@ pub use lifecycle::{
     check_with_profile_catalog, check_with_profile_catalog_and_inputs,
     check_with_refinement_internals, check_with_refinement_internals_and_integer_division,
     check_with_temporal_selections_and_execution_points, core_vocabulary, extension_forms, package,
-    package_with_temporal_selections, parse, parse_selecting_extensions, parse_with_extensions,
-    preflight_unit_list, refusal_or_fault, select, select_units, AdmittedModels, AdmittedUnitList,
-    CheckedUnit, EmittedUnit, FrontEndFailure, FrontEndFailurePayload, ObligationState,
-    PackageLimits, ParseReport, ParseRequest, ParsedUnitSource, PendingObligation,
-    ProfileCatalogInput, ProfileCheckFailure, ProfileCheckInputs, ProtocolCheckSite, SourceInputs,
-    TypeDeclaration, TypeReport, TypeRequirement,
+    package_with_temporal_selections, parse, parse_selecting_extensions,
+    parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
+    parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
+    AdmittedModels, AdmittedUnitList, CheckedUnit, EmittedUnit, FrontEndFailure,
+    FrontEndFailurePayload, ObligationState, PackageLimits, ParseReport, ParseRequest,
+    ParsedUnitSource, PendingObligation, ProfileCatalogInput, ProfileCheckFailure,
+    ProfileCheckInputs, ProtocolCheckSite, SourceInputs, TypeDeclaration, TypeReport,
+    TypeRequirement,
 };
+#[cfg(feature = "test-support")]
+pub use lifecycle::package_with_temporal_selections_and_probe;
 pub(crate) use lifecycle::{
     check_for_continuation, check_units_with_options, parse_for_continuation, ContinuationInputs,
     ExternalPackageBytes, UnitCheckOptions,
@@ -230,6 +234,8 @@ mod call;
 mod identity_form;
 mod package_call;
 mod run_value;
+#[cfg(test)]
+pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
     default_accounting, run, run_with_integer_division, run_with_profile_catalog,
     run_with_profile_catalog_and_integer_division, Call, CallArgument, CallIncomplete, CallLocus,
@@ -243,9 +249,11 @@ pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
     run_package, run_package_with_snapshot_views, run_package_with_sources,
-    run_package_with_sources_and_budget, PackageCallResult, PackageSourceAttributionFailure,
+    run_package_with_sources_and_budget, DomainPackages, PackageCallResult,
+    PackageSourceAttributionFailure,
 };
-pub use run_value::ArgumentDefect;
+pub(crate) use run_value::unit_bound_defect;
+pub use run_value::{ArgumentDefect, UnitBoundDefect};
 
 pub(crate) mod clause;
 pub use clause::{

@@ -43,7 +43,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
+use agent_ix_extraction_frontend::lift::{LiftOutcome, LiftRequest, lift};
 use agent_ix_extraction_frontend::{Diagnostic, Refusal};
 use serde_json::Value;
 
@@ -65,9 +65,9 @@ use filament_exact::{
     DecimalType, Integer, IntegerInterval, Presence, RationalDomain, RoundingMode, TextProfile,
     TextType, ValueType,
 };
+use fsl_foundation::IntakeLimits;
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 use fsl_foundation::source::{LocatedSpan, Position};
-use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 use quire_canonical::Node;
 
@@ -210,16 +210,16 @@ pub fn native_budget_setting(
 mod model_unit;
 mod unit;
 pub use model_unit::{
-    compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
-    package_input_from_sources, CompiledModelUnit,
+    CompiledModelUnit, compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
+    package_input_from_sources,
 };
 pub(crate) use unit::SelectedModelsParts;
 pub use unit::{
-    admit_unit, admit_unit_with_cancel, admit_units_with_cancel, NormalizedModel,
-    OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure, UnitIntakeCause,
-    UnitIntakeRefusal,
+    NormalizedModel, OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure,
+    UnitIntakeCause, UnitIntakeRefusal, admit_unit, admit_unit_with_cancel,
+    admit_units_with_cancel,
 };
-pub(crate) use unit::{normalize_model_with_provenance, NormalizedModelProvenance};
+pub(crate) use unit::{NormalizedModelProvenance, normalize_model_with_provenance};
 
 /// A Quire meaning id (FR-208): the sole legitimate way to determine what a
 /// construct or type definition IS. Kind names and modules are never
@@ -1124,13 +1124,15 @@ pub type PackageInput = BTreeMap<String, Vec<u8>>;
 /// `invalid_package`/`conflicting-definition` (one domain package per
 /// identity). Each document is read here under no byte limit, and again when
 /// a selection admits it under the caller's `intake.input_bytes`.
+#[implements("NFR-141-AC-10")]
 pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {
     let mut input = PackageInput::new();
+    let parser_context = fsl_cst::ParserContext::new();
     for bytes in documents {
-        if model_unit::looks_like_model_unit(bytes) {
-            let compiled = model_unit::compile_model_unit_bytes(bytes)?;
+        if model_unit::looks_like_model_unit(&parser_context, bytes) {
+            let compiled = model_unit::compile_model_unit_bytes(&parser_context, bytes)?;
             if input
                 .insert(compiled.identity().to_owned(), compiled.bytes().to_vec())
                 .is_some()
@@ -3165,18 +3167,17 @@ fn read_operation_parameter(
     // A `Clock` parameter is a place (FR-230 "Operation parameters").
     let value_type = read_member_value_type_ref(package, &ctx, type_ref, true)?;
     let multiplicity = ctx.multiplicity("multiplicity")?;
-    let presence = match ctx.str_field("presence")? {
-        "required" => Presence::Required,
-        "optional" => Presence::Optional,
-        other => {
-            return Err(ctx.malformed_in(
+    let presence =
+        match ctx.str_field("presence")? {
+            "required" => Presence::Required,
+            "optional" => Presence::Optional,
+            other => return Err(ctx.malformed_in(
                 "presence",
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            ))
-        }
-    };
+            )),
+        };
     Ok(OperationParameterRecord {
         key: declaration_key(package, node),
         value_type,
@@ -3543,7 +3544,7 @@ pub(super) fn read_persistence_interface(
                         "{}.persists[{position}]: names no type of this domain package: {}",
                         ctx.at, target.node
                     ),
-                })
+                });
             }
         }
     }
@@ -3785,12 +3786,43 @@ fn read_map_bound(
     Ok((lower, upper))
 }
 
+/// Whether `identity` names an alias, directly or through aliases, of native
+/// `Clock` or of a unit. The chain is walked once on the spot, so a cycle ends
+/// it and reports `false`.
+#[implements("FR-106-AC-88")]
+#[ix_trace_rs::string_edge]
+fn names_bounded_alias(
+    types: &[Value],
+    type_positions: &HashMap<String, usize>,
+    identity: &str,
+) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut current = identity;
+    while seen.insert(current) {
+        let Some(node) = type_positions
+            .get(current)
+            .and_then(|position| types.get(*position))
+        else {
+            return false;
+        };
+        let alias = node.get("kind").and_then(Value::as_str) == Some("alias");
+        match node.get("target").and_then(Value::as_str) {
+            Some("ix://filament/native/Clock") => return alias,
+            Some(target) if alias && target.starts_with("ix://filament/unit/") => return true,
+            Some(target) if alias => current = target,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// The `min`/`max` constraints of type node `ctx` on clocks and units
 /// (FCD #315, FR-230 "Clock constraints on a type", FSpec FR-154 "Unit
 /// bounds"): on the alias `alias` of `Clock` or of a unit when it is one,
-/// which every constraint must name, or else each constraint of an object
-/// type whose `appliesTo` is `ix://filament/native/Clock` or a unit, the other
-/// constraints of an object type being outside this reading.
+/// which every constraint must name, or else each constraint of the node,
+/// whatever its kind, whose `appliesTo` is `ix://filament/native/Clock`, a
+/// unit, or a type `bounded_alias` reports as an alias of either; the other
+/// constraints of such a node are outside this reading.
 ///
 /// # Errors
 ///
@@ -3798,6 +3830,7 @@ fn read_map_bound(
 /// type or another keyword, at a bound that is no canonical rational
 /// number (or a negative one on clocks), and at the later of a `min` above
 /// a `max` on the same type.
+#[implements("FR-106-AC-88")]
 #[ix_trace_rs::string_edge]
 fn read_value_bounds(
     package: &str,
@@ -3805,22 +3838,28 @@ fn read_value_bounds(
     at: &str,
     node: &str,
     alias: Option<(&DeclarationKey, &ValueTypeRef)>,
+    bounded_alias: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<DomainPackageRecord>, ModelRefusal> {
     let mut bounds: Vec<ValueBoundRecord> = Vec::new();
     for (position, constraint) in ctx.array_field("constraints")?.iter().enumerate() {
         let constraint_ctx = NodeCtx::new(constraint, format!("{at}.constraints[{position}]"));
         let applies = constraint_ctx.str_field("appliesTo")?;
-        let target = match alias {
+        let (named_alias, target) = match alias {
             Some((alias, target)) => {
                 if declaration_key(package, applies) != *alias {
                     return Err(constraint_ctx
                         .malformed_in("appliesTo", "an alias's constraint names the alias"));
                 }
-                target.clone()
+                (Some(alias.clone()), target.clone())
             }
-            None if applies == "ix://filament/native/Clock" => ValueTypeRef::Clock,
-            None if applies.starts_with("ix://filament/unit/") => {
-                read_value_type_ref(package, &constraint_ctx, applies, false)?
+            None if applies == "ix://filament/native/Clock" => (None, ValueTypeRef::Clock),
+            None if applies.starts_with("ix://filament/unit/") => (
+                None,
+                read_value_type_ref(package, &constraint_ctx, applies, false)?,
+            ),
+            None if bounded_alias(applies) => {
+                let key = declaration_key(package, applies);
+                (Some(key.clone()), ValueTypeRef::Package(key))
             }
             None => continue,
         };
@@ -3831,7 +3870,7 @@ fn read_value_bounds(
                 return Err(constraint_ctx.malformed_in(
                     "keyword",
                     format!("{other:?} states no bound on a clock or a quantity"),
-                ))
+                ));
             }
         };
         let value = constraint
@@ -3849,7 +3888,7 @@ fn read_value_bounds(
         // FSpec FR-154-AC-29: a `min` above a `max` on the same type.
         let crossed = bounds.iter().any(|earlier| {
             earlier.target == target
-                && earlier.alias.as_ref() == alias.map(|(alias, _)| alias)
+                && earlier.alias == named_alias
                 && earlier.upper != upper
                 && if upper {
                     earlier.value > value
@@ -3866,7 +3905,7 @@ fn read_value_bounds(
         bounds.push(ValueBoundRecord {
             key: declaration_key(package, constraint_ctx.str_field("identity")?),
             owner: declaration_key(package, node),
-            alias: alias.map(|(alias, _)| alias.clone()),
+            alias: named_alias,
             target,
             upper,
             value,
@@ -4102,18 +4141,17 @@ fn read_field_member(
     // lower bound; any other value is `malformed-declaration` per the
     // Presence row, refusing rather than aborting, so a future FCD pin
     // widening this enum degrades to a refusal, not a crash.
-    let presence = match ctx.str_field("presence")? {
-        "required" => Presence::Required,
-        "optional" => Presence::Optional,
-        other => {
-            return Err(ctx.malformed_in(
+    let presence =
+        match ctx.str_field("presence")? {
+            "required" => Presence::Required,
+            "optional" => Presence::Optional,
+            other => return Err(ctx.malformed_in(
                 "presence",
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            ))
-        }
-    };
+            )),
+        };
     let subsets = ctx.identity_keys(package, "subsets")?;
     let redefines = ctx
         .opt_str_field("redefines")
@@ -4206,9 +4244,6 @@ pub(super) fn read_object_type(
             position,
         )?));
     }
-    // A `max` constraint on `ix://filament/native/Clock` bounds every clock
-    // place of the model (FR-230 "Clock constraints on a type").
-    records.extend(read_value_bounds(package, &ctx, at, node, None)?);
     Ok(())
 }
 
@@ -4389,7 +4424,7 @@ pub(super) fn read_namespace(
         let at = NodeCtx::new(ctx.value, format!("{}.members[{position}]", ctx.at));
         match type_meanings.get(member.node.as_str()) {
             Some(&meaning::NAMESPACE) => {
-                return Err(at.malformed("a namespace cannot contain a namespace"))
+                return Err(at.malformed("a namespace cannot contain a namespace"));
             }
             Some(_) => {}
             None => {
@@ -4403,7 +4438,7 @@ pub(super) fn read_namespace(
                         "{}: names no type of this domain package: {}",
                         at.at, member.node
                     ),
-                })
+                });
             }
         }
     }
@@ -4597,7 +4632,7 @@ fn read_value_type(
                     constraint,
                     &constraint_at,
                     format!("{}:constraints:{other}", meaning::VALUE_TYPE),
-                ))
+                ));
             }
         }
     }
@@ -4669,7 +4704,7 @@ fn read_text_value_type(
                 return Err(at_constraint(
                     &constraint_at,
                     &format!("constraints:{other}"),
-                ))
+                ));
             }
         }
         seen.push((keyword, constraint_at, operands));
@@ -4837,7 +4872,12 @@ fn read_rational_value_type(
         bounds[index] = value;
     }
 
-    let [numerator_min, numerator_max, denominator_min, denominator_max] = bounds;
+    let [
+        numerator_min,
+        numerator_max,
+        denominator_min,
+        denominator_max,
+    ] = bounds;
     if numerator_min > numerator_max || denominator_min < 1 || denominator_min > denominator_max {
         return Err(unsupported_member(
             ctx.value,
@@ -4964,7 +5004,7 @@ fn read_endpoint(
             return Err(ctx.malformed_in(
                 "direction",
                 format!("{other:?} is not a direction this reader recognizes"),
-            ))
+            ));
         }
         None => None,
     };
@@ -5024,7 +5064,7 @@ fn read_connection(
             return Err(ctx.malformed_in(
                 "flowDirection",
                 format!("{other:?} is not a direction this reader recognizes"),
-            ))
+            ));
         }
     };
     Ok(RelationshipRecord {
@@ -5110,7 +5150,7 @@ fn read_relationship(
             return Err(ctx.malformed_in(
                 "direction",
                 format!("{other:?} is not a direction this reader recognizes"),
-            ))
+            ));
         }
     };
     Ok(RelationshipRecord {
@@ -5196,7 +5236,7 @@ fn read_population(
             return Err(ctx.malformed_in(
                 "kind",
                 format!("resolves to {other:?}, not {:?}", meaning::POPULATION),
-            ))
+            ));
         }
         None => return Err(ctx.malformed_in("kind", "names no constructs[] entry")),
     }
@@ -5229,7 +5269,7 @@ fn read_population(
             return Err(ctx.malformed_in(
                 "extent",
                 format!("{other:?} is not closed/open, the only extents this reader recognizes"),
-            ))
+            ));
         }
     };
     // FR-150: the `symmetric` marker is optional and Boolean; absent is
@@ -5760,7 +5800,9 @@ fn check_rational_member_constraints(
                         .and_then(Value::as_array)
                         .is_some_and(|items| !items.is_empty())
                 {
-                    let at = format!("$.types[{type_position}].operations[{operation_position}].params[{parameter_position}]");
+                    let at = format!(
+                        "$.types[{type_position}].operations[{operation_position}].params[{parameter_position}]"
+                    );
                     refusals.push(malformed_member(
                         parameter,
                         &at,
@@ -5913,6 +5955,7 @@ fn decimal_type_for_identity(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-106-AC-88")]
 fn read_type_node(
     reader: &TypeNodeReader<'_>,
     type_value: &Value,
@@ -6117,7 +6160,7 @@ fn read_type_node(
         // An alias's `min`/`max` constraints bound the clocks or the
         // quantities it types (FR-230 "Clock constraints on a type", FSpec
         // FR-154 "Unit bounds").
-        let bounds = read_value_bounds(package, &ctx, at, node, Some((&key, &target)))?;
+        let bounds = read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false)?;
         let mut records = vec![DomainPackageRecord::AliasType(AliasTypeRecord {
             key,
             target,
@@ -6263,6 +6306,15 @@ fn read_type_node(
         return Err(unsupported_at(type_value, at, meaning::VALUE_TYPE).into());
     }
     let mut records = Vec::new();
+    // A `min` or `max` on native `Clock`, a unit or an alias of either bounds
+    // the package's members whichever node carries it (FR-230 "Clock
+    // constraints on a type", FSpec FR-154 "Unit bounds"). A value type reads
+    // its own, and a population entry in `types[]` is refused below.
+    let carried = || -> Result<Vec<DomainPackageRecord>, ModelRefusal> {
+        read_value_bounds(package, &ctx, at, node, None, &|identity| {
+            names_bounded_alias(raw_types, type_positions, identity)
+        })
+    };
     let binding_result = {
         let mut context = super::meaning_dispatch::MeaningBindingContext {
             package,
@@ -6281,6 +6333,7 @@ fn read_type_node(
     };
     if let Some(result) = binding_result {
         result?;
+        records.extend(carried()?);
         return Ok(records);
     }
     match construct_meaning.as_str() {
@@ -6325,7 +6378,8 @@ fn read_type_node(
                     }
                 }
                 let target = ValueTypeRef::Clock;
-                let bounds = read_value_bounds(package, &ctx, at, node, Some((&key, &target)))?;
+                let bounds =
+                    read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false)?;
                 records.push(DomainPackageRecord::AliasType(AliasTypeRecord {
                     key,
                     target,
@@ -6333,8 +6387,32 @@ fn read_type_node(
                 records.extend(bounds);
                 return Ok(records);
             }
+            // A bound on native `Clock`, a unit or an alias of either is not the
+            // scalar's own constraint: it is read as carried, and the scalar is
+            // read without it.
+            let carried_here = |constraint: &Value| {
+                constraint
+                    .get("appliesTo")
+                    .and_then(Value::as_str)
+                    .is_some_and(|applies| {
+                        applies == "ix://filament/native/Clock"
+                            || applies.starts_with("ix://filament/unit/")
+                            || names_bounded_alias(raw_types, type_positions, applies)
+                    })
+            };
+            let mut own = std::borrow::Cow::Borrowed(type_value);
+            if ctx.array_field("constraints")?.iter().any(carried_here) {
+                records.extend(carried()?);
+                if let Some(constraints) = own
+                    .to_mut()
+                    .get_mut("constraints")
+                    .and_then(Value::as_array_mut)
+                {
+                    constraints.retain(|constraint| !carried_here(constraint));
+                }
+            }
             records.push(DomainPackageRecord::ScalarType(read_value_type(
-                package, type_value, node, at,
+                package, &own, node, at,
             )?));
         }
         meaning::SYSTEMS_PART => {
@@ -6376,6 +6454,9 @@ fn read_type_node(
                 )
                 .into());
         }
+    }
+    if construct_meaning.as_str() != meaning::VALUE_TYPE {
+        records.extend(carried()?);
     }
     Ok(records)
 }
@@ -6512,7 +6593,7 @@ fn resolve_frame_array(
                     frame.span,
                     entry,
                     at,
-                ))
+                ));
             }
             Some(kind) if expected.contains(kind) => {
                 let key = declaration_key(package, entry);
@@ -6527,7 +6608,7 @@ fn resolve_frame_array(
                     frame.span,
                     entry,
                     at,
-                ))
+                ));
             }
         }
     }
@@ -6612,7 +6693,7 @@ fn resolve_receiver_modifies(
                     frame.span,
                     entry,
                     at,
-                ))
+                ));
             }
             Some(FrameEntryKind::Field) => index
                 .field_owners
@@ -8005,15 +8086,17 @@ mod tests {
             })
             .collect();
         let cyclic_cache = std::cell::RefCell::new(HashMap::new());
-        assert!(decimal_type_for_identity(
-            package,
-            &types,
-            &cyclic_positions,
-            &cyclic_cache,
-            &identity(0),
-        )
-        .expect("a cycle is a non-Decimal result for the ordinary alias-cycle refusal")
-        .is_none());
+        assert!(
+            decimal_type_for_identity(
+                package,
+                &types,
+                &cyclic_positions,
+                &cyclic_cache,
+                &identity(0),
+            )
+            .expect("a cycle is a non-Decimal result for the ordinary alias-cycle refusal")
+            .is_none()
+        );
     }
 
     #[trace("FSpec-FR-154-AC-39", "FSpec-FR-154-AC-40", "FSpec-FR-154-AC-41")]
@@ -11447,9 +11530,11 @@ mod tests {
             assert!(refusals[0].detail.contains(&format!(
                 "/ir/types/0/constraints/{position}/operands/value"
             )));
-            assert!(refusals[0]
-                .detail
-                .contains("agent-ix.semantic-ir.INVALID_OPERAND"));
+            assert!(
+                refusals[0]
+                    .detail
+                    .contains("agent-ix.semantic-ir.INVALID_OPERAND")
+            );
         }
     }
 

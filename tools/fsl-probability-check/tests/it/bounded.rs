@@ -110,11 +110,12 @@ fn try_compile_with_mode(
     ),
     spine::FrontEndFailure,
 > {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let packages = package_input([domain]).unwrap();
-    let parsed = spine::parse(
+    let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,
             path: "bounded.native",
@@ -122,6 +123,7 @@ fn try_compile_with_mode(
         },
         limits.source,
         &cancel,
+        &qsl3309_parser_context,
     )
     .unwrap()
     .into_value();

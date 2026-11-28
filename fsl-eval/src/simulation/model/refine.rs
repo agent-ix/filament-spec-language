@@ -7,13 +7,13 @@
 //! system's own states by FR-101's state key. Both need the system's private
 //! state model, so this module is the one place the refinement reads it.
 
+use ix_trace_rs::implements;
 use filament_checked::key::DeclarationKey;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, ObjectReference, Outcome, Value};
 use fsl_semantics::check::CheckedRow;
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::{ModelState, StateField};
-use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
@@ -81,12 +81,34 @@ impl ModelSystem<'_> {
     /// and the clock-count and presence-bit ranges, in the order
     /// [`Self::initial_states`] lists them. No state past the last one pulled is
     /// cloned or built, so an exponential set is never held.
+    #[implements("FR-126-AC-26")]
     pub fn generated_initial(&self) -> Box<dyn Iterator<Item = ModelSimState> + '_> {
-        super::generated(&self.initial_base, &self.initial_stages)
+        #[cfg(feature = "test-support")]
+        {
+            super::generated(
+                &self.initial_base,
+                &self.initial_stages,
+                &self.generated_initial,
+            )
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            super::generated(&self.initial_base, &self.initial_stages)
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    /// The number of model initial states the generator has delivered so
+    /// far, counted as each one is produced.
+    #[implements("FR-126-AC-26")]
+    pub fn generated_initial_count(&self) -> u64 {
+        self.generated_initial
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Admit model initial-state recipes without materializing a generated
     /// `ModelSimState` delivered past the distinct-root budget.
+    #[implements("FR-126-AC-26")]
     pub(crate) fn generated_initial_for_check<'s>(
         &'s self,
         max_states: usize,
@@ -354,7 +376,14 @@ impl ModelSystem<'_> {
                     "recipe projection key agrees"
                 );
             }
-            super::count_generated_initial_state();
+            #[cfg(feature = "test-support")]
+            {
+                let _ = self.generated_initial.try_update(
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                    |count| Some(count.saturating_add(1)),
+                );
+            }
             Some(Ok(generated))
         }))
     }
@@ -620,8 +649,8 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// As [`Self::new`] for records of one universe key with different types.
-    #[implements("FR-125-AC-9")]
+    /// As [`Self::new`] for an initial record with no reference.
+    #[implements("FR-125-AC-9", "FR-125-AC-23")]
     pub fn with_initial_states(
         mut self,
         states: impl IntoIterator<
@@ -635,7 +664,13 @@ impl<'a> ModelSystem<'a> {
             .into_iter()
             .map(|(state, anchor)| ModelSimState::anchored(state, anchor))
             .collect();
-        self.admitted_types = admitted_types(&self.model, &self.universes, &self.initial_base)?;
+        let (admitted_types, conflicting_identity) =
+            admitted_types(&self.model, &self.universes, &self.initial_base)?;
+        self.admitted_types = admitted_types;
+        self.conflicting_identity = conflicting_identity;
+        if self.conflicting_identity.is_some() {
+            self.reference_bindings = super::ReferenceBindings::default();
+        }
         self.initial_stages.clear();
         self.initial_all = std::sync::OnceLock::new();
         Ok(self)

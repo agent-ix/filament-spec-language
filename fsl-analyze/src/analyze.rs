@@ -43,7 +43,7 @@ mod hybrid_process;
 mod hyper_route;
 pub(crate) mod instance_records;
 mod invariant_item;
-mod items;
+pub(crate) mod items;
 mod package_hyper;
 pub(crate) mod protocol_item;
 mod reduction_item;
@@ -907,6 +907,9 @@ pub struct AnalyzeLimits {
     /// The ceiling on the canonical bytes of each package emission the
     /// analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
     pub emit: fsl_package::EmitLimits,
+    /// The strict reader's ceilings on each package the analysis reads back
+    /// (`i2.*`, FR-255 "Lifecycle caller-limit coverage").
+    pub read: fsl_package::V2ReadLimits,
     /// The bound on each replay read the analysis starts
     /// (`replay.input_bytes`, FR-255; FR-940-AC-22).
     pub replay: fsl_replay::ReplayLimits,
@@ -921,6 +924,8 @@ impl AnalyzeLimits {
     #[implements("FR-281-AC-26")]
     #[must_use]
     pub fn published(deadline: DeadlineSupply) -> Self {
+        let read =
+            fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
         Self {
             accounting: fsl_replay::spine::default_accounting(
                 fsl_replay::spine::DEFAULT_WORK_UNITS,
@@ -937,7 +942,11 @@ impl AnalyzeLimits {
             simulation: SimulationLimits::default(),
             position_limit: crate::plan::MODEL_BASED_POSITIONS,
             deadline,
-            emit: fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT),
+            // One source for the I2 read limits: `read` states them and `emit`
+            // carries them to the model-check read-back (FR-255-AC-24).
+            emit: fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT)
+                .with_read(read),
+            read,
             replay: fsl_replay::ReplayLimits::default(),
             engines: EngineBounds::default(),
         }
@@ -1125,8 +1134,9 @@ impl DocumentGraphs {
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::PackageInput,
         emit: fsl_package::EmitLimits,
+        read: fsl_package::V2ReadLimits,
     ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeRefusal> {
-        match crate::provider::read_package(package, packages, emit) {
+        match crate::provider::read_package(package, packages, emit, read) {
             Ok(read) => {
                 Self::of_bytes(read.emission().package().bytes()).map_err(AnalyzeRefusal::Emission)
             }
@@ -1413,6 +1423,9 @@ pub enum Counterexample {
 pub struct GraphReport {
     /// The decisive instance's FR-169 record.
     pub record: fsl_replay::StateGraphRecord,
+    /// The selected claim binding, including for a non-proved record without
+    /// evidence.
+    pub instance: Option<fsl_replay::StateGraphInstance>,
     /// The explored graph's counts (FR-621 `exploration`).
     pub exploration: fsl_replay::RunStats,
     /// A refuted record's evidence in FSpec FR-393's spelling.
@@ -1453,6 +1466,7 @@ impl AnalyzeRefusal {
         self.refusal_document().with_empty_analyze_members()
     }
 
+    #[implements("FR-110-AC-16")]
     fn refusal_document(&self) -> OutcomeDocument {
         match self {
             Self::EffectDecision(refusal) => {
@@ -1484,7 +1498,7 @@ impl AnalyzeRefusal {
                     if refusal.code == fsl_foundation::Code::MissingImport {
                         Some(refusal.catalog_cause())
                     } else {
-                        refusal.cause.as_deref()
+                        refusal.reader_cause()
                     },
                     refusal.code.as_str(),
                     None,
@@ -1772,6 +1786,7 @@ fn item_stage(
 /// # Errors
 ///
 /// As [`analyze_document`].
+#[implements("FR-621-AC-24", "FR-628-AC-4")]
 pub fn analyze_item(
     record: &TerminalRecord,
     counterexamples: &[ItemCounterexample],
@@ -1782,6 +1797,7 @@ pub fn analyze_item(
     if let Some(Counterexample::StateGraph(graph)) = found.map(|found| &found.counterexample) {
         return Ok(
             OutcomeItem::from_state_graph(record.request_index(), &graph.record)
+                .with_state_graph_instance(graph.instance.clone())
                 .with_graph_evidence(graph.counterexample.clone(), graph.evidence.clone())
                 .with_graph_certificate_document(graph.certificate_document.clone()),
         );

@@ -99,6 +99,8 @@ pub(crate) struct Entry {
     pub(crate) item: &'static str,
     /// For [`Rule::ProducerObject`], the producer-built type taken.
     pub(crate) takes: &'static str,
+    /// The call sites the entry covers (FR-1051-AC-23).
+    pub(crate) count: usize,
 }
 
 /// The classes of code (FR-1051 "Classes of code"). A crate is named by its
@@ -703,7 +705,13 @@ impl Check<'_> {
         format!("{}:{line}", self.index.file_of(module))
     }
 
-    #[implements("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-7", "FR-1051-AC-10")]
+    #[implements(
+        "FR-1051-AC-2",
+        "FR-1051-AC-3",
+        "FR-1051-AC-7",
+        "FR-1051-AC-10",
+        "FR-1051-AC-23"
+    )]
     fn run(&self) -> Outcome {
         let mut outcome = Outcome {
             errors: self.class_errors(),
@@ -711,8 +719,8 @@ impl Check<'_> {
         };
         outcome.errors.extend(self.data_errors());
 
-        // Each item's first site per file in checker, producer and settling
-        // code.
+        // Each item's distinct sites (file and line) in checker, producer and
+        // settling code.
         let mut sites: BTreeMap<String, Sites> = BTreeMap::new();
         let wanted = |module: usize| {
             matches!(
@@ -744,11 +752,14 @@ impl Check<'_> {
 
         let entries = self.policy.entries;
         let mut used = vec![false; entries.len()];
-        let mut cover = |rule: Rule, item: &str, takes: &str| {
+        // The call sites each entry covers (FR-1051-AC-23).
+        let mut sites_covered = vec![0usize; entries.len()];
+        let mut cover = |rule: Rule, item: &str, takes: &str, sites: usize| {
             let mut covered = false;
             for (at, entry) in entries.iter().enumerate() {
                 if entry.rule == rule && entry.item == item && entry.takes == takes {
                     used[at] = true;
+                    sites_covered[at] += sites;
                     covered = true;
                 }
             }
@@ -776,7 +787,7 @@ impl Check<'_> {
                     continue;
                 }
                 if !record.producer.is_empty() {
-                    if cover(Rule::ProducerCall, path, "") {
+                    if cover(Rule::ProducerCall, path, "", record.producer.len()) {
                         outcome.recorded += 1;
                     } else {
                         outcome.findings.push(format!(
@@ -790,7 +801,7 @@ impl Check<'_> {
                 if public && !record.settling.is_empty() {
                     // A producer-call entry covers the item's settling
                     // callers too.
-                    if cover(Rule::ProducerCall, path, "") {
+                    if cover(Rule::ProducerCall, path, "", record.settling.len()) {
                         if record.producer.is_empty() {
                             outcome.recorded += 1;
                         }
@@ -807,7 +818,7 @@ impl Check<'_> {
             if record.checker.is_empty() || codec || self.in_base(&record.named) {
                 continue;
             }
-            let covered = cover(Rule::SharedSemantics, path, "");
+            let covered = cover(Rule::SharedSemantics, path, "", record.checker.len());
             if covered {
                 outcome.recorded += 1;
             } else if function && !record.producer.is_empty() {
@@ -825,7 +836,12 @@ impl Check<'_> {
             }
         }
         for (check_entry, takes, at) in self.objects() {
-            if cover(Rule::ProducerObject, &check_entry, &takes) {
+            if cover(
+                Rule::ProducerObject,
+                &check_entry,
+                &takes,
+                at.split(", ").count(),
+            ) {
                 outcome.recorded += 1;
             } else {
                 outcome.findings.push(format!(
@@ -833,7 +849,7 @@ impl Check<'_> {
                 ));
             }
         }
-        for (entry, used) in entries.iter().zip(used) {
+        for ((entry, used), sites) in entries.iter().zip(used).zip(sites_covered) {
             let planned = self
                 .policy
                 .exceptions
@@ -843,6 +859,22 @@ impl Check<'_> {
                 outcome.errors.push(format!(
                     "stale entry: row {} {} {} matches no finding",
                     entry.row, entry.item, entry.takes
+                ));
+            }
+            let taking = if entry.takes.is_empty() {
+                String::new()
+            } else {
+                format!(" taking {}", entry.takes)
+            };
+            if used && entry.count == 0 {
+                outcome.errors.push(format!(
+                    "stale entry: row {} {}{taking} has a call-site count of zero",
+                    entry.row, entry.item
+                ));
+            } else if used && sites != entry.count {
+                outcome.findings.push(format!(
+                    "entry {} {}{taking}: {sites} call sites, the recorded count is {}",
+                    entry.row, entry.item, entry.count
                 ));
             }
         }

@@ -95,7 +95,7 @@ impl FormatMarker for RunResultMarker {
 }
 
 /// A document whose root `format` member is its one catalog label.
-pub trait Labelled: DeserializeOwned {
+pub trait Labelled: DeserializeOwned + Serialize {
     /// The label the document's `format` member admits.
     const FORMAT: WireFormat;
 }
@@ -152,7 +152,26 @@ pub fn read_labelled<T: Labelled>(
         return Err(NativeRunReadError::UnsupportedFormat(found));
     }
     budget.charge(u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
-    read_typed(bytes)
+    let record: T = read_typed(bytes)?;
+    // Serde's derived struct decoder also takes a positional array, which
+    // would read as the record but write back as an object: the record must
+    // write back to the canonical bytes of the document read.
+    budget.charge(
+        u64::try_from(bytes.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(2),
+    )?;
+    let not_canonical = || NativeRunReadError::Invalid {
+        member: "document",
+        reason: "not the canonical form of its record (a record member is not a JSON object)",
+    };
+    let read: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| not_canonical())?;
+    let written = fsl_foundation::canonical_json::encode(&record).map_err(|_| not_canonical())?;
+    let original = fsl_foundation::canonical_json::encode(&read).map_err(|_| not_canonical())?;
+    if written != original {
+        return Err(not_canonical());
+    }
+    Ok(record)
 }
 
 /// What a route that has its own result document returns: that record, or the

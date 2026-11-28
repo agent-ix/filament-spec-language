@@ -291,6 +291,12 @@ fn a_model_based_test_result_is_written_and_strictly_read() {
         "model_based_test",
         read_model_based_test_result,
     );
+    crate::support::route_result::assert_array_refused::<ModelBasedTestDocument>(
+        &value,
+        &["model_based_test", "cases"],
+        &["generated", "passed", "failed", "discarded", "discarded_by"],
+        read_model_based_test_result,
+    );
     // Every always-written member is required, a nullable one included.
     for name in ["cases", "package", "profile", "result"] {
         let NativeRunReadError::MalformedMember { member, source } =
@@ -1554,6 +1560,12 @@ fn a_tl_lowering_result_is_written_and_strictly_read() {
         &value,
         "native-tl-lowering-result/1",
         "tl_lowering",
+        read_tl_lowering_result,
+    );
+    crate::support::route_result::assert_array_refused::<TlLoweringDocument>(
+        &value,
+        &["tl_lowering", "classification"],
+        &["correspondence", "fragment"],
         read_tl_lowering_result,
     );
 
