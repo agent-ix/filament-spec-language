@@ -1426,7 +1426,7 @@ mod tests {
     /// FR-255-AC-24: a clause-root read that reached a caller `i2.*` limit
     /// keeps that limit (`stage_limit_exceeded`, setting, bound, count), and
     /// does not become the broken-invariant failure.
-    #[trace("TC-3242", "FR-255-AC-24")]
+    #[trace("TC-3242", "FR-255-AC-1")]
     #[test]
     fn a_clause_root_limit_refusal_keeps_its_setting_bound_and_actual() {
         let limit = fsl_foundation::diagnostic::LimitExceeded::new(

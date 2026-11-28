@@ -347,6 +347,38 @@ fn analyze_with_request_bound(
     )
 }
 
+/// The route of an observation-value ceiling reached (FR-106-AC-27,
+/// FR-620-AC-16): a typed `stage_limit_exceeded` refusal of the document at
+/// stage S4, `incomplete`, exit 22, with no items, naming
+/// `observation.values`, its bound and the count reached exactly.
+fn assert_observation_values_refusal(
+    outcome: Result<command::RunResult, Box<command::RunError>>,
+    bound: usize,
+    actual: usize,
+) {
+    let error = outcome.expect_err("a value count over the bound refuses the document");
+    assert_eq!(error.category().exit_code(), 22);
+    let document = error.outcome_document(fsl_replay::Operation::Analyze);
+    let value: Value = serde_json::from_slice(&document.to_bytes().expect("outcome serializes"))
+        .expect("outcome is JSON");
+    assert_eq!(value["category"], "incomplete");
+    assert_eq!(value["items"], json!([]));
+    assert_eq!(value["last_stage"], "S4");
+    let diagnostics = value["diagnostics"].as_array().expect("diagnostics");
+    assert_eq!(diagnostics.len(), 1, "{value}");
+    assert_eq!(diagnostics[0]["code"], "stage_limit_exceeded");
+    assert_eq!(diagnostics[0]["cause"], "node-count-exceeded");
+    assert_eq!(
+        diagnostics[0]["details"],
+        json!({
+            "actual": actual.to_string(),
+            "bound": bound.to_string(),
+            "kind": "node-count-exceeded",
+            "setting": "observation.values",
+        })
+    );
+}
+
 fn assert_analyze_request_exact_and_one_byte_over(path: &Path) {
     let request_bytes = usize::try_from(std::fs::metadata(path).expect("request metadata").len())
         .expect("request size fits usize");
@@ -377,7 +409,7 @@ fn assert_analyze_request_exact_and_one_byte_over(path: &Path) {
 /// The compile route's package read takes the caller's `i2.input_bytes`: a
 /// bound below the emitted package refuses the whole request naming that
 /// setting, its bound and the count reached (FR-255 Behavior 1).
-#[trace("TC-3242", "FR-255-AC-24")]
+#[trace("TC-3242", "FR-255-AC-1")]
 #[test]
 fn analyze_package_read_refuses_naming_the_callers_i2_input_bytes() {
     let directory = tempfile::tempdir().expect("analyze workspace");
@@ -439,7 +471,7 @@ fn analyze_admits_one_thousand_enums_at_its_request_byte_bound() {
 
 /// Analyze admits the 1,000-link inheritance model at exact request bytes and
 /// settles the bounded claim; one extra request byte stays document-level.
-/// FR-620-AC-15 redefinition half open: QSL-3634b.
+/// FR-620-AC-15 redefinition half open: QSL-3644.
 #[trace("TC-3242", "FR-620-AC-15")]
 #[test]
 fn analyze_admits_the_thousand_link_inheritance_model_at_the_request_byte_bound() {
@@ -533,15 +565,11 @@ fn analyze_admits_one_hundred_thousand_observation_values_at_their_bound() {
         "request byte ceiling is independent"
     );
     std::fs::write(&path, below).expect("one-under observation limit writes");
-    let (exit_code, rendered) = match analyze_with_request_bound(&path, request_bytes) {
-        Ok(result) => (result.exit_code, result.value.as_value().to_string()),
-        Err(error) => (error.category().exit_code(), format!("{error:?}")),
-    };
-    assert_eq!(exit_code, 22, "{rendered}");
-    assert!(rendered.contains("stage_limit_exceeded"), "{rendered}");
-    assert!(rendered.contains("observation.values"), "{rendered}");
-    assert!(rendered.contains("100001"), "{rendered}");
-    assert!(rendered.contains("100002"), "{rendered}");
+    assert_observation_values_refusal(
+        analyze_with_request_bound(&path, request_bytes),
+        100_001,
+        100_002,
+    );
 }
 
 /// Every value form of the observation counts exactly one against
@@ -601,13 +629,7 @@ fn each_observation_value_form_moves_the_count_by_exactly_one() {
                 let result = outcome.expect("the exact count admits");
                 assert_eq!(result.exit_code, 0, "{elements} elements");
             } else {
-                let (exit_code, rendered) = match outcome {
-                    Ok(result) => (result.exit_code, result.value.as_value().to_string()),
-                    Err(error) => (error.category().exit_code(), format!("{error:?}")),
-                };
-                assert_eq!(exit_code, 22, "{rendered}");
-                assert!(rendered.contains("observation.values"), "{rendered}");
-                assert!(rendered.contains(&count.to_string()), "{rendered}");
+                assert_observation_values_refusal(outcome, count - 1, count);
             }
         }
     }
