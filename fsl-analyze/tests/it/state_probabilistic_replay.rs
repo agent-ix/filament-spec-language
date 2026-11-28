@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct infinite-trace state-event witnesses use independent native replay.
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use crate::prob_world::{self, Operation, World};
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -194,7 +195,7 @@ fn cancellation_and_caller_storage_arithmetic_limits_return_no_token() {
 
 fn empty(world: &World) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let binding = fsl_replay::claim_binding(&system, world.claim("Claim")).unwrap();
+    let binding = claim_binding(&system, world.claim("Claim")).unwrap();
     let reference = binding.as_ref().map(|binding| binding.reference.clone());
     let initial = system.initial().remove(0);
     let bytes = system
@@ -202,7 +203,7 @@ fn empty(world: &World) -> ProbabilisticCounterexample {
         .unwrap()
         .0;
     ProbabilisticCounterexample {
-        item: fsl_replay::probabilistic_claim_identity(world.claim("Claim")).unwrap(),
+        item: claim_identity(world.claim("Claim")).unwrap(),
         binding: reference.clone(),
         instance: None,
         initial_key: fsl_replay::ProbabilityProductKey::for_model_state(reference.as_ref(), &bytes)
@@ -230,7 +231,7 @@ fn terminal_stutter_is_evaluated_without_fabricating_a_model_step() {
         assert_eq!(mass(&world, &witness), ratio(1, 1));
         assert_eq!(mass(&world, &empty(&world)), ratio(1, 1));
         let mut changed = witness;
-        changed.item = fsl_replay::probabilistic_claim_identity(world.claim("Claim")).unwrap();
+        changed.item = claim_identity(world.claim("Claim")).unwrap();
         changed.initial_key = fsl_replay::ProbabilityProductKey::from_canonical_bytes(vec![]);
         no_token(&world, &changed);
     }
@@ -245,7 +246,7 @@ fn equality_source_identity_and_opposite_verdicts_do_not_reproduce() {
         let equal = world(event, "every scheduler", ">=", "0.25");
         no_token(&equal, &witness);
         let mut rebound = witness.clone();
-        rebound.item = fsl_replay::probabilistic_claim_identity(equal.claim("Claim")).unwrap();
+        rebound.item = claim_identity(equal.claim("Claim")).unwrap();
         assert!(matches!(
             replay(
                 &equal,
@@ -263,10 +264,10 @@ fn equality_source_identity_and_opposite_verdicts_do_not_reproduce() {
         let changed_formula = world(changed_event, "every scheduler", ">=", "0.5");
         let mut wrong_formula = witness.clone();
         wrong_formula.item =
-            fsl_replay::probabilistic_claim_identity(changed_formula.claim("Claim")).unwrap();
+            claim_identity(changed_formula.claim("Claim")).unwrap();
         no_token(&changed_formula, &wrong_formula);
         let opposite = world(event, "every scheduler", "<=", "0.5");
-        rebound.item = fsl_replay::probabilistic_claim_identity(opposite.claim("Claim")).unwrap();
+        rebound.item = claim_identity(opposite.claim("Claim")).unwrap();
         no_token(&opposite, &rebound);
     }
 }
@@ -558,7 +559,7 @@ fn maximum_mass_equal_to_the_authored_threshold_yields_parity() {
         let original = world(event, "every scheduler", "<=", "0.5");
         let mut witness = evidence(&original);
         let equal = world(event, "every scheduler", "<=", "0.75");
-        witness.item = fsl_replay::probabilistic_claim_identity(equal.claim("Claim")).unwrap();
+        witness.item = claim_identity(equal.claim("Claim")).unwrap();
         assert!(matches!(
             replay(
                 &equal,
@@ -656,7 +657,7 @@ fn an_undefined_predicate_in_counterexample_replay_keeps_its_graph_refusal() {
     );
     let undefined = World::new_with_mode(&undefined_model, CheckMode::Kernel);
     let mut offered = witness.clone();
-    offered.item = fsl_replay::probabilistic_claim_identity(undefined.claim("Claim")).unwrap();
+    offered.item = claim_identity(undefined.claim("Claim")).unwrap();
     let result = replay(
         &undefined,
         &offered,

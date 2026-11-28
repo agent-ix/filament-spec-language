@@ -18,7 +18,7 @@ use ix_trace_rs::implements;
 ///
 /// # Errors
 /// `ClaimNotBound` for an unassembled claim or an ordinal past `u32::MAX`.
-pub(crate) fn claim_identity(
+pub fn claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
@@ -41,7 +41,7 @@ pub(crate) fn claim_identity(
 /// without exactly one instance; `RequiresBound`, `ExtentLimit` or
 /// `ExpansionRefused` when the instances cannot be listed or referenced.
 #[implements("FR-125-AC-9")]
-pub(super) fn claim_binding(
+pub fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
@@ -102,7 +102,7 @@ pub(super) fn claim_workload<'a>(
 /// # Errors
 /// `ClaimNotBound` for a claim with no occurrence, temporal profile or
 /// parameter node; `UnsupportedBinding` when `binding` and `over` disagree.
-pub(super) fn monitor_context(
+pub fn monitor_context(
     claim: &CheckedProbabilisticClaim,
     binding: Option<&ObjectReference>,
 ) -> Result<StateContext, ExactProbabilityGraphError> {
@@ -203,12 +203,6 @@ mod tests {
         assert_eq!(identity.node(), occurrence.node());
         assert_eq!(identity.model(), None);
         assert_eq!(identity.ordinal(), 0);
-        // The checker derives the same identity with its own code; this
-        // compares the two only here.
-        assert_eq!(
-            identity,
-            fsl_replay::probabilistic_claim_identity(claim).expect("the checker's identity")
-        );
     }
 
     #[test]
@@ -234,14 +228,6 @@ mod tests {
             binding: vec![ContextBinding::instance(parameter, "m1")],
         };
         assert_eq!(format!("{context:?}"), format!("{expected:?}"));
-        assert_eq!(
-            format!("{context:?}"),
-            format!(
-                "{:?}",
-                fsl_replay::probabilistic_formula_monitor_context(claim, Some(&bound))
-                    .expect("the checker's context")
-            )
-        );
         assert!(matches!(
             monitor_context(claim, None),
             Err(ExactProbabilityGraphError::UnsupportedBinding)

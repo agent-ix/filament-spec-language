@@ -2,6 +2,7 @@
 //! TC-3162 to TC-3165: unwindowed `always` and `until` over a cyclic subject
 //! are refuted through the event-avoidance subsystem certificate, on either
 //! bound side, and never by a path-set search.
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fsl_analyze::exact_probabilistic::{
@@ -207,7 +208,7 @@ fn offered_for(
     edit(&mut named);
     named.sort_by(|a, b| a.0.cmp(&b.0));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let item = claim_identity(world.claim(name)).unwrap();
     let values = named
         .iter()
         .map(|(state, value, _)| fsl_replay::ExactProbabilityValue {
@@ -838,7 +839,7 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
     ));
 
     let checked_claim = world.claim("FairEmpty");
-    let item_identity = fsl_replay::probabilistic_claim_identity(checked_claim).unwrap();
+    let item_identity = claim_identity(checked_claim).unwrap();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let binding = claim_binding(&system, checked_claim).unwrap().unwrap();
     let raw = system

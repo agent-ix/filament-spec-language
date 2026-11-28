@@ -8,7 +8,7 @@ use super::{ratio, settle};
 use crate::prob_world::{self, World};
 use filament_exact::Cancel;
 use fsl_replay::{
-    probabilistic_claim_identity, ModelCheckLimits, PhaseProbe, ProbabilityDocumentError,
+    ModelCheckLimits, PhaseProbe, ProbabilityDocumentError,
     ProbabilityWitnessReplay, TerminalValue,
 };
 use ix_trace_rs::trace;

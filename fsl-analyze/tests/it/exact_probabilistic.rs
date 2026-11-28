@@ -2,6 +2,7 @@
 //! FR-196 (TC-631, TC-641): EN-5's probabilistic product, over ADR-024 §7's
 //! and ADR-028 §15's models (see [`crate::prob_world`]).
 
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -2406,7 +2407,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
     let system = ModelSystem::new(world.subject().simulation).expect("checked W model");
     let subject = world.checker();
     let identity =
-        fsl_replay::probabilistic_claim_identity(world.claim("FairMin")).expect("AC-1 identity");
+        claim_identity(world.claim("FairMin")).expect("AC-1 identity");
     let check = |bytes: &[u8]| {
         subject.check_document(
             system.input().probabilistic.claims(),
@@ -2427,7 +2428,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
         ExactProbabilityCertificateCheck::Accepted(_)
     ));
     let max_identity =
-        fsl_replay::probabilistic_claim_identity(world.claim("FairMax")).expect("AC-4 identity");
+        claim_identity(world.claim("FairMax")).expect("AC-4 identity");
     let max_bytes = records[1]
         .terminal()
         .unwrap()
@@ -2454,7 +2455,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
         strong_doc["objective"]["fairness"],
         weak_doc["objective"]["fairness"]
     );
-    let weak_identity = fsl_replay::probabilistic_claim_identity(world.claim("WeakFairMin"))
+    let weak_identity = claim_identity(world.claim("WeakFairMin"))
         .expect("weak fairness identity");
     assert!(matches!(
         subject.check_document(
@@ -2632,7 +2633,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     let system = ModelSystem::new(world.subject().simulation).expect("checked fair model");
     let subject = world.checker();
     let identity =
-        fsl_replay::probabilistic_claim_identity(world.claim("FairBound")).expect("claim identity");
+        claim_identity(world.claim("FairBound")).expect("claim identity");
     let doc_limits =
         fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
     for (bytes, role) in [
@@ -2748,7 +2749,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     let system = ModelSystem::new(world.subject().simulation).expect("checked fair model");
     let subject = world.checker();
     let identity =
-        fsl_replay::probabilistic_claim_identity(world.claim("FairBound")).expect("claim identity");
+        claim_identity(world.claim("FairBound")).expect("claim identity");
     let doc_limits =
         fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
     let check = |bytes: &[u8], role| {
@@ -2937,7 +2938,7 @@ fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
         .expect("the checked model is admitted");
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("FairWait"))
+    let item = claim_identity(world.claim("FairWait"))
         .expect("the fair-loop claim identity is canonical");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
@@ -3412,7 +3413,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
             && matches!(choice, ProbabilisticSchedulerChoice::Deterministic(action) if action == &fsl_replay::ProductAction::Identity(drift.clone()))
     }), "the replayed scheduler takes drift from s into u");
 
-    let binding = fsl_replay::claim_binding(&system, world.claim("DriftRefuted"))
+    let binding = claim_binding(&system, world.claim("DriftRefuted"))
         .expect("claim binding")
         .expect("the W receiver is bound");
     let key_for = |state: &fsl_eval::simulation::model::ModelSimState| {
@@ -3481,7 +3482,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         &ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,
     );
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("DriftRefuted"))
+    let item = claim_identity(world.claim("DriftRefuted"))
         .expect("canonical FR-1041 identity");
     let proof = fsl_replay::probability_proof_document(
         &system,
@@ -4982,9 +4983,9 @@ fn fair_maximum_checker_accepts_a_positive_value_on_a_fair_end_component() {
     let system = ModelSystem::new(world.subject().simulation).expect("the model is admitted");
     let subject = world.checker();
     let claims = world.package.graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("FairGo"))
+    let item = claim_identity(world.claim("FairGo"))
         .expect("canonical claim identity");
-    let binding = fsl_replay::claim_binding(&system, world.claim("FairGo"))
+    let binding = claim_binding(&system, world.claim("FairGo"))
         .expect("the claim binding is checked")
         .map(|binding| binding.reference);
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -5164,9 +5165,9 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
         let system = ModelSystem::new(world.subject().simulation).expect("the model is admitted");
         let subject = world.checker();
         let claims = world.package.graph().probabilistic_model().claims();
-        let item = fsl_replay::probabilistic_claim_identity(world.claim("Forged"))
+        let item = claim_identity(world.claim("Forged"))
             .expect("canonical claim identity");
-        let binding = fsl_replay::claim_binding(&system, world.claim("Forged"))
+        let binding = claim_binding(&system, world.claim("Forged"))
             .expect("the claim binding is checked")
             .map(|binding| binding.reference);
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -5390,9 +5391,9 @@ fn a_cycle_through_a_target_leaves_the_fair_minimum_at_one() {
     let system = ModelSystem::new(world.subject().simulation).expect("the model is admitted");
     let subject = world.checker();
     let claims = world.package.graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Returns"))
+    let item = claim_identity(world.claim("Returns"))
         .expect("canonical claim identity");
-    let binding = fsl_replay::claim_binding(&system, world.claim("Returns"))
+    let binding = claim_binding(&system, world.claim("Returns"))
         .expect("the claim binding is checked")
         .map(|binding| binding.reference);
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
@@ -5500,9 +5501,9 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
         let system = ModelSystem::new(world.subject().simulation).expect("the model is admitted");
         let subject = world.checker();
         let claims = world.package.graph().probabilistic_model().claims();
-        let item = fsl_replay::probabilistic_claim_identity(world.claim("FairGo"))
+        let item = claim_identity(world.claim("FairGo"))
             .expect("canonical claim identity");
-        let binding = fsl_replay::claim_binding(&system, world.claim("FairGo"))
+        let binding = claim_binding(&system, world.claim("FairGo"))
             .expect("the claim binding is checked")
             .map(|binding| binding.reference);
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(

@@ -5,6 +5,7 @@
 //!
 //! The model is the architecture example's service: `call(ok)` sets `up` to
 //! `ok`; the workload draws `ok` 99:1 and every call costs 1.
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fsl_replay::{
@@ -204,7 +205,7 @@ fn call_named(world: &World, name: &str) -> ProductAction {
 fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("AtLeast")).unwrap();
+    let item = claim_identity(world.claim("AtLeast")).unwrap();
     let binding = claim_binding(&system, world.claim("AtLeast"))
         .unwrap()
         .unwrap();
@@ -445,7 +446,7 @@ fn subsystem_certificate_production_uses_the_shared_work_scope() {
         ),
     ));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Fails")).unwrap();
+    let item = claim_identity(world.claim("Fails")).unwrap();
     let cancel = Cancel::new();
     let local_accounting = system.meter_limits();
     let mut shared_accounting = local_accounting;
@@ -589,7 +590,7 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
     );
 
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Fails")).unwrap();
+    let item = claim_identity(world.claim("Fails")).unwrap();
     let certificate: Value = serde_json::from_slice(
         source_witness
             .evidence()
@@ -708,12 +709,12 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
         .iter()
         .find(|claim| {
             matches!(
-                fsl_replay::probabilistic_claim_identity(claim),
+                claim_identity(claim),
                 Ok(item) if item == package_witness.evidence().item
             )
         })
         .expect("the package owner retains the source witness's claim identity");
-    let owner_item = fsl_replay::probabilistic_claim_identity(owner_claim).unwrap();
+    let owner_item = claim_identity(owner_claim).unwrap();
     let owner_binding = claim_binding(&package_system, owner_claim)
         .unwrap()
         .unwrap();
@@ -824,7 +825,7 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     assert!(matches!(terminal.value(), TerminalValue::Proved { .. }));
     let proof = terminal.exact_certificate_document().unwrap().to_vec();
     let mut offered = found.clone();
-    offered.item = fsl_replay::probabilistic_claim_identity(world.claim("AtBound")).unwrap();
+    offered.item = claim_identity(world.claim("AtBound")).unwrap();
     offered.subsystem = Some(Box::new(
         fsl_replay::ProbabilitySubsystemCertificate::from_bytes(&proof, limits(), &Cancel::new())
             .unwrap(),
@@ -1486,7 +1487,7 @@ fn reidentified(
             .collect::<Vec<_>>()
     });
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let item = claim_identity(world.claim(name)).unwrap();
     let mut offered = found.clone();
     offered.item = item.clone();
     offered.subsystem = Some(Box::new(
@@ -1646,7 +1647,7 @@ fn scheduled_long_run(
     stays_up: bool,
 ) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let item = claim_identity(world.claim(name)).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     let (down, up) = keys(world, name);
     let rational = |n: i64| Rational::new(Integer::from(n), Integer::from(1i64)).unwrap();
@@ -1934,7 +1935,7 @@ fn take(
 /// component, the down state, of value 0.
 fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let item = claim_identity(world.claim(name)).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
@@ -2250,7 +2251,7 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
         .exact_certificate_document()
         .expect("the accepted FR-201 MDP long-run proof has a document");
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Proof")).unwrap();
+    let item = claim_identity(world.claim("Proof")).unwrap();
     assert!(matches!(
         subject.check_document(
             world.package.graph().probabilistic_model().claims(),

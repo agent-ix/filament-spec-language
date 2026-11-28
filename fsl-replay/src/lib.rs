@@ -491,20 +491,17 @@ pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
-pub use probability_certificate::admit_acyclic_probabilistic_refutation_subject;
 pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 #[cfg(feature = "test-support")]
 pub use probability_certificate::PhaseProbe;
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    admit_acyclic_probabilistic_refutation_subject_with_identity,
     admit_cyclic_eventual_certificate_subject_with_identity,
     BoundedFairProbabilityPhase,
     CyclicMdpProbabilityPhase, RewardProbabilityPhase,
 };
 pub use probability_certificate::{
-    admit_expected_reward_certificate_subject, check_probability_certificate_package, check_probability_certificate_source, claim_binding,
-    conditional_measure_probability_certificate, cyclic_mdp_probability_certificate_document,
+    check_probability_certificate_package, check_probability_certificate_source, conditional_measure_probability_certificate, cyclic_mdp_probability_certificate_document,
     cyclic_mdp_probability_certificate_document_with_work_scope,
     cyclic_mdp_reward_probability_certificate_document,
     cyclic_mdp_reward_probability_certificate_document_with_work_scope, digital_key_clocks,
@@ -516,8 +513,7 @@ pub use probability_certificate::{
     on_each_outcome_with_work_scope, partial_lower_measure_probability_certificate_document,
     partial_lower_measure_probability_certificate_document_with_work_scope,
     partial_lower_probability_proof_document,
-    partial_lower_probability_proof_document_with_work_scope, probabilistic_claim_identity,
-    probabilistic_formula_monitor_context, probability_certificate_document,
+    partial_lower_probability_proof_document_with_work_scope, probability_certificate_document,
     probability_proof_document, probability_proof_document_with_work_scope,
     read_long_run_probability_certificate, read_measure_probability_certificate,
     read_probability_certificate, read_probability_proof_document,
@@ -553,7 +549,6 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    admit_expected_reward_certificate_subject_with_identity,
     LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase,
 };
 pub use product_action::{

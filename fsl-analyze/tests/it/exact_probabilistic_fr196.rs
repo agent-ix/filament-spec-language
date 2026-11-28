@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Focused FR-196 acceptance coverage isolated from FR191's shared tests.
 
+use fsl_analyze::analyze::claim_identity;
 use base64::Engine as _;
 use filament_exact::Cancel;
 use fsl_analyze::exact_probabilistic::{build_product, ProbBuild, ProductRefusal, ProductStop};
@@ -85,7 +86,7 @@ fn model_system<'a>(
 fn conditional_workload_has_literal_three_fifths_value() {
     let world = conditional_model();
     let (system, claim) = model_system(&world, "Workload");
-    let item = fsl_replay::probabilistic_claim_identity(claim).expect("claim identity");
+    let item = claim_identity(claim).expect("claim identity");
     let claims = world.package.graph().probabilistic_model().claims();
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),

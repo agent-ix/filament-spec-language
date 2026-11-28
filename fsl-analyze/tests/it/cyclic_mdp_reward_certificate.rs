@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual MDP reward subjects, infinity coverage and cumulative caller controls.
+use fsl_analyze::analyze::claim_identity;
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
@@ -8,7 +9,7 @@ use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
 use fsl_replay::{
-    probabilistic_claim_identity, read_probability_proof_document,
+    read_probability_proof_document,
     ExactProbabilityCertificateCheck, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
@@ -58,7 +59,7 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
     assert!(document.is_cyclic_mdp_reward());
     let subject = world.checker();
-    let item = probabilistic_claim_identity(world.claim("Cost")).unwrap();
+    let item = claim_identity(world.claim("Cost")).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     assert!(matches!(
         subject.check_document(claims, &item, &bytes, limits(), &Cancel::new()),

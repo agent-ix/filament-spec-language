@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual raw/full identity admission and producer expansion use one caller scope.
 
+use fsl_analyze::analyze::{
+    admit_expected_reward_subject, admit_expected_reward_subject_with_identity, claim_binding,
+    claim_identity,
+};
 use crate::long_run_certificate::{availability, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
@@ -56,20 +60,11 @@ fn reward_model(mut model: Model) -> Model {
 fn reward_admission_preserves_the_identity_limit_separate_from_document_limits() {
     let world = World::new(&reward_model(growth_model()));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Growth")).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
-    fsl_replay::admit_expected_reward_certificate_subject(
+    admit_expected_reward_subject(&system, world.claim("Growth"), limits(), &Cancel::new())
+        .unwrap();
+    let error = admit_expected_reward_subject_with_identity(
         &system,
-        claims,
-        &item,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
-    let error = fsl_replay::admit_expected_reward_certificate_subject_with_identity(
-        &system,
-        claims,
-        &item,
+        world.claim("Growth"),
         limits(),
         &Cancel::new(),
         IdentityLimits { input_bytes: 0 },
@@ -92,7 +87,7 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
     let world = availability();
     let bytes = produce(&world, "Lower");
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
+    let item = claim_identity(world.claim("Lower")).unwrap();
     let error = subject
         .check_long_run_with_identity(
             world.package.graph().probabilistic_model().claims(),
@@ -346,7 +341,7 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
     let world = growth();
     let bytes = produce(&world, "Growth");
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Growth")).unwrap();
+    let item = claim_identity(world.claim("Growth")).unwrap();
     let mut ceiling = limits();
     ceiling.scalar_bits = 2;
     let control = subject
@@ -378,7 +373,7 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
     let world = availability();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let initial = system.initial().pop().unwrap();
-    let binding = fsl_replay::claim_binding(&system, world.claim("Lower")).unwrap();
+    let binding = claim_binding(&system, world.claim("Lower")).unwrap();
     let reference = binding.as_ref().map(|b| &b.reference);
     let cancel = Cancel::new();
     let encode = |bound: u64,
@@ -470,7 +465,7 @@ fn full_product_reservation_phase_polls_actual_requested_and_deadline_causes() {
         .state_key(&initial, fsl_foundation::IdentityLimits::default())
         .unwrap()
         .0;
-    let binding = fsl_replay::claim_binding(&system, world.claim("Lower")).unwrap();
+    let binding = claim_binding(&system, world.claim("Lower")).unwrap();
     let reference = binding.as_ref().map(|b| &b.reference);
     let expected = fsl_replay::ProbabilityProductKey::for_model_state(reference, &raw).unwrap();
     // Exercise both the real caller admission and a reservation provider that

@@ -4,6 +4,7 @@
 //! over ADR-028 §15.5's `Retx`, and the core checker that rebuilds the
 //! digital or region product itself.
 
+use fsl_analyze::analyze::claim_identity;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
@@ -249,7 +250,7 @@ pub(crate) fn check(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -737,7 +738,7 @@ fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
             .claim("MeanTime")
             .expect("target claim");
         typed.identity =
-            fsl_replay::probabilistic_claim_identity(target_claim).expect("target identity");
+            claim_identity(target_claim).expect("target identity");
         typed.targets.clear();
         let doc: Value = serde_json::from_slice(
             &fsl_replay::write_probability_certificate(&typed, limits(), &Cancel::new())
@@ -2426,7 +2427,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
         max_rational_bits: 4,
         ..ExactProbLimits::default()
     };
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -2772,7 +2773,7 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
 fn a_given_draw_product_over_the_edge_limit_is_refused() {
     let world = three_given([1, 3, 2], ">= 0.75625");
     let doc = document(&settle(&world, "Late"));
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()

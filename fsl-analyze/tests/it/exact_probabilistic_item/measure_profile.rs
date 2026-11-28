@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-3152: finite-horizon products, independent payoff/rank checking and limits.
+use fsl_analyze::analyze::claim_identity;
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fsl_replay::ExactProbabilityCertificate;
@@ -45,7 +46,7 @@ fn check(
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let item = claim_identity(world.claim(name)).unwrap();
     subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
@@ -477,7 +478,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
     let doc = proof(&world, "Q", ratio(3, 80));
     let bytes = serde_json::to_vec(&doc).unwrap();
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Q")).unwrap();
+    let item = claim_identity(world.claim("Q")).unwrap();
     let limits = fsl_replay::ProbabilityDocumentLimits {
         bytes: 1_000_000,
         storage_bytes: 8_000_000,
@@ -659,7 +660,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
         std::iter::empty(),
     )
     .unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("P95")).unwrap();
+    let item = claim_identity(world.claim("P95")).unwrap();
     let limits = fsl_replay::ProbabilitySourceLimits {
         spine: fsl_replay::spine::SpineLimits::default(),
         observation: simulation.observation,
@@ -1001,7 +1002,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                 ),
                 "{checked:?}"
             );
-            let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+            let item = claim_identity(world.claim(name)).unwrap();
             let claims = world.package.graph().probabilistic_model().claims();
             let zero_document = |payoff| {
                 let mut document = fsl_replay::measure_probability_certificate_document(
@@ -1085,7 +1086,7 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
         let numeric = proof(&activated, "Q", expected);
         assert_ne!(numeric["conditional"]["mode"], "vacuous");
         let system = ModelSystem::new(activated.subject().simulation).unwrap();
-        let item = fsl_replay::probabilistic_claim_identity(activated.claim("Q")).unwrap();
+        let item = claim_identity(activated.claim("Q")).unwrap();
         let forged = fsl_replay::vacuous_measure_probability_certificate_document(
             &system,
             activated.package.graph().probabilistic_model().claims(),
@@ -1202,7 +1203,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
     for name in ["EqualGe", "EqualLe"] {
         proof(&world, name, ratio(5, 12));
         let mut offered = token.evidence().clone();
-        offered.item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+        offered.item = claim_identity(world.claim(name)).unwrap();
         let mut document = fsl_replay::read_measure_probability_certificate(
             subsystem.as_bytes(),
             document_limits(),
@@ -2810,7 +2811,7 @@ fn terminal_initial_undecided_fraction_synthesizes_stutter_without_a_hint() {
         json!({"profile":"filament.probability-objective/value-bounds/v1", "base":base});
     lower["kind"] = json!("lower");
     lower.as_object_mut().unwrap().remove("policy");
-    no_policy.item = fsl_replay::probabilistic_claim_identity(world.claim("Max")).unwrap();
+    no_policy.item = claim_identity(world.claim("Max")).unwrap();
     let rejected = replay_mean_document(&world, &no_policy, &lower);
     assert!(
         matches!(

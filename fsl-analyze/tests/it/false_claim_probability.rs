@@ -9,6 +9,7 @@
 //! witness route R-21 the claim is true and a refutation forged for it is not
 //! reproduced.
 
+use fsl_analyze::analyze::claim_identity;
 use crate::long_run_certificate::availability_with_claims;
 use crate::prob_world::{self, World};
 use crate::probability_forgery_support::{
@@ -258,7 +259,7 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
         subject
             .replay_on_each_witness(
                 claims,
-                &fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap(),
+                &claim_identity(world.claim(name)).unwrap(),
                 evidence,
                 crate::long_run_support::limits(),
                 64,
@@ -270,7 +271,7 @@ fn r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced() {
         replay(&evidence, "FalseEach"),
         ProbabilityWitnessReplay::Reproduced(_)
     ));
-    evidence.item = fsl_replay::probabilistic_claim_identity(world.claim("TrueEach")).unwrap();
+    evidence.item = claim_identity(world.claim("TrueEach")).unwrap();
     assert!(matches!(
         replay(&evidence, "TrueEach"),
         ProbabilityWitnessReplay::Parity

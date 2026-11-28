@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's own acyclicity reading (FR-1051 P-5, QSL-3501), checked
-//! against values written from the models' declarations, then compared with
-//! the checker's reading only here.
+//! against values written from the models' declarations.
 use crate::prob_world::{self, World};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
@@ -37,22 +36,14 @@ fn limits(states: usize, edges: usize) -> ExactProbLimits {
     limits
 }
 
-fn both(
+fn read(
     world: &World,
     limits: &ExactProbLimits,
     identity: IdentityLimits,
     cancel: &Cancel,
-) -> (
-    Result<bool, ProbabilityDocumentError>,
-    Result<bool, ProbabilityDocumentError>,
-) {
+) -> Result<bool, ProbabilityDocumentError> {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let producer = acyclic_model_graph_with_identity(&system, limits, cancel, identity);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let checker = fsl_replay::admit_acyclic_probabilistic_refutation_subject_with_identity(
-        &system, limits, cancel, identity,
-    );
-    (producer, checker)
+    acyclic_model_graph_with_identity(&system, limits, cancel, identity)
 }
 
 #[test]
@@ -70,15 +61,6 @@ fn a_terminating_subject_reads_acyclic_and_a_self_loop_cyclic() {
         acyclic_model_graph(&system, &ExactProbLimits::default(), &cancel),
         Ok(false)
     );
-    for world in [link(), health()] {
-        let (producer, checker) = both(
-            &world,
-            &ExactProbLimits::default(),
-            IdentityLimits::default(),
-            &cancel,
-        );
-        assert_eq!(producer, checker);
-    }
 }
 
 #[test]
@@ -104,26 +86,13 @@ fn the_state_and_edge_ceilings_stop_at_the_hand_counted_graph() {
             actual: LINK_EDGES as u64,
         })
     );
-    for (states, edges) in [
-        (LINK_STATES, LINK_EDGES),
-        (LINK_STATES - 1, LINK_EDGES),
-        (LINK_STATES, LINK_EDGES - 1),
-    ] {
-        let (producer, checker) = both(
-            &world,
-            &limits(states, edges),
-            IdentityLimits::default(),
-            &cancel,
-        );
-        assert_eq!(producer, checker);
-    }
 }
 
 #[test]
 fn identity_ceiling_undecided_successor_and_cancellation_are_typed_refusals() {
     let cancel = Cancel::new();
     let world = link();
-    let (producer, checker) = both(
+    let producer = read(
         &world,
         &ExactProbLimits::default(),
         IdentityLimits { input_bytes: 0 },
@@ -135,10 +104,9 @@ fn identity_ceiling_undecided_successor_and_cancellation_are_typed_refusals() {
             fsl_eval::simulation::EncodingRefusal::Limit(exceeded)
         )) if exceeded.configured_bound() == 0
     ));
-    assert_eq!(producer, checker);
 
     let undetermined = World::new_with_mode(&prob_world::undetermined(""), CheckMode::Kernel);
-    let (producer, checker) = both(
+    let producer = read(
         &undetermined,
         &ExactProbLimits::default(),
         IdentityLimits::default(),
@@ -149,11 +117,10 @@ fn identity_ceiling_undecided_successor_and_cancellation_are_typed_refusals() {
         Err(ProbabilityDocumentError::Build(issue))
             if **issue == ExactProbBuildIssue::UndecidedSuccessor
     ));
-    assert_eq!(producer, checker);
 
     let stopped = Cancel::new();
     stopped.cancel(CancelCause::Deadline);
-    let (producer, checker) = both(
+    let producer = read(
         &world,
         &ExactProbLimits::default(),
         IdentityLimits::default(),
@@ -163,5 +130,4 @@ fn identity_ceiling_undecided_successor_and_cancellation_are_typed_refusals() {
         producer,
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
     );
-    assert_eq!(producer, checker);
 }

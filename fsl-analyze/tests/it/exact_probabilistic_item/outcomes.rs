@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2850: the exact engine's limit, cancel and fault exits settle as their
 //! own outcome, never as `unsupported`/`not-yet-implemented`.
+use fsl_analyze::analyze::claim_identity;
 use super::*;
 use crate::long_run_certificate::availability_with_claims;
 use fsl_analyze::analyze::terminal_records;
@@ -78,7 +79,7 @@ fn expected_reward_undefined_replay_rejects_a_path_after_until_decides() {
     let mut witness = undefined_evidence(&world, "Open");
     assert_eq!(witness.evaluation.site.position, 2);
     assert_eq!(witness.path.paths[0].steps.len(), 2);
-    witness.path.item = fsl_replay::probabilistic_claim_identity(world.claim("Decided")).unwrap();
+    witness.path.item = claim_identity(world.claim("Decided")).unwrap();
     witness.evaluation.site.locus =
         fsl_replay::UndefinedLocus::ClaimPredicate(fsl_replay::ClaimPredicate::Until);
     let subject = world.checker();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual checked fairness, cancellation phases and caller admission ceilings.
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
@@ -11,7 +12,7 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    probabilistic_claim_identity, read_probability_proof_document, BoundedFairProbabilityPhase,
+    read_probability_proof_document, BoundedFairProbabilityPhase,
     ExactProbabilityCertificateCheck, ModelCheckLimits, PhaseProbe, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
@@ -37,16 +38,16 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     let system = ModelSystem::new(undefined.subject().simulation).unwrap();
     let subject = undefined.checker();
     let claim = undefined.claim("Likely");
-    let item = probabilistic_claim_identity(claim).unwrap();
+    let item = claim_identity(claim).unwrap();
     assert_ne!(
         item,
-        probabilistic_claim_identity(valid.claim("Likely")).unwrap()
+        claim_identity(valid.claim("Likely")).unwrap()
     );
     let mut document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
     document.document_mut().identity = item.clone();
     let bytes =
         fsl_replay::write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap();
-    let binding = fsl_replay::claim_binding(&system, claim).unwrap().unwrap();
+    let binding = claim_binding(&system, claim).unwrap().unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -55,7 +56,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         panic!("the bounded event must remain a checked formula");
     };
     let context =
-        fsl_replay::probabilistic_formula_monitor_context(claim, Some(&binding.reference)).unwrap();
+        monitor_context(claim, Some(&binding.reference)).unwrap();
     let monitor =
         fsl_eval::automaton::QualifiedBoundedMonitor::new(formula.formula(), &context, u64::MAX)
             .unwrap();
@@ -93,7 +94,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
             .is_bounded_fair()
     );
     let subject = world.checker();
-    let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
+    let item = claim_identity(world.claim("Likely")).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     for phase in [
         BoundedFairProbabilityPhase::Intake,
@@ -276,7 +277,7 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         .iter()
         .flat_map(|action| &action.draws)
         .all(|draw| draw.successors.len() == 1));
-    let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
+    let item = claim_identity(world.claim("Likely")).unwrap();
     assert!(matches!(
         subject.check_document(
             world.package.graph().probabilistic_model().claims(),

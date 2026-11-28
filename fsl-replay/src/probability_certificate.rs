@@ -24,16 +24,13 @@ mod bounded;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
 mod cyclic;
-pub use cyclic::admit_acyclic_probabilistic_refutation_subject;
-#[cfg(feature = "test-support")]
-pub use cyclic::admit_acyclic_probabilistic_refutation_subject_with_identity;
 mod document;
 mod reward;
 #[cfg(feature = "test-support")]
 pub use reward::RewardProbabilityPhase;
 mod cyclic_state;
 mod state_predicate;
-pub use bounded::probabilistic_formula_monitor_context;
+pub(crate) use bounded::probabilistic_formula_monitor_context;
 mod source;
 mod subject;
 pub use document::*;

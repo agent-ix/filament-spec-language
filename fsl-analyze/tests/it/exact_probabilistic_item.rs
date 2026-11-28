@@ -4,6 +4,7 @@
 //! adapter, which builds the product, solves it exactly, has the core's
 //! checker accept the certificate and only then settles `proved`.
 //!
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use filament_exact::{Cancel, CancelCause, Integer, LimitKind, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines,
@@ -18,7 +19,7 @@ use fsl_foundation::RequestIndex;
 use fsl_replay::InconclusiveCause;
 use fsl_replay::ProbabilityCertificateDocument;
 use fsl_replay::{
-    claim_binding, Certification, ExactOrBounds, ExactProbabilityCertificateCheck,
+    Certification, ExactOrBounds, ExactProbabilityCertificateCheck,
     ExactProbabilityGraphError, Extremum, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
     ProbabilityBoundSide, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
     ProbabilityCertificateRule, ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
@@ -999,7 +1000,7 @@ fn unsorted_reachable_typed_values_reject_at_the_values_member() {
         .clone();
     assert!(certificate.values.len() > 1);
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Likely")).unwrap();
+    let item = claim_identity(world.claim("Likely")).unwrap();
     let check = |certificate: &fsl_replay::ExactProbabilityCertificate| {
         subject
             .check_exact_reachability(
@@ -1038,7 +1039,7 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
         .unwrap();
     let original: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Likely")).unwrap();
+    let item = claim_identity(world.claim("Likely")).unwrap();
     let check = |bytes: &[u8]| {
         subject.check_document(
             world.package.graph().probabilistic_model().claims(),
@@ -1375,7 +1376,7 @@ fn undefined_replay_checks_first_read_location_control_and_package_ownership() {
     // Package ownership is the subject's own pairing (FR-1051): a subject
     // holds the one package its system was built from, so a foreign package
     // can no longer be paired with this system.
-    let wrong_item = fsl_replay::probabilistic_claim_identity(world.claim("Decided")).unwrap();
+    let wrong_item = claim_identity(world.claim("Decided")).unwrap();
     assert!(matches!(
         subject.replay_undefined(&wrong_item, &witness, &limits, &Cancel::new()),
         Err(ProbabilityWitnessError::Refused)
@@ -1528,7 +1529,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
             Err(ProbabilityWitnessError::Refused)
         ));
     }
-    let own_item = fsl_replay::probabilistic_claim_identity(world.claim("Work")).unwrap();
+    let own_item = claim_identity(world.claim("Work")).unwrap();
     assert!(TerminalRecord::refuted_by_probability_witness(
         RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-5"),
@@ -1536,7 +1537,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
         &token
     )
     .is_some());
-    let other_item = fsl_replay::probabilistic_claim_identity(world.claim("Every")).unwrap();
+    let other_item = claim_identity(world.claim("Every")).unwrap();
     assert!(TerminalRecord::refuted_by_probability_witness(
         RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-5"),
@@ -1723,10 +1724,10 @@ fn rekey_undefined(
     use fsl_semantics::check::{Event, ProbForm};
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim(name);
-    witness.path.item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    witness.path.item = claim_identity(claim).unwrap();
     let binding = claim_binding(&system, claim).unwrap();
     let reference = binding.as_ref().map(|b| &b.reference);
-    let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference).unwrap();
+    let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -1847,7 +1848,7 @@ fn defined_always_items_keep_their_prior_unsupported_disposition() {
     assert_eq!(certificate.value, ratio(1, 1));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let subject = world.checker();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("True")).unwrap();
+    let identity = claim_identity(world.claim("True")).unwrap();
     let checked = subject
         .check_document(
             world.package.graph().probabilistic_model().claims(),
@@ -1939,7 +1940,7 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     let claim = world.claim("External");
     let binding = claim_binding(system, claim).unwrap();
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference).unwrap();
+    let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -1975,7 +1976,7 @@ fn external_always_probability_certificate_remains_unsupported() {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("External")).unwrap();
+    let identity = claim_identity(world.claim("External")).unwrap();
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
@@ -2040,7 +2041,7 @@ fn external_always_path_set_remains_unsupported() {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("External")).unwrap();
+    let identity = claim_identity(world.claim("External")).unwrap();
     let binding = claim_binding(&system, world.claim("External")).unwrap();
     let witness = fsl_replay::ProbabilisticCounterexample {
         item: identity.clone(),
@@ -2174,7 +2175,7 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
         .expect("upper")
         .to_vec();
     let subject = world.checker();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("NoFault")).unwrap();
+    let identity = claim_identity(world.claim("NoFault")).unwrap();
     // Replay under the request's own limits, with no scalar bound widened by hand.
     let limits =
         fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits, prob_world::UNLIMITED);
@@ -2356,7 +2357,7 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     assert_eq!(ranks[..2], [0, 0]);
     assert_eq!(ranks[2..], (1..=1000).collect::<Vec<u64>>());
     let subject = world.checker();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("NoFault")).unwrap();
+    let identity = claim_identity(world.claim("NoFault")).unwrap();
     let limits =
         fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits, prob_world::UNLIMITED);
     let first = lower["ranking"]

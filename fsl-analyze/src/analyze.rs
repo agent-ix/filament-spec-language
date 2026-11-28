@@ -110,7 +110,10 @@ pub use exact::{
     ExactWorkCheckpoint, ExactWorkPhase,
 };
 pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
+#[cfg(not(feature = "test-support"))]
 pub(crate) use exact::claim_identity;
+#[cfg(feature = "test-support")]
+pub use exact::{claim_binding, claim_identity, monitor_context};
 pub(crate) use items::admission;
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,

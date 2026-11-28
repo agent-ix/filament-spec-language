@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent certificate checks starting from real EN-5 proof evidence.
 
+use fsl_analyze::analyze::claim_identity;
 use super::*;
 use fsl_replay::{
     read_probability_certificate, write_probability_certificate, ProbabilityDocumentError,
@@ -85,7 +86,7 @@ fn engine_certificate_transport_preserves_all_rows_targets_ranks_and_identity() 
     assert_eq!(parsed.values, evidence.certificate.values);
     assert_eq!(
         parsed.identity,
-        fsl_replay::probabilistic_claim_identity(world.claim("Likely")).unwrap()
+        claim_identity(world.claim("Likely")).unwrap()
     );
     assert!(!parsed.targets.is_empty());
     assert_eq!(parsed.ranking.len(), parsed.values.len());

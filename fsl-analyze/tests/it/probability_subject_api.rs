@@ -4,6 +4,7 @@
 //! both the source route (`from_checked`) and the package route
 //! (`from_package`). Expected rules come from the specification and the
 //! fixtures' own claims, never from this checker's output.
+use fsl_analyze::analyze::claim_identity;
 use super::cyclic_mdp_certificate::world as mdp_world;
 use super::cyclic_reward_certificate::model as reward_model;
 use super::long_run_certificate::{availability, produce};
@@ -13,7 +14,7 @@ use filament_exact::{Cancel, CancelCause, WorkScope};
 use fsl_foundation::{IdentityLimits, Setting};
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    probabilistic_claim_identity, BoundedFairProbabilityPhase, CertificateRole,
+    BoundedFairProbabilityPhase, CertificateRole,
     CyclicMdpProbabilityPhase, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
     ExactProbabilityGraphError, LongRunProbabilityPhase, PhaseProbe, ProbabilityDocumentError,
     RewardProbabilityPhase,
@@ -61,7 +62,7 @@ pub(crate) fn route_item(
                 claims.iter().map(|c| c.name.clone()).collect::<Vec<_>>()
             )
         });
-    probabilistic_claim_identity(claim).expect("the claim's identity")
+    claim_identity(claim).expect("the claim's identity")
 }
 
 fn wrong_ordinal(item: &ObligationIdentity) -> ObligationIdentity {

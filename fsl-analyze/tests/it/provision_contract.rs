@@ -6,6 +6,7 @@
 //! supplied by this caller. Genuine CG negotiation and the complete FR-331
 //! wire projection remain integration obligations, not coverage claimed here.
 
+use fsl_analyze::analyze::claim_identity;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem, ClaimRefusal, ClauseLimits,
@@ -738,7 +739,7 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
         let evidence = token.evidence();
         assert_eq!(
             evidence.item,
-            fsl_replay::probabilistic_claim_identity(world.claim("Likely"))
+            claim_identity(world.claim("Likely"))
                 .expect("the producer-owned claim has its checked identity")
         );
         let replay = subject

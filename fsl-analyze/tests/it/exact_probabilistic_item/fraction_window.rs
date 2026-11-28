@@ -3,6 +3,7 @@
 //! inside the default work allowance: the independent product check expands
 //! each model state once, however many (remaining, count) product states
 //! stand over it.
+use fsl_analyze::analyze::claim_identity;
 use super::*;
 // The window-10 work boundary pins the current accounting of the independent
 // product check; it is not stated by a requirement.
@@ -108,7 +109,7 @@ fn build_document(
     work_units: u64,
 ) -> Result<(), fsl_replay::ProbabilityDocumentError> {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Up")).unwrap();
+    let item = claim_identity(world.claim("Up")).unwrap();
     let mut accounting = fsl_replay::AccountingLimits::default().0;
     accounting.work_units = work_units;
     fsl_replay::measure_probability_certificate_document(

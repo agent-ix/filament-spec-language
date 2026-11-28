@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-202 native finite-horizon producer and independent replay controls.
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use crate::prob_world::{Model, Operation, World, BOOLEAN};
 use filament_exact::{Cancel, Integer, Rational, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -336,7 +337,7 @@ fn zero_horizon_and_terminal_false_extension_need_no_model_steps() {
         assert_eq!(mass(&world, &witness), ratio(1, 1));
         let mut wrong_verdict = witness;
         wrong_verdict.item =
-            fsl_replay::probabilistic_claim_identity(world.claim("Opposite")).unwrap();
+            claim_identity(world.claim("Opposite")).unwrap();
         rekey(&world, "Opposite", &mut wrong_verdict);
         assert!(matches!(
             replay(
@@ -392,7 +393,7 @@ fn insufficient_missing_and_equal_mass_are_parity_not_refutations() {
     let min = evidence(&world, "Min");
     let equal_world = World::new(&model(&CLAIMS.replace(">= 0.8", ">= 0.75")));
     let mut equal = min;
-    equal.item = fsl_replay::probabilistic_claim_identity(equal_world.claim("Min")).unwrap();
+    equal.item = claim_identity(equal_world.claim("Min")).unwrap();
     // Keys include package and occurrence identity, so derive fresh keys by
     // replaying the same real semantic actions against the new checked item.
     rekey(&equal_world, "Min", &mut equal);
@@ -412,7 +413,7 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
     use fsl_semantics::check::{Event, ProbForm};
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim(name);
-    let binding = fsl_replay::claim_binding(&system, claim).unwrap();
+    let binding = claim_binding(&system, claim).unwrap();
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
@@ -421,7 +422,7 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
     else {
         panic!("formula")
     };
-    let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference).unwrap();
+    let context = monitor_context(claim, reference).unwrap();
     let mut monitor = QualifiedBoundedMonitor::new(formula.formula(), &context, 1000).unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
     let read = |state| {
@@ -575,7 +576,7 @@ fn all_workload_first_hit_cylinders_have_exact_mass_fifty_five_over_sixty_four()
     assert_eq!(failures.paths.len(), 4);
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let mut accepting = failures.clone();
-    accepting.item = fsl_replay::probabilistic_claim_identity(world.claim("WorkMax")).unwrap();
+    accepting.item = claim_identity(world.claim("WorkMax")).unwrap();
     accepting.paths.clear();
     for path in &failures.paths {
         for length in 0..path.steps.len() {
@@ -833,7 +834,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
     let claim = world.claim("Min");
     let parameter = claim.over.as_ref().unwrap().node().unwrap();
     let context =
-        fsl_replay::probabilistic_formula_monitor_context(claim, witness.binding.as_ref()).unwrap();
+        monitor_context(claim, witness.binding.as_ref()).unwrap();
     let [actual] = context.binding.as_slice() else {
         panic!("one admitted binding");
     };
@@ -951,7 +952,7 @@ fn an_unwindowed_atom_claim_replays_exactly_as_eventually_at_horizon_zero() {
 
         // Step 2: the same empty path, rebuilt for the opposite claim, is parity.
         let mut opposite = witness.clone();
-        opposite.item = fsl_replay::probabilistic_claim_identity(tails.claim("AtMost")).unwrap();
+        opposite.item = claim_identity(tails.claim("AtMost")).unwrap();
         rekey(&tails, "AtMost", &mut opposite);
         assert!(matches!(
             replay(
@@ -966,7 +967,7 @@ fn an_unwindowed_atom_claim_replays_exactly_as_eventually_at_horizon_zero() {
         // FR-202-AC-13: offered unchanged for the at-most claim, the step 1
         // counterexample is not reusable.
         let subject = tails.checker();
-        let at_most = fsl_replay::probabilistic_claim_identity(tails.claim("AtMost")).unwrap();
+        let at_most = claim_identity(tails.claim("AtMost")).unwrap();
         let reused = subject.replay_witness(
             &at_most,
             &witness,
@@ -1022,7 +1023,7 @@ fn check_document(
     bytes: &[u8],
 ) -> fsl_replay::ExactProbabilityCertificateCheck {
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(claim)).unwrap();
+    let item = claim_identity(world.claim(claim)).unwrap();
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,

@@ -2,6 +2,7 @@
 //! FR-204 (TC-639, TC-642): EN-5's digital-clock product over ADR-028
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
+use fsl_analyze::analyze::claim_identity;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
@@ -1807,7 +1808,7 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
         .expect("a replayed witness");
     assert_eq!(
         witness.evidence().item,
-        fsl_replay::probabilistic_claim_identity(selected).expect("an obligation identity")
+        claim_identity(selected).expect("an obligation identity")
     );
     let reported = refuted.claim.as_ref().expect("the record names its claim");
     let locus = fsl_replay::claim_locus_wire(reported).expect("a wire locus");
@@ -2019,7 +2020,7 @@ fn assert_forged_initial_values_rejected(
         .iter()
         .position(|row| row["value"] == text(&exact))
         .expect("the initial state's value");
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()

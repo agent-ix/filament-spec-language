@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! End-to-end exact long-run candidates checked against an independent graph.
 
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
@@ -249,7 +250,7 @@ fn check(
     limits: ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let item = claim_identity(world.claim(name)).unwrap();
     subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
@@ -398,7 +399,7 @@ fn long_run_zero_weight_component() {
         .all(|component| component.value == ratio(1800, 1801)));
 
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Zero")).unwrap();
+    let item = claim_identity(world.claim("Zero")).unwrap();
     assert!(matches!(
         subject.check_document(
             world.package.graph().probabilistic_model().claims(),
@@ -523,7 +524,7 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
     let world = availability();
     let bytes = produce(&world, "Lower");
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
+    let item = claim_identity(world.claim("Lower")).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     for phase in [
         Phase::Admission,
@@ -568,7 +569,7 @@ fn valid_long_run_equations_still_require_the_checked_initial_threshold() {
     let original = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
     for name in ["TooHigh", "TooLow"] {
         let mut document = original.clone();
-        document.identity = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+        document.identity = claim_identity(world.claim(name)).unwrap();
         let bytes =
             write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
         let result = check(&world, name, &bytes, &Cancel::new(), limits()).unwrap();
@@ -589,7 +590,7 @@ fn reachable_undefined_predicate_retains_its_family_cause() {
     let source="probabilistic Dropped using inf on M over (c: M::Coin) under Even on origin { long_run_fraction holds(c.v = 0) >= rational(1,2) }\n";
     let world = World::new(&prob_world::coin(source));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Dropped")).unwrap();
+    let item = claim_identity(world.claim("Dropped")).unwrap();
     let result = long_run_probability_certificate_document(
         &system,
         world.package.graph().probabilistic_model().claims(),
@@ -772,11 +773,11 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
     let bytes = produce(&world, "Lower");
     let mut document =
         read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
-    document.identity = fsl_replay::probabilistic_claim_identity(world.claim("Upper")).unwrap();
+    document.identity = claim_identity(world.claim("Upper")).unwrap();
     let foreign =
         write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
+    let item = claim_identity(world.claim("Lower")).unwrap();
     let mut probe = PhaseProbe::watching();
     assert_eq!(
         subject.check_long_run_observing(
@@ -823,10 +824,10 @@ fn conflicting_identity_precedes_source_provision_and_compilation() {
     let bytes = produce(&world, "Lower");
     let mut document =
         read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
-    document.identity = fsl_replay::probabilistic_claim_identity(world.claim("Upper")).unwrap();
+    document.identity = claim_identity(world.claim("Upper")).unwrap();
     let foreign =
         write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
+    let item = claim_identity(world.claim("Lower")).unwrap();
     let source = DefinitionSourceRef::from_wire(("test".to_owned(), "unprovided".to_owned()));
     let provision = ByteProvision::admit(
         vec![],
@@ -1121,7 +1122,7 @@ fn product_key(
     state: &fsl_eval::simulation::model::ModelSimState,
 ) -> fsl_replay::ProbabilityProductKey {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let binding = fsl_replay::claim_binding(&system, world.claim(name))
+    let binding = claim_binding(&system, world.claim(name))
         .unwrap()
         .unwrap();
     let raw = system
@@ -1150,7 +1151,7 @@ fn forged(
     components: Vec<Claimed>,
 ) -> ExactProbabilityCertificateCheck {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let item = claim_identity(world.claim(name)).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     let mut values = values
         .into_iter()

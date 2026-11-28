@@ -5,12 +5,13 @@
 //! owning model is refused as an identity mismatch. They pass on today's
 //! `ptr::eq` entries and must stay green when the entries take a checker
 //! subject.
+use fsl_analyze::analyze::claim_identity;
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
 use filament_exact::Cancel;
 use fsl_package::{ModelIdentity, ObligationIdentity};
-use fsl_replay::{probabilistic_claim_identity, ProbabilityDocumentError};
+use fsl_replay::{ProbabilityDocumentError};
 use ix_trace_rs::trace;
 
 const CLAIM: &str = "probabilistic Likely using ev on M over (m: M::Msg) under every scheduler fair weak Msg::send_a fair strong each Msg::send_b on origin { probability >= 0.95 [ eventually[0,2] holds(m.delivered) ] }\n";
@@ -32,7 +33,7 @@ fn check_as(item: &ObligationIdentity) -> Result<(), ProbabilityDocumentError> {
 
 fn actual() -> ObligationIdentity {
     let world = World::new(&prob_world::link(CLAIM));
-    probabilistic_claim_identity(world.claim("Likely")).unwrap()
+    claim_identity(world.claim("Likely")).unwrap()
 }
 
 #[trace("FR-1051-AC-4")]

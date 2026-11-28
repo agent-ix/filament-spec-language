@@ -4,6 +4,7 @@
 //! `Link` model (random losses on two sends, a `cost` reward and the
 //! workload `Even`), which S4 emits as a checked package (FR-740).
 
+use fsl_analyze::analyze::claim_identity;
 use base64::Engine;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -858,7 +859,7 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let subject = world.subject();
     let system = ModelSystem::new(subject.simulation).expect("the checked Link model admits");
     let claims = world.package.graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("E"))
+    let item = claim_identity(world.claim("E"))
         .expect("the on-each identity is canonical");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),

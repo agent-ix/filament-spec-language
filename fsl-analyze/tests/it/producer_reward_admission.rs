@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's own expected-reward subject admission (FR-1051 P-5,
-//! QSL-3501), checked against values written from the models' declarations,
-//! then compared with the checker's admission only here.
+//! QSL-3501), checked against values written from the models' declarations.
+
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::{
@@ -74,29 +74,14 @@ fn limits() -> ProbabilityDocumentLimits {
     }
 }
 
-fn both(
+fn read(
     world: &World,
     limits: ProbabilityDocumentLimits,
     identity: IdentityLimits,
     cancel: &Cancel,
-) -> (
-    Result<(), ProbabilityDocumentError>,
-    Result<(), ProbabilityDocumentError>,
-) {
-    let claim = world.claim("Cost");
+) -> Result<(), ProbabilityDocumentError> {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let producer =
-        admit_expected_reward_subject_with_identity(&system, claim, limits, cancel, identity);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let checker = fsl_replay::admit_expected_reward_certificate_subject_with_identity(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &fsl_replay::probabilistic_claim_identity(claim).unwrap(),
-        limits,
-        cancel,
-        identity,
-    );
-    (producer, checker)
+    admit_expected_reward_subject_with_identity(&system, world.claim("Cost"), limits, cancel, identity)
 }
 
 fn admit(world: &World, limits: ProbabilityDocumentLimits) -> Result<(), ProbabilityDocumentError> {
@@ -117,8 +102,6 @@ fn each_reward_profile_admits_its_subject() {
     ];
     for world in &cases {
         assert_eq!(admit(world, limits()), Ok(()));
-        let (producer, checker) = both(world, limits(), IdentityLimits::default(), &Cancel::new());
-        assert_eq!(producer, checker);
     }
 }
 
@@ -160,26 +143,12 @@ fn the_ceilings_stop_at_the_hand_counted_subject() {
             actual: 2,
         })
     );
-    for change in [
-        (|limits: &mut ProbabilityDocumentLimits| limits.states = 1) as fn(&mut _),
-        |limits| limits.edges = 0,
-        |limits| limits.scalar_bits = 1,
-        |limits| limits.storage_bytes = 0,
-    ] {
-        let (producer, checker) = both(
-            &world,
-            with(change),
-            IdentityLimits::default(),
-            &Cancel::new(),
-        );
-        assert_eq!(producer, checker);
-    }
 }
 
 #[test]
 fn identity_ceiling_and_cancellation_are_typed_refusals() {
     let world = server("Steady", false, true);
-    let (producer, checker) = both(
+    let producer = read(
         &world,
         limits(),
         IdentityLimits { input_bytes: 0 },
@@ -191,13 +160,11 @@ fn identity_ceiling_and_cancellation_are_typed_refusals() {
             fsl_eval::simulation::EncodingRefusal::Limit(exceeded)
         )) if exceeded.configured_bound() == 0
     ));
-    assert_eq!(producer, checker);
     let stopped = Cancel::new();
     stopped.cancel(CancelCause::Deadline);
-    let (producer, checker) = both(&world, limits(), IdentityLimits::default(), &stopped);
+    let producer = read(&world, limits(), IdentityLimits::default(), &stopped);
     assert_eq!(
         producer,
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
     );
-    assert_eq!(producer, checker);
 }

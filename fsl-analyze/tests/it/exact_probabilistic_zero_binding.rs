@@ -3,13 +3,14 @@
 //! and the EN-5 item settles it `no-instance`, rather than supplying a
 //! vacuous probability proof.
 
+use fsl_analyze::analyze::claim_binding;
 use filament_exact::{Cancel, ValueType};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    claim_binding, ExactProbabilityCertificate, ExactProbabilityGraphError, ModelCheckLimits,
+    ExactProbabilityCertificate, ExactProbabilityGraphError, ModelCheckLimits,
 };
 use ix_trace_rs::trace;
 

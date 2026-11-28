@@ -6,6 +6,7 @@
 //! (`reference_model.rs`) and for one bounded probability claim here; the
 //! timed, hyper and quantile seeds are not yet run that way.
 
+use fsl_analyze::analyze::claim_identity;
 use ix_trace_rs::trace;
 
 #[test]
@@ -642,7 +643,7 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
             retarget_key(key);
         }
     }
-    let false_identity = fsl_replay::probabilistic_claim_identity(world.claim("FalseBound"))
+    let false_identity = claim_identity(world.claim("FalseBound"))
         .expect("the false claim has a checked identity");
     candidate.identity = false_identity.clone();
     let candidate = fsl_replay::write_probability_certificate(&candidate, limits, &Cancel::new())

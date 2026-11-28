@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual checked MDP subjects, caller controls and first-hit scope.
+use fsl_analyze::analyze::claim_identity;
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
-    probabilistic_claim_identity, read_probability_proof_document, CyclicMdpProbabilityPhase as P,
+    read_probability_proof_document, CyclicMdpProbabilityPhase as P,
     ExactProbabilityCertificateCheck, PhaseProbe, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
@@ -76,7 +77,7 @@ fn first_hit_candidate_does_not_evaluate_query_after_target_and_original_model_s
             "post-target state is absent"
         );
         let subject = world.checker();
-        let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
+        let item = claim_identity(world.claim("Likely")).unwrap();
         assert!(matches!(
             subject
                 .check_document(
@@ -97,7 +98,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     let fixture = world(">=", "x.phase = 1");
     let bytes = produce(&fixture, "Likely");
     let subject = fixture.checker();
-    let item = probabilistic_claim_identity(fixture.claim("Likely")).unwrap();
+    let item = claim_identity(fixture.claim("Likely")).unwrap();
     let claims = fixture.package.graph().probabilistic_model().claims();
     for phase in [
         P::OriginalAdmission,
@@ -131,7 +132,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     let empty = world("<=", "false");
     let empty_bytes = produce(&empty, "Likely");
     let empty_subject = empty.checker();
-    let empty_item = probabilistic_claim_identity(empty.claim("Likely")).unwrap();
+    let empty_item = claim_identity(empty.claim("Likely")).unwrap();
     let empty_doc =
         read_probability_proof_document(&empty_bytes, limits(), &Cancel::new()).unwrap();
     assert!(empty_doc.document().targets.is_empty());
@@ -194,7 +195,7 @@ fn fallback_attempts_keep_the_caller_storage_ledger() {
         values: document.document().values.clone(),
     };
     let system = ModelSystem::new(fixture.subject().simulation).unwrap();
-    let item = probabilistic_claim_identity(fixture.claim("Likely")).unwrap();
+    let item = claim_identity(fixture.claim("Likely")).unwrap();
     let claims = fixture.package.graph().probabilistic_model().claims();
     let minimum = |fallback: bool| {
         let mut low = 0;
@@ -258,7 +259,7 @@ fn undefined_query_after_target_does_not_skip_original_markov_admission() {
     );
     let invalid = World::new_with_mode(&invalid, CheckMode::Kernel);
     let system = ModelSystem::new(invalid.subject().simulation).unwrap();
-    let item = probabilistic_claim_identity(invalid.claim("Likely")).unwrap();
+    let item = claim_identity(invalid.claim("Likely")).unwrap();
     assert!(
         fsl_replay::cyclic_mdp_probability_certificate_document(
             &system,
@@ -292,7 +293,7 @@ fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
         }
         let fixture = World::new_with_mode(&specification, CheckMode::Kernel);
         let system = ModelSystem::new(fixture.subject().simulation).unwrap();
-        let item = probabilistic_claim_identity(fixture.claim("Likely")).unwrap();
+        let item = claim_identity(fixture.claim("Likely")).unwrap();
         let claims = fixture.package.graph().probabilistic_model().claims();
         let result = fsl_replay::probability_proof_document(
             &system,

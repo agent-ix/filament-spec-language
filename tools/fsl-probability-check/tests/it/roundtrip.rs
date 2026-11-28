@@ -2,6 +2,7 @@
 //! Real EN-5 evidence crosses an operating-system process boundary and is
 //! admitted using production source/model/checker code in the child.
 
+use fsl_analyze::analyze::claim_identity;
 use base64::Engine;
 use std::io::Write;
 use std::path::Path;
@@ -193,7 +194,7 @@ fn proof_source_request(
         .exact_probabilistic
         .as_ref()
         .expect("a real EN-5 proof carries its checked certificate");
-    let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let item = claim_identity(claim).unwrap();
     let document_limits = ProbabilityDocumentLimits {
         bytes: 1_000_000,
         storage_bytes: 8_000_000,
@@ -403,7 +404,7 @@ fn replace_checked_source(request: &mut Value, source: &str) {
         .probabilistic_model()
         .claim("Likely")
         .unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let item = claim_identity(claim).unwrap();
     let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
     request["source"]["content"] = json!(source);
     request["byte_provision"][0][2] = json!(source.as_bytes());
@@ -629,7 +630,7 @@ fn claim_under(source: &str, model: &str) -> ObligationIdentity {
         .probabilistic_model()
         .claim("Likely")
         .unwrap();
-    let claimed = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let claimed = claim_identity(claim).unwrap();
     ObligationIdentity::new(
         claimed.node().clone(),
         Some(ModelIdentity::new(model.to_owned())),

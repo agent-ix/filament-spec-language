@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real bounded EN-5 documents checked by a separate qualified-core process.
 
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -315,7 +316,7 @@ fn requests_for(
     };
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
     let subject = checker(package, &simulation);
-    let binding = fsl_replay::claim_binding(&system, claim).unwrap();
+    let binding = claim_binding(&system, claim).unwrap();
     if let Some(over) = claim.over.as_ref() {
         if matches!(
             claim.form,
@@ -325,7 +326,7 @@ fn requests_for(
                 .as_ref()
                 .expect("a probability claim names its over instance");
             let context =
-                fsl_replay::probabilistic_formula_monitor_context(claim, Some(&binding.reference))
+                monitor_context(claim, Some(&binding.reference))
                     .unwrap();
             assert_eq!(context.binding[0].parameter, *over.node().unwrap());
             assert!(
@@ -364,7 +365,7 @@ fn requests_for(
         let evidence = token.evidence();
         assert_eq!(
             evidence.item,
-            fsl_replay::probabilistic_claim_identity(claim).unwrap()
+            claim_identity(claim).unwrap()
         );
         let fsl_replay::ProbabilityWitnessReplay::Reproduced(replayed) = subject
             .replay_witness(&evidence.item, evidence, &exact, &cancel)
@@ -384,7 +385,7 @@ fn requests_for(
     if documents.is_empty() {
         return (Vec::new(), record.settlement);
     }
-    let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let item = claim_identity(claim).unwrap();
     let wire = |(position, bytes): (usize, &[u8])| {
         json!({
             "source": {"authority":identity.authority, "identity":identity.identity, "content":source},
@@ -663,7 +664,7 @@ pub(super) fn check_kernel_document(
     };
     let subject = checker(checked.package(), &simulation);
     let claims = checked.package().graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(
+    let item = claim_identity(
         checked
             .package()
             .graph()
@@ -880,7 +881,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
             .probabilistic_model()
             .claim("Likely")
             .unwrap();
-        let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+        let item = claim_identity(claim).unwrap();
         let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
         stronger["item"] = identity.clone();
         let context = fsl_eval::automaton::StateContext {
@@ -1497,7 +1498,7 @@ fn replace_source_and_rebind_with_mode(
         .probabilistic_model()
         .claim("Likely")
         .unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let item = claim_identity(claim).unwrap();
     let identity = json!({"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     let mut certified: Value =
         serde_json::from_str(request["certificate"].as_str().unwrap()).unwrap();
@@ -1603,14 +1604,14 @@ fn replace_source_and_rebind_with_mode(
             emit: SpineLimits::default().package.emit(),
         };
         let system = fsl_eval::simulation::model::ModelSystem::new(simulation).unwrap();
-        let binding = fsl_replay::claim_binding(&system, claim).unwrap().unwrap();
-        let previous_context = fsl_replay::probabilistic_formula_monitor_context(
+        let binding = claim_binding(&system, claim).unwrap().unwrap();
+        let previous_context = monitor_context(
             previous_claim,
             Some(&binding.reference),
         )
         .unwrap();
         let context =
-            fsl_replay::probabilistic_formula_monitor_context(claim, Some(&binding.reference))
+            monitor_context(claim, Some(&binding.reference))
                 .unwrap();
         let mut previous_monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
             previous_formula.formula(),

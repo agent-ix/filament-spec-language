@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct infinite-trace proof documents cross a fresh core-only process.
+use fsl_analyze::analyze::claim_identity;
 use super::bounded::{alter_keys, document, key, mutate, proof, request, run};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
@@ -393,7 +394,7 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
     )
     .unwrap();
     let claims = checked.package().graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(&claims[0]).unwrap();
+    let item = claim_identity(&claims[0]).unwrap();
     let limits = ProbabilityDocumentLimits {
         bytes: 1_000_000,
         storage_bytes: 8_000_000,

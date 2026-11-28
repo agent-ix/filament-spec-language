@@ -58,8 +58,10 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
-use claim_subject::claim_binding;
-pub(crate) use claim_subject::claim_identity;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use claim_subject::{claim_binding, claim_identity};
+#[cfg(feature = "test-support")]
+pub use claim_subject::{claim_binding, claim_identity, monitor_context};
 #[cfg(feature = "test-support")]
 pub use fairness_records::fairness_records;
 #[cfg(feature = "test-support")]

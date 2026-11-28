@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite first-target reward proofs with cyclic continuations.
 
+use fsl_analyze::analyze::{admit_expected_reward_subject, claim_binding, claim_identity};
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
@@ -49,7 +50,7 @@ fn check(
     limits: ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
+    let item = claim_identity(world.claim("Cost")).unwrap();
     subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
@@ -136,7 +137,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
     assert_eq!(document.ranking[0].1, 0);
     let closed = World::new(&model("0", 0, "x.phase = 1", "<= 0", false));
     let system = ModelSystem::new(closed.subject().simulation).unwrap();
-    let binding = fsl_replay::claim_binding(&system, closed.claim("Cost"))
+    let binding = claim_binding(&system, closed.claim("Cost"))
         .unwrap()
         .unwrap();
     let raw = system
@@ -147,7 +148,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
         .unwrap()
         .0;
     let key = ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(closed.claim("Cost")).unwrap();
+    let item = claim_identity(closed.claim("Cost")).unwrap();
     let certificate = ExactProbabilityCertificate {
         values: vec![ExactProbabilityValue {
             state: key.clone(),
@@ -223,15 +224,8 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
         CheckMode::Kernel,
     );
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
     assert_eq!(
-        fsl_replay::admit_expected_reward_certificate_subject(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &item,
-            limits(),
-            &Cancel::new()
-        ),
+        admit_expected_reward_subject(&system, world.claim("Cost"), limits(), &Cancel::new()),
         Ok(())
     );
     let (_, document) = doc(&world);
@@ -247,7 +241,7 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
         ),
         CheckMode::Kernel,
     );
-    let item = fsl_replay::probabilistic_claim_identity(relevant.claim("Cost")).unwrap();
+    let item = claim_identity(relevant.claim("Cost")).unwrap();
     let mut document = document;
     document.identity = item.clone();
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
@@ -258,10 +252,9 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
     ));
     let relevant_system = ModelSystem::new(relevant.subject().simulation).unwrap();
     assert_eq!(
-        fsl_replay::admit_expected_reward_certificate_subject(
+        admit_expected_reward_subject(
             &relevant_system,
-            relevant.package.graph().probabilistic_model().claims(),
-            &item,
+            relevant.claim("Cost"),
             limits(),
             &Cancel::new()
         ),
@@ -323,7 +316,7 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
     ));
     let (bytes, _) = doc(&world);
     let subject = world.checker();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
+    let item = claim_identity(world.claim("Cost")).unwrap();
     for phase in [
         P::Unit,
         P::Original,
@@ -381,7 +374,7 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
 fn fallback_retains_the_same_cumulative_storage_quota() {
     let world = World::new(&model("1", 0, "x.phase = 1", "<= 2", true));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Cost")).unwrap();
+    let item = claim_identity(world.claim("Cost")).unwrap();
     let claims = world.package.graph().probabilistic_model().claims();
     let direct = |bytes| {
         let mut cap = limits();
@@ -410,13 +403,7 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
     cap.storage_bytes = low;
     assert!(
         matches!(
-            fsl_replay::admit_expected_reward_certificate_subject(
-                &system,
-                claims,
-                &item,
-                cap,
-                &Cancel::new(),
-            ),
+            admit_expected_reward_subject(&system, world.claim("Cost"), cap, &Cancel::new()),
             Err(ProbabilityDocumentError::Limit {
                 limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
                 ..
@@ -424,14 +411,10 @@ fn fallback_retains_the_same_cumulative_storage_quota() {
         ),
         "failed legacy attempt must consume the same quota as the stopped fallback"
     );
-    assert!(fsl_replay::admit_expected_reward_certificate_subject(
-        &system,
-        claims,
-        &item,
-        limits(),
-        &Cancel::new(),
-    )
-    .is_ok());
+    assert!(
+        admit_expected_reward_subject(&system, world.claim("Cost"), limits(), &Cancel::new())
+            .is_ok()
+    );
 }
 /// The Kernel world checks only function bodies under `Kernel`: the same
 /// possibly-zero `mod` written directly in the declared `probabilistic`

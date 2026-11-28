@@ -698,31 +698,6 @@ pub(super) fn member_shapes(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn admit_reward(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-) -> Result<(), ProbabilityDocumentError> {
-    reward_subject(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        identity,
-        meter,
-        storage,
-        &super::super::reward::RewardControl::new(cancel),
-    )
-    .map(|_| ())
-}
-
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn reward_subject(
     system: &ModelSystem<'_>,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Weighted long-run proofs checked from actual named draw rewards.
 
+use fsl_analyze::analyze::claim_identity;
 use super::long_run_certificate::{availability_with_claims, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
@@ -112,7 +113,7 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
     );
     forged.certificate.optimization = LongRunOptimization::Maximum;
     forged.certificate.identity =
-        fsl_replay::probabilistic_claim_identity(world.claim("Maximum")).unwrap();
+        claim_identity(world.claim("Maximum")).unwrap();
     assert_eq!(forged.certificate.components.len(), 1);
 
     let system = ModelSystem::new(world.subject().simulation).unwrap();
@@ -220,7 +221,7 @@ fn check(
     limits: ProbabilityDocumentLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let subject = world.checker();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+    let identity = claim_identity(world.claim(name)).unwrap();
     subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
@@ -252,7 +253,7 @@ fn rebound(
     );
     let mut rebound = document.clone();
     rebound.certificate.identity =
-        fsl_replay::probabilistic_claim_identity(world.claim(name)).unwrap();
+        claim_identity(world.claim(name)).unwrap();
     let bytes = write_weighted_long_run_probability_certificate(&rebound, limits(), &Cancel::new())
         .unwrap();
     let canonical =
@@ -506,9 +507,8 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
     use fsl_replay::{LongRunProbabilityPhase as Phase, PhaseProbe};
     let world = availability();
     let bytes = produce(&world, "Lower");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
     let subject = world.checker();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("Lower")).unwrap();
+    let identity = claim_identity(world.claim("Lower")).unwrap();
     for phase in [
         Phase::Admission,
         Phase::Key,
@@ -744,7 +744,7 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
         let world = World::new(&deferred_reward_model(transient, false));
         let system = ModelSystem::new(world.subject().simulation)
             .expect("object-domain reward is deferred by FR187 admission");
-        let identity = fsl_replay::probabilistic_claim_identity(world.claim("Fraction")).unwrap();
+        let identity = claim_identity(world.claim("Fraction")).unwrap();
         assert_eq!(
             fsl_replay::weighted_long_run_probability_certificate_document(
                 &system,
@@ -785,7 +785,7 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
         );
         let system = ModelSystem::new(world.subject().simulation)
             .expect("object-domain reward is deferred by FR187 admission");
-        let identity = fsl_replay::probabilistic_claim_identity(world.claim("Fraction")).unwrap();
+        let identity = claim_identity(world.claim("Fraction")).unwrap();
         assert!(matches!(
             fsl_replay::weighted_long_run_probability_certificate_document(
                 &system,
@@ -816,7 +816,7 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
     let source = "reward duration on Coin::drop = 1;\nprobabilistic Fraction using inf on M over (c: M::Coin) under Even on origin { long_run_fraction holds(c.v = 0) weighted by duration >= rational(1,2) }\n";
     let world = World::new(&prob_world::coin(source));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("Fraction")).unwrap();
+    let identity = claim_identity(world.claim("Fraction")).unwrap();
     assert!(
         matches!(fsl_replay::weighted_long_run_probability_certificate_document(&system,world.package.graph().probabilistic_model().claims(),&identity,vec![],vec![],limits(),&Cancel::new()),Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
     );

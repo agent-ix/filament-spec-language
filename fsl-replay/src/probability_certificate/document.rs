@@ -1864,33 +1864,6 @@ fn target_keys(graph: &CheckerGraph) -> Vec<ProbabilityProductKey> {
         .collect()
 }
 
-/// Admit an expected-reward subject before an engine invokes its general
-/// solver. This independently checks the eligible acyclic, cyclic DTMC or
-/// cyclic MDP profile, actual costs, units and targets under caller controls. It grants no
-/// certificate acceptance and computes no expected value.
-pub fn admit_expected_reward_certificate_subject(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<(), ProbabilityDocumentError> {
-    if !matches!(
-        &bind_claim(claims, item, cancel)?.form,
-        ProbForm::ExpectedReward { .. }
-    ) {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    admit_reward_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        fsl_foundation::IdentityLimits::default(),
-    )
-}
-
 fn legacy_reward_may_retry(error: &ProbabilityDocumentError) -> bool {
     matches!(
         error,
@@ -1902,97 +1875,6 @@ fn legacy_reward_may_retry(error: &ProbabilityDocumentError) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn admit_reward_with_identity(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
-) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    let mut storage = 0;
-    match subject_graph_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        identity,
-        false,
-        false,
-        None,
-        &mut meter,
-        &mut storage,
-        &super::reward::RewardControl::new(cancel),
-    ) {
-        Ok(_) => Ok(()),
-        Err(error) if legacy_reward_may_retry(&error) => {
-            match subject_graph_with_identity(
-                system,
-                claims,
-                item,
-                limits,
-                cancel,
-                identity,
-                true,
-                false,
-                None,
-                &mut meter,
-                &mut storage,
-                &super::reward::RewardControl::new(cancel),
-            ) {
-                Ok(_) => Ok(()),
-                Err(error) if legacy_reward_may_retry(&error) => {
-                    let stopped_predicate_failed = matches!(
-                        &error,
-                        ProbabilityDocumentError::UndefinedPredicate(_)
-                    ) || matches!(&error, ProbabilityDocumentError::Build(issue)
-                                if matches!(issue.as_ref(), crate::ExactProbBuildIssue::Predicate(_)));
-                    match mdp::admit_reward(
-                        system,
-                        claims,
-                        item,
-                        limits,
-                        cancel,
-                        identity,
-                        &mut meter,
-                        &mut storage,
-                    ) {
-                        // An inapplicable profile must not erase a predicate failure
-                        // already observed by the stopped traversal.
-                        Err(ProbabilityDocumentError::Unsupported) if stopped_predicate_failed => {
-                            Err(error)
-                        }
-                        result => result,
-                    }
-                }
-                Err(error) => Err(error),
-            }
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// Qualify the actual reward subject route with an explicit owner identity ceiling.
-#[cfg(feature = "test-support")]
-pub fn admit_expected_reward_certificate_subject_with_identity(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
-) -> Result<(), ProbabilityDocumentError> {
-    if !matches!(
-        &bind_claim(claims, item, cancel)?.form,
-        ProbForm::ExpectedReward { .. }
-    ) {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    admit_reward_with_identity(system, claims, item, limits, cancel, identity)
-}
-
 /// Qualify cyclic eventual admission with the real owner identity ceiling.
 #[cfg(feature = "test-support")]
 pub fn admit_cyclic_eventual_certificate_subject_with_identity(
