@@ -3267,7 +3267,8 @@ impl TimedPosition {
         &self.stamp
     }
 
-    /// The step that reached the position; `None` at position 0.
+    /// The step that reached the position; `None` at position 0 and at a
+    /// tick source's stutter position.
     pub fn step(&self) -> Option<&GuardedStep> {
         self.step.as_ref()
     }
@@ -3321,6 +3322,13 @@ impl TimedBehaviour {
         self.positions
             .last()
             .expect("a behaviour always holds its initial position")
+    }
+
+    /// Append the position `state` stamped `stamp`, reached by `step`, or by
+    /// no step for a tick source's stutter position. The caller has taken
+    /// the move, so no admissibility is checked here.
+    pub(crate) fn push(&mut self, state: TimedState, stamp: Rational, step: Option<GuardedStep>) {
+        self.positions.push(TimedPosition { state, stamp, step });
     }
 
     /// Delay by `delay`, then take the step `transition`.

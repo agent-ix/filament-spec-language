@@ -6,7 +6,7 @@
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
-    sample_timed_from, PredicateReading, TimedRaceStop, TimedSample, TimedSampleEnd,
+    sample_timed_from, PredicateReading, TimedPosition, TimedRaceStop, TimedSample, TimedSampleEnd,
     TimedSampleStop, TimedState, TimedStop,
 };
 use fsl_eval::simulation::{ChoicePoint, SampledStep};
@@ -181,7 +181,12 @@ impl Shared<'_, '_, '_> {
         locus: UndefinedLocus,
     ) -> Result<UndefinedSite, SampleHalt> {
         // A dense idle tail's stutter positions repeat the last state.
-        let state = run.states.get(position).unwrap_or(&run.state);
+        let state = run
+            .run
+            .positions()
+            .get(position)
+            .unwrap_or_else(|| run.run.last())
+            .state();
         Ok(UndefinedSite {
             position: u64::try_from(position).map_err(|_| broken())?,
             state_key: self
@@ -206,8 +211,8 @@ impl Shared<'_, '_, '_> {
         binding: usize,
         reads: &[(UndefinedLocus, &CheckedPredicate)],
     ) -> Result<Truths, SampleHalt> {
-        let state = run.states.get(position).ok_or_else(broken)?;
-        let stamp = run.stamps.get(position).ok_or_else(broken)?;
+        let at = run.run.positions().get(position).ok_or_else(broken)?;
+        let (state, stamp) = (at.state(), at.stamp());
         let over = self
             .bindings
             .get(binding)
@@ -272,7 +277,7 @@ impl Shared<'_, '_, '_> {
         ];
         let (mut from, mut until) = (Vec::new(), Vec::new());
         let mut undefined = None;
-        for position in 0..run.states.len() {
+        for position in 0..run.run.positions().len() {
             let truths = match self.truths_at(&run, position, binding, &reads)? {
                 Ok(truths) => truths,
                 Err(evaluation) => {
@@ -291,7 +296,13 @@ impl Shared<'_, '_, '_> {
         let timed = match &undefined {
             Some(_) if from.is_empty() => None,
             Some(_) => Some(TimedTrace::new(
-                run.stamps.get(..from.len()).ok_or_else(broken)?.to_vec(),
+                run.run
+                    .positions()
+                    .get(..from.len())
+                    .ok_or_else(broken)?
+                    .iter()
+                    .map(|position| position.stamp().clone())
+                    .collect(),
             )),
             None => Some(run.timed_trace()),
         };
@@ -313,7 +324,7 @@ impl Shared<'_, '_, '_> {
                         for step in &run.steps {
                             rewards.push(magnitude(step, name)?);
                         }
-                        rewards.resize(run.states.len(), zero());
+                        rewards.resize(run.run.positions().len(), zero());
                         timed_accumulate(
                             &timed, origin, &from, &until, &rewards, horizon, &mut meter,
                         )
@@ -367,8 +378,8 @@ impl Shared<'_, '_, '_> {
             UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
             &fraction.predicate,
         )];
-        let mut holds = Vec::with_capacity(run.states.len());
-        for position in 0..run.states.len() {
+        let mut holds = Vec::with_capacity(run.run.positions().len());
+        for position in 0..run.run.positions().len() {
             match self.truths_at(&run, position, binding, &reads)? {
                 Ok(truths) => holds.push(truths.first().copied().ok_or_else(broken)?),
                 Err(undefined) => return Ok(drawn(run, Sample::Undefined(*undefined))),
@@ -407,11 +418,11 @@ impl Shared<'_, '_, '_> {
                     | TimedSampleEnd::TimeLock { .. } => None,
                 };
                 let leaving: Vec<&SampledStep> = run.steps.iter().chain(crossing).collect();
-                let mut weights = Vec::with_capacity(run.states.len());
+                let mut weights = Vec::with_capacity(run.run.positions().len());
                 for step in leaving {
                     weights.push(magnitude(step, name)?);
                 }
-                weights.resize(run.states.len(), zero());
+                weights.resize(run.run.positions().len(), zero());
                 timed_weighted_fraction(&timed, origin, &holds, &weights, horizon, &mut meter)
             }
             Some(Weighting::Delay) => {
@@ -424,12 +435,17 @@ impl Shared<'_, '_, '_> {
                 None => Sample::Fraction(UnitFraction::try_from(value).map_err(|_| broken())?),
             },
             MeasureReading::NoWeight => {
-                let position = run.states.len().checked_sub(1).ok_or_else(broken)?;
+                let position = run
+                    .run
+                    .positions()
+                    .len()
+                    .checked_sub(1)
+                    .ok_or_else(broken)?;
                 Sample::Undefined(UndefinedEvaluation {
                     site: self.site(
                         &run,
                         position,
-                        &run.stamp,
+                        run.run.last().stamp(),
                         UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
                     )?,
                     cause: UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero),
@@ -446,7 +462,9 @@ impl Shared<'_, '_, '_> {
     /// The timed state at the first position of `run`'s idle tail.
     fn tail_state(&self, run: &TimedSample) -> Result<fsl_eval::simulation::StateKey, SampleHalt> {
         let timed = self.timed_system.as_ref().ok_or_else(broken)?;
-        timed.state_key(&run.state).map_err(|_| broken())
+        timed
+            .state_key(run.run.last().state())
+            .map_err(|_| broken())
     }
 
     /// A timed formula over the positions of its window. A delay is not a
@@ -476,7 +494,8 @@ impl Shared<'_, '_, '_> {
         // With no temporal operator inside another, a completion reads as the
         // choice of which interval pieces hold a stutter position.
         let end = run.window_end.as_ref().ok_or_else(broken)?;
-        let Some(pieces) = idle_tail_stutters(formula.formula(), &run.stamp, end) else {
+        let Some(pieces) = idle_tail_stutters(formula.formula(), run.run.last().stamp(), end)
+        else {
             return Err(SampleHalt::IdleTailUndecided(IdleTailUndecided {
                 state: self.tail_state(&run)?,
                 reason: IdleTailReason::TimedFormula,
@@ -519,10 +538,10 @@ impl Shared<'_, '_, '_> {
         formula: &CheckedTemporalFormula,
         stutters: &[&Rational],
     ) -> Result<Sample, SampleHalt> {
-        let end = run.window_end.as_ref().ok_or_else(broken)?;
-        let mut stamps = run.stamps.clone();
-        stamps.extend(stutters.iter().map(|stamp| (*stamp).clone()));
-        let timed = TimedTrace::through(stamps.clone(), end.clone()).map_err(|_| broken())?;
+        if run.window_end.is_none() {
+            return Err(broken());
+        }
+        let timed = run.completion(stutters).map_err(|_| broken())?;
         let over = self
             .bindings
             .get(binding)
@@ -537,7 +556,11 @@ impl Shared<'_, '_, '_> {
             ))
         };
         let mut letters = FormulaLetters(|atom: FormulaNodeId, position: usize| {
-            let state = run.states.get(position).unwrap_or(&run.state);
+            let state = run
+                .run
+                .positions()
+                .get(position)
+                .map_or_else(|| run.run.last().state(), TimedPosition::state);
             let Some(predicate) = formula.condition(atom.index()) else {
                 failure = Some(broken());
                 return unread();
@@ -584,7 +607,7 @@ impl Shared<'_, '_, '_> {
             TemporalOutcome::Violated { .. } => Sample::Event(false),
             TemporalOutcome::Undefined(undefined) => {
                 let (position, atom) = first_undefined.ok_or_else(broken)?;
-                let stamp = stamps.get(position).ok_or_else(broken)?;
+                let stamp = timed.stamps().get(position).ok_or_else(broken)?;
                 Sample::Undefined(UndefinedEvaluation {
                     site: self.site(run, position, stamp, UndefinedLocus::Atom(atom))?,
                     cause: undefined.cause,

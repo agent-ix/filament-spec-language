@@ -7,7 +7,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::check::{DelayDistribution, Workload};
 use ix_trace_rs::implements;
 
-use super::{GuardedStep, TimedState, TimedStop, TimedSystem};
+use super::{GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint};
 use crate::simulation::model::TransitionId;
 use crate::simulation::sampled::{
@@ -31,6 +31,8 @@ pub struct TimedRaceStep {
     pub probability: Rational,
     /// The choice indices used to select its delay and tie position.
     pub choices: Vec<u32>,
+    /// The enabled step taken, the one the reached position records.
+    pub(crate) guarded: GuardedStep,
 }
 
 /// One stochastic race result at a timed state.
@@ -121,18 +123,13 @@ pub struct TimedSample {
     pub trace: u64,
     /// The canonical key of the initial timed state.
     pub start: StateKey,
-    /// The sampled steps, including each exact delay.
-    pub steps: Vec<SampledStep>,
-    /// Timed positions, initial position first, aligned with `stamps`: the
+    /// The run's positions (ADR-038 RL-1), initial position first: the
     /// post-state of each step, then a tick source's stutter positions
     /// stamped within the window. A delay is not a position.
-    pub states: Vec<TimedState>,
-    /// Exact absolute time stamp of each state.
-    pub stamps: Vec<Rational>,
-    /// The last position's timed state.
-    pub state: TimedState,
-    /// The last position's time stamp.
-    pub stamp: Rational,
+    pub run: TimedBehaviour,
+    /// The sampled steps, including each exact delay; step `i` reaches
+    /// position `i + 1`.
+    pub steps: Vec<SampledStep>,
     /// The last time stamp the window admits, or `None` where no position
     /// started it.
     pub window_end: Option<Rational>,
@@ -260,8 +257,7 @@ pub fn sample_timed_from(
     let mut state = initial.clone();
     let mut stamp = zero();
     let mut steps = Vec::new();
-    let mut states = vec![state.clone()];
-    let mut stamps = vec![stamp.clone()];
+    let mut run = TimedBehaviour::new(state.clone());
     let mut window_end = starts(&state).then(|| within.clone());
     let ticking = system.tick_period();
     let positions = |steps: &Vec<SampledStep>| u64::try_from(steps.len()).unwrap_or(u64::MAX);
@@ -274,17 +270,20 @@ pub fn sample_timed_from(
             };
             // A tick subject admits no delay of its own: its terminal states
             // stutter (FSpec FR-420 "Tick subjects") and are no time-lock.
-            let Some((step, next, advance)) = tick_step(system, &state, workload, step_at)? else {
+            let Some((step, guarded, next, advance)) =
+                tick_step(system, &state, workload, step_at)?
+            else {
                 if let (Some(period), Some(end)) = (ticking, &window_end) {
                     let mut stutter = stamp.add(period);
                     while stutter <= *end {
-                        if u64::try_from(states.len()).unwrap_or(u64::MAX) > max_sample_steps {
+                        if u64::try_from(run.positions().len()).unwrap_or(u64::MAX)
+                            > max_sample_steps
+                        {
                             return Err(TimedSampleStop::MaxSampleSteps);
                         }
-                        states.push(state.clone());
-                        stamps.push(stutter.clone());
-                        stamp = stutter.clone();
-                        stutter = stutter.add(period);
+                        let next = stutter.add(period);
+                        run.push(state.clone(), stutter, None);
+                        stutter = next;
                     }
                 }
                 break TimedSampleEnd::Complete;
@@ -299,8 +298,7 @@ pub fn sample_timed_from(
             steps.push(step);
             state = next;
             stamp = next_stamp;
-            states.push(state.clone());
-            stamps.push(stamp.clone());
+            run.push(state.clone(), stamp.clone(), Some(guarded));
             if window_end.is_none() && starts(&state) {
                 window_end = Some(stamp.add(within));
             }
@@ -341,8 +339,7 @@ pub fn sample_timed_from(
             steps.push(step);
             state = race_step.state;
             stamp = next_stamp;
-            states.push(state.clone());
-            stamps.push(stamp.clone());
+            run.push(state.clone(), stamp.clone(), Some(race_step.guarded));
             if window_end.is_none() && starts(&state) {
                 window_end = Some(stamp.add(within));
             }
@@ -371,11 +368,8 @@ pub fn sample_timed_from(
     Ok(TimedSample {
         trace: at.trace,
         start,
+        run,
         steps,
-        states,
-        stamps,
-        state,
-        stamp,
         window_end,
         end,
     })
@@ -481,9 +475,28 @@ impl TimedSample {
     ///
     /// As [`TimedTrace::through`], for a run whose stamps are not a trace.
     pub fn timed_trace(&self) -> Result<TimedTrace, TemporalRefusal> {
+        self.completion(&[])
+    }
+
+    /// The run's positions followed by stutter positions of its last state at
+    /// `stutters`, in ascending order: one completion of a dense idle tail
+    /// (FSpec FR-420 "Windows on an idle tail"), complete through the
+    /// window's end. With no stutters it is [`Self::timed_trace`].
+    ///
+    /// # Errors
+    ///
+    /// As [`TimedTrace::through`], for stamps that are not a trace.
+    pub fn completion(&self, stutters: &[&Rational]) -> Result<TimedTrace, TemporalRefusal> {
+        let stamps: Vec<Rational> = self
+            .run
+            .positions()
+            .iter()
+            .map(|position| position.stamp().clone())
+            .chain(stutters.iter().map(|stamp| (*stamp).clone()))
+            .collect();
         match &self.window_end {
-            Some(end) => TimedTrace::through(self.stamps.clone(), end.clone()),
-            None => TimedTrace::new(self.stamps.clone()),
+            Some(end) => TimedTrace::through(stamps, end.clone()),
+            None => TimedTrace::new(stamps),
         }
     }
 
@@ -522,15 +535,16 @@ pub fn step_rewards(
 }
 
 /// One step of a tick subject from `state`: FR-408's scheduler draw and
-/// random parameters over the identities the clocks enable, the reached
-/// timed state and the time it advances. `None` at an idle tail.
+/// random parameters over the identities the clocks enable, the enabled step
+/// taken, the reached timed state and the time it advances. `None` at an
+/// idle tail.
 #[implements("FR-254-AC-6")]
 fn tick_step(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
     workload: &Workload,
     at: StepAt,
-) -> Result<Option<(SampledStep, TimedState, Rational)>, TimedSampleStop> {
+) -> Result<Option<(SampledStep, GuardedStep, TimedState, Rational)>, TimedSampleStop> {
     let successors = system.steps(state).map_err(TimedRaceStop::Timed)?;
     let model = system.model_system();
     let mut actions = model
@@ -575,7 +589,7 @@ fn tick_step(
         probability: taken.probability,
         rewards: taken.rewards,
     };
-    Ok(Some((sampled, next, advance)))
+    Ok(Some((sampled, step, next, advance)))
 }
 
 struct Candidate {
@@ -801,6 +815,7 @@ pub fn sample_timed_race(
             state: reached.clone(),
             probability: factor,
             choices: candidate.choices,
+            guarded: candidate.step,
         });
         current = reached;
     }
