@@ -38,7 +38,7 @@ use super::encode::{value_enc, values_equal, Typing};
 use super::frames::{identity_bytes, text_of};
 use super::input::PackageRewards;
 use super::walk::{exhausted, expand_enabled, stop};
-use super::{refused, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, BROKEN};
+use super::{refused, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::simulation::StateKey;
 use crate::value::ProjectedReward;
@@ -858,16 +858,17 @@ impl ModelSystem<'_> {
                 filament_exact::LimitKind::WorkUnits,
             )));
         }
-        let undefined = expansion
-            .findings
-            .iter()
-            .find_map(ModelFinding::undefined_contract);
-        if undefined.is_some()
-            || expansion
-                .findings
-                .iter()
-                .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
-        {
+        if let Some(classified) = super::guard_stop(&expansion.findings) {
+            // A model expansion records no protocol finding.
+            let undefined = match classified {
+                super::GuardStop::Undefined(super::UndefinedSite::Contract(contract)) => {
+                    Some(contract)
+                }
+                super::GuardStop::Undefined(super::UndefinedSite::Protocol { .. }) => {
+                    return Err(stop(BROKEN));
+                }
+                super::GuardStop::Refused => None,
+            };
             let key = match key_policy {
                 Some(policy) => policy.key(self, state.state())?,
                 None => self.canonical_state_key(state).map_err(|_| stop(BROKEN))?,
