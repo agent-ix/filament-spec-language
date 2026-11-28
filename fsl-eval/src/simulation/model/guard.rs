@@ -10,6 +10,8 @@
 //! the FR-1051 B-6 trusted base (`fsl_eval::simulation::model`): a producer
 //! and a checker may both name it.
 
+use ix_trace_rs::implements;
+
 use super::{ModelFinding, UndecidedSuccessor, UndefinedContract};
 use crate::temporal::UndefinedCause;
 
@@ -42,6 +44,7 @@ pub enum GuardStop {
 /// evaluated undefined (a contract conjunction first within a finding, then
 /// a protocol expression); else [`GuardStop::Refused`] when any finding is a
 /// refused conjunction or expression; else `None`.
+#[implements("FR-187-AC-7", "FR-187-AC-8")]
 pub fn guard_stop(findings: &[ModelFinding]) -> Option<GuardStop> {
     let undefined = findings.iter().find_map(|finding| {
         if let Some(contract) = finding.undefined_contract() {
@@ -75,6 +78,8 @@ mod tests {
     use filament_exact::Undefined;
     use filament_semantic_value::model_transition::ModelTransition;
     use quire_canonical::Limits;
+
+    use ix_trace_rs::trace;
 
     use super::*;
     use crate::simulation::model::ClauseOutcome;
@@ -120,12 +125,14 @@ mod tests {
 
     /// No finding, and a finding that is neither undefined nor refused,
     /// classify as none.
+    #[trace("FR-187-AC-8")]
     #[test]
     fn no_finding_is_no_stop() {
         assert_eq!(guard_stop(&[]), None);
     }
 
     /// Only a refused conjunction is `Refused`.
+    #[trace("FR-187-AC-8")]
     #[test]
     fn a_refused_conjunction_alone_is_refused() {
         assert_eq!(guard_stop(&[refused_clause("A")]), Some(GuardStop::Refused));
@@ -133,6 +140,7 @@ mod tests {
 
     /// Only an undefined conjunction is `Undefined`, naming its clause, the
     /// transition (a precondition) and the cause.
+    #[trace("FR-187-AC-7")]
     #[test]
     fn an_undefined_conjunction_alone_is_undefined() {
         assert_eq!(
@@ -149,6 +157,7 @@ mod tests {
 
     /// Undefined takes precedence over refused in either order, and the
     /// first undefined one is named.
+    #[trace("FR-187-AC-7")]
     #[test]
     fn undefined_beats_refused_in_either_order() {
         for findings in [
@@ -175,6 +184,7 @@ mod tests {
     /// A protocol expression with no value is `Undefined(Protocol)`, a
     /// refused one `Refused`; the order of the findings decides which
     /// undefined one is first.
+    #[trace("FR-187-AC-7", "FR-187-AC-8")]
     #[test]
     fn protocol_expressions_classify_like_contracts() {
         let undefined = protocol("n", ClauseOutcome::KernelUndefined(DIVISION));
@@ -201,6 +211,7 @@ mod tests {
     }
 
     /// `UndecidedSuccessor::stop` reads its `undefined` field.
+    #[trace("FR-187-AC-7", "FR-187-AC-8")]
     #[test]
     fn an_undecided_successor_stops_by_its_undefined_field() {
         let key = crate::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());

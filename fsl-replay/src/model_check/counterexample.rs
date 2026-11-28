@@ -701,6 +701,7 @@ mod tests {
 
     /// `undefined_finding` over `guard_stop` equals the earlier rule on every
     /// order of an undefined and a refused contract and protocol finding.
+    #[trace("FR-187-AC-7")]
     #[test]
     fn undefined_finding_is_unchanged_over_guard_stop() {
         use fsl_eval::simulation::model::ClauseOutcome;
