@@ -220,9 +220,15 @@ fn false_initial_state_remains_one_minimal_across_seeds() {
 /// A direct request for a clause every case passes, over a model bounded so
 /// that fifty cases cover it: the exit code and the result document.
 pub(crate) fn passing_model_based_run() -> (u8, Value) {
-    let unit = format!(
-        "{MODEL_HEADER}invariant Always using v on Config::ConfigVersion at current {{ true }}\n"
-    );
+    model_based_run_of(
+        "invariant Always using v on Config::ConfigVersion at current { true }\n",
+        "Always",
+    )
+}
+
+/// The same bounded model run for `clause` of `clauses`.
+pub(crate) fn model_based_run_of(clauses: &str, clause: &str) -> (u8, Value) {
+    let unit = format!("{MODEL_HEADER}{clauses}");
     let mut domain_package: Value =
         serde_json::from_str(spine::DOMAIN_PACKAGE).expect("the shared model is JSON");
     let version_number = domain_package["types"]
@@ -245,7 +251,7 @@ pub(crate) fn passing_model_based_run() -> (u8, Value) {
         (
             "model_based_test",
             json!({
-        "clause": "Always", "seed": 7, "max_cases": 50, "max_trace_length": 4,
+        "clause": clause, "seed": 7, "max_cases": 50, "max_trace_length": 4,
         "initial": "spine-snapshot.json"}),
         ),
         Some(domain_package.as_bytes()),

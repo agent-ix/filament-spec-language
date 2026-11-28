@@ -490,6 +490,35 @@ impl<'de> Deserialize<'de> for TraceCounterexample {
     }
 }
 
+/// An FSpec FR-485 `contract-counterexample` document. The strict reader
+/// accepts the object whose `type` is `contract-counterexample` and whose
+/// members are exactly the table's.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ContractCounterexample(pub serde_json::Value);
+
+impl<'de> Deserialize<'de> for ContractCounterexample {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let document = serde_json::Value::deserialize(deserializer)?;
+        let members = document.as_object().ok_or_else(|| {
+            serde::de::Error::custom("counterexample: a contract counterexample is an object")
+        })?;
+        let exact = ["type", "obligation", "violated", "bound", "executions"];
+        if members.len() != exact.len() || exact.iter().any(|name| !members.contains_key(*name)) {
+            return Err(serde::de::Error::custom(
+                "counterexample: a contract counterexample has exactly type, obligation, violated, bound and executions",
+            ));
+        }
+        if members["type"] != "contract-counterexample" {
+            return Err(serde::de::Error::custom("counterexample: type"));
+        }
+        Ok(Self(document))
+    }
+}
+
 /// The only `type` of an assignments counterexample.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -527,6 +556,8 @@ pub enum Counterexample {
     Assignments(AssignmentsCounterexample),
     /// A trace over a model.
     Trace(TraceCounterexample),
+    /// An FR-485 contract counterexample of an operation contract clause.
+    Contract(ContractCounterexample),
 }
 
 /// A member that is `null` when the exploration did not run and omitted for a

@@ -54,7 +54,7 @@ pub use model_based_test::{
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
     ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedCounterexample,
     ModelBasedCoverage, ModelBasedPartitionCoverage, ModelBasedProvenance,
-    ModelBasedRetainedDisposition, ModelBasedTraceEvidence, ModelBasedRunLimits, ModelBasedSizeBoundedRoot,
+    ModelBasedContract, ModelBasedContractEvidence, ModelBasedRetainedDisposition, ModelBasedTraceEvidence, ModelBasedRunLimits, ModelBasedSizeBoundedRoot,
     ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts, ModelBasedTestDefect,
     ModelBasedTestDiscardCount, ModelBasedTestDiscardReason, ModelBasedTestError,
     ModelBasedTestEvidence, ModelBasedTestRecord, ModelBasedTestRefusal, ModelBasedTestRequest,
@@ -2086,6 +2086,45 @@ impl<'a> ModelSystem<'a> {
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<u8>, ModelKeyError> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
+    }
+
+    /// FSpec FR-485 "Counterexample": the FR-181 typed value of the model
+    /// state as the context object's `record`, named by the object type's
+    /// declaration identity, one entry per declared field in declaration
+    /// order. `None` when `receiver` is no object of `state` or a value has
+    /// no canonical form.
+    pub fn contract_state_record(
+        &self,
+        state: &ModelSimState,
+        receiver: &ObjectReference,
+    ) -> Option<serde_json::Value> {
+        let object = state
+            .state()
+            .populations
+            .values()
+            .find_map(|objects| objects.get(receiver.object().as_str()))?;
+        encode::canonical_json(&encode::object_enc(
+            &self.model,
+            object,
+            self.typing(),
+            &|_| None,
+        ))
+    }
+
+    /// The declaration identity text of each parameter of the operation
+    /// `name` declared by `declaring`, in declaration order.
+    pub fn operation_parameter_identities(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+    ) -> Option<Vec<String>> {
+        let owner = self.model.type_key(declaring.clone())?;
+        self.model
+            .operation_declaration(owner, name)?
+            .parameters
+            .iter()
+            .map(|parameter| encode::declaration_identity_text(&parameter.key))
+            .collect()
     }
 
     /// The operation text a transition of `operation` carries (FR-181): the

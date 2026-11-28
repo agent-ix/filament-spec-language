@@ -7,7 +7,7 @@ use std::ops::Deref;
 
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType,
+    EffectiveId, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -208,6 +208,45 @@ pub struct ModelBasedTraceEvidence {
     /// stutter step (the trace ended at a terminal state and the clause is
     /// false on that lasso).
     pub terminal_stutter: bool,
+    /// The FR-485 execution a refuted contract clause names; `None` for a
+    /// state or temporal clause.
+    pub contract: Option<ModelBasedContract>,
+}
+
+/// What a refuted operation contract clause gives the FR-485 record.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ModelBasedContract {
+    /// The evidence the FR-485 counterexample is written from.
+    Written(ModelBasedContractEvidence),
+    /// A refutation FSpec FR-190 and FR-485 do not give a counterexample
+    /// form for here; the writer refuses it, naming this reason.
+    Unwritten(&'static str),
+}
+
+/// What FSpec FR-485 "Counterexample" writes of one refuted operation
+/// contract clause: the obligation and its one execution, the states
+/// already spelled as FR-181 typed `record` values.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelBasedContractEvidence {
+    /// The obligation the clause kind gives: `postcondition`.
+    pub obligation: &'static str,
+    /// The operation's declaring type and name.
+    pub operation: (EffectiveId, String),
+    /// The operation's `state`/`operation_anchor` node, set by the entry
+    /// point that holds the checked package.
+    pub operation_anchor: Option<NodeKey>,
+    /// The clause's `claim` occurrence origin, the one the contract checker
+    /// writes in `violated`, set with the anchor.
+    pub claim: Option<filament_exact::Origin>,
+    /// The pre-state's typed `record`.
+    pub pre_state: serde_json::Value,
+    /// One `(parameter declaration identity text, typed value)` per
+    /// parameter in order.
+    pub arguments: Vec<(String, serde_json::Value)>,
+    /// The typed result, `None` for an operation with no result.
+    pub result: Option<serde_json::Value>,
+    /// The post-state's typed `record`.
+    pub post_state: serde_json::Value,
 }
 
 /// The first value-bound cut: the shortest enabled prefix, in canonical step
@@ -595,6 +634,23 @@ pub fn run_model_based_test(
 ) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
     let mut record = run_selected_clause(package, request, admission, cancel)?;
     record.clause_node.clone_from(&request.clause);
+    let clause_node = record.clause_node.clone();
+    if let Some(ModelBasedContract::Written(contract)) = record
+        .trace_evidence
+        .as_mut()
+        .and_then(|evidence| evidence.contract.as_mut())
+    {
+        let (declaring, name) = &contract.operation;
+        contract.claim = package
+            .graph()
+            .state_clauses()
+            .iter()
+            .find(|clause| Some(&clause.identity()) == clause_node.as_ref())
+            .map(|clause| clause.claim().clone());
+        contract.operation_anchor = package
+            .graph()
+            .operation_anchor_of(declaring.clone(), name);
+    }
     Ok(record)
 }
 
@@ -2245,6 +2301,7 @@ fn run_model_based_contract_clause(
         ));
     }
     let stops = RunStops::default();
+    let detail = RefCell::new(None);
     let partitions = match contract_partition_cases(
         system,
         clause,
@@ -2285,8 +2342,8 @@ fn run_model_based_contract_clause(
         Some(partitions),
         None,
         &stops,
-        &RefCell::new(None),
-        |trace, _| contract_result(system, clause, &identity, trace, &stops),
+        &detail,
+        |trace, _| contract_result(system, clause, &identity, trace, &stops, &detail),
     )
 }
 
@@ -2865,6 +2922,7 @@ fn contract_result(
     identity: &NodeKey,
     trace: &ModelTrace,
     stops: &RunStops,
+    detail: &RefCell<Option<ModelBasedTraceEvidence>>,
 ) -> Result<CaseResult, ModelBasedTestError> {
     let Some((_, states)) = super::rebuild_model_trace(
         system,
@@ -2906,6 +2964,11 @@ fn contract_result(
             for case in cases {
                 evaluated = true;
                 if case.undecided.is_some() {
+                    if !undefined {
+                        detail.replace(Some(precondition_evidence(
+                            system, trace, declaring, operation, state, &case,
+                        )?));
+                    }
                     undefined = true;
                 }
             }
@@ -3021,6 +3084,16 @@ fn contract_result(
                 if cases.undecided.iter().any(|undecided| {
                     undecided.transition == step.transition && undecided.clause == clause.name
                 }) {
+                    if failure.is_none() {
+                        detail.replace(Some(ModelBasedTraceEvidence {
+                            initial_state: initial_state_index(system, trace)?,
+                            over: None,
+                            terminal_stutter: false,
+                            contract: Some(ModelBasedContract::Unwritten(
+                                "an undefined postcondition has no FR-485 counterexample obligation in FR-190",
+                            )),
+                        }));
+                    }
                     failure.get_or_insert_with(|| "undefined-postcondition".to_owned());
                     continue;
                 }
@@ -3041,6 +3114,17 @@ fn contract_result(
                     clause_holds |= candidate_key == post_key;
                 }
                 if !clause_holds {
+                    if failure.is_none() {
+                        detail.replace(Some(contract_evidence(
+                            system,
+                            trace,
+                            declaring,
+                            operation,
+                            step,
+                            &states[index],
+                            &states[index + 1],
+                        )?));
+                    }
                     failure.get_or_insert_with(|| "postcondition-false".to_owned());
                 }
             }
@@ -3059,6 +3143,104 @@ fn contract_result(
         CaseResult::Discard(ModelBasedTestDiscardReason::InvariantFalse)
     } else {
         CaseResult::Discard(ModelBasedTestDiscardReason::NoCheckPoint)
+    })
+}
+
+/// FSpec FR-485 "Counterexample" for the refuted `postcondition` at `step`:
+/// the pre- and post-state as FR-181 typed `record` values, the arguments
+/// beside their parameter declarations and the typed result.
+fn contract_evidence(
+    system: &ModelSystem<'_>,
+    trace: &ModelTrace,
+    declaring: &EffectiveId,
+    operation: &str,
+    step: &crate::simulation::trace::Step<ModelTransition>,
+    pre: &ModelSimState,
+    post: &ModelSimState,
+) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
+    let receiver = step
+        .transition
+        .receiver()
+        .and_then(super::encode::parse_reference)
+        .ok_or(ModelBasedTestError::Coverage)?;
+    let record = |state: &ModelSimState| {
+        system
+            .contract_state_record(state, &receiver)
+            .ok_or(ModelBasedTestError::Coverage)
+    };
+    let parameters = system
+        .operation_parameter_identities(declaring, operation)
+        .ok_or(ModelBasedTestError::Coverage)?;
+    let arguments = parameters
+        .into_iter()
+        .zip(step.transition.arguments())
+        .map(|(parameter, text)| {
+            serde_json::from_str(text)
+                .map(|value| (parameter, value))
+                .map_err(|_| ModelBasedTestError::Coverage)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let result = post
+        .reached_by()
+        .and_then(|effect| effect.result.as_deref())
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|_| ModelBasedTestError::Coverage)?;
+    Ok(ModelBasedTraceEvidence {
+        initial_state: initial_state_index(system, trace)?,
+        over: None,
+        terminal_stutter: false,
+        contract: Some(ModelBasedContract::Written(ModelBasedContractEvidence {
+            obligation: "postcondition",
+            operation: (declaring.clone(), operation.to_owned()),
+            operation_anchor: None,
+            claim: None,
+            pre_state: record(pre)?,
+            arguments,
+            result,
+            post_state: record(post)?,
+        })),
+    })
+}
+
+/// FSpec FR-485 "Counterexample" for a `precondition` undefined at one
+/// argument vector: the `definedness` obligation, which reads no post-state.
+fn precondition_evidence(
+    system: &ModelSystem<'_>,
+    trace: &ModelTrace,
+    declaring: &EffectiveId,
+    operation: &str,
+    pre: &ModelSimState,
+    case: &super::PreconditionCase,
+) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
+    let parameters = system
+        .operation_parameter_identities(declaring, operation)
+        .ok_or(ModelBasedTestError::Coverage)?;
+    let arguments = parameters
+        .into_iter()
+        .zip(case.transition.arguments())
+        .map(|(parameter, text)| {
+            serde_json::from_str(text)
+                .map(|value| (parameter, value))
+                .map_err(|_| ModelBasedTestError::Coverage)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ModelBasedTraceEvidence {
+        initial_state: initial_state_index(system, trace)?,
+        over: None,
+        terminal_stutter: false,
+        contract: Some(ModelBasedContract::Written(ModelBasedContractEvidence {
+            obligation: "definedness",
+            operation: (declaring.clone(), operation.to_owned()),
+            operation_anchor: None,
+            claim: None,
+            pre_state: system
+                .contract_state_record(pre, &case.receiver)
+                .ok_or(ModelBasedTestError::Coverage)?,
+            arguments,
+            result: None,
+            post_state: serde_json::Value::Null,
+        })),
     })
 }
 
@@ -4038,6 +4220,7 @@ fn invariant_result(
             initial_state: initial_state_index(system, trace)?,
             over,
             terminal_stutter: false,
+            contract: None,
         }));
     }
     Ok(if failed {
@@ -4171,6 +4354,7 @@ fn temporal_result(
                     initial_state: initial_state_index(system, trace)?,
                     over,
                     terminal_stutter: terminal,
+                    contract: None,
                 }));
                 break;
             }

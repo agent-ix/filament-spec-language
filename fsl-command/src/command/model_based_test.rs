@@ -210,6 +210,59 @@ fn partition_record(
     }
 }
 
+/// FSpec FR-485 "Counterexample": the `contract-counterexample` of a refuted
+/// operation contract clause. The states are FR-181 typed `record` values,
+/// not FR-120 state keys; the item's oracle is the contract relation, so
+/// `bound` is false.
+fn contract_counterexample_record(
+    result: &fsl_eval::simulation::model::ModelBasedTestResult,
+    contract: &fsl_eval::simulation::model::ModelBasedContractEvidence,
+) -> Result<wire::model_based_test_result::Counterexample> {
+    use fsl_foundation::node_wire::node_key_to_json;
+    use serde_json::json;
+    let node = |key: &filament_exact::NodeKey| {
+        node_key_to_json(key).map_err(|error| invalid("model_based_test", format!("{error:?}")))
+    };
+    let clause = result
+        .clause_node
+        .as_ref()
+        .ok_or_else(|| invalid("model_based_test", "the run selected no clause node"))?;
+    let anchor = contract
+        .operation_anchor
+        .as_ref()
+        .ok_or_else(|| invalid("model_based_test", "the operation names no anchor node"))?;
+    let claim = contract
+        .claim
+        .as_ref()
+        .ok_or_else(|| invalid("model_based_test", "the clause names no claim occurrence"))?;
+    let arguments: Vec<serde_json::Value> = contract
+        .arguments
+        .iter()
+        .map(|(parameter, value)| json!({"parameter": parameter, "value": value}))
+        .collect();
+    Ok(wire::model_based_test_result::Counterexample::Contract(
+        wire::model_based_test_result::ContractCounterexample(json!({
+            "type": "contract-counterexample",
+            "obligation": contract.obligation,
+            "violated": {
+                "node": node(clause)?,
+                "occurrence": {
+                    "role": claim.role().to_string(),
+                    "ordinal": claim.ordinal(),
+                },
+            },
+            "bound": false,
+            "executions": [{
+                "operation": node(anchor)?,
+                "pre_state": contract.pre_state,
+                "arguments": arguments,
+                "result": contract.result,
+                "post_state": contract.post_state,
+            }],
+        })),
+    ))
+}
+
 fn counterexample_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
 ) -> Result<Option<wire::model_based_test_result::Counterexample>> {
@@ -226,6 +279,18 @@ fn counterexample_record(
             let evidence = result.trace_evidence.as_ref().ok_or_else(|| {
                 invalid("model_based_test", "a retained trace names no initial state")
             })?;
+            match &evidence.contract {
+                Some(fsl_eval::simulation::model::ModelBasedContract::Written(contract)) => {
+                    return contract_counterexample_record(result, contract).map(Some);
+                }
+                Some(fsl_eval::simulation::model::ModelBasedContract::Unwritten(reason)) => {
+                    return Err(invalid(
+                        "model_based_test",
+                        format!("FR-190 gives this contract refutation no counterexample form: {reason}"),
+                    ));
+                }
+                None => {}
+            }
             let steps: Vec<fsl_replay::ModelStep> = trace
                 .trace
                 .steps

@@ -253,3 +253,97 @@ fn the_strict_reader_refuses_a_record_that_deviates_from_the_table() {
         assert!(message.contains(name), "{name}: {message}");
     }
 }
+
+/// FR-190 "Result record" with FR-485 "Counterexample": a refuted
+/// `postcondition` clause retains an FR-485 `contract-counterexample`, not an
+/// FR-364 trace. Its states are FR-181 typed `record` values named by the
+/// context's declaration identity whose fields are the context object's
+/// fields, never FR-120 state keys; `bound` is false; one execution holds the
+/// shrunk failing application.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-30")]
+fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
+    use super::request_surface_s1_16::model_based_run_of;
+    let (code, value) = model_based_run_of(
+        "post Never using g on Config::ConfigVersion::attemptUpdate { false }\n",
+        "Never",
+    );
+    assert_eq!(code, 1, "{value}");
+    let record = &value["model_based_test"];
+    assert_eq!(record["result"], "refuted", "{value}");
+    assert_eq!(record["retained"]["disposition"], "model-check-failed", "{value}");
+    let counterexample = &record["counterexample"];
+    assert_eq!(counterexample["type"], "contract-counterexample", "{value}");
+    assert_eq!(counterexample["obligation"], "postcondition", "{value}");
+    assert_eq!(counterexample["bound"], false, "{value}");
+    assert_eq!(counterexample["violated"]["node"], record["clause"], "{value}");
+    // The occurrence is the clause's checked claim occurrence, as the contract checker writes it.
+    assert_eq!(
+        counterexample["violated"]["occurrence"],
+        json!({"role": "claim", "ordinal": 0}),
+        "{value}"
+    );
+    let executions = counterexample["executions"].as_array().expect("executions");
+    assert_eq!(executions.len(), 1, "{value}");
+    let execution = &executions[0];
+    assert!(execution["operation"].is_object(), "{value}");
+    assert_eq!(execution["arguments"], json!([]), "{value}");
+    assert_eq!(execution["result"]["type"], "boolean", "{value}");
+    let name = json!("ix://example/config-version/ConfigVersion");
+    for state in ["pre_state", "post_state"] {
+        let state = &execution[state];
+        assert_eq!(state["type"], "record", "{value}");
+        assert_eq!(state["name"], name, "{value}");
+        let fields: Vec<&Value> = state["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .map(|field| &field["name"])
+            .collect();
+        assert_eq!(fields, [&json!("versionNumber"), &json!("parent")], "{value}");
+        assert!(state.get("key").is_none(), "{value}");
+    }
+    assert_eq!(
+        execution["pre_state"]["fields"][0]["value"]["type"], "integer",
+        "{value}"
+    );
+}
+
+/// FR-190 "Result record" with FR-485 "Counterexample": a `precondition`
+/// undefined at an argument vector retains the `definedness` obligation,
+/// which reads no post-state: `post_state` and `result` are `null`.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-30")]
+fn an_undefined_precondition_retains_the_definedness_obligation() {
+    use super::request_surface_s1_16::model_based_run_of;
+    let (code, value) = model_based_run_of(
+        "pre Defined using g on Config::ConfigVersion::attemptUpdate { 1 / 0 = 1 }\n",
+        "Defined",
+    );
+    assert_eq!(code, 1, "{value}");
+    let counterexample = &value["model_based_test"]["counterexample"];
+    assert_eq!(counterexample["type"], "contract-counterexample", "{value}");
+    assert_eq!(counterexample["obligation"], "definedness", "{value}");
+    assert_eq!(counterexample["bound"], false, "{value}");
+    let execution = &counterexample["executions"][0];
+    assert_eq!(execution["arguments"], json!([]), "{value}");
+    assert!(execution["result"].is_null(), "{value}");
+    assert!(execution["post_state"].is_null(), "{value}");
+    assert_eq!(execution["pre_state"]["type"], "record", "{value}");
+}
+
+/// An undefined `postcondition` has no FR-485 obligation in FR-190, so the
+/// writer refuses it explicitly, naming FR-190, rather than aborting silently
+/// or writing an invented form.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-30")]
+fn an_undefined_postcondition_is_refused_naming_fr190() {
+    use super::request_surface_s1_16::model_based_run_of;
+    let (code, value) = model_based_run_of(
+        "post Undef using g on Config::ConfigVersion::attemptUpdate { 1 / 0 = 1 }\n",
+        "Undef",
+    );
+    assert_ne!(code, 0, "{value}");
+    assert!(value.to_string().contains("FR-190"), "{value}");
+    assert!(value["model_based_test"].is_null(), "{value}");
+}

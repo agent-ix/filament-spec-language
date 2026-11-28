@@ -2774,7 +2774,7 @@ fn infinite_trace_world(formula: &str) -> World {
 #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-34")]
 #[test]
 fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
-    let mut world = infinite_trace_world("eventually holds(c.value = 6)");
+    let mut world = infinite_trace_world("eventually holds(c.value >= 6)");
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
     let system = system(&world, vec![initial], &["c1"], UNLIMITED);
     let node = world
@@ -2813,7 +2813,7 @@ fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
 fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
     let clauses = "pre CanInc using v on M::Counter::inc { self.value < 2 }\n\
          post Inc using v on M::Counter::inc { self.value = pre(self.value) + 1 }\n\
-         temporal Liveness using inf over (c: M::Counter) on origin { eventually holds(c.value = 3) }";
+         temporal Liveness using inf over (c: M::Counter) on origin { eventually holds(c.value >= 3) }";
     let mut document: Json = serde_json::from_slice(&counters_document(
         vec![operation("inc", &[], None, frame(&["value"], false, false))],
         false,
