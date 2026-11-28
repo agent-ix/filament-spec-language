@@ -152,7 +152,7 @@ fn cancelled(cancel: &Cancel) -> Option<CancelCause> {
 }
 
 /// Encode `value`, charging staging and output bytes to `reservation`.
-fn encode_charged(
+pub(super) fn encode_charged(
     value: &impl Encode,
     max_bytes: u64,
     reservation: &mut dyn Reservation,

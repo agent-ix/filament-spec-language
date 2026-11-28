@@ -11,9 +11,15 @@
 mod candidate;
 mod claim_subject;
 mod elapsed;
+// Read by the fair writers once they move here (QSL-3501 commits 12-16).
+#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+mod fairness_records;
 mod instances;
 mod keys;
 mod long_run;
+// Read by the long-run writers once they move here (QSL-3501 commit 15).
+#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+mod long_run_subject;
 mod measure;
 mod model_graph;
 mod reward_admission;
@@ -54,6 +60,10 @@ use num_bigint::BigInt;
 
 use claim_subject::claim_binding;
 pub(crate) use claim_subject::claim_identity;
+#[cfg(feature = "test-support")]
+pub use fairness_records::fairness_records;
+#[cfg(feature = "test-support")]
+pub use long_run_subject::{long_run_subject, LongRunSubject};
 #[cfg(feature = "test-support")]
 pub use reward_admission::{admit_expected_reward_subject, admit_expected_reward_subject_with_identity};
 #[cfg(feature = "test-support")]

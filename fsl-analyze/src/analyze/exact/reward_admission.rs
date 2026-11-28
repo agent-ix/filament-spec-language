@@ -208,7 +208,14 @@ impl Subject<'_, '_> {
         let limits = self.limits;
         poll(self.cancel)?;
         poll(self.cancel)?;
-        let unit = self.objective(scope)?;
+        let unit = reward_unit(
+            self.system,
+            self.claim,
+            self.reward,
+            limits,
+            self.cancel,
+            scope.storage,
+        )?;
         let mut reading = Costs {
             system: self.system,
             binding,
@@ -271,64 +278,66 @@ impl Subject<'_, '_> {
             Profile::Acyclic => acyclic_ranks(graph, limits, self.cancel, scope),
         }
     }
+}
 
-    /// The claim's declared reward in its model and its unit: `None` for an
-    /// integer reward.
-    fn objective(
-        &self,
-        scope: &mut Scope<'_>,
-    ) -> Result<Option<filament_exact::UnitId>, ProbabilityDocumentError> {
-        let limits = self.limits;
-        let declared = self
-            .system
-            .input()
-            .probabilistic
-            .rewards()
-            .iter()
-            .find(|reward| {
-                reward.name() == self.reward.as_str()
-                    && reward.operation().model() == self.claim.subject.alias
-            })
-            .ok_or(ProbabilityDocumentError::Unsupported)?;
-        charge(
-            scope.storage,
-            limits.storage_bytes,
-            self.reward.as_str().len() as u64,
-        )?;
-        let unit = match declared.value_type() {
-            ValueType::Integer | ValueType::Int(_) => None,
-            ValueType::Quantity(unit) => {
-                for (_, exponent) in unit.compound_terms().into_iter().flatten() {
-                    poll(self.cancel)?;
-                    let bits = exponent.magnitude_bits();
-                    if bits > limits.scalar_bits {
-                        return Err(ProbabilityDocumentError::Limit {
-                            limit: ProbabilityDocumentLimit::RationalBits,
-                            bound: limits.scalar_bits,
-                            actual: bits,
-                        });
-                    }
-                    charge(
-                        scope.storage,
-                        limits.storage_bytes,
-                        (std::mem::size_of::<(filament_exact::NodeKey, filament_exact::Integer)>()
-                            as u64)
-                            .saturating_add(bits.div_ceil(8)),
-                    )?;
+/// The claim's declared reward `name` in its model and its unit: `None`
+/// for an integer reward.
+///
+/// # Errors
+/// `Unsupported` for a reward the model does not declare, a non-numeric
+/// reward or a claim whose model is not in the subject's package; the
+/// scalar or storage ceiling; or the cancellation cause.
+pub(super) fn reward_unit(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    name: &Identifier,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<Option<filament_exact::UnitId>, ProbabilityDocumentError> {
+    let declared = system
+        .input()
+        .probabilistic
+        .rewards()
+        .iter()
+        .find(|reward| {
+            reward.name() == name.as_str() && reward.operation().model() == claim.subject.alias
+        })
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    charge(storage, limits.storage_bytes, name.as_str().len() as u64)?;
+    let unit = match declared.value_type() {
+        ValueType::Integer | ValueType::Int(_) => None,
+        ValueType::Quantity(unit) => {
+            for (_, exponent) in unit.compound_terms().into_iter().flatten() {
+                poll(cancel)?;
+                let bits = exponent.magnitude_bits();
+                if bits > limits.scalar_bits {
+                    return Err(ProbabilityDocumentError::Limit {
+                        limit: ProbabilityDocumentLimit::RationalBits,
+                        bound: limits.scalar_bits,
+                        actual: bits,
+                    });
                 }
-                Some(unit.clone())
+                charge(
+                    storage,
+                    limits.storage_bytes,
+                    (std::mem::size_of::<(filament_exact::NodeKey, filament_exact::Integer)>()
+                        as u64)
+                        .saturating_add(bits.div_ceil(8)),
+                )?;
             }
-            _ => return Err(ProbabilityDocumentError::Unsupported),
-        };
-        self.system
-            .source_package()
-            .ok_or(ProbabilityDocumentError::Unsupported)?
-            .graph()
-            .model_roots()
-            .find(|(selection, _)| **selection == self.claim.subject.package)
-            .ok_or(ProbabilityDocumentError::Unsupported)?;
-        Ok(unit)
-    }
+            Some(unit.clone())
+        }
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    system
+        .source_package()
+        .ok_or(ProbabilityDocumentError::Unsupported)?
+        .graph()
+        .model_roots()
+        .find(|(selection, _)| **selection == claim.subject.package)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    Ok(unit)
 }
 
 fn built(result: Result<Graph, Built>) -> Result<Graph, ProbabilityDocumentError> {

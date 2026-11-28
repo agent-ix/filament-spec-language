@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The producer's own reading of a long-run claim's subject (FR-1051 P-3,
+//! FR-199): its admission, its `over` binding, its workload, its weight's
+//! unit and its fairness records, derived without the checker's long-run
+//! `subject()`. The long-run writers read it once they move into
+//! `fsl-analyze`; the checker keeps its own `subject()` for its check.
+
+use filament_exact::{Cancel, Meter};
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_replay::{
+    ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
+};
+use fsl_semantics::check::{
+    CheckedProbabilisticClaim, ProbForm, TemporalProfile, Weighting, Workload,
+};
+use ix_trace_rs::implements;
+
+/// The admitted subject of a long-run claim.
+pub struct LongRunSubject<'a> {
+    /// The claim's `over` binding, `None` for a claim with no `over`.
+    pub binding: Option<ClaimBinding>,
+    /// The claim's workload, `None` under every scheduler.
+    pub workload: Option<&'a Workload>,
+    /// The weight's unit: `None` for an unweighted claim, `Some(None)` for an
+    /// integer reward and `Some(Some(unit))` for a quantity reward.
+    pub weight: Option<Option<filament_exact::UnitId>>,
+    /// The claim's fairness set as canonical record octets, ascending.
+    pub fairness: Vec<Vec<u8>>,
+}
+
+/// Read `claim`'s long-run subject in `system`.
+///
+/// # Errors
+/// `Unsupported` for a claim outside the long-run profiles (another form, a
+/// profile other than the infinite-trace or event-position ones, a timed
+/// subject, delay weighting, or a fair weighted claim under every
+/// scheduler); the binding's or workload's refusal; the fairness records'
+/// or reward unit's refusal; or the cancellation cause.
+#[implements("FR-199-AC-6")]
+pub fn long_run_subject<'a>(
+    system: &ModelSystem<'a>,
+    claim: &CheckedProbabilisticClaim,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    storage: &mut u64,
+) -> Result<LongRunSubject<'a>, ProbabilityDocumentError> {
+    use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
+    let ProbForm::LongRunFraction { weight, .. } = &claim.form else {
+        return Err(ProbabilityDocumentError::Unsupported);
+    };
+    if !matches!(
+        TemporalProfile::from_identity(claim.profile.identity()),
+        Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
+    ) || !matches!(
+        TimedSystem::new(system, &claim.subject.alias),
+        Err(TimedSubjectRefusal::NoTimedModel { .. })
+    ) {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let workload = super::claim_subject::claim_workload(system, claim)?;
+    let fairness = if claim.fairness.is_empty() {
+        Vec::new()
+    } else {
+        super::fairness_records::fairness_records(system, claim, limits, cancel, meter, storage)?
+    };
+    let weight = match weight {
+        // Delay weighting reads a timed subject, which the guard above refused.
+        Some(Weighting::Delay) => return Err(ProbabilityDocumentError::Unsupported),
+        Some(Weighting::Reward(name)) => {
+            super::model_graph::poll(cancel)?;
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+            filament_exact::IntegerDecimalBudget::work(&mut admission, 1).map_err(|_| {
+                admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
+            })?;
+            Some(super::reward_admission::reward_unit(
+                system, claim, name, limits, cancel, storage,
+            )?)
+        }
+        None => None,
+    };
+    if workload.is_none() && weight.is_some() && !claim.fairness.is_empty() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    Ok(LongRunSubject {
+        binding,
+        workload,
+        weight,
+        fairness,
+    })
+}
