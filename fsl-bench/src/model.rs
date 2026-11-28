@@ -357,10 +357,16 @@ pub fn intake(offer: &Offer) -> Result<DomainPackage, IntakeFailure> {
 /// Panics when normalization does not complete: every generated shape is a
 /// valid, acyclic, single-component package.
 pub fn view(domain_package: &Arc<DomainPackage>) -> EffectiveView {
-    match normalize_shared(
-        Arc::clone(domain_package),
-        ModelNormalizationLimits::default(),
-    ) {
+    view_with_limits(domain_package, ModelNormalizationLimits::default())
+}
+
+/// Normalize `domain_package` with limits selected by the benchmark fixture.
+/// Production callers continue to use [`view`] and its default limits.
+pub fn view_with_limits(
+    domain_package: &Arc<DomainPackage>,
+    limits: ModelNormalizationLimits,
+) -> EffectiveView {
+    match normalize_shared(Arc::clone(domain_package), limits) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("the generated package normalizes: {other:?}"),
     }
