@@ -333,7 +333,7 @@ impl World {
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
     ) -> Self {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let packages = package_input([domain.document.as_slice()]).unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -352,7 +352,8 @@ impl World {
                 )
             });
         let declarations = |text: &str| {
-            let parsed = fsl_cst::parse(&qsl3309_parser_context,
+            let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity::new("agent-ix", "safety"),
                 "safety.native",
                 text.as_bytes(),
@@ -368,7 +369,11 @@ impl World {
             )
             .expect("the model selection admits")
             .with_parsed_operation_clauses(|text| {
-                fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
+                fsl_forms::parse_clause_text(
+                    &qsl3309_parser_context,
+                    text,
+                    fsl_cst::Limits::default(),
+                )
             })
             .expect("the operation clauses parse");
             PackageDeclarations::assemble(
@@ -452,6 +457,7 @@ impl World {
             admitted,
             identities,
             equality,
+            definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog::default(),
         }
     }
 
@@ -671,6 +677,7 @@ pub(crate) struct WorldHandoff {
     equality: fsl_package::ReadEqualityRows,
     identity_bytes: Vec<u8>,
     equality_bytes: Vec<u8>,
+    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
 }
 
 impl WorldHandoff {
@@ -693,6 +700,7 @@ impl WorldHandoff {
             dependencies: &[],
             identities: &self.identity_bytes,
             equality: Some(&self.equality_bytes),
+            definition_catalog: &self.definition_catalog,
         }
     }
 }

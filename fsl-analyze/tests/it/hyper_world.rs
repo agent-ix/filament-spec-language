@@ -344,7 +344,8 @@ pub(crate) fn other_document(document: &[u8]) -> Vec<u8> {
 pub(crate) fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input(documents.iter().copied()).unwrap();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "hyper"),
         "hyper.native",
         text.as_bytes(),

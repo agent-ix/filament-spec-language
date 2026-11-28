@@ -82,7 +82,7 @@ fn admitted(name: &str, declarations: &str) -> Owner {
     );
     let emission =
         crate::emit_checked(&checked, crate::EmitLimits::fixture()).expect("the declarations emit");
-    let package = crate::admit_checked_package(
+    let package = crate::package_admission::admit_checked_package(
         emission.package().bytes(),
         &Default::default(),
         crate::V2ReadLimits::fixture(),

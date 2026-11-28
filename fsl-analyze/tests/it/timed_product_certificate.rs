@@ -110,6 +110,29 @@ fn retx_over_named(
     declarations: &str,
     claims: &str,
 ) -> World {
+    retx_over_named_bound(
+        object,
+        clocks,
+        operations,
+        guard,
+        reset,
+        declarations,
+        claims,
+        "2 ms",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn retx_over_named_bound(
+    object: &str,
+    clocks: &[&str],
+    operations: &[(&str, &[&str])],
+    guard: &str,
+    reset: bool,
+    declarations: &str,
+    claims: &str,
+    bound: &str,
+) -> World {
     let mut document: Value =
         serde_json::from_slice(&timed_world::document(clocks, operations)).expect("JSON");
     if object != "Call" {
@@ -144,7 +167,7 @@ fn retx_over_named(
          pre Send using v on M::{object}::send {{ not self.late{guard} }}\n\
          post Sent using v on M::{object}::send {{ self.late = not lost{reset} }}\n\
          random M::{object}::send(lost) ~ {{ true: 1, false: 9 }};\n\
-         time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n\
+         time invariant Deadline when {{ not self.late }} {{ self.x <= {bound} }}\n\
          {declarations}{claims}",
         timed_world::DENSE.replace("Call", object),
     );
@@ -536,7 +559,7 @@ fn strict_mean_time_is_certified_over_boundary_regions() {
 /// in independently checked expected-elapsed documents.
 #[trace("TC-633", "FR-198-AC-6")]
 #[test]
-#[ignore = "QSL-3495: a fairness set reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: a fairness set reads clock regions; incomplete until the region process is built"]
 fn fair_expected_elapsed_certifies_both_extrema() {
     let claims = concat!(
         "probabilistic MeanLow using inf on M over (c: M::Msg) under every scheduler fair strong Msg::send on origin { expected elapsed until holds(c.late) >= 1 ms }\n",
@@ -1346,7 +1369,7 @@ fn a_forged_decided_target_is_neither_counted_nor_reported() {
 /// reach the bound, whatever claim it is replayed against.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn a_witness_of_the_non_failing_choice_is_not_refuted() {
     let claim = |name: &str, comparison: &str| {
         format!(
@@ -1407,7 +1430,7 @@ fn distribution_free_values_are_rejected() {
 /// scheduler's choice, so the maximum is 1 and a bound of `<= 0.6` is refuted.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn every_scheduler_tie_is_the_schedulers_choice() {
     // `send` is drawn at 2 ms; `tick` is free but can only fire at x = 2 ms.
     let claim = |name: &str, scheduler: &str| {
@@ -1438,7 +1461,7 @@ fn every_scheduler_tie_is_the_schedulers_choice() {
 /// weights and gives `21/40`.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn a_workload_resolves_a_timed_tie_by_its_weights() {
     let claim = |name: &str, scheduler: &str| {
         format!(
@@ -1499,7 +1522,7 @@ fn weighted_tie(bound: &str) -> World {
 /// checker's own exact mass of the forbidden outcome.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
     let world = weighted_tie("<= 0.5");
     let record = settle(&world, "Weighted");
@@ -1516,7 +1539,7 @@ fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
 /// FR-923-AC-3: a workload value altered in the certificate is rejected.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn a_tampered_workload_certificate_is_rejected() {
     let world = weighted_tie("<= 0.6");
     let record = settle_tampered(&world, "Weighted", |certificate| {
@@ -1619,7 +1642,7 @@ fn free_tick_world(delays: &str, claims: &[(&str, &str)]) -> World {
 /// `7876923/10240000`.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let world = free_tick_world(
         "{ 1 ms: 1, 2 ms: 1 }",
@@ -1665,7 +1688,7 @@ fn between_world() -> World {
 /// maximum 1 fails with 1.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
     let world = between_world();
     let below = settle(&world, "AtLeastBetween");
@@ -1683,7 +1706,7 @@ fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
 /// cannot refute the bound the maximum fails.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn a_witness_of_the_other_extremum_settles_parity() {
     let world = between_world();
     let low = settle(&world, "AtLeastBetween")
@@ -2318,7 +2341,7 @@ fn reset_loop_is_nonprogressive_without_a_deadline_clock() {
 /// rather than check one without `tick`.
 #[trace("TC-2492")]
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn the_checker_refuses_a_workload_that_weighs_an_enabled_operation_at_zero() {
     let world = |scheduler: &str| {
         retx_with(
@@ -2747,7 +2770,7 @@ fn a_certificate_of_other_tie_weights_is_refused() {
 /// 1/2, `(1,2)` 0 and 0, `(2,1)` 1 and 3/5, `(2,2)` 3/4 and 0, so the maximum
 /// is `5/8` and the minimum `11/40`.
 #[test]
-#[ignore = "QSL-3495: mixed delays reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3496: mixed delays reads clock regions; incomplete until the region process is built"]
 fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let claims = format!(
         "{}{}",
@@ -2812,4 +2835,169 @@ fn a_given_draw_product_over_the_edge_limit_is_refused() {
         }) => {}
         other => panic!("expected the edge limit at 4 against 3, got {other:?}"),
     }
+}
+
+// --- FR-922 region limits (TC-2491, FR-255) ---------------------------------
+
+fn settle_limited(world: &World, claim: &str, set: impl Fn(&mut ExactProbLimits)) -> AnalyzeRecord {
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let mut request = request(world, claim);
+    set(&mut request.limits);
+    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
+}
+
+/// The resident set of this process, in bytes, as the kernel reports it.
+fn resident_bytes() -> u64 {
+    std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|text| text.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .map_or(0, |pages| pages * 4096)
+}
+
+/// FR-922-AC-8: a region subject over a region limit settles `incomplete`,
+/// `LimitReached` naming the setting; at the smallest bound that admits it the
+/// strict guard still proves `99/100`. The line printed at the bound is the
+/// measured cost the PR body records.
+#[trace("TC-2491", "FR-922-AC-8")]
+#[test]
+fn a_region_subject_over_a_region_limit_settles_limit_reached_naming_the_setting() {
+    use fsl_replay::ModelCheckLimit as Limit;
+    let world = retx(STRICT, true, "", &every_deadlines());
+    type LimitSetter = fn(&mut ExactProbLimits, u64);
+    let rows: [(Limit, LimitSetter); 3] = [
+        (Limit::ExactProbMaxClocks, |limits, bound| {
+            limits.max_clocks = bound;
+        }),
+        (Limit::ExactProbMaxClockScale, |limits, bound| {
+            limits.max_clock_scale = bound;
+        }),
+        (Limit::ExactProbMaxClockCap, |limits, bound| {
+            limits.max_clock_cap = bound;
+        }),
+    ];
+    for (limit, set) in rows {
+        // The smallest bound that admits the subject.
+        let admitted = (0..=64_u64)
+            .find(|bound| {
+                matches!(
+                    settle_limited(&world, "Deadline", |limits| set(limits, *bound))
+                        .terminal()
+                        .map(|terminal| terminal.value()),
+                    Some(TerminalValue::Proved { .. })
+                )
+            })
+            .unwrap_or_else(|| panic!("{limit:?}: no bound up to 64 admits the subject"));
+        let before = resident_bytes();
+        let started = std::time::Instant::now();
+        let record = settle_limited(&world, "Deadline", |limits| set(limits, admitted));
+        let elapsed = started.elapsed();
+        assert_eq!(
+            proved_value(&record),
+            ratio(99, 100),
+            "{limit:?} at {admitted}"
+        );
+        let bytes = record
+            .terminal()
+            .and_then(|terminal| terminal.exact_certificate_document())
+            .map_or(0, <[u8]>::len);
+        eprintln!(
+            "region-limit {limit:?}: at the bound {admitted}, {elapsed:?}, certificate {bytes} bytes, \
+             resident set grew {} bytes",
+            resident_bytes().saturating_sub(before)
+        );
+        if admitted > 0 {
+            let refused = settle_limited(&world, "Deadline", |limits| set(limits, admitted - 1));
+            assert_eq!(
+                refused.terminal().expect("a terminal record").value(),
+                &TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                    limit,
+                    value: admitted - 1,
+                    required: None,
+                }),
+                "{limit:?} one below {admitted}: {refused:#?}"
+            );
+        }
+    }
+}
+
+/// FR-922-AC-8: a model whose largest constant sits AT `max_clock_cap` (and,
+/// in the twin, whose LCD scale sits AT `max_clock_scale`) builds; one tick
+/// over settles `LimitReached`. Heavy: run on its own under a memory cap, with
+/// `--ignored --nocapture`; the printed line is the measured cost the PR body
+/// records.
+fn at_the_bound(label: &str, bound: &str, set: impl Fn(&mut ExactProbLimits)) {
+    let world = retx_over_named_bound(
+        "Call",
+        &["x"],
+        &[("send", &["late", "x"])],
+        STRICT,
+        true,
+        "",
+        &every_deadlines(),
+        bound,
+    );
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let mut request = request(&world, "Deadline");
+    set(&mut request.limits);
+    let started = std::time::Instant::now();
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let elapsed = started.elapsed();
+    let kind = match record.terminal().map(|terminal| terminal.value()) {
+        Some(TerminalValue::Proved { .. }) => "proved".to_owned(),
+        other => format!("{other:?}"),
+    };
+    let bytes = record
+        .terminal()
+        .and_then(|terminal| terminal.exact_certificate_document())
+        .map_or(0, <[u8]>::len);
+    let peak_kib = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find(|line| line.starts_with("VmHWM:"))?
+                .split_whitespace()
+                .nth(1)?
+                .parse::<u64>()
+                .ok()
+        })
+        .unwrap_or(0);
+    eprintln!(
+        "at-the-bound {label}: {kind}, {elapsed:?}, certificate {bytes} bytes, peak resident {peak_kib} KiB"
+    );
+    assert_eq!(kind, "proved", "{label}: {record:#?}");
+}
+
+#[trace("TC-2491", "FR-922-AC-8")]
+#[test]
+#[ignore = "heavy: builds a model at the 1048576-tick clock cap; run alone under a memory cap"]
+fn a_region_subject_at_the_clock_cap_builds() {
+    at_the_bound("max_clock_cap=1048576", "1048576 ms", |limits| {
+        limits.max_clock_cap = 1_048_576;
+    });
+}
+
+#[trace("TC-2491", "FR-922-AC-8")]
+#[test]
+#[ignore = "heavy: builds a model at the 1048576 clock scale; run alone under a memory cap"]
+fn a_region_subject_at_the_clock_scale_builds() {
+    at_the_bound(
+        "max_clock_scale=1048576",
+        "0.00000095367431640625 ms",
+        |limits| {
+            limits.max_clock_scale = 1_048_576;
+        },
+    );
 }

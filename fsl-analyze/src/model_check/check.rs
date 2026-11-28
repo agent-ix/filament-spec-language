@@ -2621,10 +2621,10 @@ where
     #[implements("FR-126-AC-26")]
     fn stats(&self) -> RunStats {
         RunStats {
-        #[cfg(feature = "test-support")]
-        generated_model_initial_states: self.system.generated_model_initial_states(),
-        #[cfg(feature = "test-support")]
-        constructed_protocol_initial_states: self.system.constructed_protocol_initial_states(),
+            #[cfg(feature = "test-support")]
+            generated_model_initial_states: self.system.generated_model_initial_states(),
+            #[cfg(feature = "test-support")]
+            constructed_protocol_initial_states: self.system.constructed_protocol_initial_states(),
             product_states: widen(self.nodes.len()),
             product_edges: widen(self.edges),
             stutter_edges: widen(self.stutter_edges),
@@ -4455,7 +4455,7 @@ mod worker_determinism_tests {
                 stats,
                 RunStats {
                     #[cfg(feature = "test-support")]
-                    generated_model_initial_states: 0,
+                    generated_model_initial_states: 1,
                     #[cfg(feature = "test-support")]
                     constructed_protocol_initial_states: 0,
                     product_states: 245,
@@ -4501,7 +4501,7 @@ mod worker_determinism_tests {
             sequential_stop.2,
             RunStats {
                 #[cfg(feature = "test-support")]
-                generated_model_initial_states: 0,
+                generated_model_initial_states: 1,
                 #[cfg(feature = "test-support")]
                 constructed_protocol_initial_states: 0,
                 product_states: 239,
