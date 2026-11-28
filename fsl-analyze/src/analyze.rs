@@ -3299,6 +3299,7 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
     }
 }
 
+#[implements("FR-281-AC-1")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,
