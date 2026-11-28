@@ -9,6 +9,7 @@
 
 use std::collections::BTreeSet;
 
+use ix_trace_rs::implements;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::Visit;
 
@@ -76,6 +77,7 @@ impl<'a> WireVisit<'a> {
         }
     }
 
+    #[implements("FR-272-AC-6")]
     fn label(&mut self, text: &str, line: usize) {
         if !self.own_label && self.labels.contains(text) {
             let site = self.site(line);
@@ -88,6 +90,7 @@ impl<'a> WireVisit<'a> {
     }
 
     /// The string literals and objects of a `json!` invocation's tokens.
+    #[implements("FR-272-AC-6", "FR-272-AC-7")]
     fn json(&mut self, tokens: &TokenStream) {
         for tree in tokens.clone() {
             match tree {
@@ -109,8 +112,40 @@ impl<'a> WireVisit<'a> {
         }
     }
 
+    /// The string literals of any other macro's tokens, and the `json!`
+    /// invocations inside them.
+    #[implements("FR-272-AC-6", "FR-272-AC-7")]
+    fn tokens(&mut self, tokens: &TokenStream) {
+        let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+        let mut at = 0;
+        while at < trees.len() {
+            match &trees[at] {
+                TokenTree::Ident(ident) if ident == "json" => {
+                    if let (Some(TokenTree::Punct(bang)), Some(TokenTree::Group(group))) =
+                        (trees.get(at + 1), trees.get(at + 2))
+                    {
+                        if bang.as_char() == '!' {
+                            self.json(&group.stream());
+                            at += 3;
+                            continue;
+                        }
+                    }
+                }
+                TokenTree::Literal(literal) => {
+                    if let Some(text) = string_of(&trees[at]) {
+                        self.label(&text, literal.span().start().line);
+                    }
+                }
+                TokenTree::Group(group) => self.tokens(&group.stream()),
+                TokenTree::Ident(_) | TokenTree::Punct(_) => {}
+            }
+            at += 1;
+        }
+    }
+
     /// One `json!` object: `"type": "transition"` among its members, or
     /// `"key"` as its only member.
+    #[implements("FR-272-AC-7")]
     fn object(&mut self, body: &TokenStream, line: usize) {
         let entries = entries(body);
         let keys: Vec<Option<String>> = entries.iter().map(|entry| key(entry)).collect();
@@ -174,42 +209,121 @@ fn value_literal(entry: &[TokenTree]) -> Option<String> {
     }
 }
 
-/// Whether `attrs` hold `#[cfg(test)]`.
-fn cfg_test(attrs: &[syn::Attribute]) -> bool {
+/// Whether `attrs` mark test-only code: `#[test]`, or a `cfg` expression
+/// that names `test` and no `not` or `any`.
+fn test_only(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
+        if attr
+            .path()
+            .segments
+            .last()
+            .is_some_and(|last| last.ident == "test")
+        {
+            return true;
+        }
         attr.path().is_ident("cfg")
-            && attr
-                .meta
-                .require_list()
-                .is_ok_and(|list| list.tokens.to_string() == "test")
+            && attr.meta.require_list().is_ok_and(|list| {
+                let mut test = false;
+                let mut other = false;
+                names(&list.tokens, &mut |name| match name {
+                    "test" => test = true,
+                    "not" | "any" => other = true,
+                    _ => {}
+                });
+                test && !other
+            })
     })
+}
+
+fn names(tokens: &TokenStream, found: &mut impl FnMut(&str)) {
+    for tree in tokens.clone() {
+        match tree {
+            TokenTree::Ident(ident) => found(&ident.to_string()),
+            TokenTree::Group(group) => names(&group.stream(), found),
+            TokenTree::Literal(_) | TokenTree::Punct(_) => {}
+        }
+    }
+}
+
+fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
+    match item {
+        syn::Item::Const(i) => &i.attrs,
+        syn::Item::Enum(i) => &i.attrs,
+        syn::Item::ExternCrate(i) => &i.attrs,
+        syn::Item::Fn(i) => &i.attrs,
+        syn::Item::ForeignMod(i) => &i.attrs,
+        syn::Item::Impl(i) => &i.attrs,
+        syn::Item::Macro(i) => &i.attrs,
+        syn::Item::Mod(i) => &i.attrs,
+        syn::Item::Static(i) => &i.attrs,
+        syn::Item::Struct(i) => &i.attrs,
+        syn::Item::Trait(i) => &i.attrs,
+        syn::Item::TraitAlias(i) => &i.attrs,
+        syn::Item::Type(i) => &i.attrs,
+        syn::Item::Union(i) => &i.attrs,
+        syn::Item::Use(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+/// `attrs` with each `cfg_attr(condition, a, b)` replaced by `a` and `b`,
+/// as when the condition holds.
+fn expanded(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
+    let mut out = Vec::new();
+    for attr in attrs {
+        if attr.path().is_ident("cfg_attr") {
+            let parsed = attr.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            );
+            if let Ok(metas) = parsed {
+                let inner: Vec<syn::Attribute> = metas
+                    .into_iter()
+                    .skip(1)
+                    .map(|meta| syn::Attribute {
+                        pound_token: attr.pound_token,
+                        style: syn::AttrStyle::Outer,
+                        bracket_token: attr.bracket_token,
+                        meta,
+                    })
+                    .collect();
+                out.extend(expanded(&inner));
+                continue;
+            }
+        }
+        out.push(attr.clone());
+    }
+    out
 }
 
 impl<'ast> Visit<'ast> for WireVisit<'_> {
     // Attributes hold doc text and serde names, not written documents.
     fn visit_attribute(&mut self, _node: &'ast syn::Attribute) {}
 
-    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        if !cfg_test(&node.attrs) {
-            syn::visit::visit_item_mod(self, node);
+    fn visit_item(&mut self, node: &'ast syn::Item) {
+        if !test_only(item_attrs(node)) {
+            syn::visit::visit_item(self, node);
         }
     }
 
-    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
-        if !cfg_test(&node.attrs) {
-            syn::visit::visit_item_fn(self, node);
+    fn visit_impl_item(&mut self, node: &'ast syn::ImplItem) {
+        let attrs = match node {
+            syn::ImplItem::Const(i) => &i.attrs,
+            syn::ImplItem::Fn(i) => &i.attrs,
+            syn::ImplItem::Type(i) => &i.attrs,
+            syn::ImplItem::Macro(i) => &i.attrs,
+            _ => &[][..],
+        };
+        if !test_only(attrs) {
+            syn::visit::visit_impl_item(self, node);
         }
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
-        if cfg_test(&node.attrs) {
-            return;
-        }
         if let syn::Type::Path(path) = &*node.self_ty {
             if let Some(ident) = path.path.get_ident() {
                 for item in &node.items {
                     if let syn::ImplItem::Const(constant) = item {
-                        if constant.ident == "MEMBERS" {
+                        if constant.ident == "MEMBERS" && !test_only(&constant.attrs) {
                             if let Some(names) = string_array(&constant.expr) {
                                 self.consts.push(MembersConst {
                                     ident: ident.to_string(),
@@ -225,9 +339,6 @@ impl<'ast> Visit<'ast> for WireVisit<'_> {
     }
 
     fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
-        if cfg_test(&node.attrs) {
-            return;
-        }
         if let Some(shape) = shape_of(node, self.file) {
             self.shapes.push(shape);
         }
@@ -240,6 +351,13 @@ impl<'ast> Visit<'ast> for WireVisit<'_> {
         }
     }
 
+    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        // A `macro_rules!` body is a template, not written output.
+        if !node.mac.path.is_ident("macro_rules") {
+            self.visit_macro(&node.mac);
+        }
+    }
+
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         if node
             .path
@@ -248,6 +366,8 @@ impl<'ast> Visit<'ast> for WireVisit<'_> {
             .is_some_and(|last| last.ident == "json")
         {
             self.json(&node.tokens);
+        } else {
+            self.tokens(&node.tokens);
         }
     }
 }
@@ -271,9 +391,11 @@ fn string_array(expr: &syn::Expr) -> Option<BTreeSet<String>> {
 
 /// The serde name of every member a `Deserialize` struct reads, when it
 /// derives `Deserialize` and has named fields.
+#[implements("FR-272-AC-8")]
 fn shape_of(node: &syn::ItemStruct, file: &str) -> Option<StructShape> {
     let mut derives = false;
-    for attr in &node.attrs {
+    let struct_attrs = expanded(&node.attrs);
+    for attr in &struct_attrs {
         if attr.path().is_ident("derive") {
             let _ = attr.parse_nested_meta(|meta| {
                 derives |= meta
@@ -293,8 +415,7 @@ fn shape_of(node: &syn::ItemStruct, file: &str) -> Option<StructShape> {
     }
     let mut strict = false;
     let mut rule = None;
-    for attr in node
-        .attrs
+    for attr in struct_attrs
         .iter()
         .filter(|attr| attr.path().is_ident("serde"))
     {
@@ -314,8 +435,7 @@ fn shape_of(node: &syn::ItemStruct, file: &str) -> Option<StructShape> {
     for field in &fields.named {
         let mut renamed = None;
         let mut skipped = false;
-        for attr in field
-            .attrs
+        for attr in expanded(&field.attrs)
             .iter()
             .filter(|attr| attr.path().is_ident("serde"))
         {

@@ -46,6 +46,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ix_trace_rs::implements;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
@@ -53,6 +54,11 @@ use arch_lint::graph;
 
 use crate::error::{Error, Result};
 use crate::typestate_scan::shipped_files;
+
+/// The fewest members a wire type or a strict struct has for `wire-mirror`
+/// to compare them: a one-member set such as State's `{key}` names too many
+/// unrelated structs. Tag a struct canonical to give it an owner instead.
+const MIN_MIRROR_MEMBERS: usize = 2;
 
 /// The doc line that marks a canonical type.
 const TAG: &str = "filament:canonical";
@@ -696,6 +702,7 @@ impl WireOwners {
     /// The owners the repository declares: every label of the catalog, and
     /// the files of the types that own the catalog, the transition identity
     /// and the State locus, read from the types' own paths.
+    #[implements("FR-272-AC-9")]
     pub fn declared() -> Self {
         Self {
             labels: fsl_foundation::wire_format::WireFormat::ALL
@@ -903,11 +910,20 @@ pub fn scan_with(
 /// The one scanned file `owner`'s path names: `<root>/<module>.rs` or
 /// `<root>/<module>/mod.rs` of the crate (`lib.rs` or `main.rs` for the
 /// crate root).
+#[implements("FR-272-AC-9")]
 fn owner_file(
     owner: &WireOwner,
     packages: &[Package],
     files: &[(usize, String, String, syn::File)],
-) -> Result<Site> {
+) -> Result<Option<Site>> {
+    // A workspace that does not declare the owner's crate cannot hold the
+    // type, so the rule that crate owns has nothing to hold there.
+    if !packages
+        .iter()
+        .any(|package| package.crate_name == owner.krate)
+    {
+        return Ok(None);
+    }
     let mut found = Vec::new();
     for (index, dir, file, _) in files {
         if packages[*index].crate_name != owner.krate {
@@ -928,10 +944,10 @@ fn owner_file(
         }
     }
     match found.as_slice() {
-        [file] => Ok(Site {
+        [file] => Ok(Some(Site {
             file: file.clone(),
             line: 1,
-        }),
+        })),
         _ => Err(Error::CanonicalTypesWireOwner {
             owner: owner.name.clone(),
             krate: owner.krate.clone(),
@@ -942,6 +958,7 @@ fn owner_file(
 }
 
 /// FR-272-AC-6 to AC-9 over the files of workspace members.
+#[implements("FR-272-AC-6", "FR-272-AC-7", "FR-272-AC-8", "FR-272-AC-9")]
 fn wire_findings(
     packages: &[Package],
     files: &[(usize, String, String, syn::File)],
@@ -960,9 +977,9 @@ fn wire_findings(
             continue;
         }
         let owned = (
-            *file == label.file,
-            *file == transition.file,
-            *file == state.file,
+            label.as_ref().is_none_or(|owner| *file == owner.file),
+            transition.as_ref().is_none_or(|owner| *file == owner.file),
+            state.as_ref().is_none_or(|owner| *file == owner.file),
         );
         let mut visit = wire::WireVisit::new(file, &labels, owned);
         visit.visit_file(ast);
@@ -975,7 +992,7 @@ fn wire_findings(
             findings.insert(Finding {
                 rule: hit.rule,
                 ident: hit.written,
-                canonical: Some(owner.clone()),
+                canonical: owner.clone(),
                 other: hit.site,
             });
         }
@@ -996,14 +1013,13 @@ fn wire_findings(
                     .find(|constant| constant.ident == *ident)
                     .map(|constant| constant.names.clone())
             });
-        if let Some(names) = names.filter(|names| !names.is_empty()) {
+        if let Some(names) = names.filter(|names| names.len() >= MIN_MIRROR_MEMBERS) {
             wire_types.push((*ident, names, &definition.site));
         }
     }
-    for shape in shapes
-        .iter()
-        .filter(|shape| !shape.tagged && shape.strict && !shape.flattened)
-    {
+    for shape in shapes.iter().filter(|shape| {
+        !shape.tagged && shape.strict && !shape.flattened && shape.names.len() >= MIN_MIRROR_MEMBERS
+    }) {
         for (ident, names, site) in &wire_types {
             if *names == shape.names {
                 findings.insert(Finding {
@@ -1956,6 +1972,12 @@ mod tests {
              pub struct StateLocus { key: String }\n\
              pub fn owner(k: &str) -> serde_json::Value { json!({\"key\": k}) }\n",
         );
+        fixture.file(
+            "wirelib/src/window.rs",
+            "/// filament:canonical\n\
+             #[derive(Deserialize)]\n\
+             pub struct Window { low: u8, high: u8 }\n",
+        );
         fixture.member("app", source);
         fixture
     }
@@ -2054,11 +2076,13 @@ pub fn g(k: &str) -> Value { json!({\"outer\": {\"key\": k}}) }
         );
     }
 
-    /// FR-272-AC-8: an untagged strict `Deserialize` struct whose serde
-    /// member names equal a canonical wire type's is a finding whatever its
-    /// identifier, member order or `rename`s; a lenient struct, a struct
-    /// with an extra member and a struct with `flatten` are not. A canonical
-    /// type given by a `MEMBERS` const is matched as well as a derived one.
+    /// FR-272-AC-8: an untagged strict `Deserialize` struct, also one that
+    /// derives it through `cfg_attr`, whose serde member names equal a
+    /// canonical wire type's of two or more members is a finding whatever
+    /// its identifier, member order or `rename`s; a one-member struct, a
+    /// lenient struct, a struct with an extra member and a struct with
+    /// `flatten` are not. A canonical type given by a `MEMBERS` const is
+    /// matched as well as a derived one.
     #[test]
     #[trace("TC-747", "FR-272-AC-8")]
     fn tc_747_a_strict_duplicate_of_a_wire_type_is_a_finding() {
@@ -2066,35 +2090,116 @@ pub fn g(k: &str) -> Value { json!({\"outer\": {\"key\": k}}) }
 use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Mirror { #[serde(rename = \"key\")] id: String }
-#[derive(Deserialize)]
-pub struct Lenient { key: String }
+pub struct One { key: String }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Extra { key: String, more: u8 }
+pub struct Span { #[serde(rename = \"low\")] a: u8, high: u8 }
+#[derive(Deserialize)]
+pub struct Lenient { low: u8, high: u8 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Flat { #[serde(flatten)] inner: Inner, key: String }
+pub struct Extra { low: u8, high: u8, more: u8 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flat { #[serde(flatten)] inner: Inner, low: u8, high: u8 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dup { arguments: Vec<u8>, receiver: u8, operation: String, #[serde(rename = \"type\")] kind: String }
+#[cfg_attr(feature = \"x\", derive(Deserialize))]
+#[cfg_attr(feature = \"x\", serde(deny_unknown_fields))]
+pub struct Gated { low: u8, high: u8 }
 ";
+        let window = Some(site("wirelib/src/window.rs", 3));
         assert_eq!(
             wire_findings(source),
             vec![
                 finding(
                     Rule::WireMirror,
-                    "StateLocus",
-                    Some(site("wirelib/src/state.rs", 3)),
-                    site("app/src/lib.rs", 4),
+                    "TransitionIdentity",
+                    Some(site("wirelib/src/transition.rs", 2)),
+                    site("app/src/lib.rs", 18),
                 ),
                 finding(
                     Rule::WireMirror,
-                    "TransitionIdentity",
-                    Some(site("wirelib/src/transition.rs", 2)),
-                    site("app/src/lib.rs", 15),
+                    "Window",
+                    window.clone(),
+                    site("app/src/lib.rs", 7)
+                ),
+                finding(
+                    Rule::WireMirror,
+                    "Window",
+                    window,
+                    site("app/src/lib.rs", 21)
                 ),
             ]
+        );
+    }
+
+    /// FR-272-AC-6 and AC-7: a label or a transition object inside any
+    /// macro's tokens is a finding, a `json!` inside `vec!` included; a
+    /// `macro_rules!` body is not.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-6", "FR-272-AC-7")]
+    fn tc_747_a_wire_form_inside_any_macro_is_a_finding() {
+        let source = "\
+pub fn a(x: &str) -> bool { matches!(x, \"native-run/1\") }
+pub fn b() -> Vec<&'static str> { vec![\"native-run/1\"] }
+pub fn c(x: &str) { assert_eq!(x, \"native-run/1\"); }
+pub fn d() -> Vec<Value> { vec![json!({\"type\": \"transition\"})] }
+macro_rules! m { () => { vec![\"native-run/1\"] } }
+";
+        let label = |line| {
+            finding(
+                Rule::WireLabel,
+                "native-run/1",
+                Some(site("wirelib/src/labels.rs", 1)),
+                site("app/src/lib.rs", line),
+            )
+        };
+        assert_eq!(
+            wire_findings(source),
+            vec![
+                label(1),
+                label(2),
+                label(3),
+                finding(
+                    Rule::WireTransition,
+                    "transition",
+                    Some(site("wirelib/src/transition.rs", 1)),
+                    site("app/src/lib.rs", 4),
+                ),
+            ]
+        );
+    }
+
+    /// FR-272-AC-6: every `#[cfg(test)]` item, `#[test]` function and
+    /// `cfg(test)` associated function is exempt, whatever the item kind or
+    /// the `cfg` expression around `test`; a plain function is not.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-6")]
+    fn tc_747_test_only_items_of_every_kind_are_exempt() {
+        let source = "\
+#[cfg(test)]
+const C: &str = \"native-run/1\";
+pub struct S;
+impl S {
+    #[cfg(test)]
+    fn t() -> &'static str { \"native-run/1\" }
+}
+#[test]
+fn plain() { let _ = \"native-run/1\"; }
+#[cfg(all(test, feature = \"x\"))]
+fn gated() -> &'static str { \"native-run/1\" }
+pub fn real() -> &'static str { \"native-run/1\" }
+";
+        assert_eq!(
+            wire_findings(source),
+            vec![finding(
+                Rule::WireLabel,
+                "native-run/1",
+                Some(site("wirelib/src/labels.rs", 1)),
+                site("app/src/lib.rs", 12),
+            )]
         );
     }
 
@@ -2116,16 +2221,24 @@ pub struct Dup { arguments: Vec<u8>, receiver: u8, operation: String, #[serde(re
             run(&missing_module),
             Err(Error::CanonicalTypesWireOwner { found: 0, .. })
         ));
+        // A crate the workspace does not declare cannot hold the type: the
+        // rule that crate owns has nothing to hold, and the run is not an
+        // error; a crate it declares must resolve (above).
         let missing_crate = WireOwners::new(
             &["native-run/1"],
             WireOwner::new("wirelib", &["labels"], "WireFormat"),
             WireOwner::new("nowhere", &["transition"], "TransitionIdentity"),
             WireOwner::new("wirelib", &["state"], "StateLocus"),
         );
-        assert!(matches!(
-            run(&missing_crate),
-            Err(Error::CanonicalTypesWireOwner { found: 0, .. })
-        ));
+        let undeclared =
+            wire_fixture("pub fn a() -> Value { json!({\"type\": \"transition\"}) }\n");
+        let report = scan_with(
+            undeclared.dir.path(),
+            undeclared.packages(),
+            Some(&missing_crate),
+        )
+        .expect("an owner in an undeclared crate is not an error");
+        assert_eq!(report.findings, vec![]);
         // `labels.rs` and `labels/mod.rs` together are two files.
         let mut ambiguous = wire_fixture("");
         ambiguous.file("wirelib/src/labels/mod.rs", "");
@@ -2156,6 +2269,20 @@ pub struct Dup { arguments: Vec<u8>, receiver: u8, operation: String, #[serde(re
             (owners.label.krate.as_str(), owners.label.module.as_slice()),
             ("fsl_foundation", &["wire_format".to_owned()][..]),
         );
+        // The workspace declares every owner's crate, so no owner is skipped.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("a parent");
+        let scanned = packages(&cargo_metadata(root).expect("metadata")).expect("packages");
+        for owner in [&owners.label, &owners.transition, &owners.state] {
+            assert!(
+                scanned
+                    .iter()
+                    .any(|package| package.crate_name == owner.krate),
+                "{} is scanned",
+                owner.krate
+            );
+        }
         assert_eq!(owners.state.name, "StateLocus");
         assert_eq!(owners.transition.name, "TransitionIdentity");
         let wire: Vec<&Finding> = current_workspace_findings()

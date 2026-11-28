@@ -57,8 +57,8 @@ Scope: FR-272-AC-1 to FR-272-AC-9.
    `"type": "transitions"` and `{"key", "type"}`.
 8. A member holds strict `Deserialize` structs whose members equal a tagged
    derived type's and a tagged `MEMBERS` type's, reordered and renamed; then
-   a lenient, an extended and a `flatten` struct.
-9. Owners that resolve to no file, to an unscanned crate and to two files;
+   a one-member, a lenient, an extended and a `flatten` struct; the same through `cfg_attr`.
+9. Owners that resolve to no file of a scanned crate and to two files, and an owner in an unscanned crate;
    then the FSL workspace's own owners and findings.
 
 Tag the tests `#[trace("TC-747", "FR-272-AC-n")]`.
@@ -89,5 +89,5 @@ Tag the tests `#[trace("TC-747", "FR-272-AC-n")]`.
   `wire-state` findings for the sole-`key` objects; none for the rest.
 - Step 8: `wire-mirror` findings naming each canonical type; none for the
   lenient, extended and `flatten` structs.
-- Step 9: an error naming the owner for each unresolved owner; for the FSL
+- Step 9: an error naming the owner for a scanned crate's unresolved owner; none for the unscanned crate; for the FSL
   workspace, owners read from the types and no wire finding.
