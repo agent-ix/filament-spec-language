@@ -98,6 +98,8 @@ impl ModelSystem<'_> {
     }
 
     #[cfg(feature = "test-support")]
+    /// The number of model initial states the generator has delivered so
+    /// far, counted as each one is produced.
     #[implements("FR-126-AC-26")]
     pub fn generated_initial_count(&self) -> u64 {
         self.generated_initial
