@@ -36,9 +36,11 @@ fn evaluation_location_interface_resolves_from_semantic_value_owner() {
                 "filament_semantic_value={}",
                 semantic_value_rlib.display()
             ))
-            .args(dependency_dirs.iter().flat_map(|dir| {
-                ["-L".to_owned(), format!("dependency={}", dir.display())]
-            }))
+            .args(
+                dependency_dirs
+                    .iter()
+                    .flat_map(|dir| ["-L".to_owned(), format!("dependency={}", dir.display())]),
+            )
             .arg("--out-dir")
             .arg(&temp_dir)
             .output()
@@ -108,6 +110,10 @@ fn semantic_value_rlib(dirs: &[PathBuf]) -> PathBuf {
                     name.starts_with("libfilament_semantic_value-") && name.ends_with(".rlib")
                 })
         })
-        .max_by_key(|path| std::fs::metadata(path).and_then(|meta| meta.modified()).ok())
+        .max_by_key(|path| {
+            std::fs::metadata(path)
+                .and_then(|meta| meta.modified())
+                .ok()
+        })
         .expect("compiled filament-semantic-value rlib")
 }

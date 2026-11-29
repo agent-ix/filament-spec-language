@@ -431,8 +431,7 @@ fn every_scheduler(
 ) -> EngineReport {
     use crate::exact_probabilistic::{
         decide_fair_long_run_mdp_with_meter, decide_long_run_mdp, deterministic_policy_is_fair,
-        induced_chain,
-        policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
+        induced_chain, policy_action, FairProductError, LongRunResult, ProbStateId, ProductAction,
     };
     let EveryScheduler {
         system,
