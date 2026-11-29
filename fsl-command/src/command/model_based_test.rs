@@ -7,8 +7,8 @@ use serde_json::Value;
 use fsl_foundation::Code;
 
 use super::{
-    FormalSource, Intake, PreparedModelBasedTestRun, PreparedRun, Result, RunCause, package_name,
-    wire,
+    package_name, wire, FormalSource, Intake, PreparedModelBasedTestRun, PreparedRun, Result,
+    RunCause,
 };
 
 /// Limits and selection admitted by the direct model-based test member.

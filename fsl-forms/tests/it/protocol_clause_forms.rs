@@ -22,7 +22,8 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 fn parse(declarations: &str) -> (String, fsl_cst::ParsedSource) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -1173,7 +1174,8 @@ fn raised() -> fsl_cst::Limits {
 fn build_raised(declarations: &str) -> ParsedUnit {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

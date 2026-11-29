@@ -25,12 +25,13 @@ use ix_trace_rs::implements;
 
 use super::evaluate::reader_source::ReaderNode;
 use super::evaluate::{Machine, World};
-use super::protocol_slot::{ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply, resolve};
-use super::slot_supply::{AdmittedSupply, SlotHost, SourceView, admit_slot_supply};
+use super::protocol_slot::{resolve, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply};
+use super::slot_supply::{admit_slot_supply, AdmittedSupply, SlotHost, SourceView};
 use super::{
-    ApplicationObservation, ApplicationObservationOptions, CheckedPackageEvaluation,
-    ClauseEvaluation, ClauseSetEvaluation, FrameEvaluation, QualifiedName, Separation,
-    SuppliedFailure, SuppliedLimits, SuppliedRun, ValueInvariantEvaluation, unsupported_projection,
+    unsupported_projection, ApplicationObservation, ApplicationObservationOptions,
+    CheckedPackageEvaluation, ClauseEvaluation, ClauseSetEvaluation, FrameEvaluation,
+    QualifiedName, Separation, SuppliedFailure, SuppliedLimits, SuppliedRun,
+    ValueInvariantEvaluation,
 };
 
 /// Evaluate a reader projection over the local frame with the shared
@@ -755,7 +756,7 @@ pub(crate) fn evaluate_state_clause_with_types(
 /// the package form of the claim has already established.
 #[expect(
     clippy::too_many_arguments,
-    reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface",
+    reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface"
 )]
 #[implements("FR-940-AC-39")]
 pub(crate) fn evaluate_state_graph_predicate(

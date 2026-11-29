@@ -3,8 +3,8 @@ use filament_exact::Cancel;
 use fsl_bench::prop::{self, value};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, FrontEndFailure, ParseRequest, SpineLimits};
-use proptest::prelude::TestCaseError;
 use ix_trace_rs::trace;
+use proptest::prelude::TestCaseError;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn check(source: &str) -> Result<(), FrontEndFailure> {
@@ -23,7 +23,7 @@ fn check(source: &str) -> Result<(), FrontEndFailure> {
         &qsl3309_parser_context,
     )?
     .into_value();
-    let models = spine::select( &parsed, &BTreeMap::new(), limits.model, &cancel)?.into_value();
+    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)?.into_value();
     spine::check(
         &parsed,
         "property-generators".into(),
@@ -227,7 +227,7 @@ fn package_generator_emits_checked_units() {
             )
             .map_err(|error| TestCaseError::fail(format!("{error:?}")))?
             .into_value();
-            let models = spine::select( &parsed, &BTreeMap::new(), limits.model, &cancel)
+            let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
                 .map_err(|error| TestCaseError::fail(format!("{error:?}")))?
                 .into_value();
             let checked = spine::check(

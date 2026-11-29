@@ -79,7 +79,8 @@ fn declarations_over(
          {declarations}\n",
         package = fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "child-composite"),
         "child-composite.native",
         source.as_bytes(),
@@ -225,7 +226,8 @@ fn linked_ledger_clause(trace: &str) -> (CheckedPackage, fsl_semantics::check::C
          model M = {package:?};\n{body}",
         package = fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "hyper-linked-ledger"),
         "hyper-linked-ledger.native",
         source.as_bytes(),

@@ -452,7 +452,8 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
         ),
     ] {
         let model = SYSTEMS_MODEL.replace(original, changed);
-        let parsed = cst::parse(&qsl3309_parser_context,
+        let parsed = cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("agent-ix", "test:plant.fsl"),
             "plant.fsl",
             model.as_bytes(),
@@ -511,7 +512,8 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
                     &format!("{declaration}\nconnection Pipe"),
                 )
                 .replace(original, changed);
-            let parsed = cst::parse(&qsl3309_parser_context,
+            let parsed = cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity::new("agent-ix", "test:plant.fsl"),
                 "plant.fsl",
                 model.as_bytes(),
@@ -1140,7 +1142,8 @@ fn a_compile_request_over_a_model_unit_writes_its_document() {
         &[("output", output)],
     );
     let outcome = command::compile_outcome(&path).expect("the model unit compiles");
-    let parsed = cst::parse(&qsl3309_parser_context,
+    let parsed = cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:shop.fsl"),
         "shop.fsl",
         SHOP.as_bytes(),

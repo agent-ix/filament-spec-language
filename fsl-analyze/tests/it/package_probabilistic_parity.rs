@@ -7,13 +7,13 @@ use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use fsl_semantics::check::{ProbForm, ReachTarget};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
-    DocumentProvision, ObservationLimits, admit_trace_snapshot, document_reference,
+    admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::analyze_cli_support::{
-    HANDOFF, Workspace, analyze, label, package_selection, request_over,
+    analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
 use crate::counter::UNLIMITED;
 
@@ -23,7 +23,8 @@ const LINK_MODEL: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
 const LINK_START: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
-const EVENTUALLY: &str = "probabilistic Eventually using inf on M over (m: M::Msg) under Even on origin \
+const EVENTUALLY: &str =
+    "probabilistic Eventually using inf on M over (m: M::Msg) under Even on origin \
      { probability >= rational(9, 10) [ eventually holds(m.delivered) ] }";
 
 /// A finite-window probability form is not admitted by the package
@@ -392,12 +393,10 @@ fn caller_exact_prob_max_states_bounds_the_item_and_refuses_a_duplicate() {
         &[(Setting::ExactProbMaxStates, 1)],
     );
     assert_eq!(refused.exit, 20, "{}", refused.document());
-    assert!(
-        refused
-            .document()
-            .to_string()
-            .contains("exact_prob.max_states")
-    );
+    assert!(refused
+        .document()
+        .to_string()
+        .contains("exact_prob.max_states"));
 }
 
 /// FR-255-AC-25 on the package route: the caller's `exact_prob.max_states`

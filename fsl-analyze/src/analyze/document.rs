@@ -4566,12 +4566,11 @@ pub fn settle_run_with_temporal_smt_outcomes(
                     )
                 }
                 Some(SolverStatus::Sat) => {
-                    let has_reproduced_counterexample = outcome.counterexamples.iter().any(
-                        |counterexample| {
+                    let has_reproduced_counterexample =
+                        outcome.counterexamples.iter().any(|counterexample| {
                             counterexample.request_index == index
                                 && counterexample.backend == *evidence.backend()
-                        },
-                    );
+                        });
                     if base_record.value() != &TerminalValue::Refuted
                         || !has_reproduced_counterexample
                     {

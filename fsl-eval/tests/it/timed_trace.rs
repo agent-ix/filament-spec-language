@@ -59,7 +59,8 @@ pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
          unit ms : Time = rational(1, 1000) * s;\n\
          temporal C using t0 over (c: M::Counter) clock \"model-time\" {activation} {{ {body} }}\n",
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

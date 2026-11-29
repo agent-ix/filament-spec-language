@@ -169,7 +169,8 @@ fn package() -> CheckedPackage {
          {CLAUSE}\n",
         package = k2::PACKAGE,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "witnessed"),
         "witnessed.native",
         source.as_bytes(),

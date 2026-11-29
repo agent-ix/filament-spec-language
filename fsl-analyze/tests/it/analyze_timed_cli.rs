@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, Integer, Meter, Rational, Undefined};
 use fsl_analyze::model_check::digital::{
-    DigitalLimits, DigitalRefusal, DigitalRequest, check_digital,
+    check_digital, DigitalLimits, DigitalRefusal, DigitalRequest,
 };
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -21,9 +21,9 @@ use fsl_replay::ZoneCertificateRefusal;
 use fsl_replay::{CounterexampleKind, ModelCheckOutcome};
 use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{Workspace, analyze, label, package_selection, request_over};
+use crate::analyze_cli_support::{analyze, label, package_selection, request_over, Workspace};
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit, rpc_unit_with};
 use crate::zone_replay::{replay, reproduced};
 use crate::zone_search::{assert_edges_cover, claim, operations, proved, violated};
@@ -560,7 +560,12 @@ fn package_retx_claim_matches_source_route(
     let package = analyze(&package_path);
     let package_item = package.item(0);
     assert_eq!(package.exit, expected_exit, "{}", package.document());
-    assert_eq!(label(&package_item), expected_label, "{}", package.document());
+    assert_eq!(
+        label(&package_item),
+        expected_label,
+        "{}",
+        package.document()
+    );
     if expected_label == "incomplete" {
         assert_eq!(
             package_item["record"]["cause"]["kind"],
@@ -1410,7 +1415,7 @@ fn stalling(name: &str, resets: bool) -> Vec<(String, String, String)> {
 }
 
 fn stalling_items(name: &str, resets: bool) -> Vec<Value> {
-    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
+    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
     let (post, writes): (&str, &[&str]) = if resets {
         (
             "post Pinged using v on M::Call::ping { self.x = 0 ms }\n",
@@ -1550,7 +1555,7 @@ fn items_on_both_routes(
     snapshots: &[Vec<u8>],
     subject: Option<Value>,
 ) -> Vec<Value> {
-    use crate::timed_world::{DENSE, PACKAGE, unit_text};
+    use crate::timed_world::{unit_text, DENSE, PACKAGE};
     let temporal: String = claims
         .iter()
         .map(|(claim, formula)| {
@@ -2251,7 +2256,7 @@ fn no_fair_behaviour_comes_before_an_undefined_refutation() {
 /// `model` with `body`, no initial state and a universe snapshot listing no
 /// population: each item's result, diagnostic code and cause.
 fn over_no_universe(name: &str, model: &[u8], body: &str) -> Vec<(String, String, String)> {
-    use crate::timed_world::{DENSE, PACKAGE, unit_text};
+    use crate::timed_world::{unit_text, DENSE, PACKAGE};
     let unit = unit_text(
         PACKAGE,
         crate::zone_search::TIMED,
@@ -2392,12 +2397,10 @@ fn an_undefined_reading_only_at_a_time_lock_is_certified_without_fairness() {
     let world = locked_undefined_world("always eventually holds(mod_defined(c.phase))");
     let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
     assert_edges_cover(&world, &certificate);
-    assert!(
-        certificate
-            .nodes
-            .iter()
-            .any(|node| node.automaton_state == fsl_replay::UNDEFINED_POSITION_STATE)
-    );
+    assert!(certificate
+        .nodes
+        .iter()
+        .any(|node| node.automaton_state == fsl_replay::UNDEFINED_POSITION_STATE));
 }
 
 /// A node past an undefined reading is the checker's own reading: relabelling
@@ -2529,7 +2532,7 @@ fn zones_certify_a_safety_claim_under_a_resetting_deadline() {
 #[trace("FR-240-AC-4")]
 #[test]
 fn digital_invariant_stall_does_not_create_a_divergent_tail() {
-    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
+    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
 
     let unit = unit_text(
         PACKAGE,
@@ -2564,7 +2567,7 @@ fn digital_invariant_stall_does_not_create_a_divergent_tail() {
 #[trace("FR-243-AC-5")]
 #[test]
 fn digital_clocks_prove_a_true_always_inside_eventually() {
-    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
+    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
 
     let body = format!(
         "{DENSE}\
@@ -2603,7 +2606,7 @@ fn digital_clocks_prove_a_true_always_inside_eventually() {
 #[trace("FR-239-AC-10", "FR-243-AC-8")]
 #[test]
 fn an_initial_position_violation_is_refuted_on_both_timed_routes() {
-    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
+    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
 
     let body = format!(
         "{}\

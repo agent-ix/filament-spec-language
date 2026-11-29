@@ -64,7 +64,7 @@ use syn::visit::Visit;
 
 use crate::definition_scan::has_cfg_test;
 use crate::error::{Error, Result};
-use crate::typestate_scan::{S3_CONSTRUCTOR, S3_ENTRY_NAMES, shipped_files};
+use crate::typestate_scan::{shipped_files, S3_CONSTRUCTOR, S3_ENTRY_NAMES};
 
 /// The pre-check crates (ADR-011 layers I3, 1 and 2): source directory and
 /// the crate name as a path spells it.
@@ -1309,10 +1309,8 @@ mod tests {
         let error = run(copy.path()).expect_err("the planted signature fails the gate");
         assert_eq!(error.code(), crate::error::Code::CheckedInput);
         assert_eq!(error.exit_code(), 1);
-        assert!(
-            error
-                .to_string()
-                .contains("fsl-eval/src/plant.rs:1: signature")
-        );
+        assert!(error
+            .to_string()
+            .contains("fsl-eval/src/plant.rs:1: signature"));
     }
 }

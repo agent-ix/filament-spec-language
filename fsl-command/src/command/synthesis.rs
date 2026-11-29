@@ -819,17 +819,20 @@ pub(super) fn run_bytes(
         })
         .collect();
     let package_name = super::package_name(source.source().identity());
-    let compiled = crate::emit_checked_v2::compile_inputs(intake.parser_context(), crate::emit_checked_v2::Inputs {
-        source_path: directory.join(&program.source.file),
-        source_identity: Some(source.source().identity().clone()),
-        source: source.source().text().as_bytes().to_vec(),
-        models,
-        libraries,
-        package_name: package_name.clone(),
-        points: Default::default(),
-        temporal_selections: Vec::new(),
-        limits: spine,
-    })
+    let compiled = crate::emit_checked_v2::compile_inputs(
+        intake.parser_context(),
+        crate::emit_checked_v2::Inputs {
+            source_path: directory.join(&program.source.file),
+            source_identity: Some(source.source().identity().clone()),
+            source: source.source().text().as_bytes().to_vec(),
+            models,
+            libraries,
+            package_name: package_name.clone(),
+            points: Default::default(),
+            temporal_selections: Vec::new(),
+            limits: spine,
+        },
+    )
     .map_err(|error| match error {
         crate::emit_checked_v2::Error::Producer(producer) => match *producer {
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
@@ -845,16 +848,14 @@ pub(super) fn run_bytes(
         &model_sources,
     )?;
     let read_limits = spine.imports;
-    let evidence = fsl_package::checked_package_evidence(
-        &model_documents,
-        &std::collections::BTreeMap::new(),
-    )
-    .map_err(|failure| {
-        refused(
-            "/request/synthesis",
-            format!("checked package evidence failed: {}", failure.label()),
-        )
-    })?;
+    let evidence =
+        fsl_package::checked_package_evidence(&model_documents, &std::collections::BTreeMap::new())
+            .map_err(|failure| {
+                refused(
+                    "/request/synthesis",
+                    format!("checked package evidence failed: {}", failure.label()),
+                )
+            })?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     let mut budget = read_limits
         .native_join_limits()

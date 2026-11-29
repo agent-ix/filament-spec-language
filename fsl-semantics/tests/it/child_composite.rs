@@ -40,7 +40,8 @@ fn assemble_document(document: &Value, alias: &str, declarations: &str) -> Packa
          {declarations}\n",
         package = fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "child-composite"),
         "child-composite.native",
         source.as_bytes(),

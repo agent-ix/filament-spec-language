@@ -3674,7 +3674,8 @@ fn observed(case: &SourceCase) -> Observation {
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{}",
         case.declarations
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("qualification", "source"),
         "vector.native",
         source.as_bytes(),
@@ -4713,7 +4714,8 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
              profile v = \"filament.value.complete/v1\";\n{}",
             case.declarations
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("qualification", "unit-names"),
             "vector.native",
             source.as_bytes(),

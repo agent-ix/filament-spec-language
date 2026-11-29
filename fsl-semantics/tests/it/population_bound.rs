@@ -42,7 +42,8 @@ fn unit(extra: &[(&str, &str)], declarations: &str) -> (String, DeclarationsOrRe
     )
     .expect("the model admits");
     let built = crate::model_operations::parse_and_build(&text);
-    let raw = fsl_cst::parse(&qsl3309_parser_context,
+    let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1054"),
         "unit.native",
         text.as_bytes(),

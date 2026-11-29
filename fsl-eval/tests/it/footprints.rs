@@ -216,7 +216,8 @@ fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
          function Noop using v(): Boolean pure {{ true }}\n{}\n",
         clauses.join("\n"),
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "fr-155"),
         "fr-155.native",
         unit.as_bytes(),
