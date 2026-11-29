@@ -147,6 +147,7 @@ const CLASSES: Classes = Classes {
         "shared_wire/rational.rs",
         "shared_wire/state.rs",
         "shared_wire/transition.rs",
+        "solver_status.rs",
         "source_inventory.rs",
         "statistical.rs",
         "spine/bind.rs",

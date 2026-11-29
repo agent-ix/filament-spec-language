@@ -65,6 +65,7 @@ pub(crate) trait ClauseHost {
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<ClauseEvaluation, CallFailure>;
 }
@@ -82,6 +83,7 @@ impl ClauseHost for CheckedPackage {
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations,
+        _types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<ClauseEvaluation, CallFailure> {
         self.evaluate_clause(name, observations, meter)
@@ -123,6 +125,7 @@ fn verdict(evaluation: &ClauseEvaluation) -> Verdict {
 fn run_group<H: ClauseHost + ?Sized>(
     package: &H,
     group: &[(&QualifiedName, &AdmittedObservations)],
+    types: &filament_semantic_value::declaration::TypeEnvironment,
     fresh_meter: &mut dyn FnMut() -> Meter,
     short_circuit: bool,
     results: &mut Vec<ClauseSetEntry>,
@@ -130,7 +133,7 @@ fn run_group<H: ClauseHost + ?Sized>(
 ) -> Result<bool, CallFailure> {
     for (name, observations) in group {
         let mut meter = fresh_meter();
-        let evaluation = package.clause(name, observations, &mut meter)?;
+        let evaluation = package.clause(name, observations, types, &mut meter)?;
         let verdict = verdict(&evaluation);
         results.push(ClauseSetEntry {
             name: (*name).clone(),
@@ -161,17 +164,19 @@ pub(super) fn evaluate<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
     limits: ScalarLimits,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
-    evaluate_with_cancel(package, clauses, limits, None)
+    evaluate_with_cancel(package, clauses, limits, types, None)
 }
 
 pub(crate) fn evaluate_with_cancel<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
     limits: ScalarLimits,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
     cancel: Option<&filament_exact::Cancel>,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
-    evaluate_with_meter_factory(package, clauses, &mut || {
+    evaluate_with_meter_factory(package, clauses, types, &mut || {
         let meter = Meter::new(limits);
         match cancel {
             Some(cancel) => meter.with_cancel(cancel.clone()),
@@ -185,6 +190,7 @@ pub(crate) fn evaluate_with_cancel<H: ClauseHost + ?Sized>(
 pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
+    types: &filament_semantic_value::declaration::TypeEnvironment,
     fresh_meter: &mut dyn FnMut() -> Meter,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
     // Refuse a bad set whole, before any clause is evaluated.
@@ -215,6 +221,7 @@ pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
         run_group(
             package,
             group,
+            types,
             fresh_meter,
             short_circuit,
             &mut results,

@@ -4555,14 +4555,16 @@ pub fn settle_run_with_temporal_smt_outcomes(
             })?
         } else {
             match evidence.non_proof_status() {
-                Some(SolverStatus::Unknown) => fsl_replay::TerminalRecord::inconclusive(
-                    index,
-                    evidence.backend().clone(),
-                    InconclusiveCause::SolverInconclusive {
-                        trace: None,
-                        replay: None,
-                    },
-                ),
+                Some(SolverStatus::Unknown | SolverStatus::StoppedAtMemoryLimit) => {
+                    fsl_replay::TerminalRecord::inconclusive(
+                        index,
+                        evidence.backend().clone(),
+                        InconclusiveCause::SolverInconclusive {
+                            trace: None,
+                            replay: None,
+                        },
+                    )
+                }
                 Some(SolverStatus::Sat) => {
                     let has_reproduced_counterexample = outcome.counterexamples.iter().any(
                         |counterexample| {
