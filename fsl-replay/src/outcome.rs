@@ -4421,9 +4421,13 @@ mod tests {
         (checked, emitted)
     }
 
-    fn json_of(document: &OutcomeDocument) -> Value {
+    fn wire_value_of(document: &OutcomeDocument) -> Value {
         let bytes = document.to_bytes().expect("encodes");
-        let wire: Value = serde_json::from_slice(&bytes).expect("is JSON");
+        serde_json::from_slice(&bytes).expect("is JSON")
+    }
+
+    fn json_of(document: &OutcomeDocument) -> Value {
+        let wire = wire_value_of(document);
         static SCHEMA: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
         let schema = SCHEMA.get_or_init(|| {
             let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
@@ -5909,7 +5913,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            json_of(&document)["items"][0],
+            wire_value_of(&document)["items"][0],
             json!({
                 "request_index": 0,
                 "result": "incomplete",
@@ -5944,7 +5948,7 @@ mod tests {
             );
             assert!(!text_of(&document).contains("\"undefined\""));
             assert_eq!(
-                json_of(&document),
+                wire_value_of(&document),
                 json!({
                     "format": "filament-outcome/1",
                     "operation": name,
