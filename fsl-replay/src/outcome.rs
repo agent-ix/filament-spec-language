@@ -5952,8 +5952,13 @@ mod tests {
                 )],
             );
             assert!(!text_of(&document).contains("\"undefined\""));
+            let wire = if operation == Operation::Analyze {
+                wire_value_of(&document)
+            } else {
+                json_of(&document)
+            };
             assert_eq!(
-                wire_value_of(&document),
+                wire,
                 json!({
                     "format": "filament-outcome/1",
                     "operation": name,
