@@ -686,13 +686,13 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
     assert_window_refutations(&world);
 }
 
-/// QSL-3608 current-outcome regression: the free-delay long-run form is
-/// currently disposed as not yet implemented, before producing a region result.
+/// QSL-3608 current-outcome regression: the free-delay long-run form reaches
+/// the unavailable region route without producing an exact result.
 #[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_free_delay_weighted_long_run_fraction_records_the_region_gap() {
     let claims = "\
-        probabilistic DelayLongRun using ev on M over (c: M::Call) under every scheduler on origin { long_run_fraction holds(c.phase = 0) weighted by delay <= rational(3, 5) }\n";
+        probabilistic DelayLongRun using inf on M over (c: M::Call) under every scheduler on origin { long_run_fraction holds(c.phase = 0) weighted by delay <= rational(3, 5) }\n";
     let package_document = timed_world::document(
         &["x"],
         &[("up", &["phase", "x"]), ("down", &["phase", "x"])],
