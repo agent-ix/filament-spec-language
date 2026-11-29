@@ -6,15 +6,9 @@
 //! source through S1 to S4 lives in `fsl-replay`, which sits above `fsl-package`, so the
 //! suite lives here.
 //!
-//! Exclusions (generator forms the suite leaves out until the ticket fixing each lands):
-//! QSL-1142 (a FIFO channel with a value-type key, reader rule `equality_stable`) and
-//! QSL-1903 (a protocol capture initializer with a divisor that may be zero, FR-381).
-//! QSL-1137 (bounded channel payloads) and QSL-1136 (a role on a whole model) are Done and
-//! are not excluded; the typed units this suite generates are value functions, which reach
-//! none of the four forms, so the four named per-form cases (`bounded_channel_payloads_agree`,
-//! `value_key_fifo_agrees`, `unproved_divisor_in_capture_is_refused_by_both`,
-//! `whole_model_role_agrees`) need protocol and model unit generators that QSL-2054 does not
-//! provide and are not written here.
+//! Protocol-form generators exercise the cases that were previously outside the typed-value
+//! generator. Their shared spine uses the config-version model fixture, so the checked source,
+//! emitted bytes and strict reader all see the same selected model.
 use std::collections::BTreeMap;
 
 #[path = "../../../tests/support/catalog_bound_mutations.rs"]
@@ -34,10 +28,26 @@ use fsl_replay::spine::{
 use ix_trace_rs::trace;
 use proptest::prelude::*;
 
+const CONFIG_MODEL: &[u8] =
+    include_bytes!("../../../examples/config-version/model.semantic-ir.json");
+
 fn emit(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
+    emit_with_model_documents(source, &[])
+}
+
+fn emit_with_config_model(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
+    emit_with_model_documents(source, &[CONFIG_MODEL])
+}
+
+fn emit_with_model_documents(
+    source: &str,
+    model_documents: &[&[u8]],
+) -> Result<EmittedUnit, FrontEndFailure> {
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("agent-ix", "emit-admit");
     let limits = SpineLimits::default();
+    let packages = fsl_semantics::model::intake::package_input(model_documents.iter().copied())
+        .expect("the supplied model documents admit");
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -48,7 +58,7 @@ fn emit(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
         &cancel,
     )?
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)?.into_value();
+    let models = spine::select(&parsed, &packages, limits.model, &cancel)?.into_value();
     let checked = spine::check(
         &parsed,
         "emit-admit".into(),
@@ -59,6 +69,36 @@ fn emit(source: &str) -> Result<EmittedUnit, FrontEndFailure> {
     )?
     .into_value();
     Ok(spine::package(&checked, PackageLimits::default(), &cancel)?.into_value())
+}
+
+fn protocol_source(members: &str) -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile p = \"filament.protocol.finite-global/v1\";\n\
+         model M = \"example/config-version\";\n\
+         protocol Flow using p over (input: M::ConfigVersion) on origin {{\n\
+             role Buyer on M::ConfigVersion;\n\
+             role Seller on M::ConfigVersion;\n\
+             {members}\n\
+             run sequence Main {{ }}\n\
+             finish End as (outcome: Boolean) {{ true }};\n\
+         }}\n"
+    )
+}
+
+fn protocol_capture_source(capture: &str) -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile p = \"filament.protocol.finite-global/v1\";\n\
+         model M = \"example/config-version\";\n\
+         protocol Flow using p over (input: M::ConfigVersion) on each (x: M::VersionNumber) when (true) {{\n\
+             {capture}\n\
+             role Buyer on M::ConfigVersion;\n\
+             role Seller on M::ConfigVersion;\n\
+             run sequence Main {{ }}\n\
+             finish End as (outcome: Boolean) {{ true }};\n\
+         }}\n"
+    )
 }
 
 fn admit_with_catalog(
@@ -76,10 +116,14 @@ fn admit_with_catalog(
 }
 
 fn read(emitted: &EmittedUnit) -> CheckedPackageDispatchResult {
+    let mut evidence = emitted.evidence().clone();
+    evidence
+        .insert_domain_package_document("example/config-version", CONFIG_MODEL)
+        .expect("the selected model is supplied to the strict reader");
     read_checked_package(
         emitted.package().bytes(),
         CheckedPackageReadLimits::bounded(),
-        emitted.evidence(),
+        &evidence,
     )
 }
 
@@ -111,6 +155,162 @@ fn checker_accepted_units_are_emitted_and_admitted() {
                 CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
                 other => Err(TestCaseError::fail(format!("reader: {other:?}\n{source}"))),
             }
+        },
+    )
+    .unwrap();
+}
+
+/// FR-880-AC-10: generated bounded channel payloads survive checking, emission and strict read.
+#[test]
+#[trace("TC-2503", "FR-880-AC-10", "FSpec-FR-726-AC-1")]
+fn bounded_channel_payloads_agree() {
+    prop::run(
+        "bounded_channel_payloads_agree",
+        prop::config(256),
+        &unit::bounded_channel_payloads(),
+        |payload| {
+            let source = protocol_source(&format!(
+                "channel Channel from Buyer to Seller carries {payload} ordering unordered \
+                 delivery unknown capacity 4 overflow block;"
+            ));
+            let emitted = emit_with_config_model(&source).map_err(|error| {
+                TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
+            })?;
+            match read(&emitted) {
+                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                other => Err(TestCaseError::fail(format!(
+                    "strict reader: {other:?}\n{source}"
+                ))),
+            }
+        },
+    )
+    .unwrap();
+}
+
+/// FR-881-AC-2: a model-owned value type used as a FIFO key is admitted on both sides.
+#[test]
+#[trace("TC-2504", "FR-881-AC-2", "FSpec-FR-726-AC-2")]
+fn value_key_fifo_agrees() {
+    prop::run(
+        "value_key_fifo_agrees",
+        prop::config(256),
+        &unit::fifo_value_key_names(),
+        |channel| {
+            let source = protocol_source(&format!(
+                "channel {channel} from Buyer to Seller carries M::VersionNumber \
+                 ordering fifo by (key: M::VersionNumber) {{ key }} \
+                 delivery unknown capacity 4 overflow block;"
+            ));
+            let emitted = emit_with_config_model(&source).map_err(|error| {
+                TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
+            })?;
+            match read(&emitted) {
+                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                other => Err(TestCaseError::fail(format!(
+                    "strict reader: {other:?}\n{source}"
+                ))),
+            }
+        },
+    )
+    .unwrap();
+}
+
+/// FR-381-AC-3 / TC-1057: an unproved divisor in a protocol capture is a typed
+/// checker refusal, so the emitter returns no package for the strict reader.
+#[test]
+#[trace("FR-381-AC-3", "TC-1057")]
+fn unproved_divisor_in_capture_is_refused_before_emission() {
+    prop::run(
+        "unproved_divisor_in_capture_is_refused_before_emission",
+        prop::config(256),
+        &unit::unproved_capture_dividends(),
+        |dividend| {
+            let source = protocol_capture_source(&format!(
+                "capture remainder: Boolean = {dividend} mod (1 - 1) >= 0;"
+            ));
+            let failure = emit_with_config_model(&source).expect_err("capture must be refused");
+            let refusal = failure.into_refused().map_err(|stopped| {
+                TestCaseError::fail(format!(
+                    "not a typed checker refusal: {stopped:?}\n{source}"
+                ))
+            })?;
+            prop_assert_eq!(
+                refusal.code().as_str(),
+                "undefined_expression",
+                "{:?}\n{}",
+                refusal,
+                source
+            );
+            prop_assert_eq!(refusal.cause(), Some("unproved-nonzero"), "{}", source);
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    let safe_divisor = protocol_capture_source("capture remainder: Boolean = 6 mod 2 >= 0;");
+    let failure = emit_with_config_model(&safe_divisor)
+        .expect_err("integer mod with a proved nonzero divisor remains profile-prohibited");
+    let refusal = failure
+        .into_refused()
+        .expect("the profile prohibition is a typed refusal");
+    assert_eq!(refusal.code().as_str(), "unsupported_construct");
+}
+
+/// FR-383-AC-68 / TC-2020: a static role on the selected whole model survives S4 and I2.
+#[test]
+#[trace("FR-383-AC-68", "TC-2020", "FSpec-FR-465-AC-13")]
+fn whole_model_role_agrees() {
+    prop::run(
+        "whole_model_role_agrees",
+        prop::config(256),
+        &unit::whole_model_role_names(),
+        |role| {
+            let source = protocol_source(&format!("role {role} on M;"));
+            let emitted = emit_with_config_model(&source).map_err(|error| {
+                TestCaseError::fail(format!("checker or emitter: {error:?}\n{source}"))
+            })?;
+            match read(&emitted) {
+                CheckedPackageDispatchResult::AdmittedV2(_) => Ok(()),
+                other => Err(TestCaseError::fail(format!(
+                    "strict reader: {other:?}\n{source}"
+                ))),
+            }
+        },
+    )
+    .unwrap();
+}
+
+/// QSL-2062 P2: the same missing model import receives `missing_import` from
+/// checking and strict package reading.
+#[test]
+fn shared_form_refusal_codes_agree() {
+    prop::run(
+        "shared_form_refusal_codes_agree",
+        prop::config(256),
+        &unit::whole_model_role_names(),
+        |role| {
+            let source = protocol_source(&format!("role {role} on M;"));
+            let checker_refusal = emit(&source)
+                .expect_err("the source selects a missing model package")
+                .into_refused()
+                .map_err(|stopped| TestCaseError::fail(format!("not typed: {stopped:?}")))?;
+            let emitted = emit_with_config_model(&source).map_err(|failure| {
+                TestCaseError::fail(format!("fixture package did not emit: {failure:?}"))
+            })?;
+            let reader_refusal = match read_checked_package(
+                emitted.package().bytes(),
+                CheckedPackageReadLimits::bounded(),
+                emitted.evidence(),
+            ) {
+                CheckedPackageDispatchResult::Refused(refusal) => refusal,
+                other => return Err(TestCaseError::fail(format!("reader admitted: {other:?}"))),
+            };
+            prop_assert_eq!(checker_refusal.code(), fsl_foundation::Code::MissingImport);
+            prop_assert_eq!(
+                reader_refusal.code,
+                filament_contract_model::CheckedPackageRefusalCode::MissingImport
+            );
+            Ok(())
         },
     )
     .unwrap();

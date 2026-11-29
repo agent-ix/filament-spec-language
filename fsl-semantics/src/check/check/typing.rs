@@ -32,7 +32,7 @@ use crate::check::call_target::{resolve_target, ResolvedTarget};
 use crate::check::family::Application;
 use crate::check::ir::{CheckedBody, IntegerRange, Node, NodeId, Slot};
 use crate::check::refusal::{
-    CheckCause, CheckingLimitKind, CheckingStage, IdentityForm, IdentityNode, KeyFault,
+    CheckCause, CheckingLimitKind, CheckingStage, IdentityForm, IdentityNode, KeyFault, Obligation,
     SemanticCheckRefusal, StageLimitCause,
 };
 use crate::check::sum_case::{ArmHead, CaseBuilder, UnionMember, UnionRef};
@@ -3039,7 +3039,7 @@ impl<'a> Typer<'a> {
             BinaryOperator::IntegerDiv
             | BinaryOperator::IntegerRem
             | BinaryOperator::IntegerMod => {
-                if !self.complete_value {
+                if !self.complete_value && !self.protocol_capture_definedness {
                     return Err(refuse(
                         &location,
                         CheckCause::ProfileProhibitedOperator(operator),
@@ -4361,6 +4361,27 @@ impl<'a> Typer<'a> {
                     let (left, right) = ordered(right_first, first, typed);
                     if !is_integer(&left.value_type) || !is_integer(&right.value_type) {
                         return Err(mismatch(&location));
+                    }
+                    if !self.complete_value {
+                        let excludes_zero =
+                            self.static_range(&right).is_some_and(|(lower, upper)| {
+                                lower > Integer::zero() || upper < Integer::zero()
+                            });
+                        if self.protocol_capture_definedness && !excludes_zero {
+                            return Err(refuse(
+                                &location,
+                                CheckCause::Unproved(Obligation::Nonzero),
+                            ));
+                        }
+                        let prohibited = match operator {
+                            IntegerDivisionOperator::Div => BinaryOperator::IntegerDiv,
+                            IntegerDivisionOperator::Rem => BinaryOperator::IntegerRem,
+                            IntegerDivisionOperator::Mod => BinaryOperator::IntegerMod,
+                        };
+                        return Err(refuse(
+                            &location,
+                            CheckCause::ProfileProhibitedOperator(prohibited),
+                        ));
                     }
                     let selection = match operator {
                         IntegerDivisionOperator::Div | IntegerDivisionOperator::Rem => {
