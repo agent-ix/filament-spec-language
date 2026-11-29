@@ -3,8 +3,10 @@
 //! 2021 identifier, path, field and receiver syntax.
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_foundation::SourceIdentity;
-use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
+use fsl_foundation::{Code, SourceIdentity};
+use fsl_semantics::check::{
+    AbstractionRefusal, CheckCause, PackageDeclarations, SemanticCheckRefusal,
+};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{
     admit_unit, package_input_from_sources,
@@ -85,8 +87,29 @@ fn unit(binding: &str) -> String {
 
 fn assert_rust_spelling_refusal(unit_text: &str, segment: &str, quoted: &str) {
     let refusals = check(unit_text).expect_err("malformed Rust spelling is refused");
-    assert!(!refusals.is_empty());
-    let _ = (segment, quoted);
+    let [refusal] = refusals.as_slice() else {
+        panic!("one malformed Rust spelling refusal: {refusals:#?}");
+    };
+    assert_eq!(refusal.cause.code(), Code::InvalidModelBinding);
+    assert_eq!(
+        refusal.cause.catalog_code().unwrap().cause(),
+        "malformed-declaration"
+    );
+    let CheckCause::Abstraction(cause) = refusal.cause.as_ref() else {
+        panic!("abstraction refusal: {refusal:#?}");
+    };
+    let AbstractionRefusal::InvalidRustSpelling {
+        segment: found,
+        span,
+        ..
+    } = cause.as_ref()
+    else {
+        panic!("invalid Rust spelling: {cause:#?}");
+    };
+    assert_eq!(found, segment);
+    let start = unit_text.find(quoted).expect("the authored spelling") + 1;
+    assert_eq!(span.start, start);
+    assert_eq!(span.end, start + segment.len());
 }
 
 #[trace("FR-304-AC-6", "TC-801")]

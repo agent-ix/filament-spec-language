@@ -386,6 +386,9 @@ impl DeclarationRegions {
                 super::abstraction::AbstractionRefusal::UnresolvedName { span, .. } => {
                     region(&self.source, self.embedding.as_deref(), *span)
                 }
+                super::abstraction::AbstractionRefusal::InvalidRustSpelling { span, .. } => {
+                    region(&self.source, self.embedding.as_deref(), *span)
+                }
                 super::abstraction::AbstractionRefusal::Guarantee(guarantee) => {
                     match guarantee.span() {
                         Some(span) => region(&self.source, self.embedding.as_deref(), span),

@@ -13,8 +13,8 @@
 //! A relation may leave elements unbound: the unbound refusal belongs to the
 //! item that references the element (FR-307), not to the relation.
 //!
-//! The Rust spellings are lexical keys that compare by bytes. This module
-//! checks no Rust syntax (FR-304-AC-6); the S2 declaration form
+//! The Rust spellings are lexical keys that compare by bytes after S3 has
+//! checked their Rust syntax (FR-304-AC-6); the S2 declaration form
 //! (`fsl_forms::AbstractionDeclarationForm`) carries each spelling as
 //! written.
 
@@ -394,6 +394,16 @@ pub enum AbstractionRefusal {
         /// The defective entry.
         entry: MalformedEntry,
     },
+    /// A Rust spelling contains a malformed identifier or field segment
+    /// (FSpec FR-450 rules 3 and 6).
+    InvalidRustSpelling {
+        /// The binding's key.
+        key: AbstractionKey,
+        /// The malformed segment, as written.
+        segment: String,
+        /// The span of that segment, excluding the quotes.
+        span: Span,
+    },
     /// An object binding binds one field twice, equal or not (FSpec FR-450
     /// rule 4).
     ConflictingField {
@@ -456,6 +466,7 @@ impl AbstractionRefusal {
             Self::ConflictingBinding { .. }
             | Self::ConflictingField { .. }
             | Self::MalformedDeclaration { .. }
+            | Self::InvalidRustSpelling { .. }
             | Self::RelationNodes(_) => Code::InvalidModelBinding,
             Self::Internal(_) => Code::RuntimeInvariant,
             Self::Guarantee(refusal) => refusal.code(),
@@ -470,7 +481,9 @@ impl AbstractionRefusal {
             Self::ConflictingBinding { .. } | Self::ConflictingField { .. } => {
                 "conflicting-binding"
             }
-            Self::MalformedDeclaration { .. } | Self::RelationNodes(_) => "malformed-declaration",
+            Self::MalformedDeclaration { .. }
+            | Self::InvalidRustSpelling { .. }
+            | Self::RelationNodes(_) => "malformed-declaration",
             Self::Internal(_) => "established-invariant-broken",
             Self::Guarantee(refusal) => refusal.cause(),
             Self::Composition(refusal) => refusal.cause(),
@@ -614,6 +627,7 @@ impl CheckedGraph {
     /// One written binding as an [`AuthoredBinding`], its names resolved.
     /// A name resolves to a declaration of any kind; whether that kind is the
     /// binding's is the check's (FSpec FR-450 rule 2).
+    #[implements("FR-304-AC-6")]
     fn authored_binding(
         &self,
         binding: &AbstractionBindingForm,
@@ -645,15 +659,43 @@ impl CheckedGraph {
                 })
             })
         };
+        let invalid_rust_spelling = |key: AbstractionKey,
+                                     spelling: &fsl_forms::RustSpelling,
+                                     defect: super::PathDefect| {
+            let start = spelling.span.start + 1 + defect.offset;
+            Box::new(AbstractionRefusal::InvalidRustSpelling {
+                key,
+                segment: defect.segment.clone(),
+                span: Span {
+                    start,
+                    end: start + defect.segment.len(),
+                },
+            })
+        };
         match binding {
             AbstractionBindingForm::Object(form) => {
                 let key = name_parts(&form.model_type, 2)
                     .and_then(|parts| export(&parts[0], &parts[1]))
                     .ok_or_else(|| unresolved(&form.model_type))?;
+                let abstraction_key = AbstractionKey::Object(key.clone());
+                if let Some(defect) = super::path_defect(&form.rust_type.text) {
+                    return Err(invalid_rust_spelling(
+                        abstraction_key,
+                        &form.rust_type,
+                        defect,
+                    ));
+                }
                 let mut fields = BTreeMap::new();
                 let mut written: BTreeMap<Identifier, (RustField, Span)> = BTreeMap::new();
                 for field in &form.fields {
                     let name = identifier(&field.field)?;
+                    if let Some(defect) = super::field_defect(&field.rust_field.text) {
+                        return Err(invalid_rust_spelling(
+                            abstraction_key.clone(),
+                            &field.rust_field,
+                            defect,
+                        ));
+                    }
                     let rust = RustField::new(&field.rust_field.text);
                     if let Some((first, first_span)) = written.get(&name) {
                         // FSpec FR-450 rule 4: a field bound twice, equal or
@@ -682,6 +724,13 @@ impl CheckedGraph {
                 let key = name_parts(&form.population, 2)
                     .and_then(|parts| export(&parts[0], &parts[1]))
                     .ok_or_else(|| unresolved(&form.population))?;
+                if let Some(defect) = super::path_defect(&form.collection.text) {
+                    return Err(invalid_rust_spelling(
+                        AbstractionKey::Population(key.clone()),
+                        &form.collection,
+                        defect,
+                    ));
+                }
                 Ok(AuthoredBinding::Population {
                     key,
                     value: PopulationBinding {
@@ -698,9 +747,36 @@ impl CheckedGraph {
                     declaring,
                     operation: parts[2].clone(),
                 };
+                let abstraction_key = AbstractionKey::Frame(key.clone());
+                if let Some(defect) = super::path_defect(&form.function.text) {
+                    return Err(invalid_rust_spelling(
+                        abstraction_key,
+                        &form.function,
+                        defect,
+                    ));
+                }
+                let receiver_valid = form.receiver.text == "self"
+                    || super::identifier_defect(&form.receiver.text).is_none();
+                if !receiver_valid {
+                    return Err(invalid_rust_spelling(
+                        abstraction_key.clone(),
+                        &form.receiver,
+                        super::PathDefect {
+                            segment: form.receiver.text.clone(),
+                            offset: 0,
+                        },
+                    ));
+                }
                 let mut parameters = BTreeMap::new();
                 for parameter in &form.parameters {
                     let name = identifier(&parameter.parameter)?;
+                    if let Some(defect) = super::identifier_defect(&parameter.rust_parameter.text) {
+                        return Err(invalid_rust_spelling(
+                            abstraction_key.clone(),
+                            &parameter.rust_parameter,
+                            defect,
+                        ));
+                    }
                     let rust = RustParameter::new(&parameter.rust_parameter.text);
                     if parameters.insert(name.clone(), rust).is_some() {
                         return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
