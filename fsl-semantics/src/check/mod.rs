@@ -108,7 +108,7 @@ pub use guarantee::{
     MeasureValue, MemberValues, ProgressMeasure, ProgressMember, ReadEnvironment, ReadGuarantee,
     ReadProgress, RustMember, SlotBacking, SlotKey, SlotRole, SubjectOperation, Supplies,
 };
-pub use rust_syntax::{path_defect, PathDefect};
+pub use rust_syntax::{field_defect, identifier_defect, path_defect, PathDefect};
 mod facts;
 mod family;
 // The scalar limits of a caller that bounds nothing itself, for the model
@@ -194,7 +194,7 @@ mod settings;
 mod source_model;
 pub use source_model::{
     object_types_of_source_rows, package_of_source_rows, source_identity, source_type_node_key,
-    SourceRowObject, SourceRowOperation, SourceRowParameter,
+    SourceRowField, SourceRowObject, SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
 mod plan_value;

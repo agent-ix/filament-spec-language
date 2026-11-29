@@ -46,8 +46,9 @@ use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };
 use fsl_eval::simulation::model::{
-    ClauseLetters, DecisiveObservation, ExpansionLimits, ModelSimState, ModelSimulationRequest,
-    ModelSystem, PopulationUniverse, ProtocolDefinition, TerminalClass,
+    ClaimInstances, ClauseLetters, DecisiveObservation, ExpansionLimits, ModelSimState,
+    ModelSimulationRequest, ModelSystem, NoClaimInstances, PopulationUniverse, ProtocolDefinition,
+    TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
@@ -3647,13 +3648,31 @@ pub(super) fn admitted_over(
     let (Some(binding), ValueType::Reference(_)) = (binding, over) else {
         return Ok(());
     };
-    let instances = system
-        .instances(over)
-        .map_err(|refusal| refused(ModelTraceRefusal::NotSimulated(Box::new(refusal))))?;
-    if instances.contains(binding) {
+    let instances = claim_instances_for_replay(system, over)?;
+    if instances.as_slice().contains(binding) {
         return Ok(());
     }
     Err(refused(ModelTraceRefusal::OverBinding))
+}
+
+/// The non-empty instance set a recorded replay binding must name.
+///
+/// An empty claim cannot validate a recorded object binding. Preserve the
+/// engine's simulation refusal; report empty instancing as an invalid binding.
+pub(crate) fn claim_instances_for_replay(
+    system: &ModelSystem<'_>,
+    over: &ValueType,
+) -> Result<ClaimInstances, ReplayRefusal> {
+    system
+        .claim_instances(over)
+        .map_err(|refusal| match refusal {
+            NoClaimInstances::NotSimulated(refusal) => {
+                refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
+            }
+            NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
+                refused(ModelTraceRefusal::OverBinding)
+            }
+        })
 }
 
 /// The letters of a counterexample's replayed positions, for the instance
