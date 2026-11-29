@@ -26,7 +26,6 @@ use fsl_route::reductions::ObligationReductions;
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
-use fsl_semantics::family::ClassifyFailure;
 use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
@@ -565,11 +564,13 @@ mod tests {
         });
         assert_eq!(code(absent), Some(BROKEN));
         let limit = subject_refusal(&TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(
-            ClassifyFailure::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::setting::Setting::S3Nodes,
-                1,
-                2,
-            )),
+            fsl_semantics::family::ClassifyFailure::Limit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::setting::Setting::S3Nodes,
+                    1,
+                    2,
+                ),
+            ),
         )));
         assert!(matches!(
             limit,
