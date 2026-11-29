@@ -58,6 +58,9 @@ test asserts what its criterion states, the exact `message` string and
 12. Make each call of FR-1047-AC-16, the `native-rule-model/1` model cases
     among them, and those over AC-15's request in a build with
     `quire-extraction`.
+13. In an empty directory, make each export call of FR-1047-AC-17, adding one
+    run member at a time under each export selection, then the `bogus` and
+    present-`export` requests.
 
 ## Expected Results
 
@@ -91,3 +94,6 @@ test asserts what its criterion states, the exact `message` string and
   the request.
 - Step 12 gives AC-10's refusal for each call's source, with no file read
   other than the request.
+- Step 13 gives the missing-member refusal of FR-1047-AC-6 for each run
+  member under each selection; the `bogus` request and the present-`export`
+  request keep their unknown-member refusals, with no `details.missing`.
