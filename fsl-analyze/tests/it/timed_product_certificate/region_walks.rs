@@ -59,6 +59,10 @@ fn nested_formula_over_two_clock_regions() {
                   on origin { probability <= 0.999 [ eventually[0 ms, 4 ms] \
                   always[0 ms, 0 ms] holds(c.late) ] }\n";
     let world = strict_two_clock_subject(claims);
-    assert_eq!(outcome(&settle(&world, "Min")), "proved 1/1");
-    assert_eq!(outcome(&settle(&world, "Max")), "refuted");
+    let observed = ["Min", "Max"].map(|claim| outcome(&settle(&world, claim)));
+    assert_eq!(
+        observed,
+        ["proved 1/1".to_owned(), "refuted".to_owned()],
+        "the nested minimum and complementary maximum have their expected settlements",
+    );
 }
