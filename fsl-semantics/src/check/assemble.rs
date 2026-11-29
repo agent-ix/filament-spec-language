@@ -5865,7 +5865,7 @@ impl PackageDeclarations {
             &execution_points,
         );
         let state_graph_claims =
-            state_graph_claims(unit.state_graph_claims, &resolve, &admitted, &predicates);
+            state_graph_claims(unit.state_graph_claims, &resolve, &predicates);
         let operation_bodies = operation_bodies(unit.operation_bodies, &resolve, &predicates);
         let protocol_attempts = protocol_attempts(
             &unit.protocols,
@@ -6699,17 +6699,16 @@ fn hybrid_claims(
 /// admitted domain package, whose population must be exactly one or none. A
 /// predicate form outside the selected layer's admitted set refuses as a
 /// state clause body's does (FR-110).
+#[implements("FR-165-AC-8")]
 fn state_graph_claims(
     forms: Vec<fsl_forms::StateGraphClaimForm>,
     resolve: &Resolve<'_>,
-    models: &[AdmittedModel],
     predicates: &BTreeSet<&str>,
 ) -> Result<Vec<StateGraphDeclaration>, AssemblyRefusal> {
     let Resolve {
         source_owners,
         profiles,
         spellings,
-        types,
         ..
     } = *resolve;
     let mut errors = Vec::new();
@@ -6749,8 +6748,8 @@ fn state_graph_claims(
                 }
             }
         }
-        let (context, context_population) = match &form.over {
-            None => (None, None),
+        let context = match &form.over {
+            None => None,
             Some(over_parameter) => {
                 let over = &over_parameter.value_type;
                 let TypeFormHead::Name(name) = &over.head else {
@@ -6773,20 +6772,7 @@ fn state_graph_claims(
                     ));
                     continue;
                 };
-                let context_population = match population_of(models, context.clone(), types) {
-                    Ok(domain) => domain,
-                    Err(populations) => {
-                        errors.push(error(
-                            AssemblyCause::AmbiguousPopulation {
-                                context: name.name.clone(),
-                                populations,
-                            },
-                            over.span,
-                        ));
-                        continue;
-                    }
-                };
-                (Some(context), context_population)
+                Some(context)
             }
         };
         let Some(selection) = selection else {
@@ -6797,7 +6783,6 @@ fn state_graph_claims(
             form,
             selection,
             context,
-            context_population,
         });
     }
     if errors.is_empty() {

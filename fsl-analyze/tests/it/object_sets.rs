@@ -1626,11 +1626,16 @@ fn timed_state_graph_ranges_over_the_admitted_keys() {
     check_route(Route::TimedStateGraph, TIMED_INSTANCES);
 }
 
-#[trace("TC-520", "FR-125-AC-8")]
+#[trace("TC-520", "FR-125-AC-8", "FR-165-AC-8")]
 #[test]
-#[ignore = "QSL-3497: a timed state-graph claim over two populations of one type is refused ambiguous (FR-125-AC-8)"]
 fn timed_state_graph_ranges_over_two_populations() {
     check_route(Route::TimedStateGraph, &[TIMED_TWO_POPULATIONS]);
+}
+
+#[trace("TC-520", "FR-125-AC-8", "FR-165-AC-8")]
+#[test]
+fn state_graph_ranges_over_two_populations_of_one_type() {
+    check_route(Route::StateGraph, &[TIMED_TWO_POPULATIONS]);
 }
 
 #[trace("TC-520", "FR-125-AC-7", "FR-125-AC-13", "FSpec-FR-361-AC-8")]
