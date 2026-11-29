@@ -1553,12 +1553,22 @@ fn validate_command_details(
                 let Node::Object(claim_members) = claim.node() else {
                     return false;
                 };
+                let occurrence_is_valid = claim.get("occurrence").is_some_and(|occurrence| {
+                    let Node::Object(members) = occurrence.node() else {
+                        return false;
+                    };
+                    members.len() == 2
+                        && occurrence.get("role").is_some_and(
+                            |role| matches!(role.node(), Node::String(value) if !value.is_empty()),
+                        )
+                        && matches!(
+                            occurrence.get("ordinal").map(|node| node.node()),
+                            Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+                        )
+                });
                 claim_members.len() == 2
-                    && claim.get("node").is_some_and(|node| !matches!(node.node(), Node::Null))
-                    && matches!(
-                        claim.get("occurrence").map(|node| node.node()),
-                        Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
-                    )
+                    && claim.get("node").is_some_and(is_node_key_wire)
+                    && occurrence_is_valid
             });
             if !function && !(len == 1 && claim) {
                 return Err(invalid(
@@ -1722,6 +1732,47 @@ fn validate_command_details(
         _ => {}
     }
     Ok(())
+}
+
+/// FR-331's claim locus carries a structural NodeKey wire value.
+#[implements("FR-267-AC-35")]
+fn is_node_key_wire(root: NodeRef<'_>) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let Node::Object(members) = node.node() else {
+            return false;
+        };
+        if members.len() != 3
+            || !node
+                .get("package")
+                .is_some_and(|package| matches!(package.node(), Node::String(value) if !value.is_empty()))
+            || !matches!(
+                node.get("ordinal").map(|ordinal| ordinal.node()),
+                Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+            )
+        {
+            return false;
+        }
+        let Some(path) = node.get("path") else {
+            return false;
+        };
+        let Node::Array(segments) = path.node() else {
+            return false;
+        };
+        let mut found_segment = false;
+        for segment in segments {
+            found_segment = true;
+            match segment.node() {
+                Node::String(value) if !value.is_empty() => {}
+                Node::Object(_) => pending.push(segment),
+                _ => return false,
+            }
+        }
+        if !found_segment {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Deserialize)]

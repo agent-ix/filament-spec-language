@@ -1784,7 +1784,10 @@ mod tests {
             (
                 "unknown requirement claim",
                 RunCause::UnknownRequirementClaim {
-                    claim: serde_json::json!({"node": 1, "occurrence": 0}),
+                    claim: serde_json::json!({
+                        "node": {"package": "example", "path": ["requirement"], "ordinal": 0},
+                        "occurrence": {"role": "declaration", "ordinal": 0}
+                    }),
                 },
             ),
             ("unsupported helper with parameter", unsupported_helper(Some(0))),
@@ -1802,6 +1805,16 @@ mod tests {
             let bytes = serde_json::to_vec(&document).expect("JSON encoding");
             if let Err(read) = fsl_replay::spine::read_native_run_result(&bytes) {
                 refused.push(format!("{label}: {read}: {document}"));
+            }
+            if label == "unknown requirement claim" {
+                let mut malformed_claim = document.clone();
+                malformed_claim["details"]["claim"]["occurrence"] = serde_json::json!(0);
+                let bytes = serde_json::to_vec(&malformed_claim)
+                    .expect("malformed claim JSON encodes");
+                assert!(
+                    fsl_replay::spine::read_native_run_result(&bytes).is_err(),
+                    "the strict reader rejects a non-FR-331 claim occurrence"
+                );
             }
             let mut malformed = document;
             malformed["details"]["extra"] = serde_json::json!(true);
