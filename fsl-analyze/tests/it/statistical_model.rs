@@ -5062,3 +5062,233 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         "{replayed:?}"
     );
 }
+
+/// TC-709 step 9: the time-window measures of FR-204-AC-27 and AC-28 decided
+/// exactly over the digital timed product, under `Even`.
+mod time_window_exact {
+    use super::*;
+
+    const W1: &str =
+        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25";
+
+    /// The exact route's outcome word for `Probe` and its exact value, when
+    /// the record carries one.
+    fn exact_settled(world: &crate::timed_world::World) -> (String, Option<Rational>) {
+        let item = fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            fsl_analyze::exact_probabilistic::ProductRequest {
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim: world
+                    .package
+                    .graph()
+                    .probabilistic_model()
+                    .claim("Probe")
+                    .expect("the claim checks"),
+                limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            },
+        );
+        let engines =
+            fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
+        let record = fsl_analyze::analyze::analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        let value = record
+            .exact_probabilistic
+            .as_ref()
+            .map(|evidence| evidence.value.clone());
+        let Some(terminal) = record.terminal() else {
+            // A typed stop settles no terminal record (FR-203-AC-22).
+            let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
+                panic!("a terminal record or a disposition: {record:#?}");
+            };
+            let cause = disposed
+                .diagnostic
+                .as_ref()
+                .map(|diagnostic| diagnostic.code.cause().to_owned())
+                .unwrap_or_default();
+            return (format!("{:?}/{cause}", disposed.kind).to_lowercase(), value);
+        };
+        let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
+            .expect("the outcome serializes");
+        (
+            outcome["result"]
+                .as_str()
+                .expect("a result word")
+                .to_owned(),
+            value,
+        )
+    }
+
+    fn send(reply_ms: u32, rewards: &str, claim: &str) -> crate::timed_world::World {
+        window_world(2, Some(reply_ms), rewards, claim)
+    }
+
+    /// The `retry` variants of FR-204-AC-28: `retry` (pre and post `phase =
+    /// 1`) given `retry_ms`, `reply` given `reply_ms`, `retry` at cost
+    /// `retry_cost`.
+    fn retried(
+        retry_ms: u32,
+        reply_ms: u32,
+        retry_cost: u32,
+        claim: &str,
+    ) -> crate::timed_world::World {
+        timed_world_with(
+            &[("send", &["phase"]), ("reply", &["phase"]), ("retry", &["phase"])],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ {reply_ms} ms: 1 }};\n\
+                 pre Retry using v on M::Call::retry {{ self.phase = 1 }}\n\
+                 post Retried using v on M::Call::retry {{ self.phase = 1 }}\n\
+                 delay M::Call::retry ~ discrete {{ {retry_ms} ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::retry = {retry_cost};\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
+                 weight Call::retry = 1; }}\n\
+                 {}",
+                window_claim(claim)
+            ),
+        )
+    }
+
+    /// FSpec FR-421-AC-15 and FR-204-AC-27's weighted fractions: `[0, 5]`
+    /// refutes at `3/4`, `[0, 1]` proves 0, and with `reply` at 3 ms the
+    /// position stamped 5 ms weighs 0, refuting at `3/4` again.
+    #[trace("TC-709", "FR-204-AC-27", "FSpec-FR-421-AC-15")]
+    #[test]
+    fn exact_weighted_window_fractions() {
+        assert_eq!(
+            exact_settled(&send(10, COSTS, W1)).0,
+            "refuted",
+            "[0, 5]: 3/(1 + 3)"
+        );
+        assert_eq!(
+            exact_settled(&send(
+                10,
+                COSTS,
+                "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25"
+            )),
+            ("proved".to_owned(), Some(ratio(0, 1)))
+        );
+        assert_eq!(exact_settled(&send(3, COSTS, W1)).0, "refuted", "reply at 3 ms");
+    }
+
+    /// FSpec FR-421-AC-16 and FR-204-AC-27: `steps` and `accumulate` within
+    /// 12 ms prove 1.
+    #[trace("TC-709", "FR-204-AC-27", "FSpec-FR-421-AC-16")]
+    #[test]
+    fn exact_steps_and_accumulate_within_twelve() {
+        for claim in [
+            "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
+            "probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 4]",
+        ] {
+            assert_eq!(
+                exact_settled(&send(10, COSTS, claim)),
+                ("proved".to_owned(), Some(ratio(1, 1))),
+                "{claim}"
+            );
+        }
+    }
+
+    /// FSpec FR-421-AC-17 and FR-204-AC-27: censored windows refute.
+    #[trace("TC-709", "FR-204-AC-27", "FSpec-FR-421-AC-17")]
+    #[test]
+    fn exact_censored_windows_refute() {
+        for claim in [
+            "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 11 ms <= 5]",
+            "probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]",
+            "probability >= 0.5 [accumulate cost from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]",
+        ] {
+            assert_eq!(exact_settled(&send(10, COSTS, claim)).0, "refuted", "{claim}");
+        }
+    }
+
+    /// The window clock at its cap: with `reply` at 3 ms the fraction is still
+    /// collecting at `w = H + 1`, where `x` (cap 10 from the invariant) still
+    /// takes delays; the checker offers them as the producer does, so the
+    /// honest document is accepted and the item refutes at `3/4`.
+    #[trace("TC-709", "FR-204-AC-27")]
+    #[test]
+    fn exact_window_at_its_cap_keeps_the_admissible_delays() {
+        let rewards = format!(
+            "{COSTS}time invariant Early when {{ self.phase = 0 }} {{ self.x <= 9 ms }}\n"
+        );
+        assert_eq!(exact_settled(&send(3, &rewards, W1)).0, "refuted");
+    }
+
+    /// FR-204-AC-28: the Zeno `retry` is a time-lock at window clock 2.
+    #[trace("TC-709", "FR-204-AC-28")]
+    #[test]
+    fn exact_zeno_retry_is_a_time_lock() {
+        assert_eq!(
+            exact_settled(&retried(
+                0,
+                10,
+                0,
+                "mean of (fraction holds(c.phase = 0) over [0, 5 ms] weighted by cost) <= 0.25"
+            )),
+            ("proved".to_owned(), Some(ratio(0, 1)))
+        );
+        assert_eq!(
+            exact_settled(&retried(
+                0,
+                10,
+                0,
+                "mean of (fraction holds(c.phase = 0) over [0, 1 ms] weighted by cost) <= 0.25"
+            ))
+            .0,
+            "refuted"
+        );
+        assert_eq!(
+            exact_settled(&retried(
+                0,
+                10,
+                0,
+                "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]"
+            ))
+            .0,
+            "refuted"
+        );
+    }
+
+    /// FR-204-AC-28: `retry` and `reply` tie at 2 ms and fire once in each
+    /// order; each tied step weighs the position it leaves with its own cost.
+    #[trace("TC-709", "FR-204-AC-28")]
+    #[test]
+    fn exact_tied_rows_read_each_step() {
+        assert_eq!(exact_settled(&retried(0, 0, 0, W1)).0, "refuted");
+        assert_eq!(
+            exact_settled(&retried(
+                0,
+                0,
+                0,
+                "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]"
+            )),
+            ("proved".to_owned(), Some(ratio(1, 2)))
+        );
+        assert_eq!(exact_settled(&retried(0, 0, 1, W1)).0, "refuted");
+    }
+
+    /// FR-204-AC-28: a window of total weight 0 has no value, and the item
+    /// settles neither `proved` nor a value (pending QSL-3683).
+    #[trace("TC-709", "FR-204-AC-28")]
+    #[test]
+    fn exact_zero_weight_window_is_not_decided() {
+        let (word, value) = exact_settled(&send(
+            10,
+            "reward cost on M::Call::reply = 3;\n",
+            "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
+        ));
+        assert_eq!(word, "unsupported/not-yet-implemented");
+        assert_eq!(value, None);
+    }
+}
