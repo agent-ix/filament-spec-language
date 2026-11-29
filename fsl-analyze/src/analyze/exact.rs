@@ -4699,7 +4699,7 @@ fn replay_timed_paths(
         let mut previous_key = initial_key.clone();
         let mut state = first.clone();
         let mut walk = if region {
-            match initial_walk(system, claim) {
+            match initial_walk(system, claim, &initial_key) {
                 Some(walk) => Some(walk),
                 None => return not_yet(),
             }
@@ -4837,7 +4837,12 @@ fn replay_timed_paths(
                 _ => (None, None, None, state.clone(), state.clone()),
             };
             if let Some(walk) = walk.as_mut() {
-                walk.advance(&step.elapsed, stepped);
+                if walk
+                    .advance(system, claim, &step.elapsed, stepped, &post_key)
+                    .is_none()
+                {
+                    return not_yet();
+                }
             }
             let next_key = post_key.clone();
             steps.push(ProbabilityWitnessStep {

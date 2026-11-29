@@ -29,6 +29,7 @@ use crate::timed_world::{self, World};
 mod bounded_monitor_profile;
 mod region_idle;
 mod region_successor;
+mod witness_delays;
 
 const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\n\
      profile inf = \"filament.temporal.infinite-trace/v1\";\n";

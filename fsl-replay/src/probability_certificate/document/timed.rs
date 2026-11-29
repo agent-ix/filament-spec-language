@@ -19,6 +19,7 @@ mod chain;
 mod chain_replay;
 mod elapsed;
 mod region;
+mod run;
 mod tail;
 pub use admission::timed_certificate_route;
 
@@ -6171,6 +6172,10 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     else {
         return Ok(Replay::Parity);
     };
+    // The graph prices the keys; the stated delays have to run them.
+    if !run::paths_run(system, &timed, witness, &kept, cancel, &mut meter).map_err(from_document)? {
+        return Ok(Replay::Parity);
+    }
     let mut validated = witness.clone();
     validated.paths = kept
         .into_iter()
