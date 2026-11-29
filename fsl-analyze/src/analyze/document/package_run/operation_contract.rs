@@ -3,9 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use filament_contract_model::{
-    CapabilityKind, CheckedLiteralValue, CheckedNodeId, CheckedTerm, RequirementRecord,
-};
+use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedTerm};
 use fsl_eval::simulation::model::ModelRelationDescriptor;
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{AnalysisView, BarePackage, PackageModelRelationForm};
@@ -136,12 +134,8 @@ fn operation_identity(members: &[CheckedTerm; 3]) -> Option<(&CheckedNodeId, &st
     else {
         return None;
     };
-    let CheckedTerm::Literal {
-        value: CheckedLiteralValue::Text(operation) | CheckedLiteralValue::String(operation),
-        ..
-    } = operation.as_ref()
-    else {
+    let CheckedTerm::Literal { value, .. } = operation.as_ref() else {
         return None;
     };
-    Some((context, operation))
+    Some((context, value.as_str()?))
 }
