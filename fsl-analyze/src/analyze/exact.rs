@@ -1350,28 +1350,36 @@ fn run_timed_mean(
     // refutes the bound, or the value route decides. A bound the grid holds
     // on a closed route is never searched.
     let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
+    let identity = fsl_replay::probabilistic_claim_identity(claim);
+    let binding = claim_binding(&system, claim);
     if !workload && !fair && !unreachable_minimum && (region || !holds) {
-        let refutation = chain_search::Refutation {
-            system: &system,
-            timed: &timed,
-            claim,
-            route,
-            limits: &limits,
-            document_limits,
-            work: &work,
-            cancel,
-            subject,
-            required: !holds,
-            tamper: tamper_chain,
-        };
-        if let Some(report) = chain_search::refute(&refutation) {
-            return report;
+        // Without an identity or a binding there is no chain document to
+        // write; the value route below reports the failure.
+        if let (Ok(identity), Ok(binding)) = (&identity, &binding) {
+            let refutation = chain_search::Refutation {
+                system: &system,
+                timed: &timed,
+                claim,
+                identity,
+                binding: binding.as_ref().map(|binding| &binding.reference),
+                route,
+                limits: &limits,
+                document_limits,
+                work: &work,
+                cancel,
+                subject,
+                required: !holds,
+                tamper: tamper_chain,
+            };
+            if let Some(report) = chain_search::refute(&refutation) {
+                return report;
+            }
         }
     }
     if !holds {
         return not_yet();
     }
-    let identity = match fsl_replay::probabilistic_claim_identity(claim) {
+    let identity = match identity {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -1476,7 +1484,7 @@ fn run_timed_mean(
             &work,
         )
     })();
-    let binding = match claim_binding(&system, claim) {
+    let binding = match binding {
         Ok(binding) => binding,
         Err(error) => return graph_failure(error, &limits, subject),
     };

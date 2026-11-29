@@ -673,6 +673,10 @@ pub(super) struct Refutation<'r, 's, 'a> {
     pub(super) system: &'r ModelSystem<'a>,
     pub(super) timed: &'r TimedSystem<'s, 'a>,
     pub(super) claim: &'r fsl_semantics::check::CheckedProbabilisticClaim,
+    /// The claim's identity, as the caller derived it.
+    pub(super) identity: &'r fsl_replay::ObligationIdentity,
+    /// The reference the claim's `over` parameter binds, if it has one.
+    pub(super) binding: Option<&'r filament_exact::ObjectReference>,
     pub(super) route: TimedProbabilityRoute,
     pub(super) limits: &'r crate::exact_probabilistic::ExactProbLimits,
     pub(super) document_limits: ProbabilityDocumentLimits,
@@ -695,14 +699,11 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
     let ProbForm::MeanTime { bound, until } = &request.claim.form else {
         return None;
     };
-    let binding = claim_binding(request.system, request.claim)
-        .ok()?
-        .map(|binding| binding.reference);
     let query = Query {
         system: request.system,
         timed: request.timed,
         predicate: until,
-        binding: binding.as_ref(),
+        binding: request.binding,
         bound,
         limits: request.limits,
         cancel: request.cancel,
@@ -730,7 +731,6 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
             ));
         }
     };
-    let identity = fsl_replay::probabilistic_claim_identity(request.claim).ok()?;
     // A chain states exact delays: the plain FR-196 scale, no refinement.
     let scale = crate::exact_probabilistic::timed_certificate_scale(
         request.system,
@@ -741,7 +741,7 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
     .ok()?;
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
-        identity: identity.clone(),
+        identity: request.identity.clone(),
         targets: Vec::new(),
         event: None,
         failures: Vec::new(),
@@ -769,7 +769,7 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
     let checked = fsl_replay::reproduce_timed_chain_refutation(
         request.system,
         request.system.input().probabilistic.claims(),
-        &identity,
+        request.identity,
         &bytes,
         request.document_limits,
         request.cancel,
