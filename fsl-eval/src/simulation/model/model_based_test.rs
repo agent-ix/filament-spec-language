@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-752 model-based run results and native state-invariant execution.
 
-use std::cell::{Cell, RefCell};
 use ix_trace_rs::implements;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    EffectiveId, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType,
+    EffectiveId, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -28,14 +29,16 @@ use crate::simulation::{
 use super::domain::{admitted_text_value, Domain};
 use super::{
     model_operation_coverage, sample_model_with_omitted_clause,
-    shrink_model_trace_with_omitted_clause, ModelBoundaryPartition, ModelCheckInput, ModelFinding,
-    ModelEnabledAt, ModelOperation, ModelOperationCase, ModelOperationCoverageEntry,
+    shrink_model_trace_with_omitted_clause, ModelBoundaryPartition, ModelCheckInput,
+    ModelEnabledAt, ModelFinding, ModelOperation, ModelOperationCase, ModelOperationCoverageEntry,
     ModelOperationCoverageLimit, ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
     ModelOperationCoverageSummaryStatus, ModelPartitionStatus, ModelPartitionUncoveredReason,
-    ModelSampleError, ModelShrinkError, ModelSimState, ModelStoppedBy, ModelSimulationRequest, ModelSystem,
-    ModelTrace,
+    ModelSampleError, ModelShrinkError, ModelSimState, ModelSimulationRequest, ModelStoppedBy,
+    ModelSystem, ModelTrace,
 };
-use super::{AdmissionFailure, ClauseOutcome, ContractClause, ContractClauseKind};
+use super::{
+    AdmissionFailure, ClauseOutcome, ContractClause, ContractClauseKind, NoClaimInstances,
+};
 use crate::simulation::choice::ChoicePoint;
 use crate::simulation::trace::SampleProvenance;
 use crate::value::{CheckedPackageEvaluation, QualifiedName};
@@ -212,7 +215,6 @@ pub struct ModelBasedTraceEvidence {
     /// state or temporal clause.
     pub contract: Option<ModelBasedContractEvidence>,
 }
-
 
 /// What FSpec FR-485 "Counterexample" writes of one refuted operation
 /// contract clause: the obligation and its one execution, the states
@@ -638,9 +640,7 @@ pub fn run_model_based_test(
             .iter()
             .find(|clause| Some(&clause.identity()) == clause_node.as_ref())
             .map(|clause| clause.claim().clone());
-        contract.operation_anchor = package
-            .graph()
-            .operation_anchor_of(declaring.clone(), name);
+        contract.operation_anchor = package.graph().operation_anchor_of(declaring.clone(), name);
     }
     Ok(record)
 }
@@ -1855,11 +1855,11 @@ fn run_model_based_value_function(
         let mut assignment = domains
             .iter()
             .map(|domain| {
-                domain
-                    .nth_with_cache(0, &mut text_cache)
-                    .ok_or_else(|| ModelBasedTestError::ValueDomain {
+                domain.nth_with_cache(0, &mut text_cache).ok_or_else(|| {
+                    ModelBasedTestError::ValueDomain {
                         parameter: parameter.clone(),
-                    })
+                    }
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
         let partition_value = if refusal {
@@ -2191,8 +2191,7 @@ fn shrink_value_assignment(
     loop {
         let mut changed = false;
         for (parameter, domain) in domains.iter().enumerate() {
-            while let Some(current) =
-                domain.index_of_with_cache(&minimized[parameter], text_cache)
+            while let Some(current) = domain.index_of_with_cache(&minimized[parameter], text_cache)
             {
                 if current == 0 {
                     break;
@@ -3690,9 +3689,8 @@ fn shortest_partition_path(
                 Ok(Expanded::Stopped(stop)) => {
                     let stopped_by = match stop.limit {
                         Some(ExpansionLimit::EvaluationMeter(kind)) => {
-                            ModelOperationCoverageLimit::Accounting(kind).stopped_by(
-                                u128::from(scalar_limit(&system.meter_limits(), kind)),
-                            )
+                            ModelOperationCoverageLimit::Accounting(kind)
+                                .stopped_by(u128::from(scalar_limit(&system.meter_limits(), kind)))
                         }
                         Some(ExpansionLimit::MaxCandidates) => {
                             ModelOperationCoverageLimit::Candidates
@@ -4205,21 +4203,24 @@ fn temporal_result(
             ModelShrinkError::NotCounterexample,
         ));
     };
-    let instances = system.instances(&node.clause().over().1)?;
-    if instances.is_empty() {
-        return Err(ModelBasedTestError::ClauseUndetermined {
-            clause: node.clause().name().to_owned(),
-            outcome: "temporal clause has no model instances".to_owned(),
-        });
-    }
+    // FR-125-AC-13: the typed empty claim names its outcome.
+    let instances = match system.claim_instances(&node.clause().over().1) {
+        Ok(instances) => instances.as_slice().to_vec(),
+        Err(NoClaimInstances::NotSimulated(error)) => return Err(error.into()),
+        Err(empty) => {
+            return Err(ModelBasedTestError::ClauseUndetermined {
+                clause: node.clause().name().to_owned(),
+                outcome: empty.to_string(),
+            })
+        }
+    };
     let len = u64::try_from(states.len()).map_err(|_| ModelBasedTestError::ClauseUndetermined {
         clause: node.clause().name().to_owned(),
         outcome: "trace length exceeds u64".to_owned(),
     })?;
     let mut failing = None;
     let mut discarded = false;
-    let infinite =
-        node.clause().profile() == fsl_semantics::check::TemporalProfile::InfiniteTrace;
+    let infinite = node.clause().profile() == fsl_semantics::check::TemporalProfile::InfiniteTrace;
     // An infinite-trace clause reads a trace that ends at a terminal state as
     // the lasso whose loop is the one terminal stutter step, and a trace cut
     // at a state with successors as a prefix of an unknown continuation.
@@ -4824,11 +4825,8 @@ fn first_value_bound_cut(
     let mut found = None;
     'search: while let Some(current) = queue.pop_front() {
         system.capture_cut_transitions(true);
-        let expanded = crate::simulation::order::expand(
-            system,
-            &current.state,
-            super::identity_limits(),
-        );
+        let expanded =
+            crate::simulation::order::expand(system, &current.state, super::identity_limits());
         let cut = system.capture_cut_transitions(false);
         let successors = match expanded? {
             Expanded::Successors { successors, .. } => successors,

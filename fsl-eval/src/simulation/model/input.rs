@@ -23,10 +23,10 @@ use fsl_package::{
     TerminalResolveRefusal, UnreadModelForm,
 };
 use fsl_semantics::check::footprint::{
-    FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation, derive_atom_reads,
-    derive_attempt_footprint_fallback_with_reference_literals, derive_constraint_reads,
-    derive_footprint, derive_guard_reads, derive_node_reads,
+    derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
+    derive_constraint_reads, derive_footprint, derive_guard_reads, derive_node_reads,
     derive_selected_footprint_with_reference_literals, derive_slot_reads, reference_literals_of,
+    FootprintRefusal, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
 use fsl_semantics::check::{
     CheckedBody, CheckedHyperClause, CheckedNode, CheckedProbabilisticModel, CheckedProtocol,
@@ -1477,7 +1477,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// An internal fault when the claim has no written predicate of `role`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface",
+        reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface"
     )]
     fn evaluate_state_graph_predicate(
         &self,
@@ -1514,7 +1514,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     /// As [`Self::evaluate_state_graph_predicate`].
     #[expect(
         clippy::too_many_arguments,
-        reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface",
+        reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface"
     )]
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
@@ -3485,7 +3485,7 @@ fn source_predicate<'p>(
 
 #[cfg(test)]
 mod tests {
-    use super::{ClauseBinder, receiver_slots};
+    use super::{receiver_slots, ClauseBinder};
     use ix_trace_rs::trace;
 
     /// FR-940-AC-11, FR-156: a package term gives frame slots to the binders

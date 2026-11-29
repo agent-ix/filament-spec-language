@@ -204,7 +204,12 @@ fn a_value_clause_record_omits_the_state_model_members() {
 /// the table makes absent, `null` where it allows none, or a missing member,
 /// naming the member.
 #[test]
-#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-25","FSpec-FR-190-AC-26","FSpec-FR-190-AC-28")]
+#[trace(
+    "FSpec-TC-1600",
+    "FSpec-FR-190-AC-25",
+    "FSpec-FR-190-AC-26",
+    "FSpec-FR-190-AC-28"
+)]
 fn the_strict_reader_refuses_a_record_that_deviates_from_the_table() {
     let (_, value) = nonneg("q >= 0");
     read_back::<ModelBasedTestDocument>(&value, read_model_based_test_result);
@@ -213,7 +218,10 @@ fn the_strict_reader_refuses_a_record_that_deviates_from_the_table() {
         edit(&mut changed["model_based_test"]);
         match read_model_based_test_result(&canonical(&changed), NativeRunLimits::UNBOUNDED) {
             Err(error) => error.to_string(),
-            Ok(_) => panic!("the deviating record was read: {}", changed["model_based_test"]),
+            Ok(_) => panic!(
+                "the deviating record was read: {}",
+                changed["model_based_test"]
+            ),
         }
     };
     for (name, edit) in [
@@ -271,12 +279,18 @@ fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
     assert_eq!(code, 10, "{value}");
     let record = &value["model_based_test"];
     assert_eq!(record["result"], "refuted", "{value}");
-    assert_eq!(record["retained"]["disposition"], "model-check-failed", "{value}");
+    assert_eq!(
+        record["retained"]["disposition"], "model-check-failed",
+        "{value}"
+    );
     let counterexample = &record["counterexample"];
     assert_eq!(counterexample["type"], "contract-counterexample", "{value}");
     assert_eq!(counterexample["obligation"], "postcondition", "{value}");
     assert_eq!(counterexample["bound"], false, "{value}");
-    assert_eq!(counterexample["violated"]["node"], record["clause"], "{value}");
+    assert_eq!(
+        counterexample["violated"]["node"], record["clause"],
+        "{value}"
+    );
     // The occurrence is the clause's checked claim occurrence, as the contract checker writes it.
     assert_eq!(
         counterexample["violated"]["occurrence"],
@@ -303,7 +317,11 @@ fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
             .iter()
             .map(|field| &field["name"])
             .collect();
-        assert_eq!(fields, [&json!("versionNumber"), &json!("parent")], "{value}");
+        assert_eq!(
+            fields,
+            [&json!("versionNumber"), &json!("parent")],
+            "{value}"
+        );
         assert!(state.get("key").is_none(), "{value}");
     }
     assert_eq!(

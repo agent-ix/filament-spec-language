@@ -2299,7 +2299,8 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                     dependencies: &[],
                     identities: &identities,
                     equality: Some(&equality),
-                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(
+                    ),
                 },
                 subject,
                 &envelope,

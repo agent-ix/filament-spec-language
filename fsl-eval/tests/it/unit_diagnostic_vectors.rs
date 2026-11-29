@@ -68,7 +68,8 @@ fn assemble_refusal(documents: &[(&str, &str)]) -> (Vec<String>, AssemblyRefusal
     let mut units = Vec::with_capacity(documents.len());
     for (identity, declarations) in documents {
         let text = unit_document(declarations);
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("qualification", *identity),
             "unit-diagnostic.native",
             text.as_bytes(),

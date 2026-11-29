@@ -11,7 +11,8 @@ fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
     use fsl_semantics::check::PackageDeclarations;
 
     let source = fsl_foundation::SourceIdentity::new("consumer", "protocol-contract");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         source,
         "protocol.native",
         UNIT.as_bytes(),

@@ -2728,7 +2728,10 @@ fn a_state_clause_trace_names_its_initial_state_and_bound_object() {
         .expect("a retained trace carries its FR-364 evidence");
     assert_eq!(evidence.initial_state, 0);
     assert!(!evidence.terminal_stutter);
-    let over = evidence.over.as_ref().expect("an invariant is over its object");
+    let over = evidence
+        .over
+        .as_ref()
+        .expect("an invariant is over its object");
     assert_eq!(over.object().as_str(), "c1");
     assert_eq!(
         result.retained,

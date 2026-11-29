@@ -4812,7 +4812,11 @@ fn assert_refuted_past_the_candidate_bound(record: &Value, value: &Value) {
     let operation = &record["operations"][0];
     assert_eq!(operation["status"], "uncovered", "{value}");
     assert_eq!(operation["reason"], "undetermined", "{value}");
-    assert_eq!(operation["stopped_by"], candidate_limit_reached(), "{value}");
+    assert_eq!(
+        operation["stopped_by"],
+        candidate_limit_reached(),
+        "{value}"
+    );
     for member in ["limit", "value", "setting"] {
         assert!(operation.get(member).is_none(), "{member}: {value}");
     }

@@ -81,7 +81,9 @@ impl ModelOperationCoverageLimit {
             ),
             Self::Transitions => (
                 "max_transitions".to_owned(),
-                fsl_foundation::Setting::ExploreTransitions.name().to_owned(),
+                fsl_foundation::Setting::ExploreTransitions
+                    .name()
+                    .to_owned(),
             ),
             Self::Candidates => (
                 "max_candidates".to_owned(),
@@ -153,7 +155,11 @@ impl<'de> Deserialize<'de> for ModelEnabledAt {
         let wire = EnabledAtWire::deserialize(deserializer)?;
         Ok(Self {
             initial_state: wire.initial_state,
-            prefix: wire.prefix.iter().map(serde_json::Value::to_string).collect(),
+            prefix: wire
+                .prefix
+                .iter()
+                .map(serde_json::Value::to_string)
+                .collect(),
         })
     }
 }
@@ -572,8 +578,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        ModelEnabledAt, ModelOperation, ModelOperationCoverageEntry,
-        ModelOperationCoverageLimit, ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
+        ModelEnabledAt, ModelOperation, ModelOperationCoverageEntry, ModelOperationCoverageLimit,
+        ModelOperationCoverageReason, ModelOperationCoverageReasonKind,
         ModelOperationCoverageStatus,
     };
 

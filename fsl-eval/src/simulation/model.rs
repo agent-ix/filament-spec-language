@@ -43,23 +43,25 @@ pub use outcome::{
 };
 mod operation_coverage;
 pub use operation_coverage::{
-    model_operation_coverage, ModelOperation, ModelOperationCase, ModelOperationCoverage,
-    ModelEnabledAt, ModelOperationCoverageEntry, ModelOperationCoverageLimit, ModelOperationCoverageLimits,
-    ModelOperationCoverageReason, ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
-    ModelOperationCoverageSummaryStatus, ModelCancelSource, ModelStoppedBy,
+    model_operation_coverage, ModelCancelSource, ModelEnabledAt, ModelOperation,
+    ModelOperationCase, ModelOperationCoverage, ModelOperationCoverageEntry,
+    ModelOperationCoverageLimit, ModelOperationCoverageLimits, ModelOperationCoverageReason,
+    ModelOperationCoverageReasonKind, ModelOperationCoverageStatus,
+    ModelOperationCoverageSummaryStatus, ModelStoppedBy,
 };
 mod model_based_test;
 pub use model_based_test::{
     read_clause, run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
-    ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedCounterexample,
-    ModelBasedCoverage, ModelBasedPartitionCoverage, ModelBasedProvenance,
-    ModelBasedContractEvidence, ModelBasedRetainedDisposition, ModelBasedTraceEvidence, ModelBasedRunLimits, ModelBasedSizeBoundedRoot,
-    ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts, ModelBasedTestDefect,
-    ModelBasedTestDiscardCount, ModelBasedTestDiscardReason, ModelBasedTestError,
-    ModelBasedTestEvidence, ModelBasedTestRecord, ModelBasedTestRefusal, ModelBasedTestRequest,
-    ModelBasedTestResult, ModelBasedTestSubject, ModelBasedFirstValueBoundCut, ModelBasedValueBoundCut, ModelBasedValueBoundCuts,
-    NativeAdmission, RootAdmission, MAX_CASES_COUNT,
+    ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
+    ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
+    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
+    ModelBasedRunLimits, ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks,
+    ModelBasedTestCounts, ModelBasedTestDefect, ModelBasedTestDiscardCount,
+    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord,
+    ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
+    ModelBasedTraceEvidence, ModelBasedValueBoundCut, ModelBasedValueBoundCuts, NativeAdmission,
+    RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
 mod letters;
@@ -272,6 +274,55 @@ impl ClaimInstances {
     /// All instances in canonical order.
     pub fn as_slice(&self) -> &[ModelInstance] {
         &self.0
+    }
+}
+
+/// FR-125 "Instancing": why a claim over a simulable subject has no instance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EmptyClaim {
+    /// The subject has no initial state.
+    NoInitialState,
+    /// No initial record admits a key in the overlapping populations.
+    NoInstance,
+}
+
+/// The `over` instances of a claim for a route that settles the empty case
+/// itself, at the point its own order of outcomes puts it (FR-125-AC-13).
+///
+/// The empty case is a typed [`EmptyClaim`], not an empty list: a route that
+/// reads [`Self::instances`] still sees the empty slice, and one that settles
+/// reads [`Self::empty`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClaimBindings {
+    /// At least one instance, in the canonical order.
+    Instances(ClaimInstances),
+    /// No instance, and why.
+    Empty(EmptyClaim),
+}
+
+impl ClaimBindings {
+    /// The instances in canonical order; none for an empty claim.
+    pub fn instances(&self) -> &[ModelInstance] {
+        match self {
+            Self::Instances(instances) => instances.as_slice(),
+            Self::Empty(_) => &[],
+        }
+    }
+
+    /// The instances in canonical order; none for an empty claim.
+    pub fn into_instances(self) -> Vec<ModelInstance> {
+        match self {
+            Self::Instances(instances) => instances.0,
+            Self::Empty(_) => Vec::new(),
+        }
+    }
+
+    /// Why the claim has no instance, or `None` when it has one.
+    pub fn empty(&self) -> Option<EmptyClaim> {
+        match self {
+            Self::Instances(_) => None,
+            Self::Empty(empty) => Some(*empty),
+        }
     }
 }
 
@@ -2832,6 +2883,26 @@ impl<'a> ModelSystem<'a> {
             return Err(NoClaimInstances::NoInstance);
         }
         Ok(ClaimInstances(instances))
+    }
+
+    /// The `over` instances of a claim, from [`Self::claim_instances`], for a
+    /// caller that settles the two instancing outcomes itself: a subject with
+    /// no initial state or no instance is the typed [`ClaimBindings::Empty`],
+    /// never an empty list.
+    ///
+    /// # Errors
+    ///
+    /// The [`NotSimulated`] of [`Self::claim_instances`].
+    #[implements("FR-125-AC-13")]
+    pub fn claim_bindings(&self, over: &ValueType) -> Result<ClaimBindings, NotSimulated> {
+        match self.claim_instances(over) {
+            Ok(instances) => Ok(ClaimBindings::Instances(instances)),
+            Err(NoClaimInstances::NotSimulated(error)) => Err(error),
+            Err(NoClaimInstances::NoInitialState) => {
+                Ok(ClaimBindings::Empty(EmptyClaim::NoInitialState))
+            }
+            Err(NoClaimInstances::NoInstance) => Ok(ClaimBindings::Empty(EmptyClaim::NoInstance)),
+        }
     }
 
     /// The first of FR-125's outcomes a parameter of object type `object`

@@ -16,7 +16,8 @@ fn source(declarations: &str) -> String {
 
 fn parse(text: &str) -> ParsedSource {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    fsl_cst::parse(&qsl3309_parser_context,
+    fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity {
             authority: "test".into(),
             identity: "test:probabilistic".into(),

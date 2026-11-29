@@ -7,8 +7,8 @@ use serde_json::Value;
 use fsl_foundation::Code;
 
 use super::{
-    FormalSource, Intake, PreparedModelBasedTestRun, PreparedRun, Result, RunCause, package_name,
-    wire,
+    package_name, wire, FormalSource, Intake, PreparedModelBasedTestRun, PreparedRun, Result,
+    RunCause,
 };
 
 /// Limits and selection admitted by the direct model-based test member.
@@ -145,9 +145,7 @@ fn partition_record(
     partition: &fsl_eval::simulation::model::ModelBoundaryPartition,
 ) -> wire::model_based_test_result::Partition {
     use fsl_eval::simulation::model::{ModelPartitionStatus, ModelPartitionUncoveredReason};
-    use wire::model_based_test_result::{
-        NodeId, Partition, Root, TypedValue, UncoveredReason,
-    };
+    use wire::model_based_test_result::{NodeId, Partition, Root, TypedValue, UncoveredReason};
     let root = Root {
         node: NodeId(partition.node.clone()),
         path: partition.path.clone(),
@@ -277,7 +275,10 @@ fn counterexample_record(
     Ok(Some(match counterexample {
         ModelBasedCounterexample::Trace(trace) => {
             let evidence = result.trace_evidence.as_ref().ok_or_else(|| {
-                invalid("model_based_test", "a retained trace names no initial state")
+                invalid(
+                    "model_based_test",
+                    "a retained trace names no initial state",
+                )
             })?;
             if let Some(contract) = &evidence.contract {
                 return contract_counterexample_record(result, contract).map(Some);

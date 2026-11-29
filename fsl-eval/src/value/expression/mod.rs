@@ -673,6 +673,34 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_checked_state_predicate(
+        package,
+        predicate.body(),
+        predicate.slots(),
+        current,
+        over.map(Value::Reference)
+            .into_iter()
+            .chain(further)
+            .collect(),
+        reference_bindings,
+        meter,
+    )
+}
+
+/// The evaluation behind [`evaluate_state_predicate_with_reference_bindings`].
+/// It is not generic, so the evaluator it runs is compiled once, here and
+/// with this crate's optimisation, instead of in every crate that names a
+/// predicate type. An unoptimised copy of the evaluator needs several
+/// hundred KiB of stack per call.
+fn evaluate_checked_state_predicate(
+    package: &CheckedPackage,
+    body: Option<CheckedNode<'_>>,
+    slots: usize,
+    current: &ObjectEnvironment,
+    arguments: Vec<Value>,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
         package.graph().scope(),
@@ -688,14 +716,9 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
         None => machine,
     };
     machine.run(
-        predicate
-            .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?,
-        predicate.slots(),
-        over.map(Value::Reference)
-            .into_iter()
-            .chain(further)
-            .collect(),
+        body.ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?,
+        slots,
+        arguments,
     )
 }
 

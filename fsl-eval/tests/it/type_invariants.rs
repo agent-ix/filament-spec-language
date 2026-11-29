@@ -228,7 +228,8 @@ fn compile_unit(document: &Value, body: &str) -> (Compiled, Packages) {
 
 fn compile_parsed(unit: &str, packages: &Packages) -> Compiled {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc1050"),
         "tc1050.native",
         unit.as_bytes(),
