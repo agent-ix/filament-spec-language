@@ -251,9 +251,7 @@ fn single_event(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, SingleEv
         None => ClaimForm::Reachability,
         Some(CheckedInterval::Timed(window)) => {
             let from_zero = window.lower() == &Rational::from_integer(Integer::from(0_i64));
-            if window.upper().is_none() {
-                return None;
-            }
+            window.upper()?;
             if from_zero {
                 ClaimForm::DeadlineEvent
             } else {
