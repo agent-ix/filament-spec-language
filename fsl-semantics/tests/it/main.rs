@@ -21,6 +21,7 @@ pub(crate) mod ring_queue;
 // identities in individual fixtures remain independent of the source package.
 const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
 
+mod abstraction_rust_syntax;
 mod aggregate_threshold;
 mod annotated_let;
 mod bare_native_members;

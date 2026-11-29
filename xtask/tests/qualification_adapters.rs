@@ -267,6 +267,65 @@ fn compiler_vectors_admit_the_actual_model_documents() {
     );
 }
 
+/// FR-350-AC-2 (TC-875): a real dimension mismatch is distinct from a type
+/// mismatch at the public compile boundary.
+#[test]
+#[trace("TC-875", "FR-350-AC-2")]
+fn compiler_refusal_vectors_distinguish_unit_mismatch_from_type_mismatch() {
+    let source = include_str!("../../fsl-conformance/cases/service-claim.native")
+        .replace(
+            "reward duration on Server::attempt = d;",
+            "dimension Time; unit ms : Time = rational(1,1);\n\
+             dimension Length; unit m : Length = rational(1,1);\n\
+             reward duration on Server::attempt = d;\n\
+             reward latency on Server::attempt = 1 ms;",
+        )
+        .replace(
+            "quantile 0.95 of (accumulate duration from holds(s.phase = 1) until holds(s.phase = 2) within 10) <= 2",
+            "quantile 0.95 of (accumulate latency from holds(s.phase = 1) until holds(s.phase = 2) within 10) <= 5 m",
+        );
+    let expected = json!({
+        "disposition": "refusal",
+        "code": "ill_typed",
+        "cause": "unit-mismatch"
+    });
+    let mut fixture = Fixture::new("language", "compile", &source, expected);
+    fixture.file(
+        "model",
+        "inputs/model.json",
+        include_bytes!("../../fsl-conformance/cases/service-package.json"),
+    );
+    fixture.value["vectors"][0]["class"] = json!("refusal");
+
+    let passed = fixture.execute(&[]);
+    let result = report(&passed);
+    assert_eq!(passed.outcome.code, 0, "{}", passed.outcome.stdout);
+    assert_eq!(result["capabilities"][0]["outcome"], "passed", "{result}");
+    assert_eq!(result["counts"]["passed"], 1, "{result}");
+
+    fixture.value["vectors"][0]["expected"]["cause"] = json!("type-mismatch");
+    let mismatch = report(&fixture.execute(&[]));
+    let vector = &mismatch["capabilities"][0]["vectors"][0];
+    assert_eq!(vector["outcome"], "failed");
+    assert_eq!(vector["expected"]["code"], "ill_typed");
+    assert_eq!(vector["expected"]["cause"], "type-mismatch");
+    assert_eq!(vector["actual"]["code"], "ill_typed");
+    assert_eq!(vector["actual"]["cause"], "unit-mismatch");
+
+    let admitted = source.replace("<= 5 m", "<= 5 ms");
+    fs::write(fixture.corpus.join("inputs/unit.native"), admitted).unwrap();
+    fixture.value["vectors"][0]["expected"]["cause"] = json!("unit-mismatch");
+    let false_refusal = report(&fixture.execute(&[]));
+    let vector = &false_refusal["capabilities"][0]["vectors"][0];
+    assert_eq!(vector["outcome"], "failed");
+    assert_eq!(vector["expected"]["disposition"], "refusal");
+    assert!(
+        vector["actual"].is_object(),
+        "successful compile is retained"
+    );
+    assert!(vector["actual"]["code"].is_null(), "{vector}");
+}
+
 #[test]
 #[trace("TC-875", "FR-350-AC-8")]
 fn malformed_calls_and_excess_arguments_are_corpus_failures() {
