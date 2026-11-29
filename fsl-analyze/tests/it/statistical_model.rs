@@ -4937,3 +4937,79 @@ fn a_disabled_middle_tied_pick_drops_no_race_draw() {
         Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))
     ));
 }
+
+/// FR-254 "Draw derivation" (FSpec FR-420): at `q` 0 only a delay over a
+/// window of positive length takes the grid value `u = 0` with no index; a
+/// `discrete` law is a weighted choice and keeps its choice index. Two
+/// `discrete { 1 ms: 1, 3 ms: 1 }` racers at seed 7, trace 0, step 0, `q` 0:
+/// by hand, SHA-256 of `{"choice":"0","draw":"0","seed":"7","step":"0",
+/// "trace":"0"}` is odd, so choice 0 selects item 1 (3 ms), and that of
+/// choice 1 is even, so choice 1 selects item 0 (1 ms). The step records
+/// both draws at indices 0 and 1, and the run replays `Reproduced` at `q` 0.
+#[trace("TC-709", "FR-254-AC-10")]
+#[test]
+fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
+    let world = two_point_world(
+        "discrete { 1 ms: 1, 3 ms: 1 }",
+        "probability >= 0.65 [eventually[0 ms, 2 ms] not holds(c.phase = 0)]",
+        "0.05",
+    );
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let workload = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .workload("Even")
+        .expect("the workload checks");
+    let initial = timed.initial().remove(0);
+    let at = fsl_eval::simulation::ChoicePoint {
+        seed: 7,
+        trace: 0,
+        step: 0,
+        choice: 0,
+    };
+    let run = fsl_eval::simulation::model::sample_timed(
+        &timed,
+        &initial,
+        workload,
+        at,
+        0,
+        &ratio(4, 1),
+        100,
+    )
+    .expect("the run samples");
+    let first = run.steps.first().expect("a step is taken");
+    let drawn: Vec<_> = first
+        .draws
+        .iter()
+        .map(|draw| (draw.choice, delay_of(draw).1.clone()))
+        .collect();
+    assert_eq!(
+        drawn,
+        [(Some(0), ratio(3, 1)), (Some(1), ratio(1, 1))],
+        "both discrete draws keep their index at q 0"
+    );
+    assert_eq!(first.delay, Some(ratio(1, 1)));
+    let replayed = fsl_eval::simulation::replay_timed_record(
+        &timed,
+        &initial,
+        workload,
+        at,
+        0,
+        fsl_eval::simulation::TimedRecord {
+            steps: &run.steps,
+            end: &run.end,
+        },
+        &ratio(4, 1),
+        &mut |_| true,
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            replayed,
+            Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))
+        ),
+        "{replayed:?}"
+    );
+}
