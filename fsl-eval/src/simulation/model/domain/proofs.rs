@@ -100,7 +100,7 @@ fn combinations_reference_proves_the_larger_cardinality_saturation_boundary() {
 /// enough to keep the multiplication proof tractable.
 #[trace("FR-120-AC-26", "FR-120-AC-28")]
 #[kani::proof]
-#[kani::unwind(69)]
+#[kani::unwind(12)]
 fn four_subsets_match_the_reference_below_the_saturation_boundary() {
     let pool: u128 = kani::any();
     kani::assume(pool < (1_u128 << 34));
