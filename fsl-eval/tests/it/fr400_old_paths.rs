@@ -76,7 +76,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
             .expect("dependency directory")
             .filter_map(Result::ok)
             .map(|entry| entry.path())
-            .find(|path| {
+            .filter(|path| {
                 path.file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| {
