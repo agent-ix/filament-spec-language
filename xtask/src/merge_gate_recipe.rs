@@ -2288,17 +2288,35 @@ struct References {
     /// Every file name (a path component holding a `.`) in a string literal,
     /// so that a test reading a file by path names it.
     names: BTreeSet<String>,
+    /// Every string literal that is a relative path of more than one
+    /// component, without its leading `./` or `/` and trailing `/`, so that a
+    /// test reading a directory names it.
+    directories: BTreeSet<String>,
 }
 
 impl References {
-    /// Whether the file in `directory` of the package in `manifest_dir` holding
-    /// these references can read `changed`.
-    fn read(&self, directory: &Path, manifest_dir: &Path, changed: &Path) -> bool {
+    /// Whether the file in `directory` of the package in `manifest_dir` of the
+    /// workspace at `workspace_root` holding these references can read
+    /// `changed`: it names the file, a directory holding it relative to the
+    /// workspace or the package, or includes it.
+    fn read(
+        &self,
+        workspace_root: &Path,
+        directory: &Path,
+        manifest_dir: &Path,
+        changed: &Path,
+    ) -> bool {
         let named = changed
             .file_name()
             .and_then(OsStr::to_str)
             .is_some_and(|name| self.names.contains(name));
+        let in_named_directory = self.directories.iter().any(|named| {
+            [workspace_root, manifest_dir]
+                .into_iter()
+                .any(|base| changed.starts_with(normalize_components(&base.join(named))))
+        });
         named
+            || in_named_directory
             || self.includes.iter().any(|include| {
                 let (base, relative) = match include.base {
                     IncludeBase::File => (directory, include.path.as_str()),
@@ -2406,6 +2424,18 @@ fn collect_references(stream: proc_macro2::TokenStream, references: &mut Referen
                     .filter(|part| part.contains('.') && !matches!(*part, "." | ".."))
                     .map(str::to_owned),
             );
+            let relative = value
+                .trim_start_matches("./")
+                .trim_start_matches('/')
+                .trim_end_matches('/');
+            if relative.contains('/')
+                && !relative.contains(char::is_whitespace)
+                && !relative
+                    .split('/')
+                    .any(|part| matches!(part, "" | "." | ".."))
+            {
+                references.directories.insert(relative.to_owned());
+            }
         }
         if let proc_macro2::TokenTree::Group(group) = token {
             collect_references(group.stream(), references);
@@ -2799,9 +2829,11 @@ fn add_referencing_targets(workspace_root: &Path, recipe: &mut Recipe, path: &st
     for target in workspace_targets(workspace_root)?.iter() {
         let walk = root_walk(workspace_root, &target.root)?;
         let manifest_dir = normalize_components(&workspace_root.join(&target.manifest_dir));
+        let workspace = normalize_components(workspace_root);
         let root_file = normalize_components(&workspace_root.join(&target.root));
         let mut scopes = BTreeSet::new();
         if walk.references.read(
+            &workspace,
             root_file.parent().unwrap_or(workspace_root),
             &manifest_dir,
             &changed,
@@ -2810,7 +2842,10 @@ fn add_referencing_targets(workspace_root: &Path, recipe: &mut Recipe, path: &st
         }
         for module in walk.files.iter() {
             let directory = module.path.parent().unwrap_or(workspace_root);
-            if module.references.read(directory, &manifest_dir, &changed) {
+            if module
+                .references
+                .read(&workspace, directory, &manifest_dir, &changed)
+            {
                 let top_level = module.name.split("::").next().unwrap_or_default();
                 let tested = walk
                     .files
@@ -5027,8 +5062,16 @@ mod tests {
                 "cargo test --locked -p facade-contract-consumer --test it",
             ),
             (
+                "tests/fixtures/facade-contract-consumer/tests/it/main.rs",
+                "cargo test --locked -p xtask --test facade_gate",
+            ),
+            (
                 "tests/fixtures/facade-contract-consumer/tests/it/protocol.rs",
                 "cargo test --locked -p facade-contract-consumer --test it",
+            ),
+            (
+                "tests/fixtures/facade-contract-consumer/src/lib.rs",
+                "cargo test --locked -p xtask --test facade_gate",
             ),
             (
                 "tests/fixtures/hyper-query-consumer/src/lib.rs",

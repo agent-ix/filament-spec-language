@@ -153,8 +153,10 @@ readers, in every library and test target, are:
   ends in a part that is not a literal reads every file under its literal
   prefix;
 - each file with a string literal that names the file (the last path
-  component, for example `link.native`), so that a test reading it by path is
-  found.
+  component, for example `link.native`), or a directory holding it as a
+  relative path of more than one component, against the workspace root or
+  the reader's package (for example `tests/fixtures/facade-contract-consumer`),
+  so that a test reading it by path is found.
 
 A library reader runs every test of that library. A test reader runs its
 top-level module, or every test of the target when the target root, or a
