@@ -32,6 +32,8 @@ pub enum SolverStatus {
     MissingTool,
     /// The generated SMT-LIB input exceeded its byte limit.
     StoppedAtInputLimit,
+    /// The solver exceeded the configured process-memory limit.
+    StoppedAtMemoryLimit,
     /// The solver exceeded its wall-clock limit.
     StoppedAtWallClockLimit,
     /// Captured solver output exceeded its byte limit.
