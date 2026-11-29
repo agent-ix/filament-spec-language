@@ -2434,12 +2434,60 @@ pub fn graph_evidence_wire(
     sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
-    use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
     let key = match over {
         Some(found) => reference(found)?,
         None => Json::Null,
     };
     let instance = json!({"type": "instance", "parameter": parameter, "key": key});
+    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+}
+
+/// FSpec FR-393's spelling of HP-5 evidence, whose `instance` names every
+/// object parameter in declaration order. With two or more parameters the
+/// member is FR-400's list of `{parameter, key}` bindings.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError`] for a state, transition or object reference
+/// with no spelling.
+#[implements("FSpec-FR-393-AC-6", "FR-181-AC-12")]
+pub fn graph_evidence_wire_for_parameters(
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    form: crate::model_check::state_graph::StateGraphPropertyForm,
+    parameters: &[(&str, &ObjectReference)],
+    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
+    claim: Option<&OccurrenceKey>,
+) -> Result<Json, CounterexampleWireError> {
+    let instance = match parameters {
+        [] => json!({"type": "instance", "parameter": null, "key": null}),
+        [(parameter, reference_value)] => json!({
+            "type": "instance",
+            "parameter": parameter,
+            "key": reference(reference_value)?,
+        }),
+        bindings => Json::Array(
+            bindings
+                .iter()
+                .map(|(parameter, reference_value)| {
+                    Ok(json!({
+                        "parameter": parameter,
+                        "key": reference(reference_value)?,
+                    }))
+                })
+                .collect::<Result<Vec<_>, CounterexampleWireError>>()?,
+        ),
+    };
+    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+}
+
+fn graph_evidence_wire_with_instance(
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    form: crate::model_check::state_graph::StateGraphPropertyForm,
+    instance: Json,
+    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
+    claim: Option<&OccurrenceKey>,
+) -> Result<Json, CounterexampleWireError> {
+    use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
     let mut written = json!({"type": "graph-evidence", "instance": instance});
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
