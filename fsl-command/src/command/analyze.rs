@@ -41,6 +41,7 @@ fn receipt_failure(
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
     }
 }
 
@@ -526,6 +527,9 @@ fn run_package(
             RunCause::AnalyzeRefused(Box::new(refusal))
         }
         PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
+        PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
+            RunCause::AnalyzeFault
+        }
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
         }
@@ -539,6 +543,7 @@ fn run_package(
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
             AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;
     Ok(RunResult {
         exit_code: settled.exit_code,
@@ -1269,6 +1274,7 @@ pub(super) fn settle_items<'u>(
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
     })?;
     settled
         .bind_effect_decisions(
@@ -1279,6 +1285,7 @@ pub(super) fn settle_items<'u>(
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
             AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;
     Ok(settled)
 }

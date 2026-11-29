@@ -2,7 +2,7 @@
 //! Production settlement of an SMT temporal proof through FSL's FR-314 checker.
 
 use filament_exact::Cancel;
-use fsl_foundation::{source::provenance::OccurrenceKey, BackendId, RequestIndex};
+use fsl_foundation::{BackendId, RequestIndex, source::provenance::OccurrenceKey};
 use fsl_replay::{
     CertificateCheckLimits, CertificateRequest, CrossCheckRun, ModelCheckItem, SmtProofOutcome,
     SmtProofSettlement, SubjectIdentity,
@@ -14,9 +14,45 @@ use crate::analyze::ClaimItem;
 use crate::analyze::ItemForm;
 use fsl_route::request::ItemKind;
 
+/// Raw terminal status of a temporal SMT solver invocation.
+///
+/// This FSL-owned type carries Codegen's observed status across the handoff;
+/// it does not itself assert a terminal result. FSL maps `Unknown` to
+/// `SolverInconclusive`, and requires a matching replayed AnalyzeRun record
+/// before accepting `Sat` as a refutation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SolverStatus {
+    /// The solver answered `sat`; FSL must reproduce a refutation.
+    Sat,
+    /// The solver answered `unsat` for one query.
+    Unsat,
+    /// The solver could not decide the query.
+    Unknown,
+    /// The selected solver executable was unavailable.
+    MissingTool,
+    /// The generated SMT-LIB input exceeded its byte limit.
+    StoppedAtInputLimit,
+    /// The solver exceeded its wall-clock limit.
+    StoppedAtWallClockLimit,
+    /// Captured solver output exceeded its byte limit.
+    StoppedAtOutputLimit,
+    /// The process output did not contain one well-formed result.
+    MalformedResponse,
+    /// The process failed independently of a reached resource limit.
+    ProcessFailed,
+    /// Caller cancellation stopped the query before a complete response.
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum TemporalSmtEvidenceValue {
+    Proof(SmtProofSettlement),
+    NonProof(SolverStatus),
+}
+
 /// The request context that binds CG's solver run to one negotiated analyze
 /// item. Construct this before invoking the solver and pass the same value to
-/// [`settle_temporal_smt_proof`].
+/// [`temporal_smt_outcome_evidence`].
 pub struct BoundSmtProofRequest<'a> {
     request_index: RequestIndex,
     backend: BackendId,
@@ -84,10 +120,10 @@ impl<'a> BoundSmtProofRequest<'a> {
     }
 }
 
-/// FR-314 settlement and its opaque association with the request that was
-/// checked. Fields cannot be reassigned independently of the settlement.
+/// One cvc5 temporal SMT outcome, bound to its request and optional FR-314
+/// certificate settlement. The common writer applies its Z3 run exactly once.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SmtProofEvidence {
+pub struct TemporalSmtOutcomeEvidence {
     request_index: RequestIndex,
     backend: BackendId,
     claim: OccurrenceKey,
@@ -95,10 +131,11 @@ pub struct SmtProofEvidence {
     item_kind: ItemKind,
     temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
     smt_encoding: fsl_replay::SmtEncodingLimits,
-    settlement: SmtProofSettlement,
+    value: TemporalSmtEvidenceValue,
+    cross_check_runs: Vec<CrossCheckRun>,
 }
 
-impl SmtProofEvidence {
+impl TemporalSmtOutcomeEvidence {
     pub(crate) fn request_index(&self) -> RequestIndex {
         self.request_index
     }
@@ -127,35 +164,55 @@ impl SmtProofEvidence {
         &self.smt_encoding
     }
 
-    pub(crate) fn settlement(&self) -> &SmtProofSettlement {
-        &self.settlement
+    pub(crate) fn settlement(&self) -> Option<&SmtProofSettlement> {
+        match &self.value {
+            TemporalSmtEvidenceValue::Proof(settlement) => Some(settlement),
+            TemporalSmtEvidenceValue::NonProof(_) => None,
+        }
+    }
+
+    pub(crate) fn non_proof_status(&self) -> Option<SolverStatus> {
+        match &self.value {
+            TemporalSmtEvidenceValue::Proof(_) => None,
+            TemporalSmtEvidenceValue::NonProof(status) => Some(*status),
+        }
+    }
+
+    pub(crate) fn cross_check_runs(&self) -> &[CrossCheckRun] {
+        &self.cross_check_runs
     }
 }
 
-/// Settle CG's typed temporal SMT evidence and retain FR-621 checker evidence.
+/// Bind one cvc5 temporal SMT outcome to its negotiated request.
 ///
-/// `cross_check` is CG's Z3 run (or its absence) for the same query; FSL
-/// settles it beside the outcome by FR-290's table (FR-290-AC-16).
+/// `outcome` is the raw cvc5 proof outcome or its observed non-proof status.
+/// FSL checks and settles proof outcomes; it maps `Unknown` to
+/// `SolverInconclusive`, and leaves other non-proof results to the matching
+/// AnalyzeRun record. `cross_check_runs` contains zero or one Z3 run for this request.
+/// The FR-621 writer interprets no run as `cross-check-absent{z3}` and applies
+/// FR-290-AC-16 once to the request's terminal record.
 ///
-/// The returned value is ready for the analyze document projection. A checker
-/// identity is present only when FSL verified the certificate.
+/// A checker identity is present only when FSL verified a supplied certificate.
 #[must_use]
 #[implements("FR-290-AC-16")]
-pub fn settle_temporal_smt_proof(
+pub fn temporal_smt_outcome_evidence(
     request: &BoundSmtProofRequest<'_>,
-    outcome: &SmtProofOutcome,
-    cross_check: Option<CrossCheckRun>,
+    outcome: Result<&SmtProofOutcome, SolverStatus>,
+    cross_check_runs: Vec<CrossCheckRun>,
     limits: &CertificateCheckLimits,
     cancel: &Cancel,
-) -> SmtProofEvidence {
-    let settlement = fsl_replay::settle_smt_proof_with_evidence(
-        &request.certificate_request,
-        outcome,
-        cross_check,
-        limits,
-        cancel,
-    );
-    SmtProofEvidence {
+) -> TemporalSmtOutcomeEvidence {
+    let value = match outcome {
+        Ok(outcome) => TemporalSmtEvidenceValue::Proof(fsl_replay::settle_smt_proof_with_evidence(
+            &request.certificate_request,
+            outcome,
+            None,
+            limits,
+            cancel,
+        )),
+        Err(status) => TemporalSmtEvidenceValue::NonProof(status),
+    };
+    TemporalSmtOutcomeEvidence {
         request_index: request.request_index,
         backend: request.backend.clone(),
         claim: request.claim.clone(),
@@ -163,6 +220,7 @@ pub fn settle_temporal_smt_proof(
         item_kind: ItemKind::Formula,
         temporal_clock_selections: request.temporal_clock_selections.clone(),
         smt_encoding: request.smt_encoding,
-        settlement,
+        value,
+        cross_check_runs,
     }
 }
