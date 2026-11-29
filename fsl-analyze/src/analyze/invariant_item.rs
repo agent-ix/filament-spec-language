@@ -208,7 +208,7 @@ impl<'a> PackageInvariantSubject<'a> {
     }
 
     /// The item that decides the invariant at `index` as the source route's
-    /// [`invariant_item`] does.
+    /// `invariant_item` does.
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let clause = fsl_replay::InvariantClause {
             name: &self.clause.name,

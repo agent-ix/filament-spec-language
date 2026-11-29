@@ -453,7 +453,7 @@ pub struct PackageBehaviours<'a> {
     pub emit: fsl_package::EmitLimits,
 }
 
-/// [`run_behaviours`] over a checked package: the valuation of the clause
+/// `run_behaviours` over a checked package: the valuation of the clause
 /// over every behaviour of 1 to `max_steps` steps of the model subject the
 /// snapshot builds, for every instance of the clause's `over` parameter, the
 /// atoms read through the package's own evaluator. A refusal or stop is the

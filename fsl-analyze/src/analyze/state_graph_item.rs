@@ -1919,7 +1919,7 @@ impl<'a> PackageStateGraphSubject<'a> {
     }
 
     /// The item that decides the claim as the source route's
-    /// [`state_graph_item`] does.
+    /// `state_graph_item` does.
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let key = self.occurrence.clone();
         let timed = !self.input.time_sources.is_empty();
