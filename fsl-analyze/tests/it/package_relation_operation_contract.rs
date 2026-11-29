@@ -159,7 +159,7 @@ fn operation_contract_node_for_owner(wire: &Value, owner_claim: &Value) -> bool 
         node["node_tag"] == "claim"
             && node["semantic_form"] == "operation_contract"
             && path.is_some_and(|path| {
-                path.get(0) == Some(&json!("claim"))
+                path.first() == Some(&json!("claim"))
                     && path.get(1) == Some(&json!("operation_contract"))
                     && path.get(2) == Some(&json!({"node": owner_index}))
                     && path.get(3) == Some(&json!(role))
@@ -274,13 +274,20 @@ fn relation_operation_contract_parameter_extent_matches_package_route() {
     let source = analyze(&path);
     let source_contract = source.item(1);
     assert_eq!(
-        source_contract["request"]["extent"]["classification"], "unbounded",
+        source_contract["request"]["extent"]["classification"],
+        "unbounded",
         "the source extent includes the operation's unconstrained Integer parameter: {}",
         source.document()
     );
-    assert_eq!(label(&source_contract), "unsupported", "{}", source.document());
     assert_eq!(
-        source_contract["record"]["diagnostic"]["cause"], "requires-bound",
+        label(&source_contract),
+        "unsupported",
+        "{}",
+        source.document()
+    );
+    assert_eq!(
+        source_contract["record"]["diagnostic"]["cause"],
+        "requires-bound",
         "the source route refuses unbounded relation operation work: {}",
         source.document()
     );
@@ -308,7 +315,8 @@ fn relation_operation_contract_parameter_extent_matches_package_route() {
         package.document()
     );
     assert_eq!(
-        package_contract["record"], source_contract["record"],
+        package_contract["record"],
+        source_contract["record"],
         "package operation-contract result matches source; package: {}",
         package.document()
     );

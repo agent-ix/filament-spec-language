@@ -1449,7 +1449,7 @@ impl StateModel {
                 .domain_package()
                 .records
                 .iter()
-                .find_map(|record| (record.key() == relationship).then_some(record))?;
+                .find(|record| record.key() == relationship)?;
             let DomainPackageRecord::Relationship(record) = record else {
                 return None;
             };

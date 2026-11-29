@@ -461,6 +461,7 @@ fn policy_failure(error: UnboundedError) -> FhError {
         UnboundedError::MaxPolicyIterations => FhError::PolicyIterationLimit,
         UnboundedError::MaxWorkingBytes => FhError::MaxWorkingBytes,
         UnboundedError::Cancelled(cause) => FhError::Cancelled(cause),
+        UnboundedError::WorkLimit => FhError::InvalidState,
         UnboundedError::Singular
         | UnboundedError::MissingReward
         | UnboundedError::ZeroWeightComponent => FhError::Cycle,

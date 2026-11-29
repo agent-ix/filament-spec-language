@@ -2158,7 +2158,7 @@ pub fn export_with_limits_and_overrides(
     with_checked_request(
         path,
         limits.request_bytes,
-        export::require_object_request,
+        |bytes| export::check_selected(bytes, selection),
         |directory, bytes| {
             export::run_selected_bytes(directory, bytes, selection, limits, overrides)
         },
