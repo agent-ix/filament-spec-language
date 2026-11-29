@@ -2496,7 +2496,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// scheduler chooses among identities tied at the least sampled delay.
     /// Free-delay identities remain ordinary scheduler choices and are
     /// handled by the running clock moves until a discrete race is admitted.
-    #[implements("FR-204-AC-21")]
+    #[implements("FR-204-AC-21", "FR-204-AC-29")]
     fn every_discrete_moves(
         &mut self,
         at: usize,
