@@ -868,6 +868,7 @@ impl<'a> Reader<'a> {
                         .iter()
                         .map(|argument| self.holder(scope, node.at(*argument), bindings))
                         .collect::<Vec<_>>();
+                    pending.extend(arguments.iter().map(|argument| node.at(*argument)));
                     let key = (*function, call_bindings.clone());
                     if visiting.insert(key.clone()) {
                         let result = self.function_body_reads(
@@ -890,6 +891,7 @@ impl<'a> Reader<'a> {
                     let mut actuals = Vec::with_capacity(arguments.len() + 1);
                     actuals.push(*receiver);
                     actuals.extend(arguments.iter().copied());
+                    pending.extend(actuals.iter().map(|actual| node.at(*actual)));
                     let Some(functions) = node.dispatch_functions(self.graph) else {
                         return Err(unsupported("dispatched call"));
                     };
