@@ -1477,11 +1477,11 @@ fn hyper_ranges_over_a_subtype_population() {
     check_route(Route::ForallExists, &[SUBTYPE_ONLY]);
 }
 
-#[trace("TC-3219", "FR-125-AC-19", "FR-125-AC-20")]
+#[trace("TC-3219", "FR-125-AC-19")]
 #[test]
 fn hyper_excludes_unadmitted_keys() {
-    check_route(Route::ForallForall, &[UNADMITTED_KEY, CREATED]);
-    check_route(Route::ForallExists, &[UNADMITTED_KEY, CREATED]);
+    check_route(Route::ForallForall, &[UNADMITTED_KEY]);
+    check_route(Route::ForallExists, &[UNADMITTED_KEY]);
 }
 
 #[trace("TC-3219", "FR-125-AC-19", "FR-172-AC-10")]

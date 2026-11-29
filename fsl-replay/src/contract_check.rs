@@ -32,23 +32,23 @@ use filament_exact::{EffectiveId, Identifier, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::step_simulation::StepObligation;
+use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::simulation::model::{
     ClauseOutcome, ContractClause, ContractClauseKind, DeclaredStates, ModelFinding, ModelSimState,
     ModelSystem, OperationCases,
 };
-use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_forms::StateClauseKind;
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    AbstractionKey, Capability, CheckedAbstractionRelation, CheckedRefinement, OperationKey,
-};
+use fsl_semantics::check::{AbstractionKey, Capability, CheckedAbstractionRelation, OperationKey};
+use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 
 use crate::refinement::{
-    check_initial, check_step, initial_history, map_state, ConcreteStep, MappingFailure,
-    RefinementPosition, StepVerdict, Undetermined,
+    ConcreteStep, MappingFailure, RefinementPosition, RefinementRead, RefinementWorld, StepVerdict,
+    Undetermined, check_initial, check_step, initial_history, map_state,
 };
 
 /// The claim form a target selects (FSpec FR-485 "Forms").
@@ -132,6 +132,33 @@ pub enum ContractSelection {
     Fault(InternalFault),
 }
 
+/// The authenticated identity of a concrete operation used by a simulation row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContractOperationIdentity {
+    /// The operation's declaring type.
+    pub declaring: EffectiveId,
+    /// The operation's declared name.
+    pub name: String,
+    /// The operation anchor in its owning checked package.
+    pub anchor: NodeKey,
+}
+
+/// Route-owned refinement facts needed by the shared simulation checker.
+pub trait ContractSimulationInput {
+    /// The exact checked or admitted refinement form.
+    fn refinement(&self) -> &dyn RefinementRead;
+    /// Whether FR-146's simulation proof obligations are eligible.
+    fn proof_eligible(&self) -> bool;
+    /// The authenticated concrete operation identity for step row `row`.
+    fn operation(&self, row: usize) -> Option<ContractOperationIdentity>;
+    /// The abstract package world selected by the refinement.
+    fn world(&self) -> &dyn RefinementWorld;
+    /// The admitted initial snapshots for the abstract subject.
+    fn abstract_initial(&self) -> &[DocumentRef];
+    /// Encode a typed value under the route's admitted model type environment.
+    fn typed_value_json(&self, value: &Value) -> Option<serde_json::Value>;
+}
+
 /// The subject selected for one operation-contract claim (FSpec FR-485).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContractSubject {
@@ -169,8 +196,6 @@ pub enum ContractSubject {
     StepRelation,
     /// A refinement's initial-state rule (ordinal 0) or step row `source`.
     Simulation {
-        /// The selected refinement index within the checked package.
-        refinement: usize,
         /// The selected step row, or `None` for the initial-state rule.
         row: Option<usize>,
     },
@@ -190,6 +215,55 @@ pub struct ContractClaim {
 }
 
 impl ContractClaim {
+    /// Build an admitted package simulation claim from its generated owner
+    /// occurrence. Ordinal zero owns the initial rule; later ordinals name
+    /// step rows in declaration order.
+    #[implements("FR-940-AC-54")]
+    pub fn package_simulation(claim: OccurrenceKey) -> Result<Self, ContractSelection> {
+        if claim.origin().role().as_str() != "generated" {
+            return Err(ContractSelection::NoForm);
+        }
+        let ordinal =
+            usize::try_from(claim.origin().ordinal()).map_err(|_| ContractSelection::NoForm)?;
+        let row = ordinal.checked_sub(1);
+        Ok(Self {
+            claim,
+            form: ContractForm::Simulation,
+            target: Target::Simulation { row },
+            bound: false,
+        })
+    }
+
+    /// The declaration-owned operation-contract selection for a refinement
+    /// that cannot produce simulation proof obligations.
+    #[implements("FR-940-AC-55")]
+    pub fn not_step_simulable(claim: OccurrenceKey) -> Self {
+        Self {
+            claim,
+            form: ContractForm::Simulation,
+            target: Target::NotStepSimulable,
+            bound: false,
+        }
+    }
+
+    /// The generated operation-contract claim of a relation whose admitted
+    /// package bindings cover every execution and referenced model element.
+    #[implements("FR-940-AC-53")]
+    pub fn package_step_relation(
+        claim: OccurrenceKey,
+        bound: bool,
+    ) -> Result<Self, ContractSelection> {
+        if claim.origin().role().as_str() != "claim" || !bound {
+            return Err(ContractSelection::NoForm);
+        }
+        Ok(Self {
+            claim,
+            form: ContractForm::StepRelation,
+            target: Target::StepRelation,
+            bound,
+        })
+    }
+
     /// The claim's `{node, occurrence}`, the locus of every `where`.
     pub fn claim(&self) -> &OccurrenceKey {
         &self.claim
@@ -217,6 +291,7 @@ impl ContractClaim {
     /// `any` row (no contract-level reading, FSpec FR-485-AC-6 and
     /// FR-485-AC-14). Read before any model system is opened, so no check
     /// runs and no counterexample is recorded.
+    #[implements("FR-940-AC-55")]
     pub fn refusal(&self) -> Option<ContractCheckUnsupported> {
         if self.bound {
             return Some(ContractCheckUnsupported::NoImplementationEngine);
@@ -277,6 +352,8 @@ fn binding(
 /// # Errors
 ///
 /// [`ContractSelection`] names why the claim selects no checkable target.
+#[implements("FR-940-AC-55")]
+#[implements("FR-940-AC-57")]
 pub fn select_contract(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
@@ -286,7 +363,14 @@ pub fn select_contract(
         .ok_or(ContractSelection::NoForm)?;
     // A refinement node is minted beside the semantic graph (FR-375), so a
     // `generated` claim is matched by occurrence, not resolved.
-    let node = if role == CheckedOccurrenceRole::Generated {
+    let refinement = graph.refinements().iter().find(|refinement| {
+        refinement
+            .v2_emission()
+            .is_ok_and(|emission| emission.identity == *claim.node())
+    });
+    let node = if role == CheckedOccurrenceRole::Generated
+        || (role == CheckedOccurrenceRole::Declaration && refinement.is_some())
+    {
         None
     } else {
         Some(
@@ -305,6 +389,17 @@ pub fn select_contract(
         bound,
     };
     match (role, node.as_ref()) {
+        (CheckedOccurrenceRole::Declaration, None) => {
+            let refinement = refinement.ok_or(ContractSelection::NoForm)?;
+            if refinement.proof_eligible() {
+                return Err(ContractSelection::NoForm);
+            }
+            Ok(selected(
+                ContractForm::Simulation,
+                Target::NotStepSimulable,
+                false,
+            ))
+        }
         (CheckedOccurrenceRole::Claim, Some(node))
             if graph
                 .step_relations()
@@ -409,7 +504,7 @@ pub fn select_contract(
             };
             Ok(selected(
                 ContractForm::Simulation,
-                Target::Simulation { refinement, row },
+                Target::Simulation { row },
                 false,
             ))
         }
@@ -645,7 +740,8 @@ struct Evaluated {
 /// item, the refinement's abstract system.
 pub struct ContractTarget<'s, 'a> {
     claim: ContractClaim,
-    package: &'s CheckedPackage,
+    package: Option<&'s CheckedPackage>,
+    simulation: Option<&'s dyn ContractSimulationInput>,
     concrete: &'s ModelSystem<'a>,
     abstract_system: Option<&'s ModelSystem<'a>>,
 }
@@ -677,15 +773,6 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             return Ok(Err(reason));
         }
         match &claim.target {
-            Target::Simulation { refinement, .. }
-                if !package
-                    .graph()
-                    .refinements()
-                    .get(*refinement)
-                    .is_some_and(CheckedRefinement::proof_eligible) =>
-            {
-                return Ok(Err(ContractCheckUnsupported::NoContractLevelReading));
-            }
             Target::Invariant { context, .. } => {
                 let relation = package.abstraction();
                 for (declaring, name) in concrete.context_operations(context.clone()) {
@@ -699,14 +786,45 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     }
                 }
             }
-            Target::Simulation { .. } if abstract_system.is_none() => {
-                return Err(fault("a-simulation-item-has-its-abstract-system"));
+            Target::Simulation { .. } => {
+                return Err(fault("simulation-uses-typed-input-constructor"));
             }
             _ => {}
         }
         Ok(Ok(Self {
             claim,
-            package,
+            package: Some(package),
+            simulation: None,
+            concrete,
+            abstract_system,
+        }))
+    }
+
+    /// Build the target of an executable refinement simulation from its
+    /// route-owned typed input.
+    #[implements("FR-940-AC-54")]
+    pub fn new_simulation(
+        claim: ContractClaim,
+        simulation: &'s dyn ContractSimulationInput,
+        concrete: &'s ModelSystem<'a>,
+        abstract_system: Option<&'s ModelSystem<'a>>,
+    ) -> Result<Result<Self, ContractCheckUnsupported>, InternalFault> {
+        if let Some(reason) = claim.refusal() {
+            return Ok(Err(reason));
+        }
+        if !matches!(&claim.target, Target::Simulation { .. }) {
+            return Err(fault("simulation-input-names-simulation-claim"));
+        }
+        if !simulation.proof_eligible() {
+            return Ok(Err(ContractCheckUnsupported::NoContractLevelReading));
+        }
+        if abstract_system.is_none() {
+            return Err(fault("a-simulation-item-has-its-abstract-system"));
+        }
+        Ok(Ok(Self {
+            claim,
+            package: None,
+            simulation: Some(simulation),
             concrete,
             abstract_system,
         }))
@@ -736,15 +854,21 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             serde_json::to_value(crate::shared_wire::StateLocus::from(&key))
                 .map_err(|_| Unspelled("contract state"))
         };
-        let scope = self.package.graph().scope();
         let value = |value: &Value| {
-            fsl_eval::simulation::model::typed_value_json(
-                value,
-                scope.types(),
-                scope.variant_types(),
-                scope.enums(),
-            )
-            .ok_or(Unspelled("contract value"))
+            let encoded = match (self.package, self.simulation) {
+                (Some(package), _) => {
+                    let scope = package.graph().scope();
+                    fsl_eval::simulation::model::typed_value_json(
+                        value,
+                        scope.types(),
+                        scope.variant_types(),
+                        scope.enums(),
+                    )
+                }
+                (None, Some(simulation)) => simulation.typed_value_json(value),
+                (None, None) => None,
+            };
+            encoded.ok_or(Unspelled("contract value"))
         };
         let executions = counterexample
             .executions
@@ -1014,13 +1138,11 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             Target::Frame | Target::NotStepSimulable | Target::StepRelation => {
                 Err(Stop::Fault(fault("an-unsupported-item-is-not-evaluated")))
             }
-            Target::Simulation { refinement, row } => {
+            Target::Simulation { row } => {
                 let refinement = self
-                    .package
-                    .graph()
-                    .refinements()
-                    .get(*refinement)
-                    .ok_or_else(|| Stop::Fault(fault("selected-refinement-exists")))?;
+                    .simulation
+                    .ok_or_else(|| Stop::Fault(fault("simulation-input-exists")))?
+                    .refinement();
                 match (row, case) {
                     (None, ContractCase::Initial(index, state)) => {
                         self.simulation_initial(refinement, *index, state)
@@ -1087,10 +1209,24 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         result: Option<Value>,
         post: Option<ModelState>,
     ) -> ContractExecution {
+        let operation = operation.and_then(|(declaring, name)| {
+            self.package
+                .and_then(|package| package.graph().operation_anchor_of(declaring, name))
+        });
+        self.execution_anchor(operation, transition, pre, arguments, result, post)
+    }
+
+    fn execution_anchor(
+        &self,
+        operation: Option<NodeKey>,
+        transition: Option<ModelTransition>,
+        pre: &ModelSimState,
+        arguments: Vec<Value>,
+        result: Option<Value>,
+        post: Option<ModelState>,
+    ) -> ContractExecution {
         ContractExecution {
-            operation: operation.and_then(|(declaring, name)| {
-                self.package.graph().operation_anchor_of(declaring, name)
-            }),
+            operation,
             transition,
             pre_state: pre.state().clone(),
             arguments,
@@ -1308,7 +1444,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
 
     fn simulation_initial(
         &self,
-        refinement: &CheckedRefinement,
+        refinement: &dyn RefinementRead,
         index: usize,
         state: &ModelSimState,
     ) -> Result<Evaluated, Stop> {
@@ -1341,16 +1477,15 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
 
     fn simulation_step(
         &self,
-        refinement: &CheckedRefinement,
+        refinement: &dyn RefinementRead,
         source: usize,
         state: &ModelSimState,
     ) -> Result<Evaluated, Stop> {
         let abstract_system = self.systems()?;
         let mut evaluated = Evaluated::default();
-        let (declaring, operation) = refinement
-            .steps()
-            .get(source)
-            .and_then(fsl_semantics::check::StepRow::concrete_operation)
+        let operation = self
+            .simulation
+            .and_then(|simulation| simulation.operation(source))
             .ok_or_else(|| Stop::Fault(fault("a-simulation-row-is-an-operation-row")))?;
         match self.premises(state, |_| true)? {
             Some(true) => {}
@@ -1362,9 +1497,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         }
         let cases = self.concrete.operation_cases(
             state,
-            declaring.clone(),
-            operation,
-            declaring.clone(),
+            operation.declaring.clone(),
+            &operation.name,
+            operation.declaring.clone(),
             &|_| true,
         )?;
         open_contracts(&cases, &mut evaluated);
@@ -1427,8 +1562,8 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 verdict,
                 ContractObligation::SimulationStep,
                 || {
-                    self.execution(
-                        Some((declaring.clone(), operation)),
+                    self.execution_anchor(
+                        Some(operation.anchor.clone()),
                         Some(transition),
                         state,
                         arguments,

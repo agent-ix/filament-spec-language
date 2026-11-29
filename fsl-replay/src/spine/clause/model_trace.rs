@@ -20,6 +20,7 @@ use fsl_eval::temporal::DecisiveStop;
 use fsl_eval::value::ObservationIdentity;
 use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::observation::{admit_trace_snapshot, AdmissionUsage};
+use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::temporal::{decisive_over, observed_disposition, refused, OverObject, TraceInput};
@@ -28,7 +29,9 @@ use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{CounterexampleKind, Lasso, TemporalCounterexample};
 use crate::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
-use crate::model_check::replay::{evaluate_model_trace, ModelTraceEnd, ModelTraceRun};
+use crate::model_check::replay::{
+    claim_instances_for_replay, evaluate_model_trace, ModelTraceEnd, ModelTraceRun,
+};
 use crate::spine::TemporalVerdict;
 
 /// What a model-arm run reports besides its disposition.
@@ -134,6 +137,7 @@ pub(super) fn behaviour_payload(
 }
 
 /// FR-330 "Admit" and "Evaluate" for `TraceInput::Model`.
+#[implements("FR-330-AC-20")]
 pub(super) fn run_model(
     run: &CompiledRun<'_>,
     node: &TemporalClauseNode,
@@ -228,13 +232,16 @@ pub(super) fn run_model(
         Ok(system) => system,
         Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instance = match system.instances(over_type) {
-        Ok(instances) => instances
-            .into_iter()
-            .find(|instance| instance.key == over.key),
-        Err(_) => return fault("model-instances-are-listed"),
+    let instances = match claim_instances_for_replay(&system, over_type) {
+        Ok(instances) => instances,
+        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
     };
-    let Some(instance) = instance else {
+    let Some(instance) = instances
+        .as_slice()
+        .iter()
+        .find(|instance| instance.key == over.key)
+        .cloned()
+    else {
         return stopped(
             refused(
                 "wrong-role-mapping",
@@ -392,6 +399,8 @@ pub(super) fn run_behaviours(
         Err(failure) => return ClauseDisposition::Admit(failure),
     };
     let clause = node.clause();
+    // This path enumerates every behavior for a package clause. It is not
+    // checking a recorded binding, so an empty list is a valid empty result.
     let Ok(instances) = system.instances(&clause.over().1) else {
         return fault("model-instances-are-listed").disposition;
     };
@@ -491,6 +500,8 @@ pub fn run_package_behaviours(
         emit,
     })
     .map_err(|failure| Box::new(ClauseDisposition::Admit(failure)))?;
+    // This route enumerates the complete package behavior set. It does not
+    // validate a recorded object binding, and an empty set remains readable.
     let Ok(instances) = system.instances(&clause.over().1) else {
         return Err(Box::new(fault("model-instances-are-listed").disposition));
     };

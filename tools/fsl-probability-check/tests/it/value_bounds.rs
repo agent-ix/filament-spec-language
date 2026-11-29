@@ -616,12 +616,6 @@ fn refused(request: &Value, reason: &str) {
     );
 }
 
-fn unsupported(request: &Value) {
-    let (code, output) = run(request);
-    assert_eq!(code, 2, "{output}");
-    assert_eq!(output["status"], "unsupported", "{output}");
-}
-
 fn stopped_at_max_states(request: &Value, bound: u64) {
     let (code, output) = run(request);
     assert_eq!(code, 2, "{output}");
@@ -1082,23 +1076,29 @@ fn a_subset_lower_over_a_whole_graph_ranks_exactly_the_states_it_names() {
     }
 }
 
-/// Pins a known gap, not required behaviour: FR-1042 "Bases" admits
-/// `reachability/v1` under every scheduler as well as under a workload, and
-/// neither side offered for the claim under every scheduler is checked yet.
-///
-/// Remaining work: QSL-3405
+/// FR-1042-AC-33: acyclic `reachability/v1` bounds are accepted for both
+/// minimum and maximum objectives under every scheduler.
+#[trace("TC-3151", "FR-1042-AC-33")]
 #[test]
-fn an_acyclic_eventual_base_takes_no_bounds_under_every_scheduler() {
-    let source = acyclic("rational(2,5)", false)
-        .replace("under Even on origin", "under every scheduler on origin");
-    let exact = proof(&source);
-    assert_eq!(
-        document(&exact)["objective"]["profile"],
-        "filament.probability-objective/reachability/v1"
-    );
-    assert_eq!(document(&exact)["objective"]["optimization"], "minimum");
-    for (kind, claim_side) in [("lower", true), ("upper", false)] {
-        unsupported(&bound(&exact, kind, &[], None, claim_side));
+fn acyclic_eventual_bounds_are_supported_under_every_scheduler() {
+    for (operator, threshold, optimization, claim_kind, counterpart_kind) in [
+        (">=", "rational(2,5)", "minimum", "lower", "upper"),
+        ("<=", "rational(3,5)", "maximum", "upper", "lower"),
+    ] {
+        let source = acyclic(threshold, false)
+            .replace("probability >=", &format!("probability {operator}"))
+            .replace("under Even on origin", "under every scheduler on origin");
+        let exact = proof(&source);
+        assert_eq!(
+            document(&exact)["objective"]["profile"],
+            "filament.probability-objective/reachability/v1"
+        );
+        assert_eq!(document(&exact)["objective"]["optimization"], optimization);
+        accepted(&bound(&exact, claim_kind, &[], None, true), rational(1, 2));
+        accepted(
+            &bound(&exact, counterpart_kind, &[], None, false),
+            rational(1, 2),
+        );
     }
 }
 
@@ -1903,4 +1903,60 @@ fn a_false_claim_past_a_target_is_still_rejected() {
         );
     });
     rejected(&extra, "malformed", at_member("values"));
+}
+
+/// FR-1042-AC-32: a true `>= c` quantile settled by bounds takes the `upper`
+/// document of its shifted payoff as the claim side.
+#[trace("TC-3212", "FR-1042-AC-32")]
+#[test]
+fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_claim() {
+    let limits = ExactProbLimits {
+        max_rational_bits: 1,
+        precision_bits: 4,
+        max_precision_bits: 16,
+        ..ExactProbLimits::default()
+    };
+    let source = likely(
+        "ev",
+        "every scheduler",
+        "quantile 0.9 of (steps from holds(true) until holds(m.delivered) within 4) >= 2",
+    );
+    let (requests, settlement) =
+        requests_with_mode(&source, SNAPSHOT, limits, domain().as_bytes(), false);
+    let Settlement::Terminal(record) = &settlement else {
+        panic!("a terminal settlement: {settlement:?}");
+    };
+    let TerminalValue::Proved {
+        basis:
+            ProofBasis::ValueBounds {
+                lower,
+                upper: ExactBound::Finite(upper),
+                ..
+            },
+        ..
+    } = record.value()
+    else {
+        panic!("proved by bounds: {:?}", record.value());
+    };
+    let exact = Rational::new(Integer::from(-17_i64), Integer::from(30_i64)).unwrap();
+    let zero = Rational::from_integer(Integer::from(0_i64));
+    assert!(lower.value() <= &exact && &exact <= upper.value());
+    assert!(upper.value() < &zero, "{upper:?}");
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let kind = if request["claim_side"] == true {
+            "upper"
+        } else {
+            "lower"
+        };
+        assert_eq!(document(request)["kind"], kind);
+        assert_eq!(run(request).0, 0);
+    }
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request["claim_side"] == true)
+            .count(),
+        1
+    );
 }
