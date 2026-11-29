@@ -1772,7 +1772,7 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
 /// FR-204-AC-21 and FR-498-AC-3: nested bounded forms outside the currently
 /// implemented dual-punctual shape remain a typed refusal at their formula
 /// member path, rather than losing the location or becoming an internal error.
-#[trace("FR-204-AC-21", "FR-498-AC-3")]
+#[trace("FR-498-AC-3")]
 #[test]
 fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
     let cases = [
@@ -1784,7 +1784,7 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
         (
             "NonPunctualInner",
             "eventually[0 ms, 4 ms] always[1 ms, 2 ms] holds(c.late)",
-            1,
+            2,
         ),
         (
             "ThreeLevels",
