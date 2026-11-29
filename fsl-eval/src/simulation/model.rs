@@ -1380,7 +1380,11 @@ impl<'a> ModelSystem<'a> {
             return Some(domain::Domain::Listed(Vec::new()));
         }
         if !field.optional && matches!(&field.value_type, ValueType::Integer) {
-            let owner = self.model.type_key(type_key)?;
+            let owner = self
+                .types
+                .object_types()
+                .map(|declaration| declaration.key())
+                .find(|owner| self.model.type_key(owner) == Some(type_key))?;
             let original = owner.original();
             let node = fsl_semantics::model::key::model_node_key(
                 original.package(),
@@ -1391,7 +1395,7 @@ impl<'a> ModelSystem<'a> {
             .ok()?;
             let ordinal = self
                 .evaluator()
-                .own_field_ordinal(&owner, &field.name)
+                .own_field_ordinal(owner, &field.name)
                 .and_then(|ordinal| u32::try_from(ordinal).ok())?;
             let key = DomainKey::Node {
                 node,
