@@ -279,21 +279,34 @@ fn admitted_rows_are_digital_for_the_engine_and_the_checker() {
     assert_digital_proof(&free, "Deadline");
 }
 
-/// A reachable time-lock admits only the maximum of a reach or
-/// deadline-on-origin event: on `Split` the maximum of reaching phase 2 is
-/// 1/2 on dense and integer times alike, the minimum 0 against 1/2.
+/// EN-5 builds the claim on the region process, and the checker gives the
+/// region route: the table's cause is built (QSL-3495 6.4).
+fn assert_region(world: &World, claim: &str) {
+    let record = settle(world, claim);
+    assert_eq!(record.region_cause, None, "{claim}: {record:#?}");
+    let found = checker(world, claim);
+    assert!(
+        matches!(found, Ok(TimedProbabilityRoute::Region)),
+        "{claim}: {found:?}"
+    );
+}
+
+/// A reachable time-lock admits digital clocks only for the maximum of a
+/// reach or deadline-on-origin event: on `Split` the maximum of reaching
+/// phase 2 is 1/2 on dense and integer times alike, the minimum 0 against 1/2.
+/// The minimum reads the region process, on both sides.
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-8")]
 #[trace("FSpec-FR-331-AC-74")]
 #[test]
-fn a_time_lock_admits_the_maximum_only() {
+fn a_time_lock_admits_digital_clocks_for_the_maximum_only() {
     let form = "eventually[0 ms, 3 ms] holds(c.phase = 2)";
     let world = models::split(
         &(every("Most", &format!("probability <= 0.6 [ {form} ]"))
             + &every("Least", &format!("probability >= 0.25 [ {form} ]"))),
     );
     assert_digital_proof(&world, "Most");
-    assert_region_not_built(&world, "Least", RegionCause::TimeLock);
+    assert_region(&world, "Least");
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
@@ -362,6 +375,81 @@ fn a_strict_subject_takes_the_region_route() {
     let record = settle(&world, "Strict");
     assert_eq!(record.region_cause, None);
     let found = checker(&world, "Strict");
+    assert!(
+        matches!(found, Ok(TimedProbabilityRoute::Region)),
+        "{found:?}"
+    );
+}
+
+/// One window not opening at zero is `ClaimForm::SingleWindow`: no digital
+/// row admits it. Over free delays the region process builds it and the
+/// checker reads the same route from its own formula shape; over a given delay
+/// both name the cause and build nothing (QSL-3495 6.4; the window monitor is
+/// QSL-3324).
+#[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+#[test]
+fn a_single_window_not_opening_at_zero_takes_the_region_route_over_free_delays_only() {
+    let free = models::two_clocks(
+        false,
+        &every(
+            "Window",
+            "probability <= 0.5 [ eventually[1 ms, 4 ms] holds(c.late) ]",
+        ),
+    );
+    assert_region(&free, "Window");
+    let given = models::send_reply(
+        3,
+        None,
+        &every(
+            "Window",
+            "probability <= 0.5 [ eventually[1 ms, 4 ms] holds(c.phase = 1) ]",
+        ),
+    );
+    assert_region_not_built(&given, "Window", RegionCause::SingleWindow);
+}
+
+/// The three event shapes over one window `[1 ms, 4 ms]` not opening at zero
+/// (`eventually`, `always`, `until`) are each `ClaimForm::SingleWindow`: over
+/// the closed, free-delay `Skew` no digital row admits them and the table's
+/// `SingleWindow` cause is built (FR-421 table, `region_built`: free and no
+/// workload), so EN-5 builds them on the region process and the checker reads
+/// the same route from its own formula shape.
+#[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+#[test]
+fn each_event_window_shape_not_opening_at_zero_takes_the_region_route_over_free_delays() {
+    for (name, event) in [
+        ("Eventually", "eventually[1 ms, 4 ms] holds(c.late)"),
+        ("Always", "always[1 ms, 4 ms] holds(c.inflight)"),
+        ("Until", "holds(c.inflight) until[1 ms, 4 ms] holds(c.late)"),
+    ] {
+        let world = models::skew(&every(name, &format!("probability <= 0.5 [ {event} ]")));
+        assert_region(&world, name);
+    }
+}
+
+/// A strict subject keeps the grid walk for a window not opening at zero
+/// under a given delay too: strictness is the claim's second cause
+/// (`STRICT_GRID_WALK`), so the table reads `Region(Strict)`, which is built,
+/// where the same window over a closed given-delay subject names
+/// `SingleWindow` and builds nothing.
+#[trace("FSpec-FR-421-AC-10", "FR-922-AC-4")]
+#[test]
+fn a_strict_single_window_keeps_the_grid_walk() {
+    let strict_given = model(
+        &["x"],
+        &[("send", &["phase"])],
+        &(String::from(
+            "pre Send using v on M::Call::send { self.phase = 0 and self.x > 0 ms }\n\
+             post Sent using v on M::Call::send { self.phase = 1 }\n\
+             delay M::Call::send ~ discrete { 3 ms: 1 };\n",
+        ) + &every(
+            "Window",
+            "probability <= 0.5 [ eventually[1 ms, 4 ms] holds(c.phase = 1) ]",
+        )),
+    );
+    let record = settle(&strict_given, "Window");
+    assert_eq!(record.region_cause, None, "{record:#?}");
+    let found = checker(&strict_given, "Window");
     assert!(
         matches!(found, Ok(TimedProbabilityRoute::Region)),
         "{found:?}"

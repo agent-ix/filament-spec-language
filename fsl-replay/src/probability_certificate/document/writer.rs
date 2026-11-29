@@ -208,6 +208,69 @@ impl<'a> Text<'a> {
     }
 }
 
+impl Events<'_> {
+    fn rational<S: Sink + ?Sized>(
+        &self,
+        value: &Rational,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), Error> {
+        writer.begin_object()?;
+        writer.name("numerator")?;
+        self.text.integer(value.numerator(), writer)?;
+        writer.name("denominator")?;
+        self.text.integer(value.denominator(), writer)?;
+        writer.end_object()
+    }
+
+    fn text<S: Sink + ?Sized>(&self, text: &str, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.text.poll()?;
+        self.text.string_bytes(writer, text.len(), false)?;
+        writer.string(text)
+    }
+
+    /// The `chain` member of a refutation document (FR-922 "Behavior").
+    fn chain<S: Sink + ?Sized>(
+        &self,
+        chain: &TimedChain,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), Error> {
+        writer.name("chain")?;
+        writer.begin_object()?;
+        writer.name("initial")?;
+        writer.integer(i128::from(chain.initial))?;
+        writer.name("value")?;
+        self.rational(&chain.value, writer)?;
+        writer.name("states")?;
+        writer.begin_array()?;
+        for state in &chain.states {
+            self.text.poll()?;
+            writer.begin_object()?;
+            writer.name("state")?;
+            self.text(&state.state, writer)?;
+            writer.name("delay")?;
+            self.rational(&state.delay, writer)?;
+            writer.name("action")?;
+            self.text(&state.action, writer)?;
+            writer.name("branches")?;
+            writer.begin_array()?;
+            for branch in &state.branches {
+                writer.begin_object()?;
+                writer.name("target")?;
+                writer.integer(i128::from(branch.target))?;
+                writer.name("probability")?;
+                self.rational(&branch.probability, writer)?;
+                writer.end_object()?;
+            }
+            writer.end_array()?;
+            writer.name("goal")?;
+            writer.bool(state.goal)?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+        writer.end_object()
+    }
+}
+
 impl Encode for Events<'_> {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
@@ -322,6 +385,9 @@ impl Encode for Events<'_> {
                 TimedProbabilityForm::ExpectedElapsed => "expected-elapsed",
                 TimedProbabilityForm::ElapsedQuantile => "elapsed-quantile",
             })?;
+            if let Some(chain) = &timed.chain {
+                self.chain(chain, writer)?;
+            }
             writer.end_object()?;
         }
         writer.end_object()?;

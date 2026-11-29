@@ -321,7 +321,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::Noncanonical
             | Document::IdentityMismatch
             | Document::ObjectiveMismatch
-            | Document::OptimizationMismatch,
+            | Document::OptimizationMismatch
+            | Document::Chain(_),
         )
         | ProbabilitySourceError::SourceMismatch
         | ProbabilitySourceError::Source { .. }
@@ -505,6 +506,19 @@ mod tests {
         assert_eq!(value["status"], "refused");
         assert!(value["reason"].as_str().unwrap().contains("unexpected"));
         assert!(value["reason"].as_str().unwrap().contains("unknown"));
+        assert!(value["limit"].is_null());
+        assert!(value.get("at").is_none());
+    }
+
+    /// A refuting chain the checker refuses is a refused document, like
+    /// `ObjectiveMismatch`, with no limit and no locus.
+    #[test]
+    fn a_refused_chain_is_a_refused_document() {
+        let value = source_failure(ProbabilitySourceError::Document(
+            ProbabilityDocumentError::Chain(fsl_replay::ChainRefusal::DoesNotRefute),
+        ))
+        .unwrap();
+        assert_eq!(value["status"], "refused");
         assert!(value["limit"].is_null());
         assert!(value.get("at").is_none());
     }
