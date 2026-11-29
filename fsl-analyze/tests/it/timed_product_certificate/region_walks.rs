@@ -95,9 +95,12 @@ fn always_at_a_time_lock_settles_proved_on_digital_and_region_routes() {
 #[test]
 fn expected_elapsed_over_two_clock_regions() {
     let claims = [
-        ("High", "<= 5 ms"),
-        ("Low", ">= 0.1 ms"),
+        ("High", "<= 2 ms"),
+        ("Low", ">= 1 ms"),
+        ("AtSupremum", ">= 2 ms"),
+        ("AtInfimum", "<= 1 ms"),
         ("Under", "<= 1.5 ms"),
+        ("Over", ">= 1.5 ms"),
     ]
     .map(|(name, bound)| {
         format!(
@@ -107,15 +110,19 @@ fn expected_elapsed_over_two_clock_regions() {
     })
     .concat();
     let world = strict_two_clock_subject(&claims);
-    let observed = ["High", "Low", "Under"].map(|claim| outcome(&settle(&world, claim)));
+    let observed = ["High", "Low", "AtSupremum", "AtInfimum", "Under", "Over"]
+        .map(|claim| outcome(&settle(&world, claim)));
     assert_eq!(
         observed,
         [
             "proved 1/1".to_owned(),
             "proved 1/1".to_owned(),
             "refuted".to_owned(),
+            "refuted".to_owned(),
+            "refuted".to_owned(),
+            "proved 1/1".to_owned(),
         ],
-        "expected elapsed values have infimum 1 ms and supremum 2 ms",
+        "the dense infimum 1 ms and supremum 2 ms are both unattained",
     );
 }
 
