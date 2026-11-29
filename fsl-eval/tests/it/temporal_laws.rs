@@ -1007,7 +1007,15 @@ mod operator_laws {
     /// is `not eventually not a`. `plan.rs` implements `always` as exactly this dual, so the two sides
     /// share their code; `always_matches_its_definition` tests the operator against the reference.
     #[test]
-    #[trace("TC-837", "TC-838", "TC-839", "TC-1295", "FR-327-AC-13")]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-13",
+        "FR-043-AC-6",
+        "FR-501-AC-1"
+    )]
     fn always_is_not_eventually_not() {
         suite("always_is_not_eventually_not", law_inputs(), always_law);
     }
@@ -1016,7 +1024,15 @@ mod operator_laws {
     /// `not (not a until not b)`, which is how `plan.rs` implements `release`; see
     /// `release_matches_its_definition` for the test against the reference.
     #[test]
-    #[trace("TC-837", "TC-838", "TC-839", "TC-1295", "FR-327-AC-12")]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-12",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn release_is_the_dual_of_until() {
         suite(
             "release_is_the_dual_of_until",
@@ -1029,7 +1045,15 @@ mod operator_laws {
     /// `not (not a since not b)`, which is how `plan.rs` implements `triggered`; see
     /// `triggered_matches_its_definition` for the test against the reference.
     #[test]
-    #[trace("TC-837", "TC-838", "TC-839", "TC-1295", "FR-327-AC-12")]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-12",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn since_and_triggered_are_dual() {
         suite("since_and_triggered_are_dual", law_inputs(), since_law);
     }
@@ -1038,7 +1062,16 @@ mod operator_laws {
     /// At position 0 the edge follows each profile: event-position and infinite-trace use false
     /// extension, while timestamped finite-window has an authoritative origin and an empty past.
     #[test]
-    #[trace("TC-837", "TC-838", "TC-839", "TC-1295", "FR-327-AC-10", "FR-328-AC-3")]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-10",
+        "FR-328-AC-3",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn once_one_one_is_the_previous_position() {
         prop::run(
             "once_one_one_is_the_previous_position",
@@ -1100,7 +1133,16 @@ mod operator_laws {
     /// Provenance: QSL-2060 P5. `eventually[l,u] a` at `i` is `eventually[0,u-l] a` at `i + l`
     /// whenever position `i + l` is represented.
     #[test]
-    #[trace("TC-837", "TC-838", "TC-839", "TC-1295", "FR-327-AC-1", "FR-328-AC-7")]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-1",
+        "FR-328-AC-7",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn bounded_intervals_shift() {
         prop::run(
             "bounded_intervals_shift",
@@ -1147,7 +1189,16 @@ mod operator_laws {
     /// Provenance: QSL-2060 P6. `eventually[l,u] a` is `eventually[l,m] a or eventually[m+1,u] a`
     /// and `always[l,u] a` is the same split with `and`, for `l <= m < u`.
     #[test]
-    #[trace("TC-837", "TC-838", "TC-839", "TC-1295", "FR-327-AC-1", "FR-328-AC-7")]
+    #[trace(
+        "TC-837",
+        "TC-838",
+        "TC-839",
+        "TC-1295",
+        "FR-327-AC-1",
+        "FR-328-AC-7",
+        "FR-043-AC-4",
+        "FR-501-AC-1"
+    )]
     fn bounded_intervals_split() {
         prop::run(
             "bounded_intervals_split",
