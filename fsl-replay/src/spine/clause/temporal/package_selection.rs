@@ -494,7 +494,7 @@ fn run_model(
     };
     let instances = match claim_instances(&system, &clause.over().1) {
         Ok(instances) => instances,
-        Err(disposition) => return stopped(disposition, admitted),
+        Err(disposition) => return stopped(*disposition, admitted),
     };
     let Some(instance) = instances
         .as_slice()

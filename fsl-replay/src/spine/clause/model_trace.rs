@@ -236,7 +236,7 @@ pub(super) fn run_model(
     };
     let instances = match claim_instances(&system, over_type) {
         Ok(instances) => instances,
-        Err(disposition) => return stopped(disposition, admitted),
+        Err(disposition) => return stopped(*disposition, admitted),
     };
     let Some(instance) = instances
         .as_slice()
@@ -589,7 +589,7 @@ pub(super) fn model_counterexample(
 pub(super) fn claim_instances(
     system: &ModelSystem<'_>,
     over: &ValueType,
-) -> Result<ClaimInstances, ClauseDisposition> {
+) -> Result<ClaimInstances, Box<ClauseDisposition>> {
     system.claim_instances(over).map_err(|refusal| {
         let refusal = match refusal {
             NoClaimInstances::NotSimulated(refusal) => {
@@ -599,7 +599,7 @@ pub(super) fn claim_instances(
                 ModelTraceRefusal::OverBinding
             }
         };
-        replay_refusal(ReplayRefusal::ModelTrace(Box::new(refusal)))
+        Box::new(replay_refusal(ReplayRefusal::ModelTrace(Box::new(refusal))))
     })
 }
 
