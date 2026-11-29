@@ -594,7 +594,9 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
 /// activates at a stutter after a delay in `[1 ms, 3 ms]` with `B` holding:
 /// 0 steps, true, while the empty completion is false: not stochastic.
 /// Within 1 ms the tail starts at the window's end, so no completion
-/// activates: rejected, estimate 0.
+/// activates: rejected, estimate 0. With `x >= 5 ms` within 4 ms the tail is
+/// inside the window, but `A` holds only after a delay of 4 ms, past the
+/// window's last delay, 3 ms: no completion activates, rejected, estimate 0.
 #[trace("TC-709")]
 #[test]
 fn a_clock_start_steps_measure_reads_only_inside_its_window() {
@@ -618,6 +620,16 @@ fn a_clock_start_steps_measure_reads_only_inside_its_window() {
         decided(&world, &closed),
         (Some(ms(0)), Decision::Rejected),
         "within 1 ms"
+    );    let late = measured(
+        &world,
+        "Steps4",
+        clocked(None, ClockOp::GreaterOrEqual, ms(5)),
+        copy(&phase_one),
+    );
+    assert_eq!(
+        decided(&world, &late),
+        (Some(ms(0)), Decision::Rejected),
+        "x >= 5 ms within 4 ms"
     );
 }
 
