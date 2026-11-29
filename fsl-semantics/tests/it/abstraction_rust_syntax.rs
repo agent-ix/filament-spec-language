@@ -105,6 +105,7 @@ fn assert_rust_spelling_refusal(unit_text: &str, segment: &str, quoted: &str) {
         panic!("invalid Rust spelling: {cause:#?}");
     };
     assert_eq!(found, segment);
+    let span = span.expect("source-authored spellings retain their exact locus");
     let start = unit_text.find(quoted).expect("the authored spelling") + 1;
     assert_eq!(span.start, start);
     assert_eq!(span.end, start + segment.len());

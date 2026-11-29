@@ -401,8 +401,9 @@ pub enum AbstractionRefusal {
         key: AbstractionKey,
         /// The malformed segment, as written.
         segment: String,
-        /// The span of that segment, excluding the quotes.
-        span: Span,
+        /// The span of that segment, excluding the quotes, when the spelling
+        /// came from an authored abstraction declaration.
+        span: Option<Span>,
     },
     /// An object binding binds one field twice, equal or not (FSpec FR-450
     /// rule 4).
@@ -665,10 +666,10 @@ impl CheckedGraph {
                 Box::new(AbstractionRefusal::InvalidRustSpelling {
                     key,
                     segment: defect.segment.clone(),
-                    span: Span {
+                    span: Some(Span {
                         start,
                         end: start + defect.segment.len(),
-                    },
+                    }),
                 })
             };
         match binding {
@@ -879,7 +880,9 @@ impl CheckedGraph {
 
     /// Whether `binding` is admissible on its own: its key resolves and its
     /// maps are well formed.
+    #[implements("FR-304-AC-6")]
     fn admit_binding(&self, binding: &AuthoredBinding) -> Result<(), Box<AbstractionRefusal>> {
+        validate_binding_rust_syntax(binding)?;
         let missing = |key: AbstractionKey| {
             Box::new(AbstractionRefusal::MissingDeclaration {
                 package: key.package().to_owned(),
@@ -1268,6 +1271,114 @@ pub(super) fn classify_node_refusal(
     match reason {
         AbstractionNodeRefusal::Internal(fault) => Err(*fault),
         reason => Ok(reason),
+    }
+}
+
+/// Validate public `AuthoredBinding` values that did not come through an
+/// authored form, where the exact source span is unavailable.
+#[implements("FR-304-AC-6")]
+fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<AbstractionRefusal>> {
+    let key = binding.key();
+    let invalid = |defect: super::PathDefect| {
+        Box::new(AbstractionRefusal::InvalidRustSpelling {
+            key: key.clone(),
+            segment: defect.segment,
+            span: None,
+        })
+    };
+    let path = |spelling: &RustPath| super::path_defect(spelling.as_str());
+    let identifier = |spelling: &str| super::identifier_defect(spelling);
+    match binding {
+        AuthoredBinding::Object { value, .. } => {
+            if let Some(defect) = path(&value.rust_type) {
+                return Err(invalid(defect));
+            }
+            for field in value.fields.values() {
+                if let Some(defect) = super::field_defect(field.as_str()) {
+                    return Err(invalid(defect));
+                }
+            }
+        }
+        AuthoredBinding::Population { value, .. } => {
+            if let Some(defect) = path(&value.collection) {
+                return Err(invalid(defect));
+            }
+        }
+        AuthoredBinding::Frame { value, .. } => {
+            if let Some(defect) = path(&value.function) {
+                return Err(invalid(defect));
+            }
+            if let RustReceiver::Parameter(receiver) = &value.receiver {
+                if let Some(defect) = identifier(receiver.as_str()) {
+                    return Err(invalid(defect));
+                }
+            }
+            for parameter in value.parameters.values() {
+                if let Some(defect) = identifier(parameter.as_str()) {
+                    return Err(invalid(defect));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod syntax_tests {
+    use super::*;
+    use filament_exact::Identifier;
+    use std::collections::BTreeMap;
+
+    #[ix_trace_rs::trace("FR-304-AC-6")]
+    #[test]
+    fn public_authored_bindings_reject_bad_spellings_without_invented_spans() {
+        let model = DeclarationKey {
+            package: "example/shop".to_owned(),
+            node: "Order".to_owned(),
+        };
+        let field = Identifier::new("id").expect("field key is an identifier");
+        let operation = OperationKey {
+            declaring: model.clone(),
+            operation: Identifier::new("pay").expect("operation key is an identifier"),
+        };
+        let bindings = [
+            AuthoredBinding::Object {
+                key: model.clone(),
+                value: ObjectBinding {
+                    rust_type: RustPath::new("9lives"),
+                    fields: BTreeMap::new(),
+                },
+            },
+            AuthoredBinding::Object {
+                key: model.clone(),
+                value: ObjectBinding {
+                    rust_type: RustPath::new("Order"),
+                    fields: BTreeMap::from([(field, RustField::new("01"))]),
+                },
+            },
+            AuthoredBinding::Population {
+                key: model.clone(),
+                value: PopulationBinding {
+                    collection: RustPath::new("module::type"),
+                },
+            },
+            AuthoredBinding::Frame {
+                key: operation,
+                value: FrameBinding {
+                    function: RustPath::new("module::pay"),
+                    receiver: RustReceiver::Parameter(RustParameter::new("0")),
+                    parameters: BTreeMap::new(),
+                },
+            },
+        ];
+        for binding in bindings {
+            let refusal = validate_binding_rust_syntax(&binding)
+                .expect_err("invalid public spelling is refused");
+            assert!(matches!(
+                refusal.as_ref(),
+                AbstractionRefusal::InvalidRustSpelling { span: None, .. }
+            ));
+        }
     }
 }
 
