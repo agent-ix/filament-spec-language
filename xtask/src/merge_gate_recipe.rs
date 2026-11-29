@@ -1917,14 +1917,16 @@ fn is_root_shared_test_path(path: &str) -> bool {
 }
 
 /// Selects the readers of the changed root shared file in every library and
-/// test target. An unattributed file fails closed so the recipe cannot print a
-/// partial command set.
+/// test target, and every test of the workspace package the file belongs to.
+/// An unattributed file fails closed so the recipe cannot print a partial
+/// command set.
 fn plan_root_shared_test_file(
     workspace_root: &Path,
     path: &str,
     recipe: &mut Recipe,
 ) -> Result<()> {
-    if add_shared_file_readers(workspace_root, recipe, path)? {
+    let owned = add_owning_package_tests(workspace_root, recipe, path)?;
+    if add_shared_file_readers(workspace_root, recipe, path)? || owned {
         return Ok(());
     }
     Err(Error::MergeGateRecipe(format!(
@@ -1954,6 +1956,45 @@ fn add_crate_shared_file(
         add_all_library_tests(recipe, package);
     }
     add_all_it_modules(workspace_root, package, recipe)
+}
+
+/// Selects every test of the workspace package, other than the root package,
+/// whose directory holds `path`: its library tests and every test of each of
+/// its test targets. A package with no test is left to the workspace check.
+/// Returns whether such a package exists.
+#[ix_trace_rs::string_edge]
+fn add_owning_package_tests(
+    workspace_root: &Path,
+    recipe: &mut Recipe,
+    path: &str,
+) -> Result<bool> {
+    let mut owners = BTreeSet::new();
+    let mut tested = BTreeSet::new();
+    for target in workspace_targets(workspace_root)?.iter() {
+        let owned =
+            !target.manifest_dir.is_empty() && Path::new(path).starts_with(&target.manifest_dir);
+        if !owned {
+            continue;
+        }
+        owners.insert(target.package.clone());
+        let walk = root_walk(workspace_root, &target.root)?;
+        if walk.tests.is_empty() {
+            continue;
+        }
+        tested.insert(target.package.clone());
+        match &target.target {
+            TestTarget::Library => add_all_library_tests(recipe, &target.package),
+            TestTarget::Integration(test) => {
+                add_whole_target(workspace_root, recipe, &target.package, test, &target.root)?
+            }
+        }
+    }
+    for package in owners.difference(&tested) {
+        recipe.notes.insert(format!(
+            "{package} holds no test; the workspace check compiles {path}"
+        ));
+    }
+    Ok(!owners.is_empty())
 }
 
 /// Selects every reader of a shared file: the scopes that declare it as a
@@ -4976,6 +5017,47 @@ mod tests {
         let included = plan(workspace.path(), &["fsl-x/tests/fixtures/attempt.rs"]);
         assert_eq!(displays(&included), ["cargo test --locked -p fsl-x --lib"]);
         assert!(included.notes.is_empty(), "{:?}", included.notes);
+    }
+
+    #[test]
+    fn a_root_fixture_package_file_runs_that_package_s_tests() {
+        for (path, expected) in [
+            (
+                "tests/fixtures/facade-contract-consumer/tests/it/main.rs",
+                "cargo test --locked -p facade-contract-consumer --test it",
+            ),
+            (
+                "tests/fixtures/facade-contract-consumer/tests/it/protocol.rs",
+                "cargo test --locked -p facade-contract-consumer --test it",
+            ),
+            (
+                "tests/fixtures/hyper-query-consumer/src/lib.rs",
+                "cargo test --locked -p hyper-query-consumer --lib",
+            ),
+            (
+                "tests/fixtures/checked-closure-consumer/Cargo.toml",
+                "cargo test --locked -p checked-closure-consumer --lib",
+            ),
+        ] {
+            let recipe = plan(workspace_root(), &[path]);
+            assert!(
+                displays(&recipe).contains(&expected.to_owned()),
+                "{path}:\n{}",
+                displays(&recipe).join("\n")
+            );
+        }
+        let untested = plan(
+            workspace_root(),
+            &["tests/fixtures/smt-proof-consumer/src/lib.rs"],
+        );
+        assert!(
+            untested
+                .notes
+                .iter()
+                .any(|note| note.starts_with("smt-proof-consumer holds no test")),
+            "{:?}",
+            untested.notes
+        );
     }
 
     #[test]

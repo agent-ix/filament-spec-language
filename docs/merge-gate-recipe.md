@@ -161,8 +161,11 @@ top-level module, or every test of the target when the target root, or a
 top-level module with no test, holds the reference. A reader that builds the
 file name at run time without naming it is not found.
 
-A crate's shared file with no reader runs every library test and integration
-module of its crate, with a note. A root shared file with no reader (or a
+A root shared file inside a workspace package (the `tests/fixtures/*-consumer`
+packages) also runs that package's library tests and every test of each of its
+test targets; a package with no test is left to the workspace check, with a
+note. A crate's shared file with no reader runs every library test and
+integration module of its crate, with a note. A root shared file with no reader (or a
 deleted one) fails closed: the command prints no recipe.
 
 A file under `xtask/tests/fixtures/` runs all xtask library tests and its
