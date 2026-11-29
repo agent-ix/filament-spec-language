@@ -674,7 +674,7 @@ pub(super) struct Refutation<'r, 's, 'a> {
     pub(super) timed: &'r TimedSystem<'s, 'a>,
     pub(super) claim: &'r fsl_semantics::check::CheckedProbabilisticClaim,
     /// The claim's identity, as the caller derived it.
-    pub(super) identity: &'r fsl_replay::ObligationIdentity,
+    pub(super) identity: &'r fsl_package::ObligationIdentity,
     /// The reference the claim's `over` parameter binds, if it has one.
     pub(super) binding: Option<&'r filament_exact::ObjectReference>,
     pub(super) route: TimedProbabilityRoute,
