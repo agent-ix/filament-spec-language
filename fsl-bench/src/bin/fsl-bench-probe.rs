@@ -45,7 +45,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <1|10|100>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
     );
     ExitCode::from(2)
 }
@@ -739,9 +739,12 @@ fn main() -> ExitCode {
             Some(pieces) => probe_timed_idle_tail(pieces, parser.context()),
             None => usage(),
         },
-        Some("package") => match (arguments.get(1), size(arguments.get(2))) {
-            (Some(axis), Some(count)) if package::MODEL_COUNTS.contains(&count) => {
-                probe_package(axis, count)
+        Some("package") => match (arguments.get(1).map(String::as_str), size(arguments.get(2))) {
+            (Some("emit" | "read"), Some(count)) if count > 0 => {
+                probe_package(arguments[1].as_str(), count)
+            }
+            (Some("replay/request"), Some(count)) if package::MODEL_COUNTS.contains(&count) => {
+                probe_package("replay/request", count)
             }
             _ => usage(),
         },

@@ -111,8 +111,8 @@ Criterion replay does not include counter overhead.
 For a capped, one-input time and peak-RSS measurement, run the probe separately
 for each emission scale. Fixture setup is excluded from `wall_ms`; `peak_rss_kib`
 is the emitter worker process's lifetime peak and therefore includes fixture
-preparation. The probe accepts any positive model count, and each process
-measures one scale so the process-wide RSS values do not accumulate across rows.
+preparation. The package emit probe accepts any positive model count, and each
+process measures one scale so the process-wide RSS values do not accumulate across rows.
 Use `timeout 15m` around each invocation and retain its output, including a
 timeout as an incomplete scale rather than rerunning it under a different name.
 For the four QSL-1929 points, use counts 100, 250, 500 and 1,000. The Criterion
