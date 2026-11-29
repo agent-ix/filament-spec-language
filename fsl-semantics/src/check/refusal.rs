@@ -4350,7 +4350,10 @@ mod tests {
         };
         assert_eq!(wrap(unknown_field.clone(), false).code(), Code::IllTyped);
         assert_eq!(wrap(unknown_field, true).code(), Code::MissingDeclaration);
-        assert_eq!(wrap(CheckCause::NullExpression, false).code(), Code::IllTyped);
+        assert_eq!(
+            wrap(CheckCause::NullExpression, false).code(),
+            Code::IllTyped
+        );
     }
 
     /// Clippy's `result_large_err` default threshold: an `Err` type of this
