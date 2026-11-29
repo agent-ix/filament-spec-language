@@ -1873,7 +1873,8 @@ fn refinement_operation_contract_occurrences(
     let Some(name) = selection.claim.as_deref() else {
         return Vec::new();
     };
-    let Some(node) = declarations(package).get(name) else {
+    let declarations = declarations(package);
+    let Some(node) = declarations.get(name) else {
         return Vec::new();
     };
     let Some(refinement) = package.graph().refinements().iter().find(|refinement| {
