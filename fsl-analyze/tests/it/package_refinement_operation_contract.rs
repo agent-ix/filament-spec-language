@@ -254,11 +254,10 @@ fn assert_generated_occurrences(
     assert_eq!(actual_ordinals, expected_ordinals, "{document}");
 }
 
-fn contract_refusal_reason(item: &Value) -> &str {
+fn contract_refusal_reason(item: &Value) -> Option<&str> {
     item["record"]["cause"]["refusal"]
         .as_str()
         .or_else(|| item["record"]["diagnostic"]["detail"]["reason"].as_str())
-        .unwrap_or_else(|| panic!("unsupported operation-contract item has a refusal reason: {item}"))
 }
 
 fn operation_contract_nodes(wire: &Value) -> usize {
@@ -402,7 +401,7 @@ fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
             assert_eq!(label(item), "unsupported", "case {case}: {item}");
             assert_eq!(
                 contract_refusal_reason(item),
-                "no-contract-level-reading",
+                Some("no-contract-level-reading"),
                 "case {case}: {item}"
             );
             assert!(item.get("check").is_none(), "no check ran: {item}");
