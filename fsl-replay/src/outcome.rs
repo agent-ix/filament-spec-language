@@ -1096,7 +1096,7 @@ impl StateGraphInstance {
         Ok(Self {
             kind: "instance",
             parameter: parameter.map(str::to_owned),
-            key: over.map(counterexample::reference).transpose()?,
+            key: over.map(counterexample::typed_reference).transpose()?,
         })
     }
 }
@@ -5238,7 +5238,7 @@ mod tests {
                         "owner_effective_type": null,
                         "original": {"package": "fixture", "node": "node2"}
                     },
-                    "identity": "a"
+                    "identity": "61"
                 }},
                 "category": "inconclusive",
             })

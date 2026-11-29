@@ -31,8 +31,8 @@ use fsl_replay::{
     GraphWitness, HyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ModelCheckLimits, ModelPath, OpenCause, ProofBasis, ReachedLimit, ResultLabel, RunEnd,
     SettlementBasis, StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome,
-    StateGraphMethod, StateGraphOutcome, StateGraphRecord, TerminalValue, Truth, Verdict,
-    WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue,
+    Truth, Verdict, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -2096,7 +2096,7 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         });
         (report.record.value.clone(), decided)
     };
-    for (altered, other) in [(alter_a as AlterEvidence, "b"), (alter_b, "a")] {
+    for (altered, other) in [(alter_a as AlterEvidence, "62"), (alter_b, "61")] {
         assert_eq!(
             item((3, 3), altered),
             (TerminalValue::Refuted, Some(other.to_owned()))
@@ -2182,4 +2182,65 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         })
     );
     assert_eq!(ModelCheckLimit::I2InputBytes.setting(), "i2.input_bytes");
+}
+
+/// FSpec FR-393 and FR-181: the evidence of a bound instance, over a path
+/// with transitions, is one `ItemEvidence` entry of the pinned schema. Every
+/// object reference in it, the instance key and each receiver, spells its
+/// identity as the lowercase hex of its UTF-8 bytes, and the item-level
+/// binding writes the same value.
+#[trace("TC-3219", "FR-628-AC-4", "FR-621-AC-24")]
+#[test]
+fn graph_evidence_over_an_object_reference_validates() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
+    let instance = &result.items[0][0];
+    let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
+        panic!("witnessed: {:?}", instance.outcome);
+    };
+    let bound = instance.over.as_ref().expect("an object parameter");
+    let evidence = GraphEvidence::Witness {
+        paths: paths
+            .iter()
+            .map(|found| (WitnessPath::Path(found.path.clone()), found.source.clone()))
+            .collect(),
+        over: Vec::new(),
+    };
+    let claim = world.claim("ReachesTwo").occurrence();
+    let one = fsl_replay::graph_evidence_wire(
+        &evidence,
+        StateGraphPropertyForm::Possible,
+        Some("c"),
+        Some(bound),
+        &[],
+        claim,
+    )
+    .expect("the evidence spells");
+    let two = fsl_replay::graph_evidence_wire_for_parameters(
+        &evidence,
+        StateGraphPropertyForm::Possible,
+        &[("c", bound), ("d", bound)],
+        &[],
+        claim,
+    )
+    .expect("the evidence spells");
+    assert_eq!(one["instance"]["key"]["identity"], "61", "{one}");
+    assert_eq!(
+        one["paths"][0]["path"]["steps"][0]["transition"]["receiver"]["identity"], "61",
+        "{one}"
+    );
+    assert_eq!(two["instance"][1]["key"], one["instance"]["key"], "{two}");
+    let item = fsl_replay::StateGraphInstance::new(Some("c"), Some(bound)).expect("the key spells");
+    assert_eq!(
+        serde_json::to_value(item).expect("serializes"),
+        one["instance"]
+    );
+    let compiled = crate::provider_schema_support::provider_definition("ItemEvidence");
+    for evidence in [one, two] {
+        crate::provider_schema_support::assert_valid(
+            &compiled,
+            &serde_json::json!([evidence]),
+            "the evidence",
+        );
+    }
 }

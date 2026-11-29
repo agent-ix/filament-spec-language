@@ -135,11 +135,14 @@ pub enum GraphEvidence {
 - The executor SHALL evaluate predicates under the evidence's `over`
   binding through the one clause evaluator (FR-107).
 
-- If the envelope's subject part names another claim occurrence or kind, or
-  initial states, universes or domain packages other than the replayed
-  subject's, a universe's key order included, then the executor SHALL refuse the envelope naming
-  `obligation_identity` and settle no result. Proof bounds are no replay
-  input, so replay does not compare them.
+- If a state-graph claim's envelope has a subject part that names another
+  claim occurrence or kind, or initial states, universes or domain packages
+  other than the replayed subject's, a universe's key order included, then
+  the executor SHALL refuse the envelope naming `obligation_identity` and
+  settle no result. Proof bounds are no replay input, so replay does not
+  compare them.
+- No route builds a single-existential envelope, so replay does not read the
+  subject part of one.
 
 ### Witness
 
@@ -255,7 +258,7 @@ no result.
 | FR-170-AC-8 | Over ADR-022 §7.2's game model, `CanStillWin`'s trap at `Lost` replays by exploring its forward closure `{Lost}`, which holds no target node, reports node count 1, reproduces, and FR-169 settles it `refuted`, `closed-scope` (V-10) with no certificate checked. The same trap with its stem ending at `Mid`, whose forward closure reaches `Won`, settles `inconclusive`, `Verdicts`, and its replay result names `Won`'s state key as the first target node. | Test (TC-595) |
 | FR-170-AC-9 | Over a timed subject, a state-graph replay with no timed reading, and a zone reading whose envelope carries no zone certificate, each refuse `stale_dependency`/`content-mismatch`, from source and from package bytes. | Test (TC-595) |
 | FR-170-AC-10 | A `digital-clocks` reading of a timed subject with a strict clock constraint in a guard or time invariant refuses `stale_dependency`/`content-mismatch` and settles no result, and a replay from package bytes refuses a `digital-clocks` reading of any subject it reads. | Test (TC-595) |
-| FR-170-AC-11 | The envelope of a state-graph claim and of a single-existential hyper clause carries a subject part holding the subject's identity projection, the claim's occurrence and the item's reductions; two envelopes with equal evidence whose subjects differ only in a universe's key order have different identities (FSpec FR-393-AC-4). Replay of an envelope whose subject part names another claim kind, another universe order or other initial states than the replayed subject refuses naming `obligation_identity` and settles no result. | Test (TC-595) |
+| FR-170-AC-11 | The envelope of a state-graph claim carries a subject part holding the subject's identity projection, the claim's occurrence and the item's reductions; two envelopes with equal evidence whose subjects differ only in a universe's key order have different identities (FSpec FR-393-AC-4). Replay of an envelope whose subject part names another claim kind, another universe order or other initial states than the replayed subject refuses naming `obligation_identity` and settles no result. | Test (TC-595) |
 
 ## Dependencies
 

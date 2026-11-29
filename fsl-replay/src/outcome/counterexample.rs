@@ -1002,6 +1002,18 @@ fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireErro
     Ok(written)
 }
 
+/// `reference` as FSpec FR-181 typed canonical form, the `TypedValue`
+/// reference of graph evidence: its identity is the lowercase hexadecimal of
+/// the key's UTF-8 bytes.
+#[implements("FR-628-AC-4")]
+pub(super) fn typed_reference(
+    reference_value: &ObjectReference,
+) -> Result<Json, CounterexampleWireError> {
+    let mut written = reference(reference_value)?;
+    reference_identity_bytes_to_hex(&mut written);
+    Ok(written)
+}
+
 pub(super) fn reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
     fsl_eval::simulation::model::value_json(&Value::Reference(reference.clone()))
         .ok_or(CounterexampleWireError::Unspelled("object reference"))
@@ -2371,7 +2383,7 @@ fn graph_step(
 ) -> Result<Json, CounterexampleWireError> {
     let mut written = json!({
         "type": "step",
-        "transition": model_transition(&step.transition)?,
+        "transition": task_source_transition_wire(&step.transition)?,
         "post_state": state(&step.post_state)?,
     });
     if let Some(delay) = &step.delay {
@@ -2468,7 +2480,7 @@ pub fn graph_evidence_wire_for_parameters(
                 .map(|(parameter, reference_value)| {
                     Ok(json!({
                         "parameter": parameter,
-                        "key": reference(reference_value)?,
+                        "key": typed_reference(reference_value)?,
                     }))
                 })
                 .collect::<Result<Vec<_>, CounterexampleWireError>>()?,
@@ -2551,7 +2563,7 @@ fn graph_evidence_wire_with_instance(
                 at["predicate"] = json!(role);
             }
             if let Some(guard) = &undefined.transition {
-                at["transition"] = model_transition(guard)?;
+                at["transition"] = task_source_transition_wire(guard)?;
             }
             written["arm"] = json!("undefined");
             written["stem"] = model_path(stem)?;

@@ -6695,9 +6695,10 @@ fn hybrid_claims(
 
 /// FR-165 "Forms": each state-graph claim's `using` alias resolved to one of
 /// the unit's profile selections and its `over` type to an object type of an
-/// admitted domain package, whose population must be exactly one or none. A
-/// predicate form outside the selected layer's admitted set refuses as a
-/// state clause body's does (FR-110).
+/// admitted domain package. The claim names no context population, so any
+/// number of populations may overlap the type, and a request's universes
+/// instantiate it (FR-125). A predicate form outside the selected layer's
+/// admitted set refuses as a state clause body's does (FR-110).
 #[implements("FR-165-AC-8")]
 fn state_graph_claims(
     forms: Vec<fsl_forms::StateGraphClaimForm>,

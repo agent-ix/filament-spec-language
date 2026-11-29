@@ -2513,6 +2513,19 @@ pub(crate) fn the_admitted_lamp() -> Json {
     })
 }
 
+/// `reference` as graph evidence writes it: FSpec FR-181 typed canonical
+/// form, whose identity is the lowercase hex of the key's UTF-8 bytes.
+pub(crate) fn typed_key(mut reference: Json) -> Json {
+    let identity = reference["identity"].as_str().expect("an identity");
+    reference["identity"] = json!(hex_key(identity));
+    reference
+}
+
+/// The lowercase hex of `key`'s UTF-8 bytes.
+pub(crate) fn hex_key(key: &str) -> String {
+    key.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// FR-125 "Instancing", FR-181: the HP-5 witness of `v: M::Thing` names the
 /// admitted `Lamp`, neither the declared type `Thing` nor the population's
 /// least member type `Dog`.
@@ -2528,7 +2541,7 @@ fn an_hp5_witness_binds_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(
         run.item(0)["record"]["evidence"][0]["instance"],
-        json!({"type": "instance", "parameter": "v", "key": the_admitted_lamp()}),
+        json!({"type": "instance", "parameter": "v", "key": typed_key(the_admitted_lamp())}),
         "{}",
         run.document()
     );
@@ -2547,7 +2560,7 @@ fn state_graph_evidence_binds_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(
         run.item(0)["record"]["evidence"]["instance"],
-        json!({"type": "instance", "parameter": "x", "key": the_admitted_lamp()}),
+        json!({"type": "instance", "parameter": "x", "key": typed_key(the_admitted_lamp())}),
         "{}",
         run.document()
     );
@@ -2570,7 +2583,10 @@ fn graph_evidence_of_a_clause_with_no_object_parameter_validates() {
     assert_eq!(evidence["instance"], none, "{}", run.document());
     let compiled = crate::provider_schema_support::provider_definition("ItemEvidence");
     crate::provider_schema_support::assert_valid(&compiled, &json!([evidence]), "the evidence");
-    for (member, value) in [("parameter", json!("x")), ("key", the_admitted_lamp())] {
+    for (member, value) in [
+        ("parameter", json!("x")),
+        ("key", typed_key(the_admitted_lamp())),
+    ] {
         let mut half = evidence.clone();
         half["instance"][member] = value;
         assert!(

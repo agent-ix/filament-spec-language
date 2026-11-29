@@ -33,7 +33,9 @@ use crate::analyze_cli_support::{
     analyze, counter_snapshot, label, package_selection, request_over, Run, Workspace,
 };
 use crate::counter::{declarations_in, unit_text_in, Documents, UNLIMITED};
-use crate::model_instances::{ident, the_admitted_lamp, universes, world, Held, World, PACKAGE};
+use crate::model_instances::{
+    hex_key, ident, the_admitted_lamp, typed_key, universes, world, Held, World, PACKAGE,
+};
 
 /// Claim bodies true of every admitted instance of `v: M::Thing`.
 const GUARD: &str = "present(lookup<M::Thing>(M::pets, v) absent empty)";
@@ -52,7 +54,7 @@ fn thing_reference(key: &str, object_type: &str) -> Json {
     let mut written = the_admitted_lamp();
     written["identity"] = json!(key);
     written["object_type"]["original"]["node"] = json!(ident(object_type));
-    written
+    typed_key(written)
 }
 
 /// The evidence instance of `v` bound to `reference`.
@@ -486,7 +488,12 @@ fn a_proved_single_existential_item_writes_one_witness_arm_per_instance() {
     let item = run.item(0);
     assert_eq!(label(&item), "proved", "{}", run.document());
     assert_eq!(run.exit, 0, "{}", run.document());
-    assert_eq!(witnessed_keys(&item), ["p", "q"], "{}", run.document());
+    assert_eq!(
+        witnessed_keys(&item),
+        [hex_key("p"), hex_key("q")],
+        "{}",
+        run.document()
+    );
     assert!(item["counterexample"].is_null(), "{}", run.document());
 }
 
@@ -514,7 +521,8 @@ fn a_refuted_single_existential_item_writes_one_counterexample_and_no_evidence()
             "{item}"
         );
         assert_eq!(
-            item["counterexample"]["instance"]["key"]["identity"], refuted,
+            item["counterexample"]["instance"]["key"]["identity"],
+            hex_key(refuted),
             "{item}"
         );
         assert!(item["record"]["evidence"].is_null(), "{item}");
@@ -751,7 +759,7 @@ fn a_single_existential_item_takes_the_refuted_instance_past_an_undecided_one() 
     assert_eq!(run.exit, 10, "{}", run.document());
     assert_eq!(
         run.item(0)["counterexample"]["instance"]["key"]["identity"],
-        "q",
+        hex_key("q"),
         "{}",
         run.document()
     );

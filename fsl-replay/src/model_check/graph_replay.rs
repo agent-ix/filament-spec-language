@@ -98,7 +98,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         return Err(ReplayRefusal::WrongModelGraphSource);
     };
     let envelope = envelope.as_ref();
-    if request.obligation_identity() != envelope.obligation_identity() {
+    if request.obligation_identity() != envelope.claim_triple() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",
         });
@@ -198,14 +198,12 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         emit: caller.spine.package.emit().with_read(caller.spine.imports),
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
-    let occurrence = envelope.occurrence_key().clone();
-    let kind = if claim.is_some() {
-        ObligationKind::StateGraphAuthored(occurrence)
-    } else {
-        ObligationKind::Authored(occurrence)
-    };
-    admit_subject_part(envelope.subject_obligation(), &kind, &simulation)?;
     if claim.is_some() {
+        admit_subject_part(
+            envelope.subject_obligation(),
+            envelope.occurrence_key(),
+            &simulation,
+        )?;
         admit_graph_reading(
             !simulation.input.time_sources.is_empty(),
             subject.timed.as_ref(),
@@ -352,7 +350,7 @@ pub fn replay_model_graph_from_package(
         return Err(ReplayRefusal::WrongModelGraphSource);
     };
     let envelope = envelope.as_ref();
-    if request.obligation_identity() != envelope.obligation_identity() {
+    if request.obligation_identity() != envelope.claim_triple() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",
         });
@@ -446,7 +444,7 @@ pub fn replay_model_graph_from_package(
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
     admit_subject_part(
         envelope.subject_obligation(),
-        &ObligationKind::StateGraphAuthored(envelope.occurrence_key().clone()),
+        envelope.occurrence_key(),
         &simulation,
     )?;
     admit_graph_reading(
@@ -526,16 +524,18 @@ pub fn replay_model_graph_from_package(
 
 pub(super) type Position = (ModelSimState, StateKey);
 
-/// The envelope's subject part names the claim's occurrence and the subject
-/// the replay rebuilds, so evidence over one subject is never read as
+/// A state-graph envelope's subject part names the claim's occurrence and the
+/// subject the replay rebuilds, so evidence over one subject is never read as
 /// evidence over another.
 #[implements("FR-170-AC-11")]
 fn admit_subject_part(
     part: &ItemObligation<SubjectIdentity>,
-    kind: &ObligationKind,
+    occurrence: &fsl_foundation::source::provenance::OccurrenceKey,
     simulation: &ModelSimulationRequest<'_>,
 ) -> Result<(), ReplayRefusal> {
-    if part.kind != *kind || !part.subject.is_replayed_by(simulation) {
+    if part.kind != ObligationKind::StateGraphAuthored(occurrence.clone())
+        || !part.subject.is_replayed_by(simulation)
+    {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",
         });

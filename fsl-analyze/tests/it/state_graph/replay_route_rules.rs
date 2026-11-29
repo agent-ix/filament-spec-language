@@ -335,7 +335,7 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
     let first = envelope(&forward);
     let second = envelope(&reversed);
     assert_eq!(first.family_payload(), second.family_payload());
-    assert_eq!(first.obligation_identity(), second.obligation_identity());
+    assert_eq!(first.claim_triple(), second.claim_triple());
     assert_ne!(first.subject_obligation(), second.subject_obligation());
     assert_eq!(
         first
@@ -364,11 +364,22 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
         mismatch(replay(&forward, ObligationKind::Authored)),
         "obligation_identity"
     );
+    let (wire, mut subject) = proved(&forward, ObligationKind::StateGraphAuthored);
+    subject.universes = forward.clone();
+    subject.initial = Vec::new();
+    assert_eq!(
+        mismatch(fsl_replay::replay_model_graph(
+            wire,
+            &subject,
+            ReplayLimits::default()
+        )),
+        "obligation_identity"
+    );
 
     // The package route reads the same part, before it reads the timing.
     let plain = unguarded();
     let (identities, equality) = handoff(&plain);
-    let package = |over: &[PopulationUniverse]| {
+    let package = |over: &[PopulationUniverse], other_initial: bool| {
         let (mut wire, mut subject) = request_proved_over(
             &plain,
             &Evidence::NeverTrap,
@@ -377,6 +388,9 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
             ObligationKind::StateGraphAuthored,
         );
         subject.universes = over.to_vec();
+        if other_initial {
+            subject.initial = Vec::new();
+        }
         wire.byte_provision.clear();
         mismatch(fsl_replay::replay_model_graph_from_package(
             wire,
@@ -390,6 +404,7 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
             ReplayLimits::default(),
         ))
     };
-    assert_eq!(package(&forward), "timing");
-    assert_eq!(package(&reversed), "obligation_identity");
+    assert_eq!(package(&forward, false), "timing");
+    assert_eq!(package(&reversed, false), "obligation_identity");
+    assert_eq!(package(&forward, true), "obligation_identity");
 }

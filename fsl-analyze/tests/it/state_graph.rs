@@ -2889,19 +2889,6 @@ fn a_state_graph_claim_is_instanced_over_the_subjects_universe() {
 #[trace("FSpec-FR-393")]
 #[test]
 fn graph_evidence_states_match_the_provider_schema() {
-    // The reference receiver form is a separate known gap (QSL-2790).
-    fn null_receivers(value: &mut serde_json::Value) {
-        match value {
-            serde_json::Value::Object(members) => {
-                if let Some(receiver) = members.get_mut("receiver") {
-                    *receiver = serde_json::Value::Null;
-                }
-                members.values_mut().for_each(null_receivers);
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(null_receivers),
-            _ => {}
-        }
-    }
     let guard = "pre Guard using v on Config::ConfigVersion::attemptUpdate { \
         quotient(2 - self.versionNumber) >= 1 }\n";
     let world = config_replayable_kernel_world(guard, REACHES_TWO, &["a"], &[vec![0]]);
@@ -2924,7 +2911,6 @@ fn graph_evidence_states_match_the_provider_schema() {
         claim.occurrence(),
     )
     .expect("the evidence is spelled");
-    null_receivers(&mut wire);
     let key = |octets: &[u8]| {
         serde_json::json!({"key": base64::Engine::encode(
             &base64::engine::general_purpose::URL_SAFE_NO_PAD, octets)})

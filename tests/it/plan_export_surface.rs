@@ -3736,6 +3736,12 @@ synthesis Reach"#,
     assert_eq!(value["code"], "invalid_runtime_input", "{value}");
     assert_eq!(value["cause"], "conflicting-identity", "{value}");
     assert_eq!(value["details"]["fields"]["key"], key, "{value}");
+    let mut types = ["first_type", "second_type"].map(|field| {
+        let node = value["details"]["fields"][field].as_str().unwrap_or("");
+        node.rsplit('/').next().unwrap_or("").to_owned()
+    });
+    types.sort();
+    assert_eq!(types, ["ConfigVersion", "Draft"], "{value}");
     names(&value, "/request/synthesis/initial");
     assert!(value.get("synthesis").is_none(), "{value}");
 }

@@ -322,8 +322,10 @@ impl GraphEvidenceEnvelope {
     }
 
     /// The claim triple of the obligation identity: the checked claim node,
-    /// no model, and the ordinal.
-    pub fn obligation_identity(&self) -> ObligationIdentity {
+    /// no model, and the ordinal. It names no subject, so two envelopes with
+    /// one triple are one obligation only where their
+    /// [`Self::subject_obligation`] parts are equal too.
+    pub fn claim_triple(&self) -> ObligationIdentity {
         self.obligation_identity.clone()
     }
 

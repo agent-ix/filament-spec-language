@@ -1101,7 +1101,11 @@ fn zone_state_graph_evidence_binds_the_admitted_member_type() {
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
     assert_eq!(
         item["record"]["evidence"]["instance"],
-        json!({"type": "instance", "parameter": "c", "key": the_admitted_derived()}),
+        json!({
+            "type": "instance",
+            "parameter": "c",
+            "key": crate::model_instances::typed_key(the_admitted_derived())
+        }),
         "{item}"
     );
 }
@@ -1120,7 +1124,11 @@ fn digital_state_graph_evidence_binds_the_admitted_member_type() {
     assert_eq!(item["record"]["backend"], "en-1", "{item}");
     assert_eq!(
         item["record"]["evidence"]["instance"],
-        json!({"type": "instance", "parameter": "c", "key": the_admitted_derived()}),
+        json!({
+            "type": "instance",
+            "parameter": "c",
+            "key": crate::model_instances::typed_key(the_admitted_derived())
+        }),
         "{item}"
     );
 }
