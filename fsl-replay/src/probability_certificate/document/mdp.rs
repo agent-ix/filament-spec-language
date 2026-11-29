@@ -15,31 +15,6 @@ pub struct ProbabilityProofDocument {
 }
 
 impl ProbabilityProofDocument {
-    /// A document of a base with no fairness and no every-scheduler cyclic
-    /// route.
-    pub(super) fn unfair(document: ProbabilityCertificateDocument) -> Self {
-        Self {
-            document,
-            cyclic_mdp: false,
-            fair_mdp: false,
-            fairness: Vec::new(),
-        }
-    }
-
-    /// Rank the named states alone, as a `lower` document does (FR-1042
-    /// "Document"). The cyclic and fair MDP routes keep their own ranks.
-    #[implements("FR-1042-AC-26")]
-    pub(super) fn rank_named_rows(&mut self) {
-        if self.cyclic_mdp || self.fair_mdp {
-            return;
-        }
-        let ProbabilityCertificateDocument {
-            values, ranking, ..
-        } = &mut self.document;
-        let named: BTreeSet<_> = values.iter().map(|row| &row.state).collect();
-        ranking.retain(|(key, _)| named.contains(key));
-    }
-
     /// Borrow the untrusted identity, values, ranks and objective data.
     pub fn document(&self) -> &ProbabilityCertificateDocument {
         &self.document
@@ -189,117 +164,6 @@ fn write_probability_proof_document_in_scope(
     Ok(bytes)
 }
 
-/// The checker-side exact proof document attempts, with the arithmetic and
-/// retained-storage scope they spent, for a further attempt to continue.
-#[implements("FR-203-AC-29")]
-pub(super) fn probability_proof_document_spending(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> (
-    Result<ProbabilityProofDocument, ProbabilityDocumentError>,
-    filament_exact::Meter,
-    u64,
-) {
-    let mut cx = Context::new_with_work(limits, cancel, None, work);
-    let proof = proof_document_in(system, claims, item, certificate, &mut cx);
-    (proof, cx.meter, cx.storage)
-}
-
-fn proof_document_in(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    cx: &mut Context<'_, '_>,
-) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    let (limits, cancel) = (cx.limits, cx.cancel);
-    let claim = bind_claim(claims, item, cancel)?;
-    if !claim.fairness.is_empty() {
-        super::fairness::admit(claim)?;
-        let fair_mdp = matches!(
-            &claim.form,
-            ProbForm::Reach {
-                target: ReachTarget::Eventually(_),
-                ..
-            }
-        );
-        let fairness = super::fairness::checked(
-            system,
-            claim,
-            limits,
-            cancel,
-            &mut cx.meter,
-            &mut cx.storage,
-        )?;
-        if fair_mdp {
-            cx.fair_mdp = true;
-            let mut proof = construct(system, claims, item, certificate, cx)?;
-            proof.document.cyclic_dtmc = false;
-            proof.cyclic_mdp = false;
-            proof.fair_mdp = true;
-            proof.fairness = fairness;
-            return Ok(proof);
-        }
-        let document = construct_document(
-            system,
-            claims,
-            item,
-            certificate,
-            limits,
-            cancel,
-            &mut cx.meter,
-            &mut cx.storage,
-            true,
-        )?;
-        return Ok(ProbabilityProofDocument {
-            document,
-            cyclic_mdp: false,
-            fair_mdp,
-            fairness,
-        });
-    }
-    match construct_document(
-        system,
-        claims,
-        item,
-        certificate,
-        limits,
-        cancel,
-        &mut cx.meter,
-        &mut cx.storage,
-        false,
-    ) {
-        Ok(document) => Ok(ProbabilityProofDocument {
-            document,
-            cyclic_mdp: false,
-            fair_mdp: false,
-            fairness: Vec::new(),
-        }),
-        Err(error)
-            if may_retry(&error)
-                || (error == ProbabilityDocumentError::ObjectiveMismatch
-                    && super::super::cyclic_state::is_claim(claim)) =>
-        {
-            construct(system, claims, item, certificate, cx)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-fn may_retry(error: &ProbabilityDocumentError) -> bool {
-    matches!(
-        error,
-        ProbabilityDocumentError::Unsupported
-            | ProbabilityDocumentError::UndefinedPredicate(_)
-            | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle)
-    ) || matches!(error, ProbabilityDocumentError::Build(issue)
-            if matches!(issue.as_ref(), crate::ExactProbBuildIssue::Predicate(_)))
-}
 
 /// Actual stages of the cyclic MDP checker, for default-off test observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1093,6 +957,7 @@ fn derive_ranks(
     derive_ranks_with_fair_zero(graph, values, sums, objective, None, cx)
 }
 
+#[cfg(test)]
 fn derive_ranks_with_fair_zero(
     graph: &CheckerGraph,
     values: &Values,
@@ -1208,95 +1073,6 @@ fn admitted_vector<T>(
         })
     })?;
     Ok(result)
-}
-
-fn construct(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    cx: &mut Context<'_, '_>,
-) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    cx.reward = matches!(
-        bind_claim(claims, item, cx.cancel)?.form,
-        ProbForm::ExpectedReward { .. }
-    );
-    let (graph, objective, _, reward, event) = subject(system, claims, item, cx, None)?;
-    let converted;
-    let certificate = if event.is_some() {
-        let ProbForm::Reach { bound, .. } = &bind_claim(claims, item, cx.cancel)?.form else {
-            return Err(ProbabilityDocumentError::Unsupported);
-        };
-        converted = super::super::cyclic_state::violated_values(
-            &graph,
-            certificate,
-            bound,
-            cx.limits,
-            cx.cancel,
-            &mut cx.meter,
-        )?;
-        &converted
-    } else {
-        certificate
-    };
-    let values = match rows(&graph, certificate, cx, false)? {
-        CertificateValues::Complete(values) => values,
-        CertificateValues::Partial { .. } => {
-            return Err(ProbabilityDocumentError::MalformedMember("values"));
-        }
-        CertificateValues::Rejected(_) => {
-            return Err(ProbabilityDocumentError::MalformedMember("values"));
-        }
-    };
-    let action_sums = sums(&graph, &values, reward.as_ref(), cx)?;
-    if equality_failure(&graph, &values, &action_sums, objective, cx)?.is_some() {
-        return Err(ProbabilityDocumentError::MalformedMember("values"));
-    }
-    let fair_zero = fair_minimum_zero_states(system, claims, item, &graph, objective, cx)?;
-    let ranks = derive_ranks_with_fair_zero(
-        &graph,
-        &values,
-        &action_sums,
-        objective,
-        fair_zero.as_ref(),
-        cx,
-    )?;
-    let mut ranking = admitted_vector(ranks.len(), cx)?;
-    for row in ranks {
-        cx.tick(CyclicMdpProbabilityPhase::Ranks)?;
-        ranking.push(row);
-    }
-    let mut targets = admitted_vector(graph.states.len(), cx)?;
-    for (key, state) in &graph.states {
-        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
-        if state.terminal == Some(true) {
-            cx.reserve(key.as_bytes().len())?;
-            targets.push(key.clone());
-        }
-    }
-    let mut offered = admitted_vector(values.len(), cx)?;
-    for (state, value) in values {
-        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
-        offered.push(ExactProbabilityValue { state, value });
-    }
-    Ok(ProbabilityProofDocument {
-        cyclic_mdp: true,
-        fair_mdp: false,
-        fairness: Vec::new(),
-        document: ProbabilityCertificateDocument {
-            cyclic_dtmc: false,
-            identity: item.clone(),
-            targets,
-            event,
-            failures: Vec::new(),
-            reward: reward.map(|reward| reward.objective),
-            optimization: objective,
-            timed: None,
-            values: offered,
-            ranking,
-            policy: None,
-        },
-    })
 }
 
 #[cfg(feature = "test-support")]

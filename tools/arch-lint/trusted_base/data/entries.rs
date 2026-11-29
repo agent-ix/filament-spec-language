@@ -246,8 +246,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     call("P-2", "fsl_replay::probability_certificate::digital_probability_product_key", 3),
     call("P-2", "fsl_replay::probability_certificate::document::timed::digital_key_clocks", 2),
     call("P-2", "fsl_replay::probability_certificate::region_probability_product_key", 3),
-    call("P-3", "fsl_replay::probability_certificate::document::partial::partial_lower_probability_proof_document", 1),
-    call("P-3", "fsl_replay::probability_certificate::document::partial::partial_lower_probability_proof_document_with_work_scope", 1),
     call("P-6", "fsl_replay::refinement::history::initial_history", 1),
     call("P-6", "fsl_replay::refinement::history::step_history", 1),
     call("P-6", "fsl_replay::refinement::liveness::abstract_classes", 5),

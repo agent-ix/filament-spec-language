@@ -11,20 +11,24 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::Rational;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_eval::simulation::model::{ModelKeyExpansionError, ModelSimState, ModelSystem, ScheduledIdentity};
+use fsl_eval::simulation::model::{
+    ModelKeyExpansionError, ModelSimState, ModelSystem, ScheduledIdentity,
+};
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue,
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityObjective,
 };
-use fsl_semantics::check::{Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget};
+use fsl_semantics::check::{
+    Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget,
+};
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
 use super::proof_document::{
-    arithmetic, claim_bound, claim_optimization, graph, infinite_trace, key, rank_limit,
-    rational, state_classes, state_event, targets, untimed, violated_values, Ask, Cx, MAX_RANK,
+    arithmetic, claim_bound, claim_optimization, graph, infinite_trace, key, rank_limit, rational,
+    state_classes, state_event, targets, untimed, violated_values, Ask, Cx, MAX_RANK,
 };
 use super::reward_admission::{self, Profile};
 
@@ -69,16 +73,35 @@ pub(super) fn construct(
         certificate
     };
     let values = rows(&found.graph, certificate, mode, cx)?;
-    let sums = sums(&found.graph, &values, mode.reward.then_some(&found.costs), cx)?;
+    let sums = sums(
+        &found.graph,
+        &values,
+        mode.reward.then_some(&found.costs),
+        cx,
+    )?;
     if !equations_hold(&found.graph, &values, &sums, found.optimization, mode, cx)? {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
     let zero = if fair && found.optimization == ProbabilityObjective::Minimum {
-        Some(fair_zero_states(system, claim, &found.graph, &found.models, cx)?)
+        Some(fair_zero_states(
+            system,
+            claim,
+            &found.graph,
+            &found.models,
+            cx,
+        )?)
     } else {
         None
     };
-    let ranks = ranks(&found.graph, &values, &sums, found.optimization, zero.as_ref(), mode, cx)?;
+    let ranks = ranks(
+        &found.graph,
+        &values,
+        &sums,
+        found.optimization,
+        zero.as_ref(),
+        mode,
+        cx,
+    )?;
     Ok(ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: item.clone(),
@@ -95,7 +118,10 @@ pub(super) fn construct(
                 value,
             })
             .collect(),
-        ranking: ranks.into_iter().map(|(label, rank)| (key(&label), rank)).collect(),
+        ranking: ranks
+            .into_iter()
+            .map(|(label, rank)| (key(&label), rank))
+            .collect(),
         policy: None,
     })
 }
@@ -137,8 +163,14 @@ fn subject(
             &mut cx.scope(),
             None,
         )?;
-        let objective =
-            reward_admission::reward_objective(system, claim, reward, limits, cancel, &mut cx.storage)?;
+        let objective = reward_admission::reward_objective(
+            system,
+            claim,
+            reward,
+            limits,
+            cancel,
+            &mut cx.storage,
+        )?;
         return Ok(Found {
             graph: found.graph,
             optimization: claim_optimization(&claim.scheduler, bound),
@@ -259,9 +291,7 @@ fn rows(
             return Err(ProbabilityDocumentError::Malformed);
         }
         let label = row.state.as_bytes();
-        if previous.is_some_and(|previous| previous >= label)
-            || !graph.states.contains_key(label)
-        {
+        if previous.is_some_and(|previous| previous >= label) || !graph.states.contains_key(label) {
             return Err(ProbabilityDocumentError::MalformedMember("values"));
         }
         previous = Some(label);
@@ -288,7 +318,11 @@ fn sums(
         cx.charge(
             std::mem::size_of::<(Vec<u8>, Vec<Rational>)>()
                 .saturating_add(label.len())
-                .saturating_add(node.choices.len().saturating_mul(std::mem::size_of::<Rational>())),
+                .saturating_add(
+                    node.choices
+                        .len()
+                        .saturating_mul(std::mem::size_of::<Rational>()),
+                ),
         )?;
         let mut actions = Vec::with_capacity(node.choices.len());
         for (at, choice) in node.choices.iter().enumerate() {
@@ -345,7 +379,9 @@ fn equations_hold(
 ) -> Result<bool, ProbabilityDocumentError> {
     for (label, node) in &graph.states {
         cx.tick()?;
-        let value = values.get(label).ok_or(ProbabilityDocumentError::Malformed)?;
+        let value = values
+            .get(label)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
         let expected = match node.terminal {
             Some(_) if mode.reward => rational(0),
             Some(target) => rational(i64::from(target)),
@@ -355,8 +391,12 @@ fn equations_hold(
                     cx.tick()?;
                     selected = Some(match (selected, optimization) {
                         (None, _) => sum.clone(),
-                        (Some(previous), ProbabilityObjective::Minimum) => previous.min(sum.clone()),
-                        (Some(previous), ProbabilityObjective::Maximum) => previous.max(sum.clone()),
+                        (Some(previous), ProbabilityObjective::Minimum) => {
+                            previous.min(sum.clone())
+                        }
+                        (Some(previous), ProbabilityObjective::Maximum) => {
+                            previous.max(sum.clone())
+                        }
                         _ => return Err(ProbabilityDocumentError::Unsupported),
                     });
                 }
@@ -414,7 +454,9 @@ fn ranks(
             if ranks.contains_key(label) {
                 continue;
             }
-            let value = values.get(label).ok_or(ProbabilityDocumentError::Malformed)?;
+            let value = values
+                .get(label)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
             let action_sums = sums.get(label).ok_or(ProbabilityDocumentError::Malformed)?;
             let mut candidate: Option<u64> = None;
             let mut all = !node.choices.is_empty();
@@ -480,8 +522,11 @@ fn fair_zero_states(
     let binding = super::claim_subject::claim_binding(system, claim)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
     let labels: Vec<&Vec<u8>> = graph.states.keys().collect();
-    let index: BTreeMap<&Vec<u8>, usize> =
-        labels.iter().enumerate().map(|(at, label)| (*label, at)).collect();
+    let index: BTreeMap<&Vec<u8>, usize> = labels
+        .iter()
+        .enumerate()
+        .map(|(at, label)| (*label, at))
+        .collect();
     let mut nodes = Vec::with_capacity(labels.len());
     for (at, (label, node)) in graph.states.iter().enumerate() {
         poll(cx.cancel)?;
@@ -504,8 +549,12 @@ fn fair_zero_states(
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         let (limits, cancel, identity) = (cx.limits, cx.cancel, cx.identity);
         let actions = {
-            let mut admission =
-                ProbabilityKeyAdmission::new(&mut cx.meter, &mut cx.storage, limits.storage_bytes, cancel);
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut cx.meter,
+                &mut cx.storage,
+                limits.storage_bytes,
+                cancel,
+            );
             match system.actions_with_budget(state, identity, &mut admission, cancel) {
                 Ok(Ok(actions)) => actions,
                 Ok(Err(_)) => return Err(ProbabilityDocumentError::Unsupported),
@@ -601,11 +650,17 @@ fn fair_zero_states(
     let universe: BTreeSet<usize> = labels
         .iter()
         .enumerate()
-        .filter(|(_, label)| graph.states.get(**label).is_some_and(|node| node.terminal != Some(true)))
+        .filter(|(_, label)| {
+            graph
+                .states
+                .get(**label)
+                .is_some_and(|node| node.terminal != Some(true))
+        })
         .map(|(at, _)| at)
         .collect();
     let mut pending: VecDeque<_> =
-        super::proof_document::maximal_end_components(&actions, universe, &mut |_| true, cx)?.into();
+        super::proof_document::maximal_end_components(&actions, universe, &mut |_| true, cx)?
+            .into();
     let mut zero = BTreeSet::new();
     while let Some(candidate) = pending.pop_front() {
         cx.tick()?;
@@ -613,7 +668,8 @@ fn fair_zero_states(
         let mut split = None;
         for (operation, kind, identity) in &obligations {
             let names = |action: &ScheduledIdentity| {
-                &action.operation == operation && (identity.is_none() || identity.as_ref() == Some(action))
+                &action.operation == operation
+                    && (identity.is_none() || identity.as_ref() == Some(action))
             };
             let enabled: Vec<bool> = candidate
                 .iter()

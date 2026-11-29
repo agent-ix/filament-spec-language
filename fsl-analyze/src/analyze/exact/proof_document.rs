@@ -534,12 +534,17 @@ fn document(
         optimization: subject.optimization,
         timed: None,
         values,
-        ranking: ranks.into_iter().map(|(label, rank)| (key(&label), rank)).collect(),
+        ranking: ranks
+            .into_iter()
+            .map(|(label, rank)| (key(&label), rank))
+            .collect(),
         policy: None,
     })
 }
 
-pub(super) fn claim_bound(claim: &CheckedProbabilisticClaim) -> Result<&Bound, ProbabilityDocumentError> {
+pub(super) fn claim_bound(
+    claim: &CheckedProbabilisticClaim,
+) -> Result<&Bound, ProbabilityDocumentError> {
     match &claim.form {
         ProbForm::Reach { bound, .. } => Ok(bound),
         _ => Err(ProbabilityDocumentError::Unsupported),
@@ -557,9 +562,15 @@ pub(super) fn rank_limit(actual: u64) -> ProbabilityDocumentError {
 /// Each state's height: 0 at a decided state, else one more than its
 /// highest positive successor.
 #[implements("FR-201-AC-1")]
-fn heights(graph: &Graph, cx: &mut Cx<'_>) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
+fn heights(
+    graph: &Graph,
+    cx: &mut Cx<'_>,
+) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     let mut ranks = BTreeMap::new();
-    for label in model_graph::topological_order(graph, cx.cancel)?.into_iter().rev() {
+    for label in model_graph::topological_order(graph, cx.cancel)?
+        .into_iter()
+        .rev()
+    {
         poll(cx.cancel)?;
         let node = graph
             .states
@@ -687,8 +698,14 @@ pub(super) fn subject(
                 &mut cx.scope(),
                 expand,
             )?;
-            let objective =
-                reward_admission::reward_objective(system, claim, reward, limits, cancel, &mut cx.storage)?;
+            let objective = reward_admission::reward_objective(
+                system,
+                claim,
+                reward,
+                limits,
+                cancel,
+                &mut cx.storage,
+            )?;
             Ok(Subject {
                 reward: Some(objective),
                 ..plain(found.graph, Some(found.ranks))
@@ -722,7 +739,8 @@ pub(super) fn subject(
             target: ReachTarget::Eventually(predicate),
             ..
         } if chain => {
-            let (graph, ranks) = chain_eventual(system, predicate, reference, workload, expand, cx)?;
+            let (graph, ranks) =
+                chain_eventual(system, predicate, reference, workload, expand, cx)?;
             Ok(plain(graph, Some(ranks)))
         }
         ProbForm::Reach {
@@ -788,7 +806,10 @@ fn chain_eventual(
 
 /// Keep the part reached from the initial state without passing a target;
 /// a target keeps no choice.
-pub(super) fn stop_at_targets(graph: &mut Graph, cx: &mut Cx<'_>) -> Result<(), ProbabilityDocumentError> {
+pub(super) fn stop_at_targets(
+    graph: &mut Graph,
+    cx: &mut Cx<'_>,
+) -> Result<(), ProbabilityDocumentError> {
     let mut pending = VecDeque::from([graph.initial.clone()]);
     let mut seen = BTreeSet::from([graph.initial.clone()]);
     let mut stopped = BTreeMap::new();
@@ -1097,8 +1118,11 @@ pub(super) fn end_components(
     cx: &mut Cx<'_>,
 ) -> Result<Vec<Vec<Vec<u8>>>, ProbabilityDocumentError> {
     let labels: Vec<&Vec<u8>> = graph.states.keys().collect();
-    let index: BTreeMap<&Vec<u8>, usize> =
-        labels.iter().enumerate().map(|(at, label)| (*label, at)).collect();
+    let index: BTreeMap<&Vec<u8>, usize> = labels
+        .iter()
+        .enumerate()
+        .map(|(at, label)| (*label, at))
+        .collect();
     let mut actions: Vec<Vec<Vec<usize>>> = Vec::with_capacity(labels.len());
     for node in graph.states.values() {
         cx.tick()?;
@@ -1128,12 +1152,8 @@ pub(super) fn end_components(
             .saturating_add(labels.len())
             .saturating_mul(2 * std::mem::size_of::<usize>()),
     )?;
-    let components = maximal_end_components(
-        &actions,
-        (0..labels.len()).collect(),
-        &mut |_| true,
-        cx,
-    )?;
+    let components =
+        maximal_end_components(&actions, (0..labels.len()).collect(), &mut |_| true, cx)?;
     Ok(components
         .into_iter()
         .map(|set| set.into_iter().map(|at| labels[at].clone()).collect())
@@ -1177,7 +1197,10 @@ pub(super) fn maximal_end_components(
             let row = adjacent.entry(*state).or_default();
             for (at, action) in actions[*state].iter().enumerate() {
                 cx.tick()?;
-                if !action.is_empty() && keep((*state, at)) && action.iter().all(|next| set.contains(next)) {
+                if !action.is_empty()
+                    && keep((*state, at))
+                    && action.iter().all(|next| set.contains(next))
+                {
                     row.extend(action.iter().copied());
                 }
             }
@@ -1320,7 +1343,12 @@ pub(super) fn bounded_proof_document(
             return Err(rank_limit(rank));
         }
         let label = super::bounded_product_key(state, binding, monitor, io, cancel)?;
-        cx.charge(label.as_bytes().len().saturating_add(std::mem::size_of::<(ProbabilityProductKey, u64)>()))?;
+        cx.charge(
+            label
+                .as_bytes()
+                .len()
+                .saturating_add(std::mem::size_of::<(ProbabilityProductKey, u64)>()),
+        )?;
         if accepted {
             targets.push(label.clone());
         }

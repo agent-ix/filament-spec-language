@@ -8,8 +8,8 @@ use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{claim_identity, cyclic_mdp_proof_document, probability_proof_document};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
-    read_probability_proof_document, write_probability_proof_document,
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck as Check, ExactProbabilityValue,
+    read_probability_proof_document, write_probability_proof_document, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck as Check, ExactProbabilityValue,
     ProbabilityCertificateRule as Rule, ProbabilityObjective, ProbabilityProductKey,
 };
 use ix_trace_rs::trace;
@@ -39,7 +39,13 @@ fn produce(world: &crate::prob_world::World, name: &str) -> Vec<u8> {
 /// The keys of FR-201-AC-39's live state `s`, its target and its
 /// false-terminal `fail`, read from a settled document's rows by their
 /// boundary values (1 at the target, 0 at `fail`).
-fn states(bytes: &[u8]) -> (ProbabilityProductKey, ProbabilityProductKey, ProbabilityProductKey) {
+fn states(
+    bytes: &[u8],
+) -> (
+    ProbabilityProductKey,
+    ProbabilityProductKey,
+    ProbabilityProductKey,
+) {
     let document = read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
     let rows = &document.document().values;
     assert_eq!(rows.len(), 3, "s, the target and fail");
@@ -99,12 +105,26 @@ fn the_producer_cyclic_mdp_document_carries_the_spec_ranks_and_targets() {
         let claim = fixture.claim("Likely");
         let item = claim_identity(claim).unwrap();
         let claims = fixture.package.graph().probabilistic_model().claims();
-        let direct =
-            cyclic_mdp_proof_document(&system, claim, &item, &certificate, limits(), &Cancel::new(), None)
-                .unwrap();
-        let ordered =
-            probability_proof_document(&system, claim, &item, &certificate, limits(), &Cancel::new(), None)
-                .unwrap();
+        let direct = cyclic_mdp_proof_document(
+            &system,
+            claim,
+            &item,
+            &certificate,
+            limits(),
+            &Cancel::new(),
+            None,
+        )
+        .unwrap();
+        let ordered = probability_proof_document(
+            &system,
+            claim,
+            &item,
+            &certificate,
+            limits(),
+            &Cancel::new(),
+            None,
+        )
+        .unwrap();
         for proof in [direct, ordered] {
             assert!(proof.is_cyclic_mdp(), "{op}");
             let document = proof.document();
@@ -178,6 +198,8 @@ fn values_off_the_cyclic_mdp_equations_are_refused_by_the_producer() {
             &Cancel::new(),
             None,
         ),
-        Err(fsl_replay::ProbabilityDocumentError::MalformedMember("values"))
+        Err(fsl_replay::ProbabilityDocumentError::MalformedMember(
+            "values"
+        ))
     );
 }

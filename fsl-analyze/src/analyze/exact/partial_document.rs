@@ -74,7 +74,9 @@ pub fn partial_lower_proof_document(
                     .iter()
                     .map(|row| row.state.clone())
                     .collect();
-                base.document.ranking.retain(|(state, _)| named.contains(state));
+                base.document
+                    .ranking
+                    .retain(|(state, _)| named.contains(state));
             }
             return Ok(base.assemble());
         }
@@ -104,13 +106,19 @@ pub fn partial_lower_proof_document(
         ) => return Err(exhausted),
         other => other?,
     };
-    if named.iter().any(|label| !part.graph.states.contains_key(label)) {
+    if named
+        .iter()
+        .any(|label| !part.graph.states.contains_key(label))
+    {
         return Err(exhausted);
     }
     let ranks = if chain {
         named_progress(&part.graph, &certificate.values, &mut cx)?
     } else {
-        let heights = part.ranks.as_ref().ok_or(ProbabilityDocumentError::Malformed)?;
+        let heights = part
+            .ranks
+            .as_ref()
+            .ok_or(ProbabilityDocumentError::Malformed)?;
         certificate
             .values
             .iter()
@@ -133,7 +141,10 @@ pub fn partial_lower_proof_document(
             optimization: part.optimization,
             timed: None,
             values: certificate.values.clone(),
-            ranking: ranks.into_iter().map(|(label, rank)| (key(&label), rank)).collect(),
+            ranking: ranks
+                .into_iter()
+                .map(|(label, rank)| (key(&label), rank))
+                .collect(),
             policy: None,
         },
         ProofProfile::Exact,
@@ -165,7 +176,10 @@ fn named_progress(
         }
         for edge in node.choices.iter().flatten() {
             cx.tick()?;
-            reverse.entry(edge.target.as_slice()).or_default().push(label);
+            reverse
+                .entry(edge.target.as_slice())
+                .or_default()
+                .push(label);
         }
     }
     while let Some((label, distance)) = pending.pop_front() {

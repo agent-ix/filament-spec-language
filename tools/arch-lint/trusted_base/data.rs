@@ -564,29 +564,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         ],
     ),
     row(
-        "P-3",
-        Rule::ProducerCall,
-        &[
-            (
-                "probability_certificate/document.rs",
-                &["fsl-replay/src/probability_certificate/document.rs"],
-            ),
-            (
-                "probability_certificate/document/{measure,mdp,partial,long_run}.rs",
-                &[
-                    "fsl-replay/src/probability_certificate/document/measure.rs",
-                    "fsl-replay/src/probability_certificate/document/mdp.rs",
-                    "fsl-replay/src/probability_certificate/document/partial.rs",
-                    "fsl-replay/src/probability_certificate/document/long_run.rs",
-                ],
-            ),
-            (
-                "probability_certificate/witness.rs",
-                &["fsl-replay/src/probability_certificate/witness.rs"],
-            ),
-        ],
-    ),
-    row(
         "P-6",
         Rule::ProducerCall,
         &[
