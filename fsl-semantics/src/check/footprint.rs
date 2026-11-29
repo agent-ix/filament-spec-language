@@ -762,8 +762,7 @@ impl<'a> Reader<'a> {
         scope: &BodyScope<'_>,
         call: N,
         index: usize,
-        arguments: &[N::Child],
-        bindings: &[Holder],
+        call_bindings: Vec<Holder>,
         visiting: &mut BTreeSet<(usize, Vec<Holder>)>,
         reads: &mut Vec<(SymbolicLocation, Observation)>,
     ) -> Result<(), FootprintRefusal> {
@@ -774,11 +773,7 @@ impl<'a> Reader<'a> {
         let Some(body) = call.callee(self.graph, index) else {
             return Err(unsupported());
         };
-        let next_bindings = arguments
-            .iter()
-            .map(|argument| self.holder(scope, call.at(*argument), bindings))
-            .collect::<Vec<_>>();
-        self.walk_reads(scope, body, &next_bindings, visiting, reads)
+        self.walk_reads(scope, body, &call_bindings, visiting, reads)
     }
 
     #[implements("FR-155-AC-2", "FR-156-AC-6")]
@@ -876,7 +871,12 @@ impl<'a> Reader<'a> {
                     let key = (*function, call_bindings.clone());
                     if visiting.insert(key.clone()) {
                         let result = self.function_body_reads(
-                            scope, node, *function, arguments, bindings, visiting, reads,
+                            scope,
+                            node,
+                            *function,
+                            call_bindings,
+                            visiting,
+                            reads,
                         );
                         visiting.remove(&key);
                         result?;
@@ -898,10 +898,15 @@ impl<'a> Reader<'a> {
                             .iter()
                             .map(|argument| self.holder(scope, node.at(*argument), bindings))
                             .collect::<Vec<_>>();
-                        let key = (function, call_bindings);
+                        let key = (function, call_bindings.clone());
                         if visiting.insert(key.clone()) {
                             let result = self.function_body_reads(
-                                scope, node, function, &actuals, bindings, visiting, reads,
+                                scope,
+                                node,
+                                function,
+                                call_bindings,
+                                visiting,
+                                reads,
                             );
                             visiting.remove(&key);
                             result?;
