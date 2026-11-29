@@ -958,7 +958,6 @@ impl SourceRowField {
     /// member: one outer collection is the multiplicity, and a reference
     /// element names its object type.
     #[must_use]
-    #[implements("FR-940-AC-39")]
     pub fn declared(
         name: String,
         presence: Presence,

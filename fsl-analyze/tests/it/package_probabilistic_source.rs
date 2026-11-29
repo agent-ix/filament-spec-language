@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSL FR-740 "Source objects", FR-940-AC-6, FR-940-AC-39: a `package`
-//! request that names a probabilistic claim of a package with source objects,
-//! through the production route (compile handoff, strict read,
-//! `settle_package_run`). A claim whose model rebuilds from the rows, their
-//! fields and each operation's FR-496 effect settles as over the package
-//! without source objects; one whose model does not rebuild is refused at the
-//! claim; a stepping item over the same package keeps its source-object
-//! refusal.
+//! FSL FR-740 "Source objects", FR-940-AC-6: a `package` request that names
+//! a probabilistic claim of a package with source objects, through the
+//! production route (compile handoff, strict read, `settle_package_run`). A
+//! claim whose model rebuilds from the rows, their fields and each
+//! operation's FR-496 effect settles without a fault, as the hand derivation
+//! beside the program route says; one whose model does not rebuild is refused
+//! at the claim; a stepping item over the same package keeps its
+//! source-object refusal.
 
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -24,6 +24,13 @@ const SOURCE_OBJECT: &str =
 /// The package of the coin model with `extra` after its declarations,
 /// analyzed over `items`.
 fn run(name: &str, extra: &str, items: Value) -> Run {
+    routes(name, extra, items).1
+}
+
+/// The coin model with `extra` after its declarations, analyzed over `items`
+/// through the `program` route and through the `package` route of its
+/// handoff, in that order.
+fn routes(name: &str, extra: &str, items: Value) -> (Run, Run) {
     let ws = Workspace::new(name);
     let model = prob_world::coin(extra);
     let (unit, document) = model.unit_and_document();
@@ -37,33 +44,57 @@ fn run(name: &str, extra: &str, items: Value) -> Run {
             "formal_revision": 1}}],
         "items": items,
     });
+    let source = json!({"format": "native-analyze/1", "request": request});
+    let source = analyze(&ws.write("analyze.json", source.to_string().as_bytes()));
     let (members, _) = package_selection(&ws, &request);
     let document = json!({"format": "native-analyze/1", "request": members});
-    analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()))
+    let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
+    (source, package)
 }
 
-/// FR-940-AC-39: the source objects change nothing the package route settles
-/// for the coin model's claim: `run` settles as the same request over the
-/// package without them (`plain`), in category, exit and diagnostic, and
-/// never as a fault.
-fn assert_settles_as_without_source_objects(run: &Run, plain: &Run) {
-    let (document, plain_document) = (run.document(), plain.document());
+/// The hand-derived settlement of `CLAIM` (`probability >= 0.5 [ always[0,3]
+/// ... ]` under the event-position profile) on each route, with or without
+/// source objects beside the coin model.
+///
+/// - `program`: the claim's extent is unbounded and EN-5, its one candidate,
+///   offers no finite bound, so negotiation settles the item `unsupported`
+///   with `unsupported_projection`/`unbounded-extent` (FR-057 "Unbounded
+///   extent on a bounded-only candidate, no finite bound"; FR-332), exit 21
+///   (FR-624: exit 21 is unsupported).
+/// - `package`: a `probability [ ... ]` event form is not among the forms
+///   the package's probabilistic claim projection reads (only `eventually`,
+///   expected elapsed and elapsed quantile are), so the request is refused
+///   whole `unsupported_construct`/`not-yet-implemented` with no item, exit
+///   21. No criterion names this package-route gap; it is stated here as the
+///   route's current boundary.
+///
+/// Neither is a fault: the source objects' rebuilt model normalizes.
+fn assert_hand_derived_settlement(source: &Run, package: &Run) {
+    let source_document = source.document();
+    assert_eq!(source.exit, 21, "{source_document}");
     assert_eq!(
-        document["category"], plain_document["category"],
+        source.item(0)["category"],
+        "unsupported",
+        "{source_document}"
+    );
+    let record = &source.item(0)["record"]["diagnostic"];
+    assert_eq!(
+        record["code"], "unsupported_projection",
+        "{source_document}"
+    );
+    assert_eq!(record["cause"], "unbounded-extent", "{source_document}");
+    let document = package.document();
+    assert_eq!(package.exit, 21, "{document}");
+    assert_eq!(document["category"], "unsupported", "{document}");
+    assert_eq!(
+        document["diagnostics"][0]["code"], "unsupported_construct",
         "{document}"
     );
-    assert_eq!(run.exit, plain.exit, "{document}");
-    for member in ["code", "cause"] {
-        assert_eq!(
-            document["diagnostics"][0][member], plain_document["diagnostics"][0][member],
-            "{document}"
-        );
-    }
-    assert_eq!(document["items"], plain_document["items"], "{document}");
-    assert_ne!(
-        document["diagnostics"][0]["code"], "runtime_invariant",
+    assert_eq!(
+        document["diagnostics"][0]["cause"], "not-yet-implemented",
         "{document}"
     );
+    assert_eq!(document["items"], json!([]), "{document}");
 }
 
 fn diagnostic(run: &Run) -> Value {
@@ -88,22 +119,20 @@ fn assert_in_words(diagnostic: &Value) -> String {
     message
 }
 
-/// FR-740-AC-6, FR-940-AC-6, FR-940-AC-39: a claim whose probabilistic
-/// model rebuilds from the rows, with each operation's FR-496 effect over the
-/// object's own field, settles on the package route as the same claim over
-/// the package without source objects does.
+/// FR-740-AC-6, FR-940-AC-6: a claim whose probabilistic model rebuilds from
+/// the rows, with each operation's FR-496 effect over the object's own
+/// field, settles on each route as the hand derivation says, never as a
+/// fault.
 #[trace("TC-3012", "FR-740-AC-6")]
 #[trace("TC-2958", "FR-940-AC-6")]
-#[trace("FR-940-AC-39")]
 #[test]
-fn a_probabilistic_claim_over_a_source_object_package_settles_as_without_them() {
-    let objects = run(
+fn a_probabilistic_claim_over_a_source_object_package_settles_as_derived() {
+    let (source, package) = routes(
         "prob-source-resolved",
         &format!("{SOURCE_OBJECT}{CLAIM}"),
         json!([{"claim": "Z"}]),
     );
-    let plain = run("prob-source-resolved-plain", CLAIM, json!([{"claim": "Z"}]));
-    assert_settles_as_without_source_objects(&objects, &plain);
+    assert_hand_derived_settlement(&source, &package);
 }
 
 /// FR-740-AC-6: a claim of a package whose source-object rows do not let the
@@ -158,16 +187,15 @@ fn a_package_without_source_objects_is_not_refused_by_the_probabilistic_wiring()
     assert!(!message.contains("source objects"), "{message}");
 }
 
-/// FR-740-AC-6, FR-940-AC-39: a package with two source object types, each
-/// operation writing its own type's field, resolves its claim over both
-/// types' rows and settles it as the package without them does. The compile request
-/// names one program, so the two-unit identities are read at the reader by
-/// `source_object_probabilistic` in fsl-eval's `it` target.
+/// FR-740-AC-6: a package with two source object types, each operation
+/// writing its own type's field, resolves its claim over both types' rows
+/// and settles it on each route as the hand derivation says. The compile
+/// request names one program, so the two-unit identities are read at the
+/// reader by `source_object_probabilistic` in fsl-eval's `it` target.
 #[trace("TC-3012", "FR-740-AC-6")]
-#[trace("FR-940-AC-39")]
 #[test]
 fn a_package_with_two_source_object_types_resolves_its_claim() {
-    let objects = run(
+    let (source, package) = routes(
         "prob-source-two-objects",
         &format!(
             "{SOURCE_OBJECT}object P {{ m: Integer; operation go(j: Int[1, 2]) modifies self.m; }}\n\
@@ -175,10 +203,5 @@ fn a_package_with_two_source_object_types_resolves_its_claim() {
         ),
         json!([{"claim": "Z"}]),
     );
-    let plain = run(
-        "prob-source-two-objects-plain",
-        CLAIM,
-        json!([{"claim": "Z"}]),
-    );
-    assert_settles_as_without_source_objects(&objects, &plain);
+    assert_hand_derived_settlement(&source, &package);
 }

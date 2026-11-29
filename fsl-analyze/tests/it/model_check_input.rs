@@ -140,9 +140,8 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
 
 /// A derived time unit is a timed definition the direct dense reader does not
 /// reconstruct, so it publishes no partial table; a clock guard over a direct
-/// unit is read, as the package route's timed guards are (FR-940-AC-39).
+/// unit is read, as the package route's timed guards are.
 #[trace("FR-940-AC-6")]
-#[trace("FR-940-AC-39")]
 #[test]
 fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
     for (body, direct) in [
@@ -304,7 +303,7 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
     let read = input.state_graph_claim(reach.occurrence().expect("occurrence"), 1000);
     assert!(
         read.is_ok(),
-        "the package route reads a data-bearing state-graph predicate (FR-940-AC-39): {:?}",
+        "the package route reads a data-bearing state-graph predicate: {:?}",
         read.err()
     );
     let system = world.system();
