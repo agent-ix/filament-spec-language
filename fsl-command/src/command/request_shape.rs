@@ -7,6 +7,7 @@
 //! cannot disagree. The table of formats each entry family reads and every
 //! message template are in this module.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use fsl_foundation::wire_format::WireFormat;
@@ -549,7 +550,8 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
     });
     // An unknown, wrong-kind or repeated member is refused for that defect
     // by the reader that owns it, ahead of any missing member.
-    if envelope_defect(&document, bytes, whole_document) || another_defect(family, format, &request)
+    if envelope_defect(&document, bytes, whole_document)
+        || another_defect(family, format, &request, sentence.is_some())
     {
         return Ok(());
     }
@@ -615,11 +617,27 @@ fn repeats_a_name(bytes: &[u8]) -> bool {
 /// Whether the request's typed reader refuses it for a defect other than a
 /// missing member (an unknown member or a wrong kind): that refusal belongs
 /// to the reader, not to this requirement.
+#[implements("FR-1047-AC-17")]
 fn another_defect(
     family: Family,
     format: WireFormat,
     request: &BTreeMap<String, &RawValue>,
+    lacks_export_member: bool,
 ) -> bool {
+    reading_error(family, format, request, lacks_export_member)
+        .is_some_and(|error| !is_missing_member(&error))
+}
+
+/// What the typed reader of `family` and `format` says of `request`. An
+/// export entry's selected member is not its to read. A request that lacks
+/// it has a defect only in a member that [`member_defect`] refuses.
+#[implements("FR-1047-AC-17")]
+fn reading_error(
+    family: Family,
+    format: WireFormat,
+    request: &BTreeMap<String, &RawValue>,
+    lacks_export_member: bool,
+) -> Option<serde_json::Error> {
     use super::wire;
     use fsl_foundation::serde_object::Object;
     let mut members = request.clone();
@@ -627,20 +645,17 @@ fn another_defect(
         members.remove("export");
         members.remove("export_evidence");
     }
-    let Ok(text) = serde_json::to_string(&members) else {
-        return false;
-    };
-    let error = match (format, family) {
-        (WireFormat::RunRequest, Family::Export(_)) if members.contains_key("package") => {
-            serde_json::from_str::<Object<wire::Request>>(&text).err()
-        }
-        (WireFormat::RunRequest, Family::Export(_)) => {
-            serde_json::from_str::<Object<wire::CompileRequest>>(&text).err()
-        }
-        (WireFormat::RunRequest, _) => serde_json::from_str::<Object<wire::Request>>(&text).err(),
-        (WireFormat::CompileRequest, _) => {
-            serde_json::from_str::<Object<wire::CompileRequest>>(&text).err()
-        }
+    let text = serde_json::to_string(&members).ok()?;
+    let run = || serde_json::from_str::<Object<wire::Request>>(&text).err();
+    let compile = || serde_json::from_str::<Object<wire::CompileRequest>>(&text).err();
+    match (format, family) {
+        (WireFormat::RunRequest, Family::Export(_)) if lacks_export_member => members
+            .iter()
+            .find_map(|(name, value)| member_defect(name, value)),
+        (WireFormat::RunRequest, Family::Export(_)) if members.contains_key("package") => run(),
+        (WireFormat::RunRequest, Family::Export(_)) => compile(),
+        (WireFormat::RunRequest, _) => run(),
+        (WireFormat::CompileRequest, _) => compile(),
         (WireFormat::AnalyzeRequest, _) => {
             serde_json::from_str::<Object<wire::AnalyzeRequest>>(&text).err()
         }
@@ -648,8 +663,59 @@ fn another_defect(
             serde_json::from_str::<Object<wire::MonitorRequest>>(&text).err()
         }
         _ => None,
-    };
-    error.is_some_and(|error| !is_missing_member(&error))
+    }
+}
+
+/// The refusal of one member that neither the run reading nor the export
+/// entry's compile reading admits. Each reads the member alone, so that a
+/// member only the other reading carries cannot hide it.
+#[implements("FR-1047-AC-17")]
+fn member_defect(name: &str, value: &RawValue) -> Option<serde_json::Error> {
+    use super::wire;
+    use fsl_foundation::serde_object::Object;
+    let text = serde_json::to_string(&BTreeMap::from([(name, value)])).ok()?;
+    let refusal = |error: serde_json::Error| (!is_missing_member(&error)).then_some(error);
+    let run = serde_json::from_str::<Object<wire::Request>>(&text)
+        .err()
+        .and_then(refusal)?;
+    let compile = serde_json::from_str::<Object<wire::CompileRequest>>(&text)
+        .err()
+        .and_then(refusal)?;
+    // A bad value of a member only the compile reading carries is that
+    // reading's to describe.
+    if is_unknown_member(&run, name) && !is_unknown_member(&compile, name) {
+        Some(compile)
+    } else {
+        Some(run)
+    }
+}
+
+/// Serde's derived readers report a member they do not carry as
+/// ``unknown field `name` ``.
+#[ix_trace_rs::string_edge]
+fn is_unknown_member(error: &serde_json::Error, name: &str) -> bool {
+    error
+        .to_string()
+        .starts_with(&format!("unknown field `{name}`"))
+}
+
+/// FR-1047-AC-17: the refusal of a request that lacks the selected export
+/// member and that [`admit`] left to its own defect. `None` when the envelope
+/// itself cannot be read this way.
+#[implements("FR-1047-AC-17")]
+pub(super) fn lacking_export_member_defect(
+    selection: ExportSelection,
+    bytes: &[u8],
+) -> Option<RunCause> {
+    let document: BTreeMap<String, &RawValue> = serde_json::from_slice(bytes).ok()?;
+    let request = object(document.get("request")?)?;
+    reading_error(
+        Family::Export(selection),
+        WireFormat::RunRequest,
+        &request,
+        true,
+    )
+    .map(RunCause::Json)
 }
 
 /// Serde's derived readers report an absent required member as

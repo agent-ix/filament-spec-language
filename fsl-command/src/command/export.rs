@@ -16,6 +16,7 @@ use super::{
 };
 use filament_semantic_value::catalog::Category;
 use fsl_replay::{OutcomeDocument, OutcomeStage};
+use ix_trace_rs::implements;
 use request::Request;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -339,6 +340,37 @@ pub(super) fn require_object_request(bytes: &[u8]) -> Result<()> {
             member: "/request".to_owned(),
             reason: "expected an object".to_owned(),
         });
+    }
+    Ok(())
+}
+
+/// The export entry's checks ahead of the shared run-request checks.
+///
+/// A request that lacks the selected export member is refused here, for its
+/// missing members or for its own defect, so no run member it carries is
+/// read.
+#[implements("FR-1047-AC-17")]
+pub(super) fn check_selected(bytes: &[u8], selection: ExportSelection) -> Result<()> {
+    require_object_request(bytes)?;
+    let selected = match selection {
+        ExportSelection::Ordinary => "export",
+        ExportSelection::Evidence => "export_evidence",
+    };
+    let lacks_member = serde_json::from_slice::<super::Object<wire::Envelope<'_>>>(bytes)
+        .ok()
+        .and_then(|super::Object(envelope)| {
+            serde_json::from_str::<
+                std::collections::BTreeMap<String, &serde_json::value::RawValue>,
+            >(envelope.request.get())
+            .ok()
+        })
+        .is_some_and(|request| !request.contains_key(selected));
+    if lacks_member {
+        admitted_document(bytes)?;
+        super::request_shape::admit(super::request_shape::Family::Export(selection), bytes)?;
+        if let Some(defect) = super::request_shape::lacking_export_member_defect(selection, bytes) {
+            return Err(defect);
+        }
     }
     Ok(())
 }
