@@ -19,17 +19,6 @@ pub fn admit_acyclic_probabilistic_refutation_subject(
     )
 }
 
-/// Qualify the real native preflight under an explicit owner identity ceiling.
-#[cfg(feature = "test-support")]
-pub fn admit_acyclic_probabilistic_refutation_subject_with_identity(
-    system: &ModelSystem<'_>,
-    limits: &crate::ExactProbLimits,
-    cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
-) -> Result<bool, ProbabilityDocumentError> {
-    native_with_identity(system, limits, cancel, identity)
-}
-
 fn native_with_identity(
     system: &ModelSystem<'_>,
     limits: &crate::ExactProbLimits,

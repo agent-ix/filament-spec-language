@@ -1362,7 +1362,7 @@ impl<'a> PackageProtocolWork<'a> {
                     max_store_buffer: self.form.max_store_buffer,
                     max_messages: self.form.max_messages,
                     ignore_memory_constraints: false,
-                    max_live_instances: None,
+                    max_live_instances: self.form.max_live_instances,
                     limits: self.form.limits,
                 };
                 let certificate = ProtocolCertificateRequest {
@@ -1371,7 +1371,7 @@ impl<'a> PackageProtocolWork<'a> {
                     item: make_item(),
                     max_store_buffer: self.form.max_store_buffer,
                     max_messages: self.form.max_messages,
-                    max_live_instances: None,
+                    max_live_instances: self.form.max_live_instances,
                 };
                 let trace = ProtocolTraceSubject {
                     model: ModelTraceSubject {
@@ -1390,7 +1390,7 @@ impl<'a> PackageProtocolWork<'a> {
                     memory: resolved_memory,
                     max_store_buffer: self.form.max_store_buffer,
                     max_messages: self.form.max_messages,
-                    max_live_instances: None,
+                    max_live_instances: self.form.max_live_instances,
                 };
                 let constraint = self.form.reductions.constraint.clone();
                 let replay = Box::new(|payload: &TemporalCounterexample<ProtocolTransition>| {

@@ -247,15 +247,16 @@ pub use timed::admission::{
     EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
-    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards,
-    BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, GuardedStep,
-    GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow, TaskArrivalKind,
-    TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition,
-    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleStop,
-    TimedSchedulerChoice, TimedSite, TimedState, TimedStop, TimedSubjectRefusal, TimedSystem,
-    TimedTerminalClass, UndecidedReading, DEFAULT_MAX_CLOCKS,
+    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
+    BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,
+    DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow,
+    TaskArrivalKind, TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour,
+    TimedPosition, TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedReading,
+    TimedSample, TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop,
+    TimedSubjectRefusal, TimedSystem, TimedTerminalClass, UndecidedReading, WindowStart,
+    DEFAULT_MAX_CLOCKS,
 };
-pub(crate) use timed::{tick_actions, time_locked, workload_weight};
+pub(crate) use timed::{quiescent_end, tick_actions, workload_weight};
 pub(crate) use walk::{Applied, CandidateCount};
 
 /// A non-empty, canonically ordered set of admitted claim instances.
@@ -2921,18 +2922,24 @@ impl<'a> ModelSystem<'a> {
     /// The first of FR-125's outcomes a parameter of object type `object`
     /// raises before any initial state is read: `RequiresBound` when an
     /// overlapping population has no universe.
-    pub(crate) fn check_parameter_bound(&self, object: &EffectiveId) -> Result<(), NotSimulated> {
+    ///
+    /// # Errors
+    ///
+    /// [`NotSimulated`] naming that outcome.
+    pub fn check_parameter_bound(&self, object: &EffectiveId) -> Result<(), NotSimulated> {
         self.universe_members(object).map(|_| ())
     }
 
     /// Whether some initial state of the subject exists.
-    pub(crate) fn has_initial_state(&self) -> bool {
+    #[must_use]
+    pub fn has_initial_state(&self) -> bool {
         !self.initial_base.is_empty()
     }
 
     /// The conflicting identity two initial member records of the subject
     /// make, when they do.
-    pub(crate) fn identity_conflict(&self) -> Option<&crate::simulation::ConflictingIdentity> {
+    #[must_use]
+    pub fn identity_conflict(&self) -> Option<&crate::simulation::ConflictingIdentity> {
         self.conflicting_identity.as_ref()
     }
 

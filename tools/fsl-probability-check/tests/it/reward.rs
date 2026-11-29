@@ -200,8 +200,10 @@ fn an_acyclic_reward_upper_keeps_its_ranking_and_refuses_a_changed_one() {
     let bytes = fsl_replay::write_value_bounds_proof_document(
         &read,
         fsl_replay::SubsystemBoundKind::Upper,
+        fsl_analyze::analyze::proof_members(&read, fsl_replay::SubsystemBoundKind::Upper).unwrap(),
         limits,
         &cancel,
+        None,
     )
     .unwrap();
     let mut upper = exact.clone();

@@ -16,7 +16,9 @@ relationships:
   - target: ix://agent-ix/filament-specification/FR-150
     type: references
   - target: ix://agent-ix/filament-specification/FR-322
-    type: references
+    type: depends_on
+  - target: ix://agent-ix/filament-contract-ir/FR-019
+    type: depends_on
 ---
 # FR-400: Separate the checked terms the evaluator reads from the checker
 
@@ -426,8 +428,11 @@ move MAY land in steps, in this order: expression terms; clause records;
   direction check that refuses a backend enabling `construct`.
 - FSpec FR-150 defines effective-declaration identities as structural pairs
   `{owner_effective_type, original}`; its TC-195 N01/N02 model cases give
-  literal chain and diamond examples. FSpec FR-322 defines the checked-package
-  `model_correspondence` reader representation compared with those identities.
+  literal chain and diamond examples. FSpec FR-322-AC-553 defines the closed
+  `model_correspondence` body: one literal-type table and members containing
+  only `{type_ref, value}`. The literal kind is determined by the referenced
+  table entry. Contract IR FR-019 owns the shared typed representation used by
+  the FSL writer and strict reader; neither side defines a mirror shape.
   FSpec TC-234 I06 records that the former effective-declaration vectors and
   their hash were withdrawn; this requirement uses the current structural
   criteria and does not require their publication.

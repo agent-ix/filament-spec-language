@@ -1683,6 +1683,10 @@ struct Plan {
 
 /// The counts of `left` and `right` together.
 #[implements("FR-126-AC-26")]
+#[allow(
+    clippy::needless_update,
+    reason = "fsl-replay may be built with its test-support counts while this crate is not"
+)]
 fn sum(left: RunStats, right: RunStats) -> RunStats {
     RunStats {
         #[cfg(feature = "test-support")]
@@ -1703,6 +1707,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
             .message_bound_limited
             .saturating_add(right.message_bound_limited),
         instance_limited: left.instance_limited.saturating_add(right.instance_limited),
+        ..RunStats::default()
     }
 }
 
@@ -2737,6 +2742,10 @@ where
     }
 
     #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats(&self) -> RunStats {
         RunStats {
             #[cfg(feature = "test-support")]
@@ -2751,6 +2760,7 @@ where
             bound_limited: widen(self.bound_limited.len()),
             message_bound_limited: widen(self.message_bound_limited.len()),
             instance_limited: widen(self.instance_limited.len()),
+            ..RunStats::default()
         }
     }
 
