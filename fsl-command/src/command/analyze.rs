@@ -10,8 +10,8 @@ use std::path::Path;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::{
-    resolve_items, settle_package_run, settle_run, AnalyzeDocumentError, AnalyzeRun, ItemSelection,
-    Negotiate, PackageRun, PackageRunError, SettledRun, SubjectSelection,
+    AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, PackageRun, PackageRunError,
+    SettledRun, SubjectSelection, resolve_items, settle_package_run, settle_run,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::provider::ProviderOptions;
@@ -23,8 +23,9 @@ use ix_trace_rs::implements;
 use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
+    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
     check_sources, intake_with_bytes, request, request_integer_division, require_native_header,
-    wire, FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
+    wire,
 };
 
 fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
@@ -518,6 +519,12 @@ fn run_package(
     .map_err(|failure| match *failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package.package().name()),
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
+        PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidPackage,
+            cause: refusal.operation_effect_cause().map(str::to_owned),
+            pointer: None,
+            message: refusal.to_string(),
+        },
         PackageRunError::Pending(pending) => RunCause::AnalyzeNotYetImplemented {
             member: "package",
             detail: pending.detail(),
@@ -618,6 +625,12 @@ fn package_input_refusal(
             ),
             locus: None,
         },
+        PendingPackageForm::MultipleTimedPreconditions { node, count } => {
+            RunCause::AnalyzeAmbiguousTimedPrecondition { node, count }
+        }
+        PendingPackageForm::MultipleTimedPostconditions { node, count } => {
+            RunCause::AnalyzeAmbiguousTimedPostcondition { node, count }
+        }
         refusal @ (PendingPackageForm::ProbabilisticNodes(_)
         | PendingPackageForm::Probabilistic(_)
         | PendingPackageForm::SourceModel(_)) => RunCause::AnalyzePackage {
@@ -674,9 +687,9 @@ mod package_intake_tests {
     use super::*;
     use filament_semantic_value::catalog::{CatalogCode, InternalFault};
     use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_foundation::Span;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::setting::Setting;
-    use fsl_foundation::Span;
     use fsl_semantics::check::{
         AssemblyCause, AssemblyError, AssemblyRefusal, PackageClauseRefusal,
     };
@@ -745,6 +758,59 @@ mod package_intake_tests {
             "test",
         );
         assert_eq!(cause.code().as_str(), "incomplete_population");
+    }
+
+    /// FR-940-AC-39: ambiguous timed preconditions and postconditions remain
+    /// named unsupported causes instead of being reported as missing code.
+    #[trace("FR-940-AC-39")]
+    #[test]
+    fn timed_clause_ambiguities_keep_distinct_typed_causes() {
+        let node = || fsl_package::CheckedNodeId {
+            package: "test/timed".into(),
+            path: Vec::new(),
+            ordinal: 0,
+        };
+        let precondition = package_input_refusal(
+            PendingPackageForm::MultipleTimedPreconditions {
+                node: node(),
+                count: 2,
+            },
+            "test/timed",
+        );
+        assert!(matches!(
+            precondition,
+            RunCause::AnalyzeAmbiguousTimedPrecondition { count: 2, .. }
+        ));
+        assert_eq!(
+            precondition.code(),
+            fsl_foundation::Code::UnsupportedConstruct
+        );
+        assert!(
+            precondition
+                .to_string()
+                .starts_with("unsupported_construct/ambiguous-timed-precondition:")
+        );
+
+        let postcondition = package_input_refusal(
+            PendingPackageForm::MultipleTimedPostconditions {
+                node: node(),
+                count: 2,
+            },
+            "test/timed",
+        );
+        assert!(matches!(
+            postcondition,
+            RunCause::AnalyzeAmbiguousTimedPostcondition { count: 2, .. }
+        ));
+        assert_eq!(
+            postcondition.code(),
+            fsl_foundation::Code::UnsupportedConstruct
+        );
+        assert!(
+            postcondition
+                .to_string()
+                .starts_with("unsupported_construct/ambiguous-timed-postcondition:")
+        );
     }
 
     /// A real builder domain limit retains its configured bound and limit class.

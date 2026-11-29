@@ -38,7 +38,7 @@ use filament_exact::{Cancel, CancelCause, Integer, Meter, Rational, ScalarLimits
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionStop, SampledStep};
+use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
 use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{
     ClaimForm, Decision, IdleTailUndecided, MeasureValue, SampledUndefined, SampledWitness,
@@ -190,6 +190,9 @@ pub struct Drawn {
     pub sample: Sample,
     /// The sample's steps, one per position after the first.
     pub steps: Vec<SampledStep>,
+    /// How a timed run ended after its last position; `None` for an untimed
+    /// sample (FSpec FR-410 "Sampled witness").
+    pub end: Option<SampleEnd>,
 }
 
 /// One step of a regeneration walk (FR-190).
@@ -211,6 +214,10 @@ pub enum WalkStep {
         evaluation: UndefinedEvaluation,
         /// The walk's steps from its initial state to the position.
         steps: Vec<SampledStep>,
+        /// Whether the walk is over a timed subject, whose witness ends
+        /// `complete` there: it draws no step from the position and has no
+        /// window to cross or idle in (FSpec FR-410 "Sampled witness").
+        timed: bool,
     },
     /// A contract conjunction evaluated undecided during the step.
     UndecidedSuccessor,
@@ -433,7 +440,13 @@ struct Witnesses {
     undefined: Option<SampledWitness>,
 }
 
-fn witness(test: u32, trace: u64, steps: Vec<SampledStep>, value: WitnessValue) -> SampledWitness {
+fn witness(
+    test: u32,
+    trace: u64,
+    steps: Vec<SampledStep>,
+    end: Option<SampleEnd>,
+    value: WitnessValue,
+) -> SampledWitness {
     let path_probability = steps
         .iter()
         .fold(int(1), |product, step| product.mul(&step.probability));
@@ -441,6 +454,7 @@ fn witness(test: u32, trace: u64, steps: Vec<SampledStep>, value: WitnessValue) 
         test,
         trace,
         steps,
+        end,
         path_probability,
         value,
     }
@@ -859,15 +873,15 @@ impl Plan<'_> {
                 "worker-batch-omitted-a-trace",
             )))?;
             tally.draws += 1;
-            let Drawn { sample, steps } = match drawn {
+            let Drawn { sample, steps, end } = match drawn {
                 Err(halt) => return halted(halt),
                 Ok(drawn) => drawn,
             };
             if let Some(value) = violating(claim.bound(), &sample) {
-                witnesses.offer(witness(index, trace, steps, value));
+                witnesses.offer(witness(index, trace, steps, end, value));
             } else if let Sample::Undefined(evaluation) = &sample {
                 let value = WitnessValue::Undefined(evaluation.clone());
-                witnesses.undefined = Some(witness(index, trace, steps, value));
+                witnesses.undefined = Some(witness(index, trace, steps, end, value));
             }
             match sample {
                 Sample::NotActivated => {}
@@ -950,9 +964,14 @@ impl Plan<'_> {
                 Err(halt) => return halted(halt),
                 // FR-193: a long-run fraction keeps no witness but an
                 // undefined one.
-                Ok(WalkStep::Undefined { evaluation, steps }) => {
+                Ok(WalkStep::Undefined {
+                    evaluation,
+                    steps,
+                    timed,
+                }) => {
                     let value = WitnessValue::Undefined(evaluation.clone());
-                    witnesses.undefined = Some(witness(index, trace, steps, value));
+                    let end = timed.then_some(SampleEnd::Complete);
+                    witnesses.undefined = Some(witness(index, trace, steps, end, value));
                     return Ok(undefined(
                         index,
                         trace,
@@ -1067,9 +1086,14 @@ impl Plan<'_> {
                 tally.draws += 1;
                 match step {
                     Err(halt) => return halted(halt),
-                    Ok(WalkStep::Undefined { evaluation, steps }) => {
+                    Ok(WalkStep::Undefined {
+                        evaluation,
+                        steps,
+                        timed,
+                    }) => {
                         let value = WitnessValue::Undefined(evaluation.clone());
-                        witnesses.undefined = Some(witness(index, trace, steps, value));
+                        let end = timed.then_some(SampleEnd::Complete);
+                        witnesses.undefined = Some(witness(index, trace, steps, end, value));
                         return Ok(undefined(index, trace, None, evaluation));
                     }
                     Ok(WalkStep::UndecidedSuccessor) => return Ok(undecided_successor(None)),
