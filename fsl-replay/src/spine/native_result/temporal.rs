@@ -198,7 +198,7 @@ pub(super) enum CounterexampleWire {
 #[derive(Serialize)]
 pub(super) struct ObservedCounterexampleWire {
     trace: &'static str,
-    kind: CounterexampleKindWire,
+    kind: CounterexampleKindRead,
     initial_state: (),
     prefix: Vec<StepWire>,
     #[serde(rename = "loop")]
@@ -207,13 +207,6 @@ pub(super) struct ObservedCounterexampleWire {
     fairness: Vec<Box<RawValue>>,
     interval: Option<IntervalWire>,
     trace_position: u64,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum CounterexampleKindWire {
-    Formula(&'static str),
-    Undefined(UndefinedEnvelope),
 }
 
 /// One counterexample step: a snapshot by its labels, or a record sample by
@@ -321,13 +314,15 @@ fn counterexample_wire(
     let loop_steps = prefix.split_off(split);
     let position = counterexample.trace_position.index();
     let kind = match (&counterexample.kind, reason) {
-        (ObservedTemporalKind::Formula, None) => CounterexampleKindWire::Formula("formula"),
+        (ObservedTemporalKind::Formula, None) => {
+            CounterexampleKindRead::Formula(FormulaTag::Formula)
+        }
         (ObservedTemporalKind::UndefinedEvaluation { locus, .. }, Some(cause)) => {
             let document = usize::try_from(position)
                 .ok()
                 .and_then(|index| counterexample.prefix.get(index))
                 .ok_or(NativeRunResultError::Counterexample)?;
-            CounterexampleKindWire::Undefined(UndefinedEnvelope {
+            CounterexampleKindRead::Undefined(UndefinedEnvelope {
                 envelope: EnvelopeTag::UndefinedEvaluation,
                 point: UndefinedPoint::Observed {
                     position,
@@ -535,7 +530,7 @@ fn model_wire(
     let mut behaviour = counterexample.clone();
     behaviour.behaviour.kind = CounterexampleKind::Formula;
     let mut wire = encode(&behaviour)?;
-    wire["kind"] = serde_json::to_value(UndefinedEnvelope {
+    wire["kind"] = serde_json::to_value(CounterexampleKindRead::Undefined(UndefinedEnvelope {
         envelope: EnvelopeTag::UndefinedEvaluation,
         point: UndefinedPoint::Model {
             position: evaluation.site.position,
@@ -543,7 +538,7 @@ fn model_wire(
             locus,
         },
         cause: crate::undefined_reason(&evaluation.cause).to_owned(),
-    })?;
+    }))?;
     Ok(wire)
 }
 
@@ -1386,14 +1381,15 @@ enum TraceArm {
     Model,
 }
 
-#[derive(Debug, Deserialize)]
+/// The `counterexample.kind` member, as written and as read.
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 enum CounterexampleKindRead {
     Formula(FormulaTag),
     Undefined(UndefinedEnvelope),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum FormulaTag {
     Formula,

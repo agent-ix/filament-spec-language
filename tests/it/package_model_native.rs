@@ -10,9 +10,10 @@ use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     read_native_run_result, run_clause, write_clause_run_result, write_clause_run_result_for,
-    ClauseRunRequest, ClauseRunSelection, NativeRunResult, OverObject, TemporalRecord, TraceInput,
+    ClauseDisposition, ClauseRunRequest, ClauseRunSelection, NativeRunResult, OverObject,
+    TemporalRecord, TemporalUndefinedCause, TemporalVerdict, TraceInput,
 };
-use fsl_replay::ModelStep;
+use fsl_replay::{ClauseRunCounterexample, CounterexampleKind, ModelStep, UndefinedLocus};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -559,26 +560,39 @@ fn source_model_witness_reference_mutations_name_the_offending_member() {
 
 /// A genuinely undefined reconstructed model condition always carries its
 /// witness: the transitions reaching the failing state and that state's key,
-/// from source and from the checked package, and the strict reader requires it.
+/// the clause's fairness set and the undefined expression's locus, from source
+/// and from the checked package, and the strict reader requires it.
 #[test]
 #[trace("TC-1160", "FR-330-AC-21", "FR-267-AC-30", "FR-267-AC-31")]
 fn source_model_undefined_carries_its_counterexample() {
-    // `b` is in the universe and in no initial state, so reading it is
-    // undefined: at position 0, and behind the guard first at position 2.
-    for (body, advances, position) in [
+    // `b` is in the universe and in no initial state, so reading it is a
+    // family `absent-key`.
+    const MISSING: &str = "deref(Config::ConfigVersion#\"b\").versionNumber";
+    let behind = format!("always holds(c.versionNumber < 2 or {MISSING} >= 0)");
+    let cases = [
+        // body, advances, position, fairness set size
+        (format!("holds({MISSING} >= 0)"), false, 0, 0),
+        (behind.clone(), true, 2, 0),
         (
-            "holds(deref(Config::ConfigVersion#\"b\").versionNumber >= 0)",
-            false,
-            0,
-        ),
-        (
-            "always holds(c.versionNumber < 2 or \
-             deref(Config::ConfigVersion#\"b\").versionNumber >= 0)",
+            format!("fair weak Config::ConfigVersion::attemptUpdate; {behind}"),
             true,
             2,
+            1,
         ),
-    ] {
-        let fixture = Fixture::with_universe(body, "on origin", advances, true);
+    ];
+    for (body, advances, position, fairness) in cases {
+        let fixture = Fixture::with_universe(&body, "on origin", advances, true);
+        let disposition = run_clause(fixture.model_request())
+            .expect("the source request reports")
+            .disposition;
+        let ClauseDisposition::Temporal(TemporalVerdict::Undefined { cause, .. }) = disposition
+        else {
+            panic!("{body}: an undefined verdict, found {disposition:?}")
+        };
+        assert!(
+            matches!(cause, TemporalUndefinedCause::Family(_)),
+            "{body}: {cause:?}"
+        );
         let document = fixture.result();
         assert_eq!(document["disposition"]["temporal"]["kind"], "undefined");
         assert_eq!(document["disposition"]["temporal"]["position"], position);
@@ -588,6 +602,11 @@ fn source_model_undefined_carries_its_counterexample() {
         assert_eq!(witness["trace_position"], position);
         assert_eq!(witness["loop"], json!([]));
         assert_eq!(witness["interval"], Value::Null);
+        assert_eq!(
+            witness["fairness"].as_array().unwrap().len(),
+            fairness,
+            "{witness}"
+        );
         assert_native_binding(&witness["over_binding"]);
         let key = |index: usize| URL_SAFE_NO_PAD.encode(fixture.state_keys[index].as_bytes());
         let prefix = witness["prefix"].as_array().unwrap();
@@ -607,6 +626,42 @@ fn source_model_undefined_carries_its_counterexample() {
         for missing in [None, Some(Value::Null)] {
             assert_member_refused(&document, "/disposition/temporal/counterexample", missing);
         }
+    }
+}
+
+/// The model arm spells a guard and a capture locus, and the strict reader
+/// reads each back. The locus is substituted into a real run's evaluation.
+#[test]
+#[trace("TC-1160", "FR-330-AC-21")]
+fn source_model_undefined_writes_guard_and_capture_loci() {
+    let fixture = Fixture::with_universe(
+        "holds(deref(Config::ConfigVersion#\"b\").versionNumber >= 0)",
+        "on origin",
+        false,
+        true,
+    );
+    for (locus, spelled) in [
+        (UndefinedLocus::Activation, json!({"guard": "on-each"})),
+        (
+            UndefinedLocus::Capture("m".to_owned()),
+            json!({"capture": "m"}),
+        ),
+    ] {
+        let request = fixture.model_request();
+        let selection = request.selection.clone();
+        let mut report = run_clause(request).expect("the source request reports");
+        let Some(ClauseRunCounterexample::Model(model)) = &mut report.counterexample else {
+            panic!("a model counterexample")
+        };
+        let CounterexampleKind::UndefinedEvaluation(evaluation) = &mut model.behaviour.kind else {
+            panic!("an undefined evaluation")
+        };
+        evaluation.site.locus = locus;
+        let bytes = write_clause_run_result_for(&report, Some(&selection))
+            .expect("the model arm spells the locus");
+        read_native_run_result(&bytes).expect("the document strictly reads");
+        let document: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(counterexample(&document)["kind"]["where"]["locus"], spelled);
     }
 }
 
