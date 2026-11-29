@@ -3719,7 +3719,7 @@ fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intak
 
     let missing = fsl_semantics::model::intake::admit_unit(
         &unit_selections(&fixture),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect_err("no domain package is supplied");
@@ -3877,7 +3877,7 @@ fn read_linked(package: &CheckedPackage) {
     let mut evidence = read_evidence(&emission);
     crate::checked_v2::supply_closure(
         package,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,

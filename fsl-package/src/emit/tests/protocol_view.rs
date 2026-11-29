@@ -1530,7 +1530,7 @@ fn the_lock_views_return_the_selections_and_refuse_an_absent_one() {
     let mut evidence = read_evidence(&emission);
     crate::checked_v2::supply_closure(
         &root,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,
