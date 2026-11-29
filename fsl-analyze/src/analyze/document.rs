@@ -4264,7 +4264,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
     if let Some((position, setting)) = limits.engines.conflict(selections).or_else(|| {
         limits
             .engines
-            .timed_conflict(package, &binding, selections.len(), &items)
+            .timed_conflict(package, &binding, selections, &items)
     }) {
         return Err(AnalyzeDocumentError::Refused(
             super::AnalyzeRefusal::EngineConflict { position, setting },
@@ -4291,6 +4291,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
                     .map(str::to_owned)
             },
             family: &|kind, claim| crate::claim_family::claim_family(package, kind, claim),
+            engines: limits.engines,
         },
     )?;
     let mut indexed_evidence = BTreeMap::new();
@@ -4836,6 +4837,8 @@ struct ItemReads<'r> {
     owner: &'r dyn Fn(&OccurrenceKey) -> Option<String>,
     /// The declaration family of an item's claim (FR-507).
     family: &'r dyn Fn(ItemKind, &OccurrenceKey) -> Option<fsl_semantics::check::DeclarationFamily>,
+    /// The engine bounds the caller set, put on each item after its echo.
+    engines: super::EngineBounds,
 }
 
 /// The resolved items of a run, negotiated: the items to analyze, the
@@ -4931,6 +4934,7 @@ fn negotiate_items(
             settled.insert(item.request_index, (None, *record));
             continue;
         }
+        reads.engines.apply_to(&mut item);
         if let Err(refused) = admitted {
             let record = match refused {
                 super::reduction_item::ReductionIssue::UnknownConstraint(name) => {

@@ -917,6 +917,17 @@ impl SolverBudget {
             .ok_or(BudgetRefusal::OutOfDomain(TIME_MEMBER))
     }
 
+    /// The budget with each member the request leaves unset taking the
+    /// caller's bound, held to the largest `PositiveCount` a member carries.
+    #[must_use]
+    pub fn under_caller(self, time_seconds: Option<u64>, steps: Option<u64>) -> Self {
+        let held = |bound: u64| bound.min(MAX_COUNT);
+        Self {
+            time_seconds: self.time_seconds.or_else(|| time_seconds.map(held)),
+            steps: self.steps.or_else(|| steps.map(held)),
+        }
+    }
+
     /// The step budget the request sets.
     pub fn steps(&self) -> Option<u64> {
         self.steps

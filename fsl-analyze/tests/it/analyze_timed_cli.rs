@@ -182,6 +182,37 @@ fn a_timed_item_limit_and_the_zone_setting_are_refused() {
     );
 }
 
+/// FR-255-AC-49 (TC-721): the zone certificate of a timed claim is checked
+/// under the caller's edge bound, which the stop names.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_caller_certificate_edge_bound_stops_the_certificate_check() {
+    let ws = Workspace::new("caller-certificate-edges");
+    let request = request_over(
+        &ws,
+        &rpc_unit(4, &settles("[0 ms, 3 ms]")),
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Settles"}]}),
+    );
+    let silent = crate::analyze_cli_support::analyze_under(&request, &[]);
+    assert_eq!(label(&silent.item(0)), "proved", "{}", silent.document());
+    let run = crate::analyze_cli_support::analyze_under(
+        &request,
+        &[(
+            fsl_foundation::Setting::CertificateCheckMaxCertificateEdges,
+            1,
+        )],
+    );
+    let item = run.item(0);
+    assert_ne!(item["record"]["certification"], "certified", "{item}");
+    assert!(
+        item.to_string()
+            .contains("certificate_check.max_certificate_edges"),
+        "{item}"
+    );
+}
+
 /// QSL-2129: a clock bound of the wrong dimension (a bare number against a
 /// `Time` clock) is refused at check, before any item runs.
 #[trace("TC-1592", "FR-632-AC-1")]

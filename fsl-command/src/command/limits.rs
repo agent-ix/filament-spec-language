@@ -541,6 +541,19 @@ impl SettingLimits for CommandLimits {
                         || self.stage.contains_key(&Setting::MonitorMaxActivations))
             })
             .collect();
+        // `expansion.max_candidates` has no value until set, so the listing
+        // names it at its published default, in one place either way.
+        bounds.retain(|(setting, _)| *setting != Setting::ExpansionMaxCandidates);
+        let candidates = self
+            .stage
+            .get(&Setting::ExpansionMaxCandidates)
+            .copied()
+            .or_else(|| Setting::ExpansionMaxCandidates.default_bound());
+        if self.exposes(Setting::ExpansionMaxCandidates) {
+            if let Some(bound) = candidates {
+                bounds.push((Setting::ExpansionMaxCandidates, bound));
+            }
+        }
         if self.operation == LimitedOperation::Monitor {
             let monitor = self.monitor_limits();
             bounds.extend([
@@ -635,12 +648,9 @@ mod tests {
     }
 
     /// The engine settings `analyze` accepts, and `monitor` beside routed items.
-    /// `expansion.max_candidates` has a default per operation, so no bound is
-    /// reported until it is set.
     fn engine_names() -> Vec<&'static str> {
         ENGINE_SETTINGS
             .iter()
-            .filter(|setting| **setting != Setting::ExpansionMaxCandidates)
             .map(|setting| setting.name())
             .collect()
     }
@@ -727,6 +737,42 @@ mod tests {
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
         assert_eq!(limits.accounting, published.accounting);
+    }
+
+    /// FR-255-AC-49: `analyze` and `monitor` list `expansion.max_candidates`,
+    /// take every engine bound an item reads and refuse `smt_encoding.*`.
+    #[trace("TC-721", "FR-255-AC-49")]
+    #[test]
+    fn analyze_lists_every_engine_setting_it_accepts() {
+        for mut limits in [CommandLimits::analyze(), monitor()] {
+            let listed = names(&limits);
+            for name in [
+                "expansion.max_candidates",
+                "model_check.max_states",
+                "model_check.max_transitions",
+                "model_check.max_automaton_states",
+                "model_check.witness_samples",
+                "model_check.max_walk_steps",
+                "model_check.max_witness_set",
+                "model_check.max_relation_tuples",
+                "model_check.max_live_instances",
+                "model_check.max_store_buffer",
+                "model_check.max_messages",
+                "hybrid.max_solver_steps",
+                "hybrid.max_solver_time",
+                "certificate_check.max_certificate_edges",
+                "certificate_check.max_certificate_bytes",
+                "certificate_check.max_working_bytes",
+            ] {
+                assert!(listed.contains(&name), "{name}");
+            }
+            for setting in [
+                Setting::SmtEncodingMaxConstants,
+                Setting::SmtEncodingMaxCandidates,
+            ] {
+                assert!(limits.set(SettingName::Stage(setting), 1).is_err());
+            }
+        }
     }
 
     /// TC-721 step 11, for the settings exposed today: each accepted setting changes only its own bound.

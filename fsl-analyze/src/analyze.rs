@@ -695,8 +695,23 @@ impl SubjectBinding<'_> {
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 26] = [
+pub const ENGINE_SETTINGS: [Setting; 41] = [
     Setting::ExpansionMaxCandidates,
+    Setting::ModelCheckMaxStates,
+    Setting::ModelCheckMaxTransitions,
+    Setting::ModelCheckMaxAutomatonStates,
+    Setting::ModelCheckWitnessSamples,
+    Setting::ModelCheckMaxWalkSteps,
+    Setting::ModelCheckMaxWitnessSet,
+    Setting::ModelCheckMaxRelationTuples,
+    Setting::ModelCheckMaxLiveInstances,
+    Setting::ModelCheckMaxStoreBuffer,
+    Setting::ModelCheckMaxMessages,
+    Setting::HybridMaxSolverSteps,
+    Setting::HybridMaxSolverTime,
+    Setting::CertificateCheckMaxCertificateEdges,
+    Setting::CertificateCheckMaxCertificateBytes,
+    Setting::CertificateCheckMaxWorkingBytes,
     Setting::ZoneCheckMaxSymbolicStates,
     Setting::ZoneCheckMaxSymbolicTransitions,
     Setting::ZoneCheckMaxAutomatonStates,
@@ -783,17 +798,18 @@ impl EngineBounds {
         })
     }
 
-    /// [`EngineBounds::conflict`] for the `temporal.limits` members, which
-    /// state `zone_check.*` settings only on an item that reads a timed model
-    /// (FR-239 "Budget sources"), so it is judged over the resolved items.
-    /// `selected` is the number of items the caller stated.
+    /// [`EngineBounds::conflict`] for the `temporal` members, judged over the
+    /// resolved items: on an item that reads a timed model `temporal.limits`
+    /// states `zone_check.*` settings (FR-239 "Budget sources"), and on any
+    /// other item `temporal.limits` and `temporal.witness_samples` state
+    /// `model_check.*` settings. `selections` are the items the caller stated.
     #[must_use]
     #[implements("FR-255-AC-25")]
     pub fn timed_conflict(
         &self,
         package: &CheckedPackage,
         binding: &SubjectBinding<'_>,
-        selected: usize,
+        selections: &[document::ItemSelection],
         resolved: &[document::ResolvedItem],
     ) -> Option<(usize, Setting)> {
         resolved.iter().find_map(|item| {
@@ -802,8 +818,11 @@ impl EngineBounds {
             };
             let item = &claim.item;
             let position = item.request_index.get();
-            if position >= selected || !document::claim_timed(package, &item.claim, binding) {
-                return None;
+            let selection = selections.get(position)?;
+            if !document::claim_timed(package, &item.claim, binding) {
+                return self
+                    .explicit_state_stated(selection)
+                    .map(|setting| (position, setting));
             }
             [
                 (item.options.max_states, Setting::ZoneCheckMaxSymbolicStates),
@@ -819,10 +838,61 @@ impl EngineBounds {
         })
     }
 
+    /// The first `model_check.*` setting the caller set that an item over no
+    /// timed model states in its `temporal` member.
+    fn explicit_state_stated(&self, item: &document::ItemSelection) -> Option<Setting> {
+        use Setting as S;
+        let temporal = item.temporal.as_ref()?;
+        let limits = temporal.limits.unwrap_or_default();
+        [
+            (limits.max_states.is_some(), S::ModelCheckMaxStates),
+            (
+                limits.max_transitions.is_some(),
+                S::ModelCheckMaxTransitions,
+            ),
+            (
+                limits.max_automaton_states.is_some(),
+                S::ModelCheckMaxAutomatonStates,
+            ),
+            (
+                temporal.witness_samples.is_some(),
+                S::ModelCheckWitnessSamples,
+            ),
+            (limits.max_walk_steps.is_some(), S::ModelCheckMaxWalkSteps),
+            (limits.max_witness_set.is_some(), S::ModelCheckMaxWitnessSet),
+            (
+                limits.max_relation_tuples.is_some(),
+                S::ModelCheckMaxRelationTuples,
+            ),
+            (
+                limits.max_live_instances.is_some(),
+                S::ModelCheckMaxLiveInstances,
+            ),
+            (
+                limits.max_store_buffer.is_some(),
+                S::ModelCheckMaxStoreBuffer,
+            ),
+            (limits.max_messages.is_some(), S::ModelCheckMaxMessages),
+        ]
+        .into_iter()
+        .find(|(stated, setting)| *stated && self.get(*setting).is_some())
+        .map(|(_, setting)| setting)
+    }
+
     /// The settings `item` states in its own members.
     fn stated(&self, item: &document::ItemSelection) -> Vec<Setting> {
         use Setting as S;
         let mut stated = Vec::new();
+        if let Some(limits) = item.hybrid.as_ref().and_then(|member| member.get("limits")) {
+            for (member, setting) in [
+                ("max_solver_steps", S::HybridMaxSolverSteps),
+                ("max_solver_time", S::HybridMaxSolverTime),
+            ] {
+                if limits.get(member).is_some() {
+                    stated.push(setting);
+                }
+            }
+        }
         if item
             .simulation
             .as_ref()
@@ -869,6 +939,80 @@ impl EngineBounds {
 }
 
 impl EngineBounds {
+    /// Put each bound the caller set on the item that reads it. An item that
+    /// states the same bound itself has already refused the request.
+    pub(crate) fn apply_to(&self, item: &mut ClaimItem) {
+        match &mut item.form {
+            Some(ItemForm::Temporal(form)) => self.apply_to_temporal(form),
+            Some(ItemForm::Hybrid(form)) => {
+                form.limits = form.limits.under_caller(
+                    self.get(Setting::HybridMaxSolverTime),
+                    self.get(Setting::HybridMaxSolverSteps),
+                );
+            }
+            Some(
+                ItemForm::FiniteHyper(_) | ItemForm::Probabilistic(_) | ItemForm::Composition(_),
+            )
+            | None => {}
+        }
+    }
+
+    /// The temporal settings of an item that wrote none, under the caller's
+    /// bounds.
+    pub(crate) fn temporal_item(&self) -> TemporalItem {
+        let mut form = TemporalItem::default();
+        self.apply_to_temporal(&mut form);
+        form
+    }
+
+    /// The `model_check.*` bounds over `form`'s published defaults. A member
+    /// the item set is left as written: over a timed model it states a
+    /// `zone_check.*` bound (FR-239 "Budget sources").
+    fn apply_to_temporal(&self, form: &mut TemporalItem) {
+        use fsl_replay::ModelCheckLimit as Limit;
+        use Setting as S;
+        let narrow = |bound: u64| usize::try_from(bound).unwrap_or(usize::MAX);
+        let written = form.requested_limits.clone();
+        let silent = |setting, limit| self.get(setting).filter(|_| !written.contains(&limit));
+        if let Some(bound) = silent(S::ModelCheckMaxStates, Limit::MaxStates) {
+            form.limits.limits.max_states = narrow(bound);
+        }
+        if let Some(bound) = silent(S::ModelCheckMaxTransitions, Limit::MaxTransitions) {
+            form.limits.limits.max_transitions = narrow(bound);
+        }
+        if let Some(bound) = silent(S::ModelCheckMaxAutomatonStates, Limit::MaxAutomatonStates) {
+            form.limits.max_automaton_states = bound;
+        }
+        if let Some(bound) = silent(S::ModelCheckMaxWitnessSet, Limit::MaxWitnessSet) {
+            form.limits.max_witness_set = bound;
+        }
+        if let Some(bound) = silent(S::ModelCheckMaxRelationTuples, Limit::MaxRelationTuples) {
+            form.limits.max_relation_tuples = bound;
+        }
+        let published = fsl_replay::ModelCheckLimits::default().max_walk_steps;
+        if let Some(bound) = self
+            .get(S::ModelCheckMaxWalkSteps)
+            .filter(|_| form.limits.max_walk_steps == published)
+        {
+            form.limits.max_walk_steps = bound;
+        }
+        if form.witness_samples.is_none() {
+            if let Some(bound) = self.get(S::ModelCheckWitnessSamples) {
+                form.limits.witness_samples = bound;
+                form.witness_samples = Some(bound);
+            }
+        }
+        form.max_live_instances = form
+            .max_live_instances
+            .or_else(|| self.get(S::ModelCheckMaxLiveInstances));
+        form.max_store_buffer = form
+            .max_store_buffer
+            .or_else(|| self.get(S::ModelCheckMaxStoreBuffer));
+        form.max_messages = form
+            .max_messages
+            .or_else(|| self.get(S::ModelCheckMaxMessages));
+    }
+
     /// One analysis item's allowance: every setting at the caller's bound,
     /// else its published default, polling `cancel`. The retained exploration
     /// state of the item draws on it (`analysis.retained_bytes`).

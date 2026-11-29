@@ -942,6 +942,7 @@ fn settle_package_run_inner(
             admit: &admit,
             owner: &owner,
             family: &family,
+            engines: limits.engines,
         },
     )?;
     // QSL-2934: the contract check reads no package yet, so a clause held
@@ -3893,7 +3894,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         | ItemForm::Hybrid(_)
                         | ItemForm::Composition(_),
                     )
-                    | None => super::super::TemporalItem::default(),
+                    | None => self.limits.engines.temporal_item(),
                 };
                 PackageInvariantSubject::new(
                     PackageItemInputs {

@@ -382,6 +382,9 @@ pub struct TemporalItem {
     pub max_store_buffer: Option<u64>,
     /// FR-225's `max_messages`; EN-1's default when absent.
     pub max_messages: Option<u64>,
+    /// The most live instances one activation holds (FSpec FR-428); EN-1's
+    /// default when absent.
+    pub max_live_instances: Option<u64>,
 }
 
 /// FSL FR-1033: a protocol subject as a request binds it (FSpec FR-433's
@@ -426,6 +429,7 @@ impl Default for TemporalItem {
             protocol: None,
             max_store_buffer: None,
             max_messages: None,
+            max_live_instances: None,
         }
     }
 }
@@ -500,6 +504,12 @@ impl ProbabilisticLimits {
                 Self::Statistical(limits)
             }
             Self::Exact(mut limits) => {
+                if let Some(bound) = engines.get(S::CertificateCheckMaxCertificateBytes) {
+                    limits.document.bytes = bound;
+                }
+                if let Some(bound) = engines.get(S::CertificateCheckMaxWorkingBytes) {
+                    limits.document.storage_bytes = bound;
+                }
                 if let Some(bound) = engines.get(S::ExactProbMaxStates) {
                     limits.model.limits.max_states = narrow(bound);
                 }
@@ -1563,7 +1573,7 @@ fn work<'a>(
                     | ItemForm::Hybrid(_)
                     | ItemForm::Composition(_),
                 )
-                | None => TemporalItem::default(),
+                | None => limits.engines.temporal_item(),
             };
             super::invariant_item::invariant_item(
                 analysis,

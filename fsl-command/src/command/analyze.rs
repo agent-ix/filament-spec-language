@@ -1309,7 +1309,7 @@ pub(super) fn settle_items<'u>(
     if let Some(conflict) = routed.limits.engines.timed_conflict(
         package,
         &binding,
-        routed.items.as_ref().map_or(0, Vec::len),
+        routed.items.as_deref().unwrap_or_default(),
         &resolved,
     ) {
         return Err(engine_conflict(conflict));

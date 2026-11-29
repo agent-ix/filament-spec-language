@@ -1486,7 +1486,7 @@ fn every_behavior_result(
         max_store_buffer: form.max_store_buffer,
         max_messages: form.max_messages,
         ignore_memory_constraints: false,
-        max_live_instances: None,
+        max_live_instances: form.max_live_instances,
         limits: form.limits,
     };
     let certificate = fsl_replay::ProtocolCertificateRequest {
@@ -1495,7 +1495,7 @@ fn every_behavior_result(
         item,
         max_store_buffer: form.max_store_buffer,
         max_messages: form.max_messages,
-        max_live_instances: None,
+        max_live_instances: form.max_live_instances,
     };
     let outcome = match crate::model_check::check_protocol(request, cancel) {
         Ok(outcome) => outcome,
