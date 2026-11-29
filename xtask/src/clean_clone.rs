@@ -696,7 +696,7 @@ mod tests {
             outside.to_string_lossy()
         );
         let lock = "version = 4\n\n[[package]]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\ndependencies = [\n \"outside-fixture\",\n]\n\n[[package]]\nname = \"outside-fixture\"\nversion = \"0.1.0\"\n";
-        let repo = scratch_repo(root.path(), &manifest, &lock);
+        let repo = scratch_repo(root.path(), &manifest, lock);
 
         let result = run_at_in(repo.as_os_str(), "HEAD", false, &tmpdir);
 
