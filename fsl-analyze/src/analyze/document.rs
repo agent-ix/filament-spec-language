@@ -22,7 +22,8 @@ use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, TerminalRecord, TerminalValue,
+    CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, SmtCrossCheckTool,
+    TerminalRecord, TerminalValue,
 };
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::Disposition;
@@ -1882,9 +1883,7 @@ fn refinement_operation_contract_occurrences(
             .is_some_and(|occurrence| occurrence.node() == node)
     })?;
     if refinement.proof_eligible() {
-        Some(operation_contract_simulation_occurrences(
-            node, refinement,
-        ))
+        Some(operation_contract_simulation_occurrences(node, refinement))
     } else {
         refinement
             .requirement_occurrence()
@@ -1902,11 +1901,7 @@ fn operation_contract_simulation_occurrences(
 ) -> Vec<OccurrenceKey> {
     generated_operation_contract_occurrences(
         owner,
-        (0..=refinement.steps().count()).filter_map(|ordinal| {
-            u64::try_from(ordinal)
-                .ok()
-                .map(|ordinal| ("generated", ordinal))
-        }),
+        (0..=refinement.steps().count()).filter_map(|ordinal| u64::try_from(ordinal).ok()),
     )
 }
 
@@ -1947,18 +1942,16 @@ fn package_operation_contract_simulation_occurrences(
         .filter(|occurrence| {
             occurrence.role == filament_contract_model::CheckedOccurrenceRole::Generated
         })
-        .map(|occurrence| ("generated", occurrence.ordinal))
+        .map(|occurrence| occurrence.ordinal)
         .collect();
     if generated.is_empty() {
-        return Some(vec![
-            OccurrenceKey::new(
-                owner,
-                filament_exact::Origin::new(
-                    filament_exact::Role::new("declaration"),
-                    declaration_ordinal,
-                ),
+        return Some(vec![OccurrenceKey::new(
+            owner,
+            filament_exact::Origin::new(
+                filament_exact::Role::new("declaration"),
+                declaration_ordinal,
             ),
-        ]);
+        )]);
     }
     let filament_contract_model::CheckedTerm::Refinement { steps, .. } =
         package.package().term(declaration)?
@@ -1966,11 +1959,7 @@ fn package_operation_contract_simulation_occurrences(
         return None;
     };
     let expected: Vec<_> = (0..=steps.len())
-        .filter_map(|ordinal| {
-            u64::try_from(ordinal)
-                .ok()
-                .map(|ordinal| ("generated", ordinal))
-        })
+        .filter_map(|ordinal| u64::try_from(ordinal).ok())
         .collect();
     if generated != expected {
         return None;
@@ -1979,14 +1968,13 @@ fn package_operation_contract_simulation_occurrences(
 }
 
 #[implements("FR-940-AC-54")]
-fn generated_operation_contract_occurrences<'a>(
+fn generated_operation_contract_occurrences(
     owner: &filament_exact::NodeKey,
-    occurrences: impl IntoIterator<Item = (&'a str, u64)>,
+    ordinals: impl IntoIterator<Item = u64>,
 ) -> Vec<OccurrenceKey> {
-    let mut generated: Vec<_> = occurrences
+    let mut generated: Vec<_> = ordinals
         .into_iter()
-        .filter(|(role, _)| *role == "generated")
-        .map(|(_, ordinal)| {
+        .map(|ordinal| {
             OccurrenceKey::new(
                 owner.clone(),
                 filament_exact::Origin::new(filament_exact::Role::new("generated"), ordinal),
@@ -4527,7 +4515,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
             CrossCheckRun::Absent { tool } => tool,
         });
         if let Some(tool) = tool {
-            if tool != "z3" {
+            if SmtCrossCheckTool::from_name(tool).is_none() {
                 return Err(TemporalSmtOutcomeRefusal::UnexpectedCrossCheckTool {
                     request_index: *index,
                     tool: tool.clone(),
@@ -4793,7 +4781,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
             .first()
             .cloned()
             .unwrap_or_else(|| CrossCheckRun::Absent {
-                tool: "z3".to_owned(),
+                tool: SmtCrossCheckTool::Z3.name().to_owned(),
             });
         record = record.with_cross_check(run).map_err(|refused| {
             if let Some(status) = evidence.non_proof_status() {

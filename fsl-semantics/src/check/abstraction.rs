@@ -755,8 +755,9 @@ impl CheckedGraph {
                         defect,
                     ));
                 }
-                let receiver_valid = form.receiver.text == "self"
-                    || super::identifier_defect(&form.receiver.text).is_none();
+                let receiver_valid =
+                    matches!(receiver_of(&form.receiver.text), RustReceiver::SelfValue)
+                        || super::identifier_defect(&form.receiver.text).is_none();
                 if !receiver_valid {
                     return Err(invalid_rust_spelling(
                         abstraction_key.clone(),
