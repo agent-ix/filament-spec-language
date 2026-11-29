@@ -450,7 +450,6 @@ pub enum AbstractionRefusal {
 impl AbstractionRefusal {
     /// A relation with no nodes: the one mapping of `reason`, for `check` and
     /// for a binding.
-    #[implements("FR-306-AC-6")]
     pub(super) fn of_nodes(reason: AbstractionNodeRefusal) -> Self {
         match classify_node_refusal(reason) {
             Err(fault) => Self::Internal(fault),
