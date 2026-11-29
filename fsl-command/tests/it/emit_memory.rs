@@ -16,6 +16,8 @@ use serde_json::{json, Value};
 struct PhaseStats {
     active: Vec<(fsl_package::test_support::S4Phase, Instant)>,
     elapsed: Vec<(fsl_package::test_support::S4Phase, u128)>,
+    operand_node_buffer_bytes: u64,
+    operand_node_buffer_max: usize,
 }
 
 impl PhaseStats {
@@ -36,6 +38,10 @@ impl PhaseStats {
             | Event::DocumentNodeDiagnostics(_)
             | Event::RetainedCounts(_)
             | Event::TypedGraph(_, _) => {}
+            Event::OperandNodeBuffer(bytes) => {
+                self.operand_node_buffer_bytes += bytes as u64;
+                self.operand_node_buffer_max = self.operand_node_buffer_max.max(bytes);
+            }
         }
     }
 
@@ -369,13 +375,15 @@ fn measure_redefinition(links: usize) {
     let correspondence_bytes = correspondence_member_wire_bytes(outcome.package_bytes());
     let peak_rss = peak_rss_kib();
     eprintln!(
-        "QSL3644_EMIT_MEASURE links={links} output_bytes={output_bytes} peak_rss_kib={peak_rss:?} node_bytes={node_bytes:?} correspondence={{rows:{},type_table_entries:{},type_table_bytes:{},member_type_ref_bytes:{},member_value_bytes:{},member_object_and_separators:{}}} longest_phase={:?}",
+        "QSL3644_EMIT_MEASURE links={links} output_bytes={output_bytes} peak_rss_kib={peak_rss:?} node_bytes={node_bytes:?} correspondence={{rows:{},type_table_entries:{},type_table_bytes:{},member_type_ref_bytes:{},member_value_bytes:{},member_object_and_separators:{}}} operand_node_buffers={{total_bytes:{},max_bytes:{}}} longest_phase={:?}",
         correspondence_bytes.rows,
         correspondence_bytes.type_table_entries,
         correspondence_bytes.type_table_bytes,
         correspondence_bytes.type_ref,
         correspondence_bytes.value,
         correspondence_bytes.object_and_separators,
+        stats.operand_node_buffer_bytes,
+        stats.operand_node_buffer_max,
         stats.longest_phase(),
     );
 }

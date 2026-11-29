@@ -20,14 +20,14 @@ use filament_contract_model::{
     CheckedAbstractionParameter, CheckedAbstractionPopulation, CheckedArtifactRef,
     CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
     CheckedCompositionComponent, CheckedCompositionPremise, CheckedDeclaration,
-    CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencySelection,
-    CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId, CheckedEnvironmentEntry,
-    CheckedEnvironmentSupplies, CheckedFairnessGranularity, CheckedFairnessKind,
-    CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification, CheckedGuaranteeMeasure,
-    CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
-    CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
-    CheckedOperationAnchorBody, CheckedOriginalDeclarationId, CheckedPackageEvidence,
-    CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
+    CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencyOperand,
+    CheckedDependencySelection, CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId,
+    CheckedEnvironmentEntry, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
+    CheckedFairnessKind, CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification,
+    CheckedGuaranteeMeasure, CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind,
+    CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedOperandEntry, CheckedOperationAnchorBody, CheckedOriginalDeclarationId,
+    CheckedPackageEvidence, CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
@@ -204,6 +204,7 @@ pub enum EmitProbeEvent<'a> {
     PhaseFinished(S4Phase),
     RetainedCounts(S4RetainedCounts),
     TypedGraph(&'a [CheckedSemanticNodeV2], &'a [CheckedSourceMapEntry]),
+    OperandNodeBuffer(usize),
 }
 
 /// The diagnostics catalog the package's (empty) diagnostics are qualified
@@ -11349,6 +11350,9 @@ fn reachable_ids(node: &mut CheckedSemanticNodeV2) -> Vec<&mut CheckedNodeId> {
                 ids.extend(supplies.iter_mut().map(|entry| &mut entry.context));
                 environment_ids(environment, &mut ids);
             }
+            CheckedTerm::ModelCorrespondence { literal_types, .. } => {
+                ids.extend(literal_types.iter_mut());
+            }
             _ => {}
         }
     }
@@ -11368,6 +11372,57 @@ fn environment_ids<'a>(
                 CheckedEnvironmentSupplies::Assumption(node) => node,
             }),
     );
+}
+
+/// Model-correspondence members in the FSL emitter carry only scalar values;
+/// its graph references are the literal type table and root fields. Visit those
+/// in canonical object-key order so the large literal body needs no temporary
+/// canonical byte buffer.
+#[implements("FSpec-FR-322-AC-280", "FR-869-AC-10")]
+fn model_correspondence_operand_entries(
+    node: &CheckedSemanticNodeV2,
+) -> Option<Vec<CheckedOperandEntry>> {
+    let CheckedTerm::ModelCorrespondence {
+        literal_types,
+        members,
+    } = &node.body
+    else {
+        return None;
+    };
+    if members
+        .iter()
+        .any(|member| member.value.as_str().is_none() && member.value.number_text().is_none())
+    {
+        return None;
+    }
+
+    use filament_contract_model::CheckedNodePathSegment as Segment;
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    for id in literal_types
+        .iter()
+        .chain(node.dependencies.iter())
+        .chain(std::iter::once(&node.node_id))
+        .chain(node.owner_model.iter())
+        .chain(std::iter::once(&node.semantic_type))
+    {
+        for segment in &id.path {
+            let entry = match segment {
+                Segment::Index(index) => CheckedOperandEntry::Node(*index),
+                Segment::Dependency { package, node } => {
+                    CheckedOperandEntry::Dependency(CheckedDependencyOperand {
+                        package: package.clone(),
+                        node: *node,
+                    })
+                }
+                _ => continue,
+            };
+            if seen.insert(entry.clone()) {
+                entries.push(entry);
+            }
+        }
+    }
+    Some(entries)
 }
 
 /// Write every node-held operand of `nodes` as an operand slot (FR-322): slot
@@ -11395,16 +11450,27 @@ fn write_operand_slots_with_probe(
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let mut rows = Vec::with_capacity(nodes.len());
     for node in nodes.iter_mut() {
-        let bytes = quire_canonical::to_vec(&*node, limits.canonical())?;
-        let mut row: Vec<CheckedOperandEntry> = Vec::new();
-        let mut slots = HashMap::new();
-        for entry in operand_entries(&bytes, limits)? {
-            if let std::collections::hash_map::Entry::Vacant(vacant) = slots.entry(entry.clone()) {
-                vacant
-                    .insert(u64::try_from(row.len()).map_err(|_| EmitRefusal::SourceMapInvariant)?);
-                row.push(entry);
-            }
-        }
+        let row = if let Some(entries) = model_correspondence_operand_entries(node) {
+            probe.event(EmitProbeEvent::OperandNodeBuffer(0));
+            entries
+        } else {
+            let bytes = quire_canonical::to_vec(&*node, limits.canonical())?;
+            probe.event(EmitProbeEvent::OperandNodeBuffer(bytes.len()));
+            let mut seen = HashSet::new();
+            operand_entries(&bytes, limits)?
+                .into_iter()
+                .filter(|entry| seen.insert(entry.clone()))
+                .collect()
+        };
+        let slots = row
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(slot, entry)| {
+                let slot = u64::try_from(slot).map_err(|_| EmitRefusal::SourceMapInvariant)?;
+                Ok((entry, slot))
+            })
+            .collect::<Result<HashMap<_, _>, EmitRefusal>>()?;
         let mut changes = BTreeMap::new();
         for id in reachable_ids(node) {
             let old = id.clone();

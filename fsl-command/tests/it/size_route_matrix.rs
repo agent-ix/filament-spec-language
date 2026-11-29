@@ -69,7 +69,7 @@ impl ProbeStats {
                     *target = target.saturating_add(elapsed);
                 }
             }
-            E::TypedGraph(_, _) => {}
+            E::TypedGraph(_, _) | E::OperandNodeBuffer(_) => {}
         }
     }
 }
