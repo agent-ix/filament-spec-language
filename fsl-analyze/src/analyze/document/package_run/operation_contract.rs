@@ -4,20 +4,77 @@
 use std::collections::BTreeSet;
 
 use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedTerm};
-use fsl_eval::simulation::model::ModelRelationDescriptor;
+use fsl_eval::simulation::model::{ModelRelationDescriptor, PackageModelInput};
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{AnalysisView, BarePackage, PackageModelRelationForm};
-use fsl_replay::contract_check::{ContractClaim, ContractSelection};
+use fsl_replay::contract_check::{
+    ContractClaim, ContractOperationIdentity, ContractSelection, ContractSimulationInput,
+};
+use fsl_replay::{PackageRefinement, RefinementRead, RefinementWorld};
+use fsl_route::request::ExtentClassification;
+use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 /// The generated relation code claim, selected from admitted owner facts.
-pub(super) struct PackageOperationContractInput {
-    claim: Result<ContractClaim, ContractSelection>,
-    relation: ModelRelationDescriptor,
-    form: PackageModelRelationForm,
+pub(super) enum PackageOperationContractInput<'a> {
+    Relation {
+        claim: Result<ContractClaim, ContractSelection>,
+        relation: ModelRelationDescriptor,
+        form: PackageModelRelationForm,
+    },
+    NotStepSimulatable(ContractClaim),
+    Simulation {
+        claim: Result<ContractClaim, ContractSelection>,
+        simulation: Box<dyn ContractSimulationInput + 'a>,
+        extent: ExtentClassification,
+    },
 }
 
-impl PackageOperationContractInput {
+pub(crate) struct PackageSimulationInput<'r, 'p> {
+    refinement: PackageRefinement<'r>,
+    input: &'r PackageModelInput<'p>,
+    abstract_initial: Vec<DocumentRef>,
+}
+
+impl ContractSimulationInput for PackageSimulationInput<'_, '_> {
+    #[implements("FR-940-AC-54")]
+    fn refinement(&self) -> &dyn RefinementRead {
+        &self.refinement
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn proof_eligible(&self) -> bool {
+        true
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn operation(&self, row: usize) -> Option<ContractOperationIdentity> {
+        self.refinement.operation_identity(row)
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn world(&self) -> &dyn RefinementWorld {
+        self.input
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn abstract_initial(&self) -> &[DocumentRef] {
+        &self.abstract_initial
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn typed_value_json(&self, value: &filament_exact::Value) -> Option<serde_json::Value> {
+        let input = self.input.input();
+        fsl_eval::simulation::model::typed_value_json(
+            value,
+            input.types,
+            input.variant_types,
+            input.enums,
+        )
+    }
+}
+
+impl<'a> PackageOperationContractInput<'a> {
     /// Build a relation claim from its package-owned body, operations and bindings.
     #[implements("FR-940-AC-53")]
     pub(super) fn relation(
@@ -106,7 +163,7 @@ impl PackageOperationContractInput {
             };
             execution.implementation.is_some() && bindings.binds_frame(context, name)
         });
-        Ok(Self {
+        Ok(Self::Relation {
             claim: ContractClaim::package_step_relation(claim, all_executions_bound),
             relation,
             form: form.clone(),
@@ -114,9 +171,86 @@ impl PackageOperationContractInput {
     }
 
     #[implements("FR-940-AC-53")]
-    pub(super) fn claim(self) -> Result<ContractClaim, ContractSelection> {
-        debug_assert_eq!(self.form.occurrence(), self.relation.occurrence());
-        self.claim
+    #[implements("FR-940-AC-54")]
+    #[implements("FR-940-AC-55")]
+    pub(super) fn into_parts(
+        self,
+    ) -> (
+        Result<ContractClaim, ContractSelection>,
+        Option<Box<dyn ContractSimulationInput + 'a>>,
+    ) {
+        match self {
+            Self::Relation {
+                claim,
+                relation,
+                form,
+            } => {
+                debug_assert_eq!(form.occurrence(), relation.occurrence());
+                (claim, None)
+            }
+            Self::NotStepSimulatable(claim) => (Ok(claim), None),
+            Self::Simulation {
+                claim, simulation, ..
+            } => (claim, Some(simulation)),
+        }
+    }
+
+    #[implements("FR-940-AC-54")]
+    pub(super) fn extent(&self) -> Option<ExtentClassification> {
+        match self {
+            Self::Simulation { extent, .. } => Some(*extent),
+            Self::Relation { .. } | Self::NotStepSimulatable(_) => None,
+        }
+    }
+
+    #[implements("FR-940-AC-55")]
+    pub(super) fn not_step_simulatable(claim: OccurrenceKey) -> Self {
+        Self::NotStepSimulatable(ContractClaim::not_step_simulable(claim))
+    }
+
+    #[implements("FR-940-AC-54")]
+    pub(super) fn simulation(
+        package: &'a BarePackage<'_>,
+        input: &'a PackageModelInput<'_>,
+        declaration: &CheckedNodeId,
+        occurrence: OccurrenceKey,
+        abstract_initial: Vec<DocumentRef>,
+        position_limit: u64,
+    ) -> Result<Self, &'static str> {
+        if occurrence.origin().role().as_str() != "generated"
+            || package.node_key(declaration).as_ref() != Some(occurrence.node())
+        {
+            return Err("generated refinement occurrence identity");
+        }
+        if !std::ptr::eq(input.package(), package) {
+            return Err("refinement model input owner");
+        }
+        let view = package
+            .operation_contract_refinement_view(declaration)
+            .map_err(|_| "admitted refinement view")?;
+        let refinement =
+            PackageRefinement::read_with_position_limit(view, package, input, position_limit)
+                .map_err(|_| "admitted package refinement")?;
+        let ordinal = usize::try_from(occurrence.origin().ordinal())
+            .map_err(|_| "generated refinement ordinal")?;
+        if ordinal > refinement.steps().count() {
+            return Err("generated refinement ordinal is outside its step family");
+        }
+        let extent = refinement
+            .simulation_extent(ordinal)
+            .ok_or_else(|| "generated refinement extent")?;
+        let extent = ExtentClassification::of(extent);
+        let claim = ContractClaim::package_simulation(occurrence);
+        let simulation: Box<dyn ContractSimulationInput + 'a> = Box::new(PackageSimulationInput {
+            refinement,
+            input,
+            abstract_initial,
+        });
+        Ok(Self::Simulation {
+            claim,
+            simulation,
+            extent,
+        })
     }
 }
 

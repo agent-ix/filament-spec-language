@@ -35,6 +35,7 @@ use crate::model::observation::{
     Observation, ObservationLimits, PathStep, SelectedAnchor,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::node::EndSide;
 
 /// One complete, closed population state: for each population, its objects
 /// by declared key.
@@ -1087,6 +1088,24 @@ impl StateModel {
         crate::check::state_clause::population_of(&models, object, &self.types)
     }
 
+    /// The canonical wire key of an admitted population domain.
+    #[implements("FR-940-AC-54")]
+    pub fn population_domain_key(
+        &self,
+        population: &crate::check::PopulationDomain,
+    ) -> Option<fsl_foundation::bound::DomainKey> {
+        let member = self.type_key(population.object())?;
+        let member_type = self.views.iter().find_map(|view| {
+            crate::check::lowering::AdmittedModel::from_view(&view.view)
+                .model_node_key(member)
+        })?;
+        let ordinal = u32::try_from(population.ordinal).ok()?;
+        Some(fsl_foundation::bound::DomainKey::Population {
+            member_type,
+            ordinal,
+        })
+    }
+
     /// FR-940: the population domains of the selected domain packages whose
     /// member types overlap `object`, as S3 reads them for a temporal
     /// clause's claim over `object` (FR-336), before the unit's authored
@@ -1400,6 +1419,31 @@ impl StateModel {
         self.views
             .iter()
             .find_map(|view| view.view.type_identities().get(key).cloned())
+    }
+
+    /// The object type at `side` of an admitted model relationship.
+    #[implements("FR-940-AC-54")]
+    pub fn relationship_end_object(
+        &self,
+        relationship: &DeclarationKey,
+        side: EndSide,
+    ) -> Option<EffectiveId> {
+        self.views.iter().find_map(|view| {
+            let record = view
+                .view
+                .domain_package()
+                .records
+                .iter()
+                .find_map(|record| (record.key() == relationship).then_some(record))?;
+            let DomainPackageRecord::Relationship(record) = record else {
+                return None;
+            };
+            let end = match side {
+                EndSide::Source => &record.source,
+                EndSide::Target => &record.target,
+            };
+            self.type_identity(&end.type_identity)
+        })
     }
 
     /// Borrow an admitted type identity, charging each model-index visit and

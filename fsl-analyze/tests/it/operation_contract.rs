@@ -56,7 +56,8 @@ fn clause(world: &World, name: &str) -> OccurrenceKey {
 
 fn run(world: &World, claim: &OccurrenceKey, max_cases: Option<u64>) -> AnalyzeRecord {
     let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: world.subject(&["a"], UNLIMITED).simulation,
         abstract_subject: None,
@@ -103,7 +104,8 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     let baseline = run(&world, &claim, None);
 
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: world.subject(&["a"], UNLIMITED).simulation,
         abstract_subject: None,
@@ -554,7 +556,8 @@ mod simulation {
 
     fn run(world: &Cas, claim: &OccurrenceKey) -> AnalyzeRecord {
         let request = select_contract(world.package(), claim).map(|selected| ContractRequest {
-            package: world.package(),
+            package: Some(world.package()),
+            input: None,
             claim: selected,
             subject: world.concrete_request(UNLIMITED),
             abstract_subject: Some(AbstractSubject {
@@ -1032,7 +1035,8 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         keys: vec!["l".to_owned()],
     });
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: ModelSimulationRequest {
             snapshots: &snapshots,

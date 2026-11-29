@@ -84,6 +84,17 @@ pub trait AnalysisView: sealed::Sealed {
         crate::refinement_view::refinement_view(self.package(), node)
     }
 
+    /// Read the admitted refinement facts required by operation-contract
+    /// simulation. Fairness rows are intentionally outside this obligation's
+    /// input; other unsupported refinement forms remain refused.
+    #[implements("FR-940-AC-54")]
+    fn operation_contract_refinement_view<'p>(
+        &'p self,
+        node: &CheckedNodeId,
+    ) -> Result<crate::RefinementView<'p>, crate::RefinementViewRefusal> {
+        crate::refinement_view::operation_contract_refinement_view(self.package(), node)
+    }
+
     /// The package's identity: its admitted `name()`, which the strict
     /// reader keeps nonempty (FR-940 `identity`).
     fn identity(&self) -> &LibraryName;
