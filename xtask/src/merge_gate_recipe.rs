@@ -2538,9 +2538,9 @@ fn add_declaring_targets(
                     .split_once("::")
                     .map(|(top_level, _)| top_level)
                     .filter(|top_level| {
-                        walk.files.iter().any(|file| {
-                            file.name == *top_level && !file.tests.is_empty()
-                        })
+                        walk.files
+                            .iter()
+                            .any(|file| file.name == *top_level && !file.tests.is_empty())
                     }),
             };
             match scope {
@@ -4489,7 +4489,10 @@ mod tests {
         let recipe = plan(workspace_root(), &["fsl-semantics/tests/support/tc1070.rs"]);
         let runs = integration_runs(&recipe, "fsl-eval");
         assert!(runs.contains(&pair("it", "protocol_over")), "{runs:?}");
-        assert!(!runs.contains(&pair("it", "protocol_over::tc1070")), "{runs:?}");
+        assert!(
+            !runs.contains(&pair("it", "protocol_over::tc1070")),
+            "{runs:?}"
+        );
     }
 
     #[test]
