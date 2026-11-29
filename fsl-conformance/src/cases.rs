@@ -13,229 +13,6 @@ use crate::matrix::{
     Verb, WorkingDirectory,
 };
 
-#[cfg(test)]
-mod differential_route_tests {
-    use super::{case, LINK, LINK_SUBJECT};
-    use crate::differential::{
-        run_differential, DifferentialLimits, DifferentialReport, GeneratedModel, NamedRoute,
-        RouteResult,
-    };
-    use crate::matrix::{
-        AnalyzeInput, Cancellation, CaseInput, EngineItem, Input, MatrixCell, OutcomeKind, Verb,
-    };
-    use crate::{run_case, Report};
-    use filament_exact::{Integer, Rational};
-    use filament_semantic_value::catalog::Category;
-    use fsl_analyze::analyze::DeadlineSupply;
-    use ix_trace_rs::trace;
-
-    const SEED: u64 = 0x5145_4C2D_3334_3534;
-
-    fn generated_link_models() -> impl Iterator<Item = GeneratedModel> {
-        (0..6_u64).map(|index| {
-            let mut source = std::str::from_utf8(LINK.bytes)
-                .expect("the checked fixture is UTF-8")
-                .to_owned();
-            let fail_a = ((SEED ^ index.wrapping_mul(0x9E37_79B9)) % 3) + 1;
-            source = source.replace(
-                "true: 1, false: 9",
-                &format!("true: {fail_a}, false: {}", 10 - fail_a),
-            );
-            source.push_str(
-                "\nprobabilistic GeneratedStat using ev on M over (m: M::Msg) under Even on origin \
-                 with alpha 0.01, beta 0.01, indifference 0.01 \
-                 { probability >= 0.8 [ eventually[0,2] holds(m.delivered) ] }\n\
-                 probabilistic GeneratedExact using ev on M over (m: M::Msg) under Even on origin \
-                 { probability >= 0.8 [ eventually[0,2] holds(m.delivered) ] }\n",
-            );
-            GeneratedModel {
-                seed: SEED,
-                index,
-                source: source.into_bytes(),
-            }
-        })
-    }
-
-    #[derive(Clone, Debug, Eq, PartialEq)]
-    enum ProbabilityEvidence {
-        Sampled {
-            decision: bool,
-            lower: Rational,
-            upper: Rational,
-        },
-        Exact {
-            decision: bool,
-            value: Rational,
-        },
-    }
-
-    #[derive(Clone, Debug, Eq, PartialEq)]
-    struct ProbabilityObservation {
-        category: String,
-        exit_code: u8,
-        evidence: ProbabilityEvidence,
-    }
-
-    fn rational(value: &serde_json::Value) -> Option<Rational> {
-        let numerator = value["numerator"].as_str()?.parse::<Integer>().ok()?;
-        let denominator = value["denominator"].as_str()?.parse::<Integer>().ok()?;
-        Rational::new(numerator, denominator).ok()
-    }
-
-    fn route(
-        model: &GeneratedModel,
-        item: EngineItem,
-    ) -> RouteResult<ProbabilityObservation, String> {
-        let source = Box::leak(model.source.clone().into_boxed_slice());
-        let mut subject = LINK_SUBJECT;
-        subject.unit = Input {
-            file_name: "generated-link.native",
-            bytes: source,
-        };
-        let MatrixCell::Case(mut case) = case(
-            Verb::Analyze,
-            OutcomeKind::Success,
-            CaseInput::Analyze(AnalyzeInput::Engine {
-                subject,
-                item,
-                deadline: DeadlineSupply::Unbounded,
-            }),
-            Cancellation::None,
-            Category::Success,
-            0,
-        ) else {
-            unreachable!("case() constructs an applicable matrix case")
-        };
-        case.parameters.statistical_seed = model.seed.wrapping_add(model.index);
-        let outcome = match run_case(&case) {
-            Ok(outcome) => outcome,
-            Err(error) => return RouteResult::NonDecision(format!("case-error:{error}")),
-        };
-        let category = format!("{:?}", outcome.category());
-        let exit_code = outcome.exit_code();
-        let Report::Document(document) = outcome.report() else {
-            return RouteResult::NonDecision("unexpected-item-report".to_owned());
-        };
-        let wire = match serde_json::to_value(document.as_ref()) {
-            Ok(wire) => wire,
-            Err(error) => return RouteResult::NonDecision(format!("serialization:{error}")),
-        };
-        let item = &wire["items"][0];
-        let observation = if item["result"] == "measured" {
-            let decision = match item["verdict"]["decision"]["type"].as_str() {
-                Some("accepted") => true,
-                Some("rejected") => false,
-                _ => return RouteResult::NonDecision(format!("unclassified-sample:{item}")),
-            };
-            let Some(lower) = rational(&item["verdict"]["interval"]["lower"]) else {
-                return RouteResult::NonDecision(format!("sample-without-lower-bound:{item}"));
-            };
-            let Some(upper) = rational(&item["verdict"]["interval"]["upper"]) else {
-                return RouteResult::NonDecision(format!("sample-without-upper-bound:{item}"));
-            };
-            ProbabilityEvidence::Sampled {
-                decision,
-                lower,
-                upper,
-            }
-        } else {
-            let decision = match item["result"].as_str() {
-                Some("proved") => true,
-                Some("disproved") => false,
-                _ => return RouteResult::NonDecision(format!("unclassified-exact:{item}")),
-            };
-            let Some(value) = rational(&item["basis"]["entries"][0]["value"]["value"]) else {
-                return RouteResult::NonDecision(format!("exact-without-value:{item}"));
-            };
-            ProbabilityEvidence::Exact { decision, value }
-        };
-        RouteResult::Decided(ProbabilityObservation {
-            category,
-            exit_code,
-            evidence: observation,
-        })
-    }
-
-    /// TC-3211: generated decided samples must contain the exact route value
-    /// within their reported confidence interval, with matching decisions.
-    #[trace("TC-3211")]
-    #[test]
-    fn generated_sampler_and_exact_routes_agree() {
-        let report: DifferentialReport<ProbabilityObservation, String> = run_differential(
-            generated_link_models(),
-            NamedRoute::new("sampler", |model: &GeneratedModel| {
-                route(
-                    model,
-                    EngineItem::Statistical {
-                        claim: "GeneratedStat",
-                    },
-                )
-            }),
-            NamedRoute::new("exact", |model: &GeneratedModel| {
-                route(
-                    model,
-                    EngineItem::Exact {
-                        claim: "GeneratedExact",
-                    },
-                )
-            }),
-            |sampled, exact| {
-                sampled.category == exact.category
-                    && sampled.exit_code == exact.exit_code
-                    && match (&sampled.evidence, &exact.evidence) {
-                        (
-                            ProbabilityEvidence::Sampled {
-                                decision: sampled_decision,
-                                lower,
-                                upper,
-                            },
-                            ProbabilityEvidence::Exact {
-                                decision: exact_decision,
-                                value,
-                            },
-                        ) => sampled_decision == exact_decision && lower <= value && value <= upper,
-                        _ => false,
-                    }
-            },
-            DifferentialLimits {
-                max_models: 6,
-                max_retained: 6,
-            },
-        );
-        assert_eq!(report.generated, 6);
-        let exclusions: Vec<_> = report
-            .exclusions
-            .iter()
-            .map(|exclusion| {
-                (
-                    exclusion.model.seed,
-                    exclusion.model.index,
-                    exclusion.left.as_deref(),
-                    exclusion.right.as_deref(),
-                )
-            })
-            .collect();
-        assert!(
-            report.comparable > 0,
-            "at least one pair must decide; exclusions: {exclusions:?}"
-        );
-        let findings: Vec<_> = report
-            .findings
-            .iter()
-            .map(|finding| {
-                (
-                    finding.model.seed,
-                    finding.model.index,
-                    String::from_utf8_lossy(&finding.model.source),
-                    &finding.left,
-                    &finding.right,
-                )
-            })
-            .collect();
-        assert_eq!(report.disagreements, 0, "generated findings: {findings:?}");
-    }
-}
-
 /// Ample accounting for every fixture of the matrix.
 const AMPLE: ScalarLimits = ScalarLimits {
     integer_bits: 1 << 20,
@@ -1031,5 +808,227 @@ pub fn task_set_case() -> MatrixCase {
         working_directory: WorkingDirectory::NewEmpty,
         expected_category: Category::Success,
         expected_exit: 0,
+    }
+}
+#[cfg(test)]
+mod differential_route_tests {
+    use super::{case, LINK, LINK_SUBJECT};
+    use crate::differential::{
+        run_differential, DifferentialLimits, DifferentialReport, GeneratedModel, NamedRoute,
+        RouteResult,
+    };
+    use crate::matrix::{
+        AnalyzeInput, Cancellation, CaseInput, EngineItem, Input, MatrixCell, OutcomeKind, Verb,
+    };
+    use crate::{run_case, Report};
+    use filament_exact::{Integer, Rational};
+    use filament_semantic_value::catalog::Category;
+    use fsl_analyze::analyze::DeadlineSupply;
+    use ix_trace_rs::trace;
+
+    const SEED: u64 = 0x5145_4C2D_3334_3534;
+
+    fn generated_link_models() -> impl Iterator<Item = GeneratedModel> {
+        (0..6_u64).map(|index| {
+            let mut source = std::str::from_utf8(LINK.bytes)
+                .expect("the checked fixture is UTF-8")
+                .to_owned();
+            let fail_a = ((SEED ^ index.wrapping_mul(0x9E37_79B9)) % 3) + 1;
+            source = source.replace(
+                "true: 1, false: 9",
+                &format!("true: {fail_a}, false: {}", 10 - fail_a),
+            );
+            source.push_str(
+                "\nprobabilistic GeneratedStat using ev on M over (m: M::Msg) under Even on origin \
+                 with alpha 0.01, beta 0.01, indifference 0.01 \
+                 { probability >= 0.8 [ eventually[0,2] holds(m.delivered) ] }\n\
+                 probabilistic GeneratedExact using ev on M over (m: M::Msg) under Even on origin \
+                 { probability >= 0.8 [ eventually[0,2] holds(m.delivered) ] }\n",
+            );
+            GeneratedModel {
+                seed: SEED,
+                index,
+                source: source.into_bytes(),
+            }
+        })
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    enum ProbabilityEvidence {
+        Sampled {
+            decision: bool,
+            lower: Rational,
+            upper: Rational,
+        },
+        Exact {
+            decision: bool,
+            value: Rational,
+        },
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct ProbabilityObservation {
+        category: String,
+        exit_code: u8,
+        evidence: ProbabilityEvidence,
+    }
+
+    fn rational(value: &serde_json::Value) -> Option<Rational> {
+        let numerator = value["numerator"].as_str()?.parse::<Integer>().ok()?;
+        let denominator = value["denominator"].as_str()?.parse::<Integer>().ok()?;
+        Rational::new(numerator, denominator).ok()
+    }
+
+    fn route(
+        model: &GeneratedModel,
+        item: EngineItem,
+    ) -> RouteResult<ProbabilityObservation, String> {
+        let source = Box::leak(model.source.clone().into_boxed_slice());
+        let mut subject = LINK_SUBJECT;
+        subject.unit = Input {
+            file_name: "generated-link.native",
+            bytes: source,
+        };
+        let MatrixCell::Case(mut case) = case(
+            Verb::Analyze,
+            OutcomeKind::Success,
+            CaseInput::Analyze(AnalyzeInput::Engine {
+                subject,
+                item,
+                deadline: DeadlineSupply::Unbounded,
+            }),
+            Cancellation::None,
+            Category::Success,
+            0,
+        ) else {
+            unreachable!("case() constructs an applicable matrix case")
+        };
+        case.parameters.statistical_seed = model.seed.wrapping_add(model.index);
+        let outcome = match run_case(&case) {
+            Ok(outcome) => outcome,
+            Err(error) => return RouteResult::NonDecision(format!("case-error:{error}")),
+        };
+        let category = format!("{:?}", outcome.category());
+        let exit_code = outcome.exit_code();
+        let Report::Document(document) = outcome.report() else {
+            return RouteResult::NonDecision("unexpected-item-report".to_owned());
+        };
+        let wire = match serde_json::to_value(document.as_ref()) {
+            Ok(wire) => wire,
+            Err(error) => return RouteResult::NonDecision(format!("serialization:{error}")),
+        };
+        let item = &wire["items"][0];
+        let observation = if item["result"] == "measured" {
+            let decision = match item["verdict"]["decision"]["type"].as_str() {
+                Some("accepted") => true,
+                Some("rejected") => false,
+                _ => return RouteResult::NonDecision(format!("unclassified-sample:{item}")),
+            };
+            let Some(lower) = rational(&item["verdict"]["interval"]["lower"]) else {
+                return RouteResult::NonDecision(format!("sample-without-lower-bound:{item}"));
+            };
+            let Some(upper) = rational(&item["verdict"]["interval"]["upper"]) else {
+                return RouteResult::NonDecision(format!("sample-without-upper-bound:{item}"));
+            };
+            ProbabilityEvidence::Sampled {
+                decision,
+                lower,
+                upper,
+            }
+        } else {
+            let decision = match item["result"].as_str() {
+                Some("proved") => true,
+                Some("disproved") => false,
+                _ => return RouteResult::NonDecision(format!("unclassified-exact:{item}")),
+            };
+            let Some(value) = rational(&item["basis"]["entries"][0]["value"]["value"]) else {
+                return RouteResult::NonDecision(format!("exact-without-value:{item}"));
+            };
+            ProbabilityEvidence::Exact { decision, value }
+        };
+        RouteResult::Decided(ProbabilityObservation {
+            category,
+            exit_code,
+            evidence: observation,
+        })
+    }
+
+    /// TC-3211: generated decided samples must contain the exact route value
+    /// within their reported confidence interval, with matching decisions.
+    #[trace("TC-3211")]
+    #[test]
+    fn generated_sampler_and_exact_routes_agree() {
+        let report: DifferentialReport<ProbabilityObservation, String> = run_differential(
+            generated_link_models(),
+            NamedRoute::new("sampler", |model: &GeneratedModel| {
+                route(
+                    model,
+                    EngineItem::Statistical {
+                        claim: "GeneratedStat",
+                    },
+                )
+            }),
+            NamedRoute::new("exact", |model: &GeneratedModel| {
+                route(
+                    model,
+                    EngineItem::Exact {
+                        claim: "GeneratedExact",
+                    },
+                )
+            }),
+            |sampled, exact| {
+                sampled.category == exact.category
+                    && sampled.exit_code == exact.exit_code
+                    && match (&sampled.evidence, &exact.evidence) {
+                        (
+                            ProbabilityEvidence::Sampled {
+                                decision: sampled_decision,
+                                lower,
+                                upper,
+                            },
+                            ProbabilityEvidence::Exact {
+                                decision: exact_decision,
+                                value,
+                            },
+                        ) => sampled_decision == exact_decision && lower <= value && value <= upper,
+                        _ => false,
+                    }
+            },
+            DifferentialLimits {
+                max_models: 6,
+                max_retained: 6,
+            },
+        );
+        assert_eq!(report.generated, 6);
+        let exclusions: Vec<_> = report
+            .exclusions
+            .iter()
+            .map(|exclusion| {
+                (
+                    exclusion.model.seed,
+                    exclusion.model.index,
+                    exclusion.left.as_deref(),
+                    exclusion.right.as_deref(),
+                )
+            })
+            .collect();
+        assert!(
+            report.comparable > 0,
+            "at least one pair must decide; exclusions: {exclusions:?}"
+        );
+        let findings: Vec<_> = report
+            .findings
+            .iter()
+            .map(|finding| {
+                (
+                    finding.model.seed,
+                    finding.model.index,
+                    String::from_utf8_lossy(&finding.model.source),
+                    &finding.left,
+                    &finding.right,
+                )
+            })
+            .collect();
+        assert_eq!(report.disagreements, 0, "generated findings: {findings:?}");
     }
 }

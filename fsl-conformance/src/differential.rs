@@ -316,8 +316,8 @@ mod tests {
         assert_eq!(report.findings[0].model.index, 0);
         assert!(!report.findings[0].model.source.is_empty());
         assert_eq!(report.exclusions.len(), 1);
-        assert_eq!(report.exclusions[0].left.as_deref(), Some("incomplete"));
-        assert_eq!(report.exclusions[0].right.as_deref(), Some("unsupported"));
+        assert_eq!(report.exclusions[0].left, Some("incomplete"));
+        assert_eq!(report.exclusions[0].right, Some("unsupported"));
 
         let sampled_exact = run_differential(
             generated_models(31, 1),
