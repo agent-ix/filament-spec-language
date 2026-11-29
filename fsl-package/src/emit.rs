@@ -5887,7 +5887,7 @@ fn emit_checked_protocol_results_impl(
         &ir_decodes,
         selections,
         limits,
-        true,
+        !graph.protocol_order().is_empty(),
         probe,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
@@ -8553,7 +8553,7 @@ fn emit_package_nodes(
     )?;
     // The meter charges the canonical rows that are written below.
     let mut meter = OutputMeter::new(limits);
-    model_correspondence::append(
+    let correspondence_nodes = model_correspondence::append(
         ids,
         graph,
         &regions,
@@ -8669,6 +8669,16 @@ fn emit_package_nodes(
         &foreign,
         probe,
     )?;
+    let correspondence_views_by_id = correspondence_nodes
+        .into_iter()
+        .map(|(key, view)| {
+            emitted_node_ids
+                .get(&key)
+                .cloned()
+                .map(|id| (id, view))
+                .ok_or(EmitRefusal::SourceMapInvariant)
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Index));
     // The source map is complete and is written verbatim into the package, so
     // its canonical bytes are a floor on the package's. Charge them, and each
@@ -8843,10 +8853,77 @@ fn emit_package_nodes(
         .filter(|rows| operation_effects_are_carried(rows, &nodes));
     let operation_body_rows = operation_body_rows(graph, &emitted_node_ids, &nodes);
     let correlation_rows = protocol_correlation_rows(graph, &producer_node_ids, &source_map)?;
+    let streaming_views = nodes
+        .iter()
+        .map(|node| correspondence_views_by_id.get(&node.node_id).copied())
+        .collect::<Vec<_>>();
     let operand_rows = write_operand_slots_with_probe(&mut nodes, limits, probe)?;
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
+    let type_kinds = nodes
+        .iter()
+        .filter(|node| {
+            CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::ScalarType)
+        })
+        .filter_map(|node| {
+            let kind = match node.semantic_form.as_ref() {
+                "text" => LiteralKind::Text,
+                "integer" => LiteralKind::Integer,
+                _ => return None,
+            };
+            Some((node.node_id.clone(), kind))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let selected_exact_declaration_rows = graph.selected_exact_declaration_rows().to_vec();
+    let selected_exact_field_rows = graph.selected_exact_field_rows().to_vec();
+    let document_node_graph = (keep_nodes
+        || !selected_exact_declaration_rows.is_empty()
+        || !selected_exact_field_rows.is_empty())
+    .then(|| CheckedSemanticGraphV2 {
+        graph_version: GRAPH_V2.into(),
+        nodes: nodes.clone(),
+        operand_rows: operand_rows.clone(),
+    });
+    let retained_nodes = RetainedNodes::of_nodes(&nodes);
+    let graph_node_count = nodes.len();
+    let nodes = nodes
+        .into_iter()
+        .zip(streaming_views)
+        .map(|(node, view)| {
+            let CheckedSemanticNodeV2 {
+                node_id,
+                schema_version,
+                node_tag,
+                semantic_form,
+                semantic_type,
+                dependencies,
+                occurrences,
+                recursion_group,
+                declaration,
+                owner,
+                owner_model,
+                check_mode,
+                body,
+            } = node;
+            let body = model_correspondence::streaming_body(body, view, &type_kinds)?;
+            Ok(CheckedSemanticNodeV2 {
+                node_id,
+                schema_version,
+                node_tag,
+                semantic_form,
+                semantic_type,
+                dependencies,
+                occurrences,
+                recursion_group,
+                declaration,
+                owner,
+                owner_model,
+                check_mode,
+                body,
+            })
+        })
+        .collect::<Result<Vec<_>, EmitRefusal>>()?;
     let semantic_graph = CheckedSemanticGraphV2 {
         graph_version: GRAPH_V2.into(),
         nodes,
@@ -8917,24 +8994,15 @@ fn emit_package_nodes(
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedPostEncode));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::RetainedSummary));
-    let retained_nodes = RetainedNodes::of(&semantic_graph);
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedSummary));
 
-    let graph_node_count = semantic_graph.nodes.len();
     // The typed nodes outlive the bytes only for a caller that reads them,
     // or for the identity-row selection when the acquisition selected
     // exact rows; otherwise they are dropped here, before the package is
     // returned and remembered.
-    let selected_exact_declaration_rows = graph.selected_exact_declaration_rows().to_vec();
-    let selected_exact_field_rows = graph.selected_exact_field_rows().to_vec();
-    let document = if keep_nodes
-        || !selected_exact_declaration_rows.is_empty()
-        || !selected_exact_field_rows.is_empty()
-    {
-        document_nodes(semantic_graph, probe)?
-    } else {
-        drop(semantic_graph);
-        Vec::new()
+    let document = match document_node_graph {
+        Some(graph) => document_nodes(graph, probe)?,
+        None => Vec::new(),
     };
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::RetainedDisposition));
     probe.event(EmitProbeEvent::RetainedCounts(S4RetainedCounts {
@@ -11541,8 +11609,11 @@ impl RetainedNodes {
     /// What is retained of `graph`, whose nodes hold operand-slot segments:
     /// the form [`write_operand_slots`] leaves and the bytes are encoded from.
     fn of(graph: &CheckedSemanticGraphV2) -> Self {
-        let function_modes: Vec<_> = graph
-            .nodes
+        Self::of_nodes(&graph.nodes)
+    }
+
+    fn of_nodes(nodes: &[CheckedSemanticNodeV2]) -> Self {
+        let function_modes: Vec<_> = nodes
             .iter()
             .filter(|node| {
                 CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::Function)
@@ -11555,7 +11626,7 @@ impl RetainedNodes {
             })
             .collect();
         Self {
-            node_count: graph.nodes.len(),
+            node_count: nodes.len(),
             function_modes: function_modes.into(),
         }
     }

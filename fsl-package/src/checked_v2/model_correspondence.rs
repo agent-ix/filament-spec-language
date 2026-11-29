@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed projection of FR-081 model-correspondence flat terms (FR-400-AC-14).
 
-use filament_contract_model::{CheckedLiteralValue, CheckedNodeTag, CheckedPackageV2, CheckedTerm};
+use filament_contract_model::{CheckedNodeTag, CheckedPackageV2, CheckedTerm, LiteralKind};
 use filament_exact::{EffectiveId, OriginalDeclarationKey};
 use fsl_semantics::model::key::{
     EffectiveDeclarationPreimage, Fact, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
 use fsl_semantics::model::links::Links;
 use fsl_semantics::model::normalize::ViewEntry;
+use ix_trace_rs::implements;
 
 /// Read the admitted `correspondence/model_correspondence` scalar sequences.
 /// Each body starts with a row count, followed by the closed preimage grammar
 /// documented by the writer. Only literal terms from admitted model-
 /// correspondence nodes are considered.
 #[ix_trace_rs::string_edge]
+#[implements("FR-400-AC-14", "FSpec-FR-322-AC-553")]
 pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclarationPreimage>, ()> {
     let mut rows = Vec::new();
     for node in &package.graph().nodes {
@@ -22,12 +24,15 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
         {
             continue;
         }
-        let CheckedTerm::Aggregate { members, .. } = &node.body else {
+        let CheckedTerm::ModelCorrespondence { members, .. } = &node.body else {
             return Err(());
         };
         let mut cursor = Cursor {
-            terms: members,
+            members,
             at: 0,
+            kind: |member| member.value_kind,
+            text_value: |member| member.value.as_str(),
+            integer_value: |member| member.value.as_str().or_else(|| member.value.number_text()),
         };
         let mut model_rows = Vec::new();
         for _ in 0..cursor.count_bounded()? {
@@ -63,38 +68,39 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
     Ok(rows)
 }
 
-struct Cursor<'a> {
-    terms: &'a [CheckedTerm],
+struct Cursor<'a, T> {
+    members: &'a [T],
     at: usize,
+    kind: fn(&T) -> LiteralKind,
+    text_value: for<'m> fn(&'m T) -> Option<&'m str>,
+    integer_value: for<'m> fn(&'m T) -> Option<&'m str>,
 }
 
-impl Cursor<'_> {
-    fn next(&mut self) -> Result<&CheckedTerm, ()> {
-        let term = self.terms.get(self.at).ok_or(())?;
+impl<T> Cursor<'_, T> {
+    fn next(&mut self) -> Result<&T, ()> {
+        let term = self.members.get(self.at).ok_or(())?;
         self.at += 1;
         Ok(term)
     }
 
     fn text(&mut self) -> Result<String, ()> {
-        let literal = self.next()?.literal_read().ok_or(())?;
-        if literal.kind != filament_contract_model::LiteralKind::Text {
+        let kind = self.kind;
+        let text_value = self.text_value;
+        let literal = self.next()?;
+        if kind(literal) != LiteralKind::Text {
             return Err(());
         }
-        match literal.value {
-            CheckedLiteralValue::Text(value) => Ok(value.to_owned()),
-            _ => Err(()),
-        }
+        text_value(literal).map(str::to_owned).ok_or(())
     }
 
     fn integer(&mut self) -> Result<usize, ()> {
-        let literal = self.next()?.literal_read().ok_or(())?;
-        if literal.kind != filament_contract_model::LiteralKind::Integer {
+        let kind = self.kind;
+        let integer_value = self.integer_value;
+        let literal = self.next()?;
+        if kind(literal) != LiteralKind::Integer {
             return Err(());
         }
-        match literal.value {
-            CheckedLiteralValue::Integer(value) => value.to_string().parse().map_err(|_| ()),
-            _ => Err(()),
-        }
+        integer_value(literal).ok_or(())?.parse().map_err(|_| ())
     }
 
     fn count(&mut self) -> Result<usize, ()> {
@@ -103,7 +109,7 @@ impl Cursor<'_> {
 
     fn count_bounded(&mut self) -> Result<usize, ()> {
         let count = self.count()?;
-        if count > self.terms.len().saturating_sub(self.at) {
+        if count > self.members.len().saturating_sub(self.at) {
             return Err(());
         }
         Ok(count)

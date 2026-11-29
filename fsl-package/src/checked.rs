@@ -881,7 +881,7 @@ fn unify(
 #[cfg(feature = "std")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EmittedPackage {
-    bytes: Arc<[u8]>,
+    bytes: Arc<Vec<u8>>,
     name: Box<str>,
 }
 
@@ -895,14 +895,14 @@ impl EmittedPackage {
         encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
         Ok(Self {
-            bytes: encode(name)?.into(),
+            bytes: Arc::new(encode(name)?),
             name: name.into(),
         })
     }
 
     /// The emitted `filament.checked-package/v2` bytes.
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        self.bytes.as_slice()
     }
 
     /// The package name these bytes declare.

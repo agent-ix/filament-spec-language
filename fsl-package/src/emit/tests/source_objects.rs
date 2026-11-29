@@ -152,7 +152,7 @@ fn fixture_s_m_emits_the_selected_and_source_object_routes() {
     };
     let declarations: Vec<&str> = selected["body"]["members"]
         .as_array()
-        .expect("the correspondence body is an aggregate")
+        .expect("the correspondence body has a compact member table")
         .iter()
         .filter_map(|member| member["value"].as_str())
         .filter(|value| value.starts_with("ix://"))
@@ -306,10 +306,12 @@ fn correspondence_members_mut(wire: &mut Value) -> &mut Vec<Value> {
 }
 
 fn literal_text(members: &[Value], at: usize) -> &str {
+    assert_eq!(members[at]["value_kind"], "text", "text row at {at}");
     members[at]["value"].as_str().expect("text literal")
 }
 
 fn literal_usize(members: &[Value], at: usize) -> usize {
+    assert_eq!(members[at]["value_kind"], "integer", "integer row at {at}");
     members[at]["value"]
         .as_str()
         .expect("integer literal uses its decimal spelling")
@@ -681,6 +683,40 @@ fn tc195_reader_refuses_a_malformed_derivation_ordinal() {
             ),
         )),
         "a derivation ordinal that disagrees with its position is refused",
+    );
+}
+
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_refuses_the_legacy_repeated_type_literal_body() {
+    let (emission, document) = correspondence_fixture(false);
+    let mut edited = wire(&emission);
+    let node = edited["semantic_graph"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| {
+            node["node_tag"] == "correspondence"
+                && node["semantic_form"] == "model_correspondence"
+        })
+        .expect("the package emits a model-correspondence node");
+    let integer_type = node["body"]["literal_types"][0].clone();
+    node["body"] = json!({
+        "term": "aggregate",
+        "members": [{
+            "term": "literal",
+            "type": integer_type,
+            "value": "0",
+            "value_kind": "integer",
+        }],
+    });
+
+    assert!(
+        matches!(
+            read_mutated_correspondence(&edited, &document, &emission),
+            Read::Refused(_)
+        ),
+        "the strict reader rejects the pre-FR-322-AC-553 repeated-type body"
     );
 }
 

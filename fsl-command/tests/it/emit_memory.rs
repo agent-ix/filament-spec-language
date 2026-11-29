@@ -2,6 +2,7 @@
 //! In-process peak-RSS measurements for the TC-3242 redefinition fixture.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -52,6 +53,181 @@ fn peak_rss_kib() -> Option<u64> {
         let value = line.strip_prefix("VmHWM:")?.split_whitespace().next()?;
         value.parse().ok()
     })
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    haystack
+        .get(from..)?
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .map(|offset| from + offset)
+}
+
+fn object_end(bytes: &[u8], start: usize) -> usize {
+    let mut cursor = start;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    loop {
+        let byte = bytes[cursor];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else {
+            match byte {
+                b'"' => in_string = true,
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return cursor + 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        cursor += 1;
+    }
+}
+
+#[derive(Default)]
+struct MemberWireBytes {
+    rows: u64,
+    type_ref: u64,
+    value_kind: u64,
+    value: u64,
+    object_and_separators: u64,
+}
+
+fn member_field_bytes(row: &[u8], marker: &[u8]) -> usize {
+    let start = find_bytes(row, marker, 0).expect("member field") + marker.len();
+    if marker == b"\"type_ref\":" {
+        return row[start..]
+            .iter()
+            .position(|byte| matches!(byte, b',' | b'}'))
+            .expect("type_ref ends")
+            + marker.len();
+    }
+    if marker == b"\"value_kind\":" || marker == b"\"value\":" {
+        let mut cursor = start;
+        let mut escaped = false;
+        while cursor < row.len() {
+            let byte = row[cursor];
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' && cursor > start {
+                return cursor + 1 - (start - marker.len());
+            }
+            cursor += 1;
+        }
+        panic!("member string ends");
+    }
+    unreachable!("known member field")
+}
+
+fn correspondence_member_wire_bytes(bytes: &[u8]) -> MemberWireBytes {
+    let marker = b"\"members\":[";
+    let form = b"\"semantic_form\":\"model_correspondence\"";
+    let graph = find_bytes(bytes, b"\"semantic_graph\":", 0).expect("semantic_graph");
+    let form_at = find_bytes(bytes, form, graph).expect("model-correspondence node");
+    let mut search = graph;
+    let mut marker_start = None;
+    while let Some(found) = find_bytes(bytes, marker, search) {
+        if found >= form_at {
+            break;
+        }
+        marker_start = Some(found);
+        search = found + marker.len();
+    }
+    let marker_start = marker_start.expect("model-correspondence members");
+    let mut cursor = marker_start + marker.len();
+    let mut stats = MemberWireBytes::default();
+    loop {
+        while bytes.get(cursor) == Some(&b',') {
+            cursor += 1;
+        }
+        if bytes.get(cursor) == Some(&b']') {
+            break;
+        }
+        assert_eq!(bytes.get(cursor), Some(&b'{'), "member object starts at {cursor}");
+        let end = object_end(bytes, cursor);
+        let row = &bytes[cursor..end];
+        let type_ref = member_field_bytes(row, b"\"type_ref\":");
+        let value_kind = member_field_bytes(row, b"\"value_kind\":");
+        let value = member_field_bytes(row, b"\"value\":");
+        stats.rows += 1;
+        stats.type_ref += type_ref as u64;
+        stats.value_kind += value_kind as u64;
+        stats.value += value as u64;
+        stats.object_and_separators += (row.len() - type_ref - value_kind - value) as u64;
+        cursor = end;
+    }
+    stats
+}
+
+fn node_kind_byte_histogram(bytes: &[u8]) -> BTreeMap<String, u64> {
+    let marker = b"\"nodes\":[";
+    let graph = find_bytes(bytes, b"\"semantic_graph\":", 0).expect("semantic_graph");
+    let mut cursor = find_bytes(bytes, marker, graph).expect("semantic_graph nodes array")
+        + marker.len();
+    let mut histogram = BTreeMap::new();
+    loop {
+        while bytes.get(cursor) == Some(&b',') {
+            cursor += 1;
+        }
+        if bytes.get(cursor) == Some(&b']') {
+            break;
+        }
+        assert_eq!(bytes.get(cursor), Some(&b'{'), "node object starts at {cursor}");
+        let start = cursor;
+        let mut depth = 0usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        loop {
+            let byte = bytes[cursor];
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == b'"' {
+                    in_string = false;
+                }
+            } else {
+                match byte {
+                    b'"' => in_string = true,
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            cursor += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            cursor += 1;
+        }
+        let node = &bytes[start..cursor];
+        let tag_marker = b"\"node_tag\":\"";
+        let tag_start = find_bytes(node, tag_marker, 0).expect("node_tag") + tag_marker.len();
+        let tag_end = node[tag_start..]
+            .iter()
+            .position(|byte| *byte == b'"')
+            .expect("node_tag ends")
+            + tag_start;
+        let tag = String::from_utf8(node[tag_start..tag_end].to_vec()).expect("node_tag is UTF-8");
+        *histogram.entry(tag).or_insert(0) += node.len() as u64;
+    }
+    histogram
 }
 
 fn redefinition_model(links: usize) -> Vec<u8> {
@@ -138,9 +314,16 @@ fn measure_redefinition(links: usize) {
             .expect("the redefinition fixture emits under the 4 GiB output bound");
     let output_bytes = outcome.package_bytes().len();
     assert!(output_bytes > 0, "the package has output bytes");
+    let node_bytes = node_kind_byte_histogram(outcome.package_bytes());
+    let correspondence_bytes = correspondence_member_wire_bytes(outcome.package_bytes());
     let peak_rss = peak_rss_kib();
     eprintln!(
-        "QSL3644_EMIT_MEASURE links={links} output_bytes={output_bytes} peak_rss_kib={peak_rss:?} longest_phase={:?}",
+        "QSL3644_EMIT_MEASURE links={links} output_bytes={output_bytes} peak_rss_kib={peak_rss:?} node_bytes={node_bytes:?} member_wire_bytes={{rows:{},type_ref:{},value_kind:{},value:{},object_and_separators:{}}} longest_phase={:?}",
+        correspondence_bytes.rows,
+        correspondence_bytes.type_ref,
+        correspondence_bytes.value_kind,
+        correspondence_bytes.value,
+        correspondence_bytes.object_and_separators,
         stats.longest_phase(),
     );
 }
