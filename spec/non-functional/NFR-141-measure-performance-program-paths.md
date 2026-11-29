@@ -15,7 +15,8 @@ relationships:
 When the FSL benchmark gate evaluates a change for QSL-1919, QSL-1921,
 QSL-1922, QSL-1923, QSL-1924, QSL-1925, QSL-1926, QSL-1927, QSL-1930, or
 the region-mapping, declared-composites, refinement-field and hybrid replay
-cost groups in QSL-2854,
+cost groups in QSL-2854, and the 100,000-step strict-reader and replay memory
+cost group in QSL-2894,
 the FSL benchmark gate SHALL run the applicable named axis, check its
 acceptance criterion below, and compare candidate B with current
 `origin/main` A using live measurements from the same session as specified in
@@ -24,8 +25,9 @@ acceptance criterion below, and compare candidate B with current
 ## Scope
 
 This requirement defines the benchmark inputs and acceptance criteria for the
-named QSL performance-program tickets and QSL-2854's region-mapping,
-declared-composites, refinement-field and hybrid replay cost groups. A
+named QSL performance-program tickets, QSL-2854's region-mapping,
+declared-composites, refinement-field and hybrid replay cost groups, and
+QSL-2894's strict-reader and replay memory cost group. A
 baseline-relative comparison is
 used where a ticket gives no fixed numeric target; no historical measurement
 is a threshold.
@@ -89,6 +91,7 @@ change; no axis result SHALL be selectively replaced.
 | NFR-141-AC-25, declared-composites graph work | WireGraph build count and exact declared-composite output for 250, 500 and 1,000 composite nodes | Exactly one WireGraph build per `declared_composites()` call, with identical node keys, shapes, member names and node order | Deterministic build counter and exact output comparison |
 | NFR-141-AC-26, refinement hidden-field membership | Ordered-index key comparisons for 512, 1,024 and 2,048 declared fields with half mapped in reverse order | At most 8 × (N + F) × ceil(log2(F + 1)) comparisons, with hidden keys exactly equal to the prior scan in declaration order; prior comparison count exceeds N × F / 2 | Deterministic comparison counter and exact output comparison |
 | NFR-141-AC-27, hybrid replay class walk | Visited nodes, named children and path operations on left-nested `HybridTerm` and `Exp` chains at 5,000, 10,000 and 20,000 nodes; behavior at depth 100,000 on a 512 KiB stack | The shared `filament-walk` toolkit enters/exits each node once; each node names at most three children; term-path storage is linear without per-child prefix cloning; identical first unsupported construct, preorder, form and `TermLocus`; both walkers complete depth 100,000 without depth refusal | Deterministic visit/child/path-operation counters, bounded recursive-oracle comparisons of branching, conditional and call behavior including locus, and isolated 100,000-depth small-stack test |
+| NFR-141-AC-28, strict-reader and replay memory | Read-stage allocation peak per step with the checked graph, emitted bytes and evidence retained at 2,500 and 5,000 Sum and Lets steps; process peak RSS for the 100,000-step package and replay tests | Candidate read-stage peak per step is at most 1.10 × the same-session `origin/main` baseline for each family and size; both 100,000-step process peaks are at most 10.0 GB | Allocation-counter class test with retained FSL objects and three isolated live A/B process-RSS runs per 100,000-step test |
 
 ## Acceptance Criteria
 
@@ -121,6 +124,7 @@ change; no axis result SHALL be selectively replaced.
 | NFR-141-AC-25 | For the declared-composites cost group in QSL-2854, construct an admitted checked package with N = 250, 500 and 1,000 composite declaration nodes using source inputs below the default token-stage limit, then call `BarePackage::declared_composites()` once per size. The call builds exactly one `WireGraph`, independent of N and the number of returned declarations. Its ordered output must exactly equal the pre-change projection, including every structural `NodeKey`, declaration shape and member name. The prior implementation rebuilds a `WireGraph` once for each composite and therefore records N builds (and O(N²) graph-node visits when the package has Θ(N) nodes). | Focused deterministic graph-build counter at all three sizes and exact output comparison against the prior projection |
 | NFR-141-AC-26 | For QSL-2854's package-refinement hidden-field cost group, derive hidden fields for N = 512, 1,024 and 2,048 declared abstract fields with F = N / 2 mapped fields arranged in reverse declaration order. Build one ordered membership index over the mapped field keys, then query each declared key. Count every actual `Ord::cmp` key comparison made by index construction and lookup; the total is at most `8 × (N + F) × ceil(log2(F + 1))` at each size. Hidden keys must exactly equal the prior scan's result, in declaration order. The prior nested scan's actual key comparisons exceed N × F / 2 at each size. | Focused deterministic comparison-count test at all three sizes and exact comparison with the prior hidden-key projection |
 | NFR-141-AC-27 | For QSL-2854's hybrid replay class cost group, walk left-nested `HybridTerm` and `Exp` chains at 5,000, 10,000 and 20,000 nodes. The shared `filament-walk` toolkit enters and exits each node once, and each node names at most three children; term-path storage is linear in depth and does not clone a path prefix per child. The first unsupported construct, preorder, `form`, and `TermLocus` equal the prior recursive oracle on bounded branch, conditional and call fixtures. On a 512 KiB stack, both walkers complete at depth 100,000 without a refusal caused by depth; the prior recursive implementation's stack failure at that depth is isolated in a child process. | Focused deterministic visit/child/path-operation counters, recursive-oracle comparisons of branching and locus behavior, and isolated 100,000-depth small-stack test |
+| NFR-141-AC-28 | For QSL-2894's strict-reader memory cost group, the class test reads emitted Sum and Lets packages at 2,500 and 5,000 steps while retaining the checked graph, emitted package bytes and evidence across the strict read. It records the allocation-counter peak during the read per step and requires each candidate result to be no greater than 1.10 times the corresponding same-session `origin/main` result. The 100,000-step package and replay tests each run three times in isolation; every run's process peak RSS is at most 10.0 GB, and the test outcomes and admitted package data remain unchanged. | Retained-object allocation-counter test and three isolated live A/B RSS runs for each 100,000-step test |
 
 ## Verification
 
