@@ -204,6 +204,15 @@ impl TerminalRecord {
                 return Ok(self);
             }
         };
+        if matches!(
+            &self.value,
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+        ) {
+            if check.verdict != CrossCheckVerdict::Proved {
+                self.cross_check = Some(CrossCheckRun::Ran(check));
+            }
+            return Ok(self);
+        }
         let primary = match &self.value {
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. },

@@ -91,7 +91,7 @@ fn assert_item_round_trip(settled: &SettledRun, item_index: usize) {
     assert_eq!(read_back.items()[item_index], settled.items[item_index]);
 }
 
-#[trace("FR-314-AC-23", "TC-774", "TC-1642", "FR-290-AC-16")]
+#[trace("FR-314-AC-23", "TC-774", "TC-1642", "FR-290-AC-16", "FR-621-AC-29")]
 #[test]
 fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let world = world(CONTRACT, &[("c", 0)]);
@@ -881,4 +881,99 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         serde_json::json!([{"code": "cross-check-absent", "tool": "z3"}])
     );
     assert_eq!(read.items()[0], settled.items[0]);
+
+    let mut foreign_query = expected_query.clone();
+    foreign_query.push(b' ');
+    let rejected_outcome = SmtProofOutcome {
+        basis: SmtProofBasis::BoundedComplete { depth: 3 },
+        certificate: Some(fsl_replay::SmtProofCertificate::BoundedComplete {
+            format: fsl_replay::ProofFormat::Alethe,
+            unrolling: fsl_replay::RefutedQuery {
+                query: foreign_query,
+                proof: proof.into_bytes(),
+            },
+        }),
+    };
+    let rejected_evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+        &bound_request,
+        Ok(&rejected_outcome),
+        vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+            tool: "z3".to_owned(),
+            verdict: fsl_replay::CrossCheckVerdict::Refuted,
+        })],
+        &CertificateCheckLimits::default(),
+        &cancel,
+    );
+    let rejected = settle_run_with_temporal_smt_outcomes(
+        make_run(),
+        &crate::analyze_cli_support::Fr290,
+        &cancel,
+        &[rejected_evidence],
+    )
+    .expect("the rejected certificate remains the terminal cause");
+    assert!(matches!(
+        rejected.records[0].value(),
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
+            rule: fsl_replay::CertificateRule::QueryMismatch,
+            at: fsl_replay::CertificateLocus::Query {
+                part: fsl_replay::QueryPart::Unrolling,
+            },
+        })
+    ));
+    assert_eq!(
+        rejected.records[0].cross_check(),
+        Some(&fsl_replay::CrossCheck {
+            tool: "z3".to_owned(),
+            verdict: fsl_replay::CrossCheckVerdict::Refuted,
+        })
+    );
+    assert_item_round_trip(&rejected, 0);
+    let serialized = rejected
+        .to_bytes()
+        .expect("the rejected settlement's FR-621 document serializes");
+    let document: serde_json::Value =
+        serde_json::from_slice(&serialized).expect("the serialized document parses");
+    let item = &document["items"][0];
+    assert_eq!(item["record"]["result"], "inconclusive");
+    assert_eq!(item["record"]["cause"]["kind"], "certificate-rejected");
+    assert_eq!(item["record"]["cause"]["rule"], "query-mismatch");
+    assert_eq!(item["record"]["cause"]["at"], "unrolling");
+    assert!(item["record"].get("cross_check").is_none());
+    assert_eq!(
+        item["notes"],
+        serde_json::json!([{
+            "code": "smt-cross-check-disagreement",
+            "details": {
+                "tool": "z3",
+                "primary": "proved",
+                "cross_check": "refuted",
+            }
+        }])
+    );
+
+    let agreement_evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+        &bound_request,
+        Ok(&rejected_outcome),
+        vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+            tool: "z3".to_owned(),
+            verdict: fsl_replay::CrossCheckVerdict::Proved,
+        })],
+        &CertificateCheckLimits::default(),
+        &cancel,
+    );
+    let agreement = settle_run_with_temporal_smt_outcomes(
+        make_run(),
+        &crate::analyze_cli_support::Fr290,
+        &cancel,
+        &[agreement_evidence],
+    )
+    .expect("the certificate rejection remains terminal when solver verdicts agree");
+    assert!(matches!(
+        agreement.records[0].value(),
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
+            rule: fsl_replay::CertificateRule::QueryMismatch,
+            ..
+        })
+    ));
+    assert!(agreement.items[0].get("notes").is_none());
 }

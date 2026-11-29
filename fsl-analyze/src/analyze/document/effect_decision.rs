@@ -737,6 +737,7 @@ impl SettledRun {
                     axes: fsl_replay::OutcomeAxes::of_record(record.value(), true),
                     producer: None,
                     disposed: true,
+                    smt_cross_check_disagreement: None,
                 },
             );
         }

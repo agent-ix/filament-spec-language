@@ -2557,7 +2557,13 @@ impl Offer<'_> {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-203-AC-30", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[implements(
+    "FR-203-AC-30",
+    "FR-1042-AC-19",
+    "FR-1042-AC-25",
+    "FR-1042-AC-26",
+    "FR-1042-AC-33"
+)]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2759,13 +2765,10 @@ fn check_document_bytes(
     }
     // FR-1042: a bounded base's acyclic product bounds a value by the
     // one-step inequalities alone; an unbounded eventual chain, cyclic or
-    // not, adds the `lower` document's progress ranking. The acyclic
-    // `reachability/v1` base is checked under a workload alone: an
-    // every-scheduler bound needs one action that meets the inequality and
-    // progress together, which these checks do not select.
-    let acyclic_eventual = !document.cyclic_dtmc
-        && objective == ProbabilityObjective::Workload
-        && is_eventual_reach(claim);
+    // not, adds the `lower` document's progress ranking. An acyclic
+    // `reachability/v1` base admits workload, minimum and maximum objectives;
+    // `check_document_equalities` rederives the objective's one-step values.
+    let acyclic_eventual = !document.cyclic_dtmc && is_eventual_reach(claim);
     let bound_base = if document.cyclic_dtmc {
         event.is_none()
     } else {
