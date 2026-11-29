@@ -3649,6 +3649,68 @@ synthesis Reach"#,
     assert!(value.get("synthesis").is_none(), "{value}");
 }
 
+/// Two populations overlap the policy's type and their initial records hold
+/// one key under two types: the request is refused, and no plan is written.
+#[test]
+#[trace("TC-2860", "FR-1012-AC-14", "FR-125-AC-13")]
+fn a_policy_over_one_key_with_two_types_refuses_at_initial() {
+    const MODEL: &str = r#"language "ix:native" edition "1-draft";
+domain "example/config-version";
+type VersionNumber = Int[0, 3];
+object ConfigVersion {
+  versionNumber: VersionNumber;
+  parent: ConfigVersion?;
+  operation attemptUpdate(): Boolean modifies self.versionNumber;
+}
+object Draft extends ConfigVersion {}
+population config_history: ConfigVersion;
+population drafts: Draft;
+"#;
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    std::fs::write(
+        directory.path().join("planning-model.semantic-ir.json"),
+        crate::support::plan_model::compile(MODEL),
+    )
+    .unwrap();
+    let path = directory.path().join("planning-initial.json");
+    let mut initial: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let history = format!("ix://{}/config_history", spine::PACKAGE_IDENTITY);
+    let populations = initial["populations"].as_array_mut().expect("populations");
+    let mut drafts = populations
+        .iter()
+        .find(|row| row["population"] == history)
+        .expect("config_history row")
+        .clone();
+    drafts["population"] = json!(format!("ix://{}/drafts", spine::PACKAGE_IDENTITY));
+    let mut draft = drafts["objects"][0].clone();
+    let key = draft["key"].as_str().expect("a key").to_owned();
+    let base = draft["type"].as_str().expect("a type").to_owned();
+    draft["type"] = json!(base.replace("ConfigVersion", "Draft"));
+    drafts["objects"] = json!([draft]);
+    populations.push(drafts);
+    std::fs::write(&path, serde_json::to_vec(&initial).unwrap()).unwrap();
+
+    let unit = plan_unit("Int[0,1]", "", "Reach.length >= 0").replace(
+        "synthesis Reach",
+        r#"temporal NeverThree using v over (c: Config::ConfigVersion) clock "model-steps" on origin { always holds(c.versionNumber != 3) }
+synthesis Reach"#,
+    );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"policy":["NeverThree"]}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    assert_eq!(value["code"], "invalid_runtime_input", "{value}");
+    assert_eq!(value["cause"], "conflicting-identity", "{value}");
+    assert_eq!(value["details"]["fields"]["key"], key, "{value}");
+    names(&value, "/request/synthesis/initial");
+    assert!(value.get("synthesis").is_none(), "{value}");
+}
+
 /// The genuine spine type domain stays intact. A single admitted receiver
 /// and an authored unchanged postcondition make its one-step case finite
 /// without raising any request budget.

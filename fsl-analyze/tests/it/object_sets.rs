@@ -1821,6 +1821,38 @@ fn plan_policy_monitors_no_excluded_key() {
     check_plan_policies(&[UNADMITTED_KEY, UNADMITTED_ACROSS]);
 }
 
+/// Two populations hold the key `c`, typed `Cat` and `Dog`: the planner's
+/// rules refuse the subject and monitor neither record, and so does the
+/// metered instance listing they search with.
+#[trace("TC-520", "FR-1012-AC-14", "FR-125-AC-13", "FSpec-FR-361-AC-14")]
+#[test]
+fn plan_policy_refuses_conflicting_identity() {
+    let case = CONFLICT;
+    let library = case.library(
+        "type Lengths = Int[0,1];\n\
+         synthesis Reach using t0 grammar M::Animal domain Lengths satisfies { true };\n\
+         temporal C using t0 over (x: M::Animal) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
+    );
+    let system = ModelSystem::new(library.subject().simulation).expect("the subject admits");
+    let node = &library.package.graph().temporal_clauses()[0];
+    let synthesis = &library.package.graph().syntheses()[0];
+
+    let rules = SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
+        .map(|_| ())
+        .map_err(|error| format!("{error:?}"));
+    let listed = system
+        .instances_with_meter(&node.clause().over().1, &mut Meter::new(UNLIMITED))
+        .map_err(|error| format!("{error:?}"));
+    let rules = rules.expect_err("the plan rules refuse two types under one key");
+    let listed = listed.expect_err("the metered listing refuses two types under one key");
+    for seen in [rules, listed] {
+        assert!(
+            seen.contains("ConflictingIdentity") && seen.contains("key: \"c\""),
+            "{seen}"
+        );
+    }
+}
+
 #[trace("TC-900", "FR-315-AC-21", "FR-315-AC-62")]
 #[test]
 fn smt_temporal_refuses_in_its_table_order() {

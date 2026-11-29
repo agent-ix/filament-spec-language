@@ -2748,13 +2748,7 @@ impl<'a> ModelSystem<'a> {
             return Ok(Vec::new());
         };
         let members = self.universe_members(parameter)?;
-        // FR-125-AC-13 and AC-23: after the bound and the empty-initial
-        // outcomes, which claim_instances orders first.
-        if let Some(conflict) = &self.conflicting_identity {
-            return Err(NotSimulated::ConflictingIdentity(Box::new(
-                conflict.clone(),
-            )));
-        }
+        self.refuse_conflicting_identity()?;
         let mut seen = BTreeSet::new();
         let mut instances = Vec::new();
         for (population, key) in members {
@@ -2767,6 +2761,18 @@ impl<'a> ModelSystem<'a> {
             }
         }
         Ok(instances)
+    }
+
+    /// The `conflicting-identity` refusal both instance listings make, after
+    /// their bound classification and before any instance is listed.
+    #[implements("FR-125-AC-23", "FR-1012-AC-14")]
+    fn refuse_conflicting_identity(&self) -> Result<(), NotSimulated> {
+        match &self.conflicting_identity {
+            Some(conflict) => Err(NotSimulated::ConflictingIdentity(Box::new(
+                conflict.clone(),
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// FR-125 "Instancing", the one admission and de-duplication rule of
@@ -3044,6 +3050,7 @@ impl<'a> ModelSystem<'a> {
             )
             .into());
         }
+        self.refuse_conflicting_identity()?;
         // Insertion sort keeps the byte-comparison schedule caller-controlled:
         // every inspected pair is admitted before comparison and movement.
         for position in 1..admitting.len() {
