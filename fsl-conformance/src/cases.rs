@@ -131,7 +131,7 @@ mod differential_route_tests {
 
     /// TC-3211: generated decided samples must contain the exact route value
     /// within their reported confidence interval, with matching decisions.
-    #[trace("TC-3211", "FR-189-AC-9")]
+    #[trace("TC-3211")]
     #[test]
     fn generated_sampler_and_exact_routes_agree() {
         let report: DifferentialReport<ProbabilityObservation, String> = run_differential(
