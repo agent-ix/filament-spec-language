@@ -93,6 +93,34 @@ impl CheckerRegion {
         self.cells.iter().all(|cell| cell.saturated)
     }
 
+    /// The integer vertices of the closure, derived from this checker's
+    /// independently ranked cells.
+    pub(super) fn closure_vertices(&self) -> Vec<Vec<u64>> {
+        let open_ranks = self
+            .cells
+            .iter()
+            .filter(|cell| !cell.saturated && cell.rank > 0)
+            .map(|cell| cell.rank)
+            .max()
+            .unwrap_or(0);
+        (0..=open_ranks)
+            .map(|split| {
+                self.cells
+                    .iter()
+                    .map(|cell| {
+                        if cell.saturated {
+                            cell.whole
+                        } else if cell.rank > 0 && cell.rank >= split + 1 {
+                            cell.whole + 1
+                        } else {
+                            cell.whole
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     fn live(&self) -> impl Iterator<Item = &Cell> {
         self.cells.iter().filter(|cell| !cell.saturated)
     }
@@ -251,6 +279,33 @@ mod tests {
         if let Some(outcome) = run_fixture(CheckerRegion::successor) {
             outcome.expect("every hand path is followed");
         }
+    }
+
+    #[trace("FR-922-AC-5")]
+    #[test]
+    fn checker_closure_vertices_follow_its_fraction_ranks() {
+        let region = CheckerRegion::from_places(
+            &[3, 3, 3, 3],
+            &[
+                ClockPlace::Integer(0),
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 1,
+                    class: 2,
+                },
+                ClockPlace::Saturated,
+            ],
+        )
+        .expect("ordered open ranks form a region");
+
+        assert_eq!(
+            region.closure_vertices(),
+            vec![vec![0, 1, 2, 3], vec![0, 0, 2, 3], vec![0, 0, 1, 3]],
+            "the independent checker produces the same mathematical closure",
+        );
     }
 
     /// A successor that jumps every clock to its next integer skips the
