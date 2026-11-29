@@ -419,7 +419,7 @@ fn static_subject_is_stable_across_replay_runtime_variants() {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}function seq using v(xs: Sequence<Boolean>[0, 64]): Boolean pure {{ false }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let sequence = parameter(&compiled, "seq", 0);
     let make_wire = |length: usize, population_maximum: u64, window_maximum: u64, backend: &str| {
         let trace_value = WitnessValue::Sequence(vec![WitnessValue::Boolean(true); length]);
@@ -480,7 +480,7 @@ fn typed_input(parameter: NodeKey, value: WitnessValue) -> ReplaySource {
 /// A request replaying `small(x)` against the proved unit.
 fn small(x: i64) -> ReplayRequestWire {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     request(
         source.as_bytes(),
         &compiled,
@@ -533,7 +533,7 @@ fn a_claim_free_nullary_entry_reproduces_its_value() {
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
          function entry using v(): Boolean pure {{ true }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let wire = request(
         source.as_bytes(),
         &compiled,
@@ -562,7 +562,7 @@ fn an_empty_input_counterexample_keeps_its_violation_claim() {
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
          function entry using v(): Boolean pure {{ true }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let wire = request(
         source.as_bytes(),
         &compiled,
@@ -590,7 +590,7 @@ fn an_empty_input_counterexample_keeps_its_violation_claim() {
 /// `f`, a distinct declared function.
 fn p(x: i64) -> ReplayRequestWire {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     request(
         source.as_bytes(),
         &compiled,
@@ -664,7 +664,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
         let broken = b"this is not an FSL unit\n";
         let mut uncompilable = request(
             broken,
-            &spine(&proved(), &BTreeMap::new()),
+            &spine(&proved(), &fsl_semantics::model::intake::PackageInput::new()),
             name(&["small"]),
             ReplaySource::Input(Vec::new()),
         );
@@ -701,7 +701,7 @@ fn tc_759_the_emitted_provision_replays_to_the_same_package() {
     let limits = SpineLimits::default();
     let cancel = filament_exact::Cancel::new();
     let identity = SourceIdentity::new(AUTHORITY, IDENTITY);
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let parsed = crate::spine::parse(
         &crate::spine::ParseRequest {
             source: &identity,
@@ -775,7 +775,7 @@ fn tc_759_the_emitted_provision_replays_to_the_same_package() {
 #[test]
 fn tc_444_a_witness_decodes_by_parameter_node_id() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let x = parameter(&compiled, "small", 0);
     let witness = |values: String| {
         request(
@@ -1009,7 +1009,7 @@ fn tc_166_case_variant_functions_each_replay_their_own_body() {
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n\
          function Small using v(x: Int[0, 9]): Boolean pure {{ x > 5 }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     for (function, holds) in [("small", false), ("Small", true)] {
         let wire = request(
             source.as_bytes(),
@@ -1037,7 +1037,7 @@ fn tc_166_case_variant_functions_each_replay_their_own_body() {
 #[test]
 fn tc_444_an_arity_mismatch_refuses() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let x = parameter(&compiled, "small", 0);
     let b = parameter(&compiled, "flag", 0);
     let with = |assignments: Vec<CanonicalAssignment>| {
@@ -1097,7 +1097,7 @@ fn tc_444_an_arity_mismatch_refuses() {
 #[test]
 fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let with = |function: &str, value: WitnessValue| {
         replay(
             request(
@@ -1132,7 +1132,7 @@ fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
 #[test]
 fn tc_444_a_boolean_parameter_replays() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let b = parameter(&compiled, "flag", 0);
     let flag = |source_of: ReplaySource| {
         replay(
@@ -1178,7 +1178,7 @@ fn tc_444_a_boolean_parameter_replays() {
 #[test]
 fn tc_444_arguments_follow_declared_parameter_order() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let ReplayResult::Input(result) = replay(
         request(
             source.as_bytes(),
@@ -1322,7 +1322,7 @@ fn tc_444_the_package_reference_replays_multiple_sources() {
 #[test]
 fn tc_444_a_non_predicate_refuses() {
     let source = proved();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let mut starved = request(
         source.as_bytes(),
         &compiled,
@@ -1399,7 +1399,7 @@ impl Importing {
             SourceIdentity::new(AUTHORITY, IDENTITY),
             IDENTITY,
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &dependencies,
             SpineLimits::default(),
         )
@@ -1498,7 +1498,7 @@ fn transitive_only_library_source_reaches_replay() {
         SourceIdentity::new(AUTHORITY, IDENTITY),
         IDENTITY,
         a.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &supplied,
         SpineLimits::default(),
     )
@@ -1684,7 +1684,7 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     // AC-2's `UnknownFunction`: `missing_declaration`, as `replay` gives
     // a selection naming no function of the same package.
     let proved_source = proved();
-    let compiled = spine(&proved_source, &BTreeMap::new());
+    let compiled = spine(&proved_source, &fsl_semantics::model::intake::PackageInput::new());
     let refusal = crate::call_site(
         &fsl_cst::ParserContext::new(),
         unit_source.clone(),
@@ -2443,7 +2443,7 @@ fn parity_unit() -> String {
 /// from its parameter 0's node id.
 fn parity_request(function: &str, bind: impl FnOnce(NodeKey) -> ReplaySource) -> ReplayRequestWire {
     let source = parity_unit();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let mut wire = request(
         source.as_bytes(),
         &compiled,
@@ -2740,7 +2740,7 @@ fn tc_904_bindings_that_fail_admission_are_refused_input() {
 #[test]
 fn tc_904_only_the_declared_parameters_are_bound() {
     let source = parity_unit();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let other = parameter(&compiled, "inv", 0);
     let stray = replay_generated(
         parity_request("inc", |_| input(other.clone(), 3)),
@@ -2916,7 +2916,7 @@ mod operator_arm {
 
     /// The node of `parity_unit` whose operation identity is `identity`.
     fn node_of(identity: &str) -> NodeKey {
-        let compiled = spine(&parity_unit(), &BTreeMap::new());
+        let compiled = spine(&parity_unit(), &fsl_semantics::model::intake::PackageInput::new());
         let node = compiled
             .package
             .graph()
@@ -2944,7 +2944,7 @@ mod operator_arm {
     /// The graph node each of `node`'s application arguments references, in
     /// order, `None` for an inline literal term.
     fn children_of(node: NodeKey) -> Vec<Option<NodeKey>> {
-        let compiled = spine(&parity_unit(), &BTreeMap::new());
+        let compiled = spine(&parity_unit(), &fsl_semantics::model::intake::PackageInput::new());
         let graph = compiled.package.graph().semantic_graph();
         graph
             .node(node)
@@ -3278,7 +3278,7 @@ mod operator_arm {
             "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
              function two using v(x: Int[0, 9], y: Int[0, 9]): Integer pure {{ x + y }}\n"
         );
-        let compiled = spine(&source, &BTreeMap::new());
+        let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
         let graph = compiled.package.graph().semantic_graph();
         let application = graph
             .nodes()
@@ -3734,7 +3734,7 @@ mod operator_arm {
 
         let child = crate::fixture_node(0x22);
         let application = crate::fixture_node(0xaa);
-        let compiled = spine(&parity_unit(), &BTreeMap::new());
+        let compiled = spine(&parity_unit(), &fsl_semantics::model::intake::PackageInput::new());
         let graph = compiled.package.graph().semantic_graph();
         let mut term = graph
             .node(node_of("filament.op.integer.add"))
@@ -3868,7 +3868,7 @@ fn tc_913_a_wide_integer_input_replays_to_its_package() {
     ];
     for (declared, body, value) in cases {
         let source = wide_source(declared, body);
-        let compiled = spine(&source, &BTreeMap::new());
+        let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
         let wire = request(
             source.as_bytes(),
             &compiled,
@@ -3909,7 +3909,7 @@ fn tc_913_a_u64_field_model_recompiles_to_its_package() {
          record Meter {{ reading: Int[0, 18446744073709551615]; }}\n\
          function meter_over using v(m: Meter): Boolean pure {{ m.reading <= 18446744073709551614 }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let wire = request(
         source.as_bytes(),
         &compiled,

@@ -419,6 +419,7 @@ pub fn admit_object_types(
 
 #[cfg(test)]
 mod tests {
+    use ix_trace_rs::trace;
     use super::*;
 
     #[trace("NFR-141-AC-16")]

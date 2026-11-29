@@ -65,7 +65,7 @@ fn unit() -> Unit {
     )
     .expect("the unit parses")
     .into_value();
-    let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+    let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
         .expect("the unit selects")
         .into_value();
     let checked = check(

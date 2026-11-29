@@ -5083,7 +5083,7 @@ mod tests {
         let parsed = parse(&request, limits.source, &cancel)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
             .expect("selects")
             .into_value();
         let checked = check(
@@ -5264,7 +5264,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6758,7 +6758,7 @@ mod tests {
                 "fixture".to_owned(),
                 "unit.native",
                 FIXTURE.as_bytes(),
-                &BTreeMap::new(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
@@ -6803,7 +6803,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6835,7 +6835,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
@@ -6870,7 +6870,7 @@ mod tests {
         let parsed = parse(&request, limits.source, &live)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
+        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
             .expect("selects")
             .into_value();
         let cancelled = Cancel::new();
@@ -7151,7 +7151,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             text.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &Call {
