@@ -4,6 +4,13 @@
 use super::{arrangements, combinations, greatest_common_divisor, small_binomial};
 use ix_trace_rs::trace;
 
+#[kani::proof]
+fn assumptions_constrain_the_proof_path() {
+    let value: u128 = kani::any();
+    kani::assume(value >= 4 && value < 16);
+    assert!(value >= 4 && value < 16);
+}
+
 fn saturated_multiply_divide_exact(left: u128, right: u128, divisor: u8) -> u128 {
     kani::assume(divisor > 0 && divisor <= 68);
     if divisor == 0 {
