@@ -283,7 +283,7 @@ fn outside_node(
         ))));
     }
     for child in node.children_iter() {
-        if !covered_named_population(*child) && !coverage.lists_type(graph, child.value_type()) {
+        if !covered_named_population(child) && !coverage.lists_type(graph, child.value_type()) {
             return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
                 child.value_type().clone(),
             ))));
@@ -491,8 +491,8 @@ fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageO
         | NodeKind::Case { .. } => return None,
         other => CoverageOperator::Other(variant_name(other)),
     };
-    let operand_types = children
-        .iter()
+    let operand_types = node
+        .children_iter()
         .map(|child| coverage_type(graph, child.value_type()))
         .collect();
     Some(CoverageOperation {
