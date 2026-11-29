@@ -38,6 +38,7 @@ use fsl_forms::{
     ProtocolDeclarationForm, StateClauseKind, TypeForm, TypeFormHead,
 };
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::check::{
     bind_parameters, reserved_slot_refusal, NamedScope, Scope, StateContext, Typer,
@@ -1260,6 +1261,7 @@ impl Checker<'_, '_> {
     /// Checks `form` through the clause checker over `site`'s names: the
     /// checked body and the name each of its slots is bound under. A
     /// refusal is recorded and `None` returned.
+    #[implements("FR-381-AC-3")]
     fn expression(
         &mut self,
         site: &Site,
@@ -1493,6 +1495,7 @@ pub(super) struct BodyTypingOptions {
 /// Lowering keys each binder's parameter node by its name (FR-093).
 /// `named`, when some, makes the body's population positions name the
 /// domain-package populations it holds (FR-391), as a state clause's do.
+#[implements("FR-381-AC-3")]
 pub(super) fn type_named_body(
     form: &ExpressionForm,
     bound: &[(String, ValueType)],

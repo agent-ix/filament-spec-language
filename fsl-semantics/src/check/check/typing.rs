@@ -3023,6 +3023,7 @@ impl<'a> Typer<'a> {
         ))
     }
 
+    #[implements("FR-381-AC-3")]
     fn binary<'e, 'r>(
         &mut self,
         operator: BinaryOperator,
@@ -4328,6 +4329,7 @@ impl<'a> Typer<'a> {
         }
     }
 
+    #[implements("FR-381-AC-3")]
     fn accept_peer<'e, 'r>(
         &mut self,
         frame: Box<PeerFrame<'e, 'r>>,
@@ -4362,17 +4364,13 @@ impl<'a> Typer<'a> {
                     if !is_integer(&left.value_type) || !is_integer(&right.value_type) {
                         return Err(mismatch(&location));
                     }
+                    let excludes_zero = self.static_range(&right).is_some_and(|(lower, upper)| {
+                        lower > Integer::zero() || upper < Integer::zero()
+                    });
+                    if self.protocol_capture_definedness && !excludes_zero {
+                        return Err(refuse(&location, CheckCause::Unproved(Obligation::Nonzero)));
+                    }
                     if !self.complete_value {
-                        let excludes_zero =
-                            self.static_range(&right).is_some_and(|(lower, upper)| {
-                                lower > Integer::zero() || upper < Integer::zero()
-                            });
-                        if self.protocol_capture_definedness && !excludes_zero {
-                            return Err(refuse(
-                                &location,
-                                CheckCause::Unproved(Obligation::Nonzero),
-                            ));
-                        }
                         let prohibited = match operator {
                             IntegerDivisionOperator::Div => BinaryOperator::IntegerDiv,
                             IntegerDivisionOperator::Rem => BinaryOperator::IntegerRem,

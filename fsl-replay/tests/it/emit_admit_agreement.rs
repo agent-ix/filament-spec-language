@@ -215,8 +215,9 @@ fn value_key_fifo_agrees() {
     .unwrap();
 }
 
-/// FR-381-AC-3 / TC-1057: an unproved divisor in a protocol capture is a typed
-/// checker refusal, so the emitter returns no package for the strict reader.
+/// FR-381-AC-3 / TC-1057: an unproved divisor in a protocol capture is refused
+/// by the checker before emission, so no bytes reach the strict reader. The
+/// shared missing-import case below checks a refusal code at both boundaries.
 #[test]
 #[trace("FR-381-AC-3", "TC-1057")]
 fn unproved_divisor_in_capture_is_refused_before_emission() {
@@ -283,6 +284,7 @@ fn whole_model_role_agrees() {
 /// QSL-2062 P2: the same missing model import receives `missing_import` from
 /// checking and strict package reading.
 #[test]
+#[trace("FR-060-AC-7", "TC-908")]
 fn shared_form_refusal_codes_agree() {
     prop::run(
         "shared_form_refusal_codes_agree",
