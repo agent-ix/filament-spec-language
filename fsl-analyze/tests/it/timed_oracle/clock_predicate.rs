@@ -5,6 +5,8 @@
 //! until it reads clocks (QSL-3678 step 2) the checker refuses such a claim
 //! with a typed `unsupported_construct`/`not-yet-implemented` cause naming
 //! the construct at the read, and a claim that reads no clock checks unchanged.
+//! The refusal is the interim for FR-254-AC-11 (either typed stop, never
+//! `measured`) and for FR-254-AC-12's decided claims, which step 2 admits.
 
 use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::check::{CheckCause, TimedConstruct};
@@ -31,38 +33,72 @@ fn document() -> Vec<u8> {
     timed_world::document(&["x"], &[("go", &["phase"])])
 }
 
-/// The claim of the ticket: `A` is `holds(c.x >= 2 ms)`, a clock read.
-fn clock_claim() -> String {
-    sampled(
-        "W",
-        "Clk",
-        "probability >= 0.5 [elapsed from holds(c.x >= 2 ms) until holds(c.phase = 0) \
+/// The FR-254-AC-11 claims over `Wake` (`go` at 1 ms, then an idle tail with
+/// `x` = 1 ms and never reset), as (activation, event): each reads a clock in
+/// a predicate or a `when` guard, so its reading differs between completions.
+const AC_11: [(&str, &str); 3] = [
+    (
+        "on origin",
+        "quantile 0.5 of (elapsed from holds(c.x >= 2 ms) until holds(c.phase = 0) \
+         within 2 ms) <= 1 ms",
+    ),
+    (
+        "on each (k: M::Call) when (k.x >= 2 ms)",
+        "probability >= 0.5 [eventually[0 ms, 1 ms] holds(k.phase = 0)]",
+    ),
+    (
+        "on origin",
+        "mean of (fraction holds(c.x >= 2 ms) over [0, 4 ms]) <= 0.25",
+    ),
+];
+
+/// The FR-254-AC-12 claims over `Wake`: decided by step 2, each reads a clock
+/// in a predicate, so each is refused until step 2 admits it.
+const AC_12: [(&str, &str); 2] = [
+    (
+        "on origin",
+        "probability >= 0.5 [elapsed from holds(c.x >= 1 ms) until holds(c.phase = 1) \
          within 2 ms <= 1 ms]",
-    )
+    ),
+    (
+        "on origin",
+        "mean of (fraction holds(c.x >= 2 ms) over [0, 1 ms]) <= 0.25",
+    ),
+];
+
+/// The quantile claim of FR-254-AC-11: `A` is `holds(c.x >= 2 ms)`.
+fn clock_claim() -> String {
+    claim_on(AC_11[0].0, AC_11[0].1)
 }
 
-/// FSpec FR-420 "Windows on an idle tail": `A` reads the clock `x`, so a
-/// completion with a stutter at 2 ms or later starts the window while the
-/// empty completion does not, and the sampler (which reads the discrete state
-/// only) would end every run `complete` as if no window ever started. The
-/// check refuses the claim `unsupported_construct`/`not-yet-implemented`,
-/// naming the clock-reading predicate, and never `UnknownField`.
-#[trace("TC-709")]
+/// FSpec FR-420 "Windows on an idle tail" (FR-420-AC-20): each claim of
+/// FR-254-AC-11 reads a clock, so a completion with a stutter at 2 ms or
+/// later starts the window while the empty completion does not, and the
+/// sampler (which reads the discrete state only) would end every run
+/// `complete` as if no window ever started. Until step 2 settles them with
+/// one of the two typed stops, the check refuses each
+/// `unsupported_construct`/`not-yet-implemented`, naming the clock-reading
+/// predicate, and never `UnknownField`. The AC-12 claims, decided by step 2,
+/// are refused the same way until it lands.
+#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]
 #[test]
 fn a_clock_reading_claim_predicate_is_refused_as_unsupported() {
-    let refusals = timed_world::refusals(&document(), PROFILES, &body(&clock_claim()));
-    let [refusal] = refusals.as_slice() else {
-        panic!("one refusal: {refusals:?}");
-    };
-    assert_eq!(
-        (refusal.cause.code(), refusal.cause.cause()),
-        (
-            fsl_foundation::diagnostic::Code::UnsupportedConstruct,
-            Some("not-yet-implemented")
-        ),
-        "{refusal:?}"
-    );
-    assert!(is_clock_predicate_refusal(refusal), "{refusal:?}");
+    for (on, form) in AC_11.into_iter().chain(AC_12) {
+        let claim = claim_on(on, form);
+        let refusals = timed_world::refusals(&document(), PROFILES, &body(&claim));
+        let [refusal] = refusals.as_slice() else {
+            panic!("{form}: one refusal: {refusals:?}");
+        };
+        assert_eq!(
+            (refusal.cause.code(), refusal.cause.cause()),
+            (
+                fsl_foundation::diagnostic::Code::UnsupportedConstruct,
+                Some("not-yet-implemented")
+            ),
+            "{form}: {refusal:?}"
+        );
+        assert!(is_clock_predicate_refusal(refusal), "{form}: {refusal:?}");
+    }
 }
 
 fn is_clock_predicate_refusal(refusal: &SemanticCheckRefusal) -> bool {
@@ -97,12 +133,12 @@ fn claim_free(form: &str) -> String {
 /// `state.discrete()` only and ends a run with no started window `complete`.
 /// Each form fails this test if the refusal is bypassed, that is if the claim
 /// checks.
-#[trace("TC-709")]
+#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]
 #[test]
 fn a_clock_reading_claim_never_reaches_the_sampler() {
     let elapsed = "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.phase = 1) \
                    within 2 ms <= 1 ms]";
-    for (on, form) in [
+    let extra: [(&str, &str); 4] = [
         (
             "on origin",
             "probability >= 0.5 [elapsed from holds(c.x >= 2 ms) until holds(c.phase = 0) \
@@ -113,13 +149,10 @@ fn a_clock_reading_claim_never_reaches_the_sampler() {
             "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.x >= 2 ms) \
              within 2 ms <= 1 ms]",
         ),
-        (
-            "on origin",
-            "mean of (fraction holds(c.x >= 2 ms) over [0, 4 ms]) <= 0.25",
-        ),
         ("on each (q: M::Call) when (q.x >= 2 ms)", elapsed),
         ("on each (q: M::Call) when (c.x >= 2 ms)", elapsed),
-    ] {
+    ];
+    for (on, form) in AC_11.into_iter().chain(AC_12).chain(extra) {
         let claim = claim_on(on, form);
         let refusals = timed_world::try_refusals(&document(), PROFILES, &body(&claim))
             .expect_err("the clock-reading claim must be refused, not checked");
@@ -166,7 +199,7 @@ fn a_clock_in_a_threshold_is_not_a_clock_reading_predicate() {
 
 /// The refusal is at the read: its span is the text `c.x`, not the start of
 /// the unit.
-#[trace("TC-709")]
+#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]
 #[test]
 fn the_refusal_is_located_at_the_clock_read() {
     let claim = clock_claim();
