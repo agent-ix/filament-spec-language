@@ -76,6 +76,9 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
 /// The workload sizes required for package and replay measurements.
 pub const MODEL_COUNTS: [usize; 3] = [1, 10, 100];
 
+/// The emission scaling points used to measure timed-model package emission.
+pub const EMIT_MODEL_COUNTS: [usize; 6] = [1, 10, 100, 250, 500, 1_000];
+
 /// Build the checked-domain inputs for one workload size.
 ///
 /// # Panics
