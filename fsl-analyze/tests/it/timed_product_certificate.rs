@@ -3142,6 +3142,11 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
 /// claim's 5 ms window, which then rejects, so each claim's values are half
 /// the values of the tie at 2 ms.
 fn tie_world(mark: bool, claims: &str) -> World {
+    tie_world_guarded(mark, "", claims)
+}
+
+/// [`tie_world`] with a clock `x` and `guard` appended to `send`'s pre.
+fn tie_world_guarded(mark: bool, guard: &str, claims: &str) -> World {
     let mark_text = if mark {
         "pre Mark using v on M::Call::mark { self.phase = 1 }\n\
          post Marked using v on M::Call::mark { self.inflight = true }\n\
@@ -3151,7 +3156,7 @@ fn tie_world(mark: bool, claims: &str) -> World {
     };
     let body = format!(
         "{}\
-         pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+         pre Send using v on M::Call::send {{ self.phase = 0{guard} }}\n\
          post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
          delay M::Call::send ~ discrete {{ 2 ms: 1, 7 ms: 1 }};\n\
          pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
@@ -3171,7 +3176,8 @@ fn tie_world(mark: bool, claims: &str) -> World {
     if mark {
         operations.push(("mark", &["inflight"]));
     }
-    timed_world::world(&timed_world::document(&[], &operations), PROFILES, &body)
+    let clocks: &[&str] = if guard.is_empty() { &[] } else { &["x"] };
+    timed_world::world(&timed_world::document(clocks, &operations), PROFILES, &body)
 }
 
 fn tie_claim(name: &str, bound: &str, predicate: &str) -> String {
@@ -3286,17 +3292,18 @@ fn every_order_of_a_three_way_tie_is_reached() {
     assert!(accepted(&world, "BothHigh", &document(&record)));
 }
 
-/// FR-204 "Ties under every scheduler" on the region route: a lower window
-/// bound (`eventually[1 ms, 5 ms]`) reads clock regions, where the tie
-/// decision states are not built yet, so fixture T's tie settles
-/// `unsupported`, `not-yet-implemented`, never a value and never broken.
+/// FR-204 "Ties under every scheduler" on the region route: a strict guard
+/// on `send` (`self.x > 1 ms`) puts fixture T on clock regions (Admission
+/// "Strict constraints"), whose product builds no tie decision state yet, so
+/// the tie settles `unsupported`, `not-yet-implemented`, never a value and
+/// never an internal fault.
 #[trace("TC-639", "FR-204-AC-35")]
 #[test]
 fn a_tie_on_the_region_route_is_not_yet_decided() {
-    let world = tie_world(
+    let world = tie_world_guarded(
         false,
-        "probabilistic Late using ev on M over (c: M::Call) under every scheduler on origin \
-         { probability >= 0.4 [ eventually[1 ms, 5 ms] holds(c.phase = 2) ] }\n",
+        " and self.x > 1 ms",
+        &tie_claim("Late", ">= 0.4", "c.phase = 2"),
     );
     let record = settle(&world, "Late");
     assert_eq!(unsupported_cause(&record), "not-yet-implemented");
