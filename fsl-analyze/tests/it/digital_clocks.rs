@@ -2335,6 +2335,53 @@ fn pair_claim(name: &str, bound: &str) -> String {
     )
 }
 
+/// FR-204-AC-19's literal population shape: two `Node` objects, each with a
+/// `fire` identity, and `G` enabled only for `n1`.
+fn pair_population(claims: &str) -> World {
+    let document = String::from_utf8(timed_world::document(
+        &["x"],
+        &[("fire", &["phase", "late"]), ("G", &["phase", "inflight"])],
+    ))
+    .expect("the timed fixture is UTF-8")
+    .replace("Call", "Node")
+    .into_bytes();
+    timed_world::world_armed(
+        &document,
+        PROFILES,
+        &format!(
+            "{}\
+             pre Gfire using v on M::Node::fire {{ self.phase = 0 }}\n\
+             post Pfire using v on M::Node::fire {{ self.phase = 1 and self.late = true }}\n\
+             pre GG using v on M::Node::G {{ self.phase = 0 and self.inflight }}\n\
+             post PG using v on M::Node::G {{ self.phase = 1 }}\n\
+             time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+             delay M::Node::fire ~ discrete {{ 2 ms: 1 }};\n\
+             delay M::Node::G ~ discrete {{ 2 ms: 1, 3 ms: 1 }};\n\
+             workload Share on M {{ weight Node::fire = 4; weight Node::G = 1; }}\n\
+             {claims}",
+            timed_world::DENSE,
+        ),
+        &["n1", "n2"],
+        &["n1"],
+    )
+}
+
+/// FR-204-AC-19 reads the named population without binding one of its members.
+fn pair_population_claim(name: &str, bound: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M under Share on origin {{ probability {bound} [ \
+         eventually[0 ms, 3 ms] holds(exists(o in allInstances<M::Node>(M::calls) : o.late)) ] }}\n"
+    )
+}
+
+/// FR-204-AC-19's population predicate is available to a probabilistic claim.
+#[trace("TC-3205", "FR-204-AC-19")]
+#[test]
+fn no_over_population_predicate_is_admitted() {
+    let claim = pair_population_claim("AnyFire", ">= 0.9");
+    let _world = pair_population(&claim);
+}
+
 /// FR-204-AC-19 (TC-3205): the weight of an operation is divided among its
 /// tied identities. Under `Share` the initial state has exactly three race
 /// edges at 2 ms and no other action, with masses `9/20`, `9/20` and `1/10`
