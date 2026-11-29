@@ -101,6 +101,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         edges: limits.edges,
         storage_bytes: limits.storage_bytes,
         identity,
+        expand: None,
     };
     let mut reading = FullKeys {
         system,
@@ -121,11 +122,11 @@ pub fn admit_cyclic_eventual_subject_with_identity(
             scalar(&edge.probability, limits.scalar_bits)?;
         }
     }
-    super::reward_admission::progress_ranks(&graph, limits, cancel, &mut scope)
+    super::reward_admission::progress_ranks(&graph, limits, cancel, &mut scope).map(drop)
 }
 
 /// A graph stop: the states or edges ceiling, or the refusal as it is.
-fn shape(stop: Built, limits: ProbabilityDocumentLimits) -> ProbabilityDocumentError {
+pub(super) fn shape(stop: Built, limits: ProbabilityDocumentLimits) -> ProbabilityDocumentError {
     let limit = |limit, bound: usize| {
         let bound = u64::try_from(bound).unwrap_or(u64::MAX);
         ProbabilityDocumentError::Limit {
@@ -146,7 +147,7 @@ fn shape(stop: Built, limits: ProbabilityDocumentLimits) -> ProbabilityDocumentE
     }
 }
 
-fn scalar(value: &Rational, bits: u64) -> Result<(), ProbabilityDocumentError> {
+pub(super) fn scalar(value: &Rational, bits: u64) -> Result<(), ProbabilityDocumentError> {
     let widest = value
         .numerator()
         .magnitude_bits()

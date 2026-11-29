@@ -31,11 +31,12 @@ pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_with_identity,
 };
 pub use mdp::{
+    assemble_probability_proof_document, ProofProfile,
     cyclic_mdp_probability_certificate_document,
     cyclic_mdp_probability_certificate_document_with_work_scope,
     cyclic_mdp_reward_probability_certificate_document,
-    cyclic_mdp_reward_probability_certificate_document_with_work_scope, probability_proof_document,
-    probability_proof_document_with_work_scope, read_probability_proof_document,
+    cyclic_mdp_reward_probability_certificate_document_with_work_scope,
+    read_probability_proof_document,
     write_probability_proof_document, write_probability_proof_document_with_work_scope,
     ProbabilityProofDocument,
 };

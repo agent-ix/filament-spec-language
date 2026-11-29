@@ -87,7 +87,7 @@ pub(super) fn explored_subject(
     Ok(subject)
 }
 
-/// [`probability_proof_document`], ranking the states `certificate` names
+/// The whole exact proof document, ranking the states `certificate` names
 /// alone, or, where `max_states` stops the whole graph, the document of a
 /// `lower` proof over the states `certificate` names and their successors
 /// (FR-1042 "Document"). Over that part an `eventually` takes the cyclic chain

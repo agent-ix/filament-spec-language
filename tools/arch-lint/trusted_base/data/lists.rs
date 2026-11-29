@@ -300,6 +300,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_value_bound", "C-2"),
     ("fsl_replay::probability_certificate::document::measure::conditional_measure_probability_certificate", "C-2"),
     ("fsl_replay::probability_certificate::document::measure::assemble_measure_probability_document", "C-2"),
+    ("fsl_replay::probability_certificate::document::mdp::assemble_probability_proof_document", "C-2"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentError::from", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentIoLimits::default", "C-4"),
     ("fsl_replay::probability_certificate::document::ProbabilityDocumentLimits::for_exact", "C-4"),

@@ -33,7 +33,7 @@ use super::model_graph::{self, charge, poll, tick, Built, Graph, Question, Readi
 const MAX_RANK: u64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Profile {
+pub(super) enum Profile {
     Acyclic,
     CyclicDtmc,
     CyclicMdp,
@@ -92,11 +92,11 @@ pub fn admit_expected_reward_subject_with_identity(
     };
     let first = match subject.markov(Profile::Acyclic, &mut scope) {
         Err(error) if may_retry(&error) => error,
-        result => return result,
+        result => return result.map(drop),
     };
     let second = match subject.markov(Profile::CyclicDtmc, &mut scope) {
         Err(error) if may_retry(&error) => error,
-        result => return result,
+        result => return result.map(drop),
     };
     let _ = first;
     let predicate_failed = matches!(&second, ProbabilityDocumentError::UndefinedPredicate(_))
@@ -106,7 +106,7 @@ pub fn admit_expected_reward_subject_with_identity(
         // An inapplicable MDP profile must not erase a predicate failure the
         // stopped traversal already observed.
         Err(ProbabilityDocumentError::Unsupported) if predicate_failed => Err(second),
-        result => result,
+        result => result.map(drop),
     }
 }
 
@@ -138,6 +138,7 @@ pub(super) fn admit_cyclic_dtmc_reward_subject(
         cancel,
     }
     .markov(Profile::CyclicDtmc, scope)
+    .map(drop)
 }
 
 /// Whether the next profile is tried after `error`.
@@ -179,7 +180,7 @@ impl Subject<'_, '_> {
         &self,
         profile: Profile,
         scope: &mut Scope<'_>,
-    ) -> Result<(), ProbabilityDocumentError> {
+    ) -> Result<RewardSubject, ProbabilityDocumentError> {
         let claim = self.claim;
         if profile == Profile::CyclicDtmc && !infinite_trace(claim) {
             return Err(ProbabilityDocumentError::Unsupported);
@@ -193,7 +194,7 @@ impl Subject<'_, '_> {
             return Err(ProbabilityDocumentError::Unsupported);
         }
         let reference = binding.as_ref().map(|bound| &bound.reference);
-        self.enumerate(profile, reference, workload, scope)
+        self.enumerate(profile, reference, workload, scope, None)
             .map_err(|error| match error {
                 ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached) => {
                     let bound = u64::try_from(self.limits.states).unwrap_or(u64::MAX);
@@ -216,7 +217,7 @@ impl Subject<'_, '_> {
     }
 
     /// The cyclic-MDP reading, over every scheduler.
-    fn mdp(&self, scope: &mut Scope<'_>) -> Result<(), ProbabilityDocumentError> {
+    fn mdp(&self, scope: &mut Scope<'_>) -> Result<RewardSubject, ProbabilityDocumentError> {
         let claim = self.claim;
         if !matches!(claim.scheduler, ProbScheduler::Every)
             || !claim.fairness.is_empty()
@@ -227,7 +228,7 @@ impl Subject<'_, '_> {
         }
         let binding = super::claim_subject::claim_binding(self.system, claim)?;
         let reference = binding.as_ref().map(|bound| &bound.reference);
-        self.enumerate(Profile::CyclicMdp, reference, None, scope)
+        self.enumerate(Profile::CyclicMdp, reference, None, scope, None)
     }
 
     fn enumerate(
@@ -236,7 +237,8 @@ impl Subject<'_, '_> {
         binding: Option<&ObjectReference>,
         workload: Option<&Workload>,
         scope: &mut Scope<'_>,
-    ) -> Result<(), ProbabilityDocumentError> {
+        expand: Option<&BTreeSet<Vec<u8>>>,
+    ) -> Result<RewardSubject, ProbabilityDocumentError> {
         let limits = self.limits;
         poll(self.cancel)?;
         poll(self.cancel)?;
@@ -260,6 +262,7 @@ impl Subject<'_, '_> {
             profile,
             collect: profile == Profile::Acyclic,
             remaining_edges: limits.edges,
+            costs: BTreeMap::new(),
         };
         let question = |target, stop_at_target| Question {
             target,
@@ -271,6 +274,7 @@ impl Subject<'_, '_> {
             edges: limits.edges,
             storage_bytes: limits.storage_bytes,
             identity: self.identity,
+            expand,
         };
         if profile != Profile::Acyclic {
             if profile == Profile::CyclicDtmc && workload.is_none() {
@@ -304,10 +308,77 @@ impl Subject<'_, '_> {
             scope,
             self.cancel,
         ))?;
+        let costs = std::mem::take(&mut reading.costs);
         match profile {
-            Profile::CyclicMdp => Ok(()),
-            Profile::CyclicDtmc => progress_ranks(&graph, limits, self.cancel, scope),
-            Profile::Acyclic => acyclic_ranks(graph, limits, self.cancel, scope),
+            Profile::CyclicMdp => Ok(RewardSubject {
+                graph,
+                ranks: BTreeMap::new(),
+                costs,
+            }),
+            Profile::CyclicDtmc => {
+                let ranks = progress_ranks(&graph, limits, self.cancel, scope)?;
+                Ok(RewardSubject {
+                    graph,
+                    ranks,
+                    costs,
+                })
+            }
+            Profile::Acyclic => acyclic_ranks(graph, costs, expand, limits, self.cancel, scope),
+        }
+    }
+}
+
+/// A reward profile's graph, its witness ranks (none for the cyclic MDP
+/// profile) and each expanded live state's draw costs, per choice and
+/// positive edge, aligned with the graph's edges.
+pub(super) struct RewardSubject {
+    pub(super) graph: Graph,
+    pub(super) ranks: BTreeMap<Vec<u8>, u64>,
+    pub(super) costs: BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
+}
+
+/// The reward subject of `claim` under `profile` alone, for the producer's
+/// proof document; `expand` limits expansion to a partial product's named
+/// states (FSpec FR-411).
+///
+/// # Errors
+/// As [`admit_expected_reward_subject`].
+#[implements("FR-201-AC-31")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reward_subject(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    profile: Profile,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    identity: IdentityLimits,
+    scope: &mut Scope<'_>,
+    expand: Option<&BTreeSet<Vec<u8>>>,
+) -> Result<RewardSubject, ProbabilityDocumentError> {
+    poll(cancel)?;
+    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form else {
+        return Err(ProbabilityDocumentError::Unsupported);
+    };
+    let subject = Subject {
+        system,
+        claim,
+        reward,
+        until,
+        limits,
+        identity,
+        cancel,
+    };
+    match (profile, expand) {
+        (Profile::CyclicMdp, _) => subject.mdp(scope),
+        (_, None) => subject.markov(profile, scope),
+        (_, Some(_)) => {
+            if !claim.fairness.is_empty() || !untimed(system, claim) || !infinite_trace(claim) {
+                return Err(ProbabilityDocumentError::Unsupported);
+            }
+            let binding = super::claim_subject::claim_binding(system, claim)?;
+            let workload = super::claim_subject::claim_workload(system, claim)?;
+            let reference = binding.as_ref().map(|bound| &bound.reference);
+            subject.enumerate(profile, reference, workload, scope, expand)
         }
     }
 }
@@ -417,6 +488,7 @@ struct Costs<'a, 'm> {
     profile: Profile,
     collect: bool,
     remaining_edges: usize,
+    costs: BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
 }
 
 impl Reading for Costs<'_, '_> {
@@ -477,7 +549,9 @@ impl Reading for Costs<'_, '_> {
             self.limits.storage_bytes,
             (key.len() as u64).saturating_add(std::mem::size_of::<Vec<Vec<Rational>>>() as u64),
         )?;
-        self.step_costs(scope, state)
+        let costs = self.step_costs(scope, state)?;
+        self.costs.insert(key.to_vec(), costs);
+        Ok(())
     }
 }
 
@@ -488,7 +562,7 @@ impl Costs<'_, '_> {
         &mut self,
         scope: &mut Scope<'_>,
         state: &ModelSimState,
-    ) -> Result<(), ProbabilityDocumentError> {
+    ) -> Result<Vec<Vec<Rational>>, ProbabilityDocumentError> {
         let limits = self.limits;
         let cancel = self.cancel;
         let row = std::mem::size_of::<Vec<Rational>>() as u64;
@@ -519,20 +593,21 @@ impl Costs<'_, '_> {
                 )
             }) {
                 return if steps.len() == 1 {
-                    Ok(())
+                    Ok(Vec::new())
                 } else {
                     Err(ProbabilityDocumentError::Unsupported)
                 };
             }
             charge(scope.storage, limits.storage_bytes, row)?;
+            let mut costs = Vec::new();
             for step in steps {
                 poll(cancel)?;
                 if !step.probability.is_zero() {
                     poll(cancel)?;
-                    self.cost(&step.rewards, scope)?;
+                    costs.push(self.cost(&step.rewards, scope)?);
                 }
             }
-            return Ok(());
+            return Ok(vec![costs]);
         }
         let actions = {
             let mut admission = ProbabilityKeyAdmission::new(
@@ -551,9 +626,11 @@ impl Costs<'_, '_> {
                 })?
         };
         poll(cancel)?;
+        let mut rows = Vec::new();
         for action in actions {
             poll(cancel)?;
             charge(scope.storage, limits.storage_bytes, row)?;
+            let mut costs = Vec::new();
             for draw in action.draws {
                 poll(cancel)?;
                 if draw.probability.is_zero() {
@@ -563,10 +640,11 @@ impl Costs<'_, '_> {
                     return Err(ProbabilityDocumentError::Unsupported);
                 }
                 poll(cancel)?;
-                self.cost(&draw.rewards, scope)?;
+                costs.push(self.cost(&draw.rewards, scope)?);
             }
+            rows.push(costs);
         }
-        Ok(())
+        Ok(rows)
     }
 
     /// One draw's cost: its value of the claim's reward, zero when the draw
@@ -575,7 +653,7 @@ impl Costs<'_, '_> {
         &mut self,
         rewards: &[(Identifier, Value)],
         scope: &mut Scope<'_>,
-    ) -> Result<(), ProbabilityDocumentError> {
+    ) -> Result<Rational, ProbabilityDocumentError> {
         let limits = self.limits;
         let cancel = self.cancel;
         poll(cancel)?;
@@ -594,7 +672,7 @@ impl Costs<'_, '_> {
             std::mem::size_of::<Rational>() as u64,
         )?;
         let Some((_, value)) = rewards.iter().find(|(name, _)| name == self.name) else {
-            return Ok(());
+            return Ok(Rational::from_integer(filament_exact::Integer::from(0_i64)));
         };
         if let Value::Integer(integer) = value {
             scope
@@ -655,7 +733,7 @@ impl Costs<'_, '_> {
                 actual: widest,
             });
         }
-        Ok(())
+        Ok(value)
     }
 }
 
@@ -674,7 +752,7 @@ pub(super) fn progress_ranks(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     scope: &mut Scope<'_>,
-) -> Result<(), ProbabilityDocumentError> {
+) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
     let reference = std::mem::size_of::<&Vec<u8>>() as u64;
     let mut reverse = BTreeMap::<&[u8], Vec<&[u8]>>::new();
     let mut ranks = BTreeMap::<&[u8], u64>::new();
@@ -736,7 +814,10 @@ pub(super) fn progress_ranks(
             }
         }
     }
-    Ok(())
+    Ok(ranks
+        .into_iter()
+        .map(|(key, rank)| (key.to_vec(), rank))
+        .collect())
 }
 
 /// Storage for one topological traversal: an indegree, a ready-set entry and
@@ -765,18 +846,22 @@ fn reserve_order(
 /// non-target state has a move, and every state's height fits a rank.
 fn acyclic_ranks(
     mut graph: Graph,
+    mut costs: BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
+    expand: Option<&BTreeSet<Vec<u8>>>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     scope: &mut Scope<'_>,
-) -> Result<(), ProbabilityDocumentError> {
+) -> Result<RewardSubject, ProbabilityDocumentError> {
     let label = std::mem::size_of::<fsl_replay::ProbabilityProductKey>() as u64;
     reserve_order(&graph, scope, limits.storage_bytes, cancel)?;
     model_graph::topological_order(&graph, cancel)?;
-    if graph
-        .states
-        .values()
-        .any(|node| node.choices.is_empty() && node.terminal != Some(true))
-    {
+    // A state a partial product leaves unexpanded has no choices to read, so
+    // only an expanded one can be a non-target terminal.
+    if graph.states.iter().any(|(key, node)| {
+        expand.is_none_or(|named| named.contains(key))
+            && node.choices.is_empty()
+            && node.terminal != Some(true)
+    }) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     for key in graph.states.keys() {
@@ -806,6 +891,7 @@ fn acyclic_ranks(
             .ok_or(ProbabilityDocumentError::Malformed)?;
         if node.terminal == Some(true) {
             node.choices.clear();
+            costs.remove(&key);
         } else {
             for edge in node.choices.iter().flatten() {
                 if queued.insert(edge.target.clone()) {
@@ -852,5 +938,10 @@ fn acyclic_ranks(
         }
         ranks.insert(key, rank);
     }
-    Ok(())
+    costs.retain(|key, _| graph.states.contains_key(key));
+    Ok(RewardSubject {
+        graph,
+        ranks,
+        costs,
+    })
 }

@@ -94,6 +94,11 @@ pub(super) struct Question<'a> {
     pub(super) edges: usize,
     pub(super) storage_bytes: u64,
     pub(super) identity: IdentityLimits,
+    /// Where given, only these labels are expanded (FSpec FR-411 "Evidence
+    /// on a partial product"): every other reached state has its target read
+    /// and is kept with no choices, is never visited, and `states` bounds
+    /// nothing.
+    pub(super) expand: Option<&'a BTreeSet<Vec<u8>>>,
 }
 
 pub(super) fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
@@ -256,7 +261,10 @@ pub(super) fn build(
     let mut edges = 0_usize;
     while let Some((key, state)) = pending.pop_front() {
         poll(cancel)?;
-        if !question.visit_after_target {
+        let expanded = question
+            .expand
+            .is_none_or(|named| named.contains(key.as_slice()));
+        if expanded && !question.visit_after_target {
             reading.visit(scope, &key, &state, None)?;
         }
         let terminal = match question.target {
@@ -287,10 +295,10 @@ pub(super) fn build(
             }
             None => None,
         };
-        if question.visit_after_target {
+        if expanded && question.visit_after_target {
             reading.visit(scope, &key, &state, terminal)?;
         }
-        if terminal.is_some() && question.stop_at_target {
+        if !expanded || terminal.is_some() && question.stop_at_target {
             reading.reserve(scope, entry)?;
             states.insert(
                 key,
@@ -349,7 +357,7 @@ pub(super) fn build(
                         .ok_or_else(overflow)?,
                 )?;
                 if !seen.contains(&target) {
-                    if seen.len() >= question.states {
+                    if question.expand.is_none() && seen.len() >= question.states {
                         return Err(Built::Graph(ExactProbabilityGraphError::LimitReached));
                     }
                     reading.reserve(

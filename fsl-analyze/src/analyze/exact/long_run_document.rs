@@ -149,6 +149,7 @@ fn document(
             edges: limits.edges,
             storage_bytes: limits.storage_bytes,
             identity: IdentityLimits::default(),
+            expand: None,
         },
         cancel,
         &mut Scope {

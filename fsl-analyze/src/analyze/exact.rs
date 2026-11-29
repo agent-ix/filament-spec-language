@@ -22,6 +22,9 @@ mod long_run_subject;
 mod measure;
 mod measure_document;
 mod on_each;
+mod partial_document;
+mod proof_document;
+mod proof_mdp;
 mod model_graph;
 mod reward_admission;
 mod subject_shape;
@@ -35,8 +38,7 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
     ProbabilityCheckSubject, ProbabilitySubjectInput,
-    partial_lower_probability_proof_document_with_work_scope,
-    probability_proof_document_with_work_scope, write_probability_certificate,
+    write_probability_certificate,
     write_probability_proof_document_with_work_scope, ExactProbBuildIssue, ExactProbBuildRecord,
     ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
     ExactProbabilityValue, Extremum, ModelCheckLimit, ProbabilityBoundSide,
@@ -82,6 +84,10 @@ pub use on_each::{on_each_outcome, OnEach};
 pub use measure_document::{measure_objective, measure_product_key, measure_rank, MeasureSelection};
 #[cfg(feature = "test-support")]
 pub use reward_admission::{admit_expected_reward_subject, admit_expected_reward_subject_with_identity};
+#[cfg(feature = "test-support")]
+pub use partial_document::partial_lower_proof_document;
+#[cfg(feature = "test-support")]
+pub use proof_document::{cyclic_mdp_proof_document, probability_proof_document};
 #[cfg(feature = "test-support")]
 pub use subject_shape::{acyclic_model_graph, acyclic_model_graph_with_identity};
 use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
@@ -2265,14 +2271,14 @@ fn run(
                     .collect::<Vec<_>>();
                 let certificate =
                     candidate::values(&product, reference, &values, candidate_budget)?;
-                let document = probability_proof_document_with_work_scope(
+                let document = proof_document::probability_proof_document(
                     &system,
-                    probabilistic.claims(),
+                    claim,
                     &item,
                     &certificate,
                     document_limits,
                     cancel,
-                    &work,
+                    Some(&work),
                 )?;
                 let bytes = fsl_replay::write_value_bounds_proof_document(
                     &document,
@@ -2325,14 +2331,14 @@ fn run(
             Ok(certificate) => certificate,
             Err(error) => return document_failure(error, subject),
         };
-        let checked = probability_proof_document_with_work_scope(
+        let checked = proof_document::probability_proof_document(
             &system,
-            probabilistic.claims(),
+            claim,
             &item,
             &certificate,
             document_limits,
             cancel,
-            &work,
+            Some(&work),
         )
         .and_then(|document| {
             write_probability_proof_document_with_work_scope(
@@ -2368,14 +2374,14 @@ fn run(
             if let Some(tamper) = tamper {
                 tamper(&mut certificate);
             }
-            let document = partial_lower_probability_proof_document_with_work_scope(
+            let document = partial_document::partial_lower_proof_document(
                 &system,
-                probabilistic.claims(),
+                claim,
                 &item,
                 &certificate,
                 document_limits,
                 cancel,
-                &work,
+                Some(&work),
             )?;
             certificate.values = document.document().values.clone();
             let bytes = fsl_replay::write_value_bounds_proof_document(
@@ -2582,6 +2588,7 @@ fn run(
             system: &system,
             checker: &checker,
             claims: probabilistic.claims(),
+            claim,
             item: &item,
             product: &product,
             reference,
@@ -2618,27 +2625,32 @@ fn run(
     }
     record_work_checkpoint(ExactWorkPhase::Product, &work, true);
     record_work_checkpoint(ExactWorkPhase::CertificateProduction, &work, false);
-    let certificate = match (bounded_formula, monitor) {
+    let qualified = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
             let context = match claim_subject::monitor_context(claim, reference)
             {
                 Ok(context) => context,
                 Err(error) => return graph_failure(error, &limits, subject),
             };
-            let monitor = match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
+            match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
                 formula.formula(),
                 &context,
                 monitor,
                 limits.model.max_automaton_states,
             ) {
-                Ok(monitor) => monitor,
+                Ok(monitor) => Some(monitor),
                 Err(error) => return bounded_monitor_failure(error, subject),
-            };
+            }
+        }
+        _ => None,
+    };
+    let certificate = match (bounded_formula, qualified.as_ref()) {
+        (Some(_), Some(monitor)) => {
             bounded_certificate_of(
                 &product,
                 reference,
                 &values,
-                &monitor,
+                monitor,
                 fsl_replay::ProbabilityDocumentIoLimits {
                     bytes: document_limits.bytes,
                     storage_bytes: document_limits.storage_bytes,
@@ -2680,15 +2692,29 @@ fn run(
     }
     let checked = (|| {
         let claims = probabilistic.claims();
-        let document = probability_proof_document_with_work_scope(
-            &system,
-            claims,
-            &item,
-            &certificate,
-            document_limits,
-            cancel,
-            &work,
-        )?;
+        let document = match qualified.as_ref() {
+            Some(monitor) => proof_document::bounded_proof_document(
+                &system,
+                claim,
+                &item,
+                &product,
+                monitor,
+                reference,
+                &certificate,
+                document_limits,
+                cancel,
+                Some(&work),
+            )?,
+            None => proof_document::probability_proof_document(
+                &system,
+                claim,
+                &item,
+                &certificate,
+                document_limits,
+                cancel,
+                Some(&work),
+            )?,
+        };
         certificate.values = document.document().values.clone();
         let bytes = write_probability_proof_document_with_work_scope(
             &document,
@@ -2915,6 +2941,7 @@ struct IntervalSubject<'a> {
     system: &'a ModelSystem<'a>,
     checker: &'a ProbabilityCheckSubject<'a>,
     claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
     item: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
     reference: Option<&'a ObjectReference>,
@@ -3019,15 +3046,29 @@ fn settle_interval(
             if let Some(tamper) = tamper {
                 tamper(&mut certificate);
             }
-            let document = probability_proof_document_with_work_scope(
-                subject_of.system,
-                subject_of.claims,
-                subject_of.item,
-                &certificate,
-                limits,
-                cancel,
-                subject_of.work,
-            )?;
+            let document = match subject_of.monitor {
+                Some(monitor) => proof_document::bounded_proof_document(
+                    subject_of.system,
+                    subject_of.claim,
+                    subject_of.item,
+                    subject_of.product,
+                    monitor,
+                    subject_of.reference,
+                    &certificate,
+                    limits,
+                    cancel,
+                    Some(subject_of.work),
+                )?,
+                None => proof_document::probability_proof_document(
+                    subject_of.system,
+                    subject_of.claim,
+                    subject_of.item,
+                    &certificate,
+                    limits,
+                    cancel,
+                    Some(subject_of.work),
+                )?,
+            };
             certificate.values = document.document().values.clone();
             let bytes = fsl_replay::write_value_bounds_proof_document(
                 &document,

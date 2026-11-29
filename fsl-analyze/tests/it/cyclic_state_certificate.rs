@@ -915,13 +915,14 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
         );
         let system = ModelSystem::new(undefined.subject().simulation).unwrap();
         let item = claim_identity(undefined.claim("Likely")).unwrap();
-        let result = fsl_replay::probability_proof_document(
+        let result = fsl_analyze::analyze::probability_proof_document(
             &system,
-            undefined.package.graph().probabilistic_model().claims(),
+            undefined.claim("Likely"),
             &item,
             &certificate,
             limits(),
             &Cancel::new(),
+            None,
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),
@@ -2086,13 +2087,14 @@ fn a_timed_subject_issues_no_proof_in_the_cyclic_state_predicate_profiles() {
         let system = world.system();
         let model = world.package.graph().probabilistic_model();
         let item = claim_identity(model.claim("V").unwrap()).unwrap();
-        let result = fsl_replay::probability_proof_document(
+        let result = fsl_analyze::analyze::probability_proof_document(
             &system,
-            model.claims(),
+            model.claim("V").unwrap(),
             &item,
             &fsl_replay::ExactProbabilityCertificate { values: Vec::new() },
             limits(),
             &Cancel::new(),
+            None,
         );
         assert!(
             matches!(&result, Err(ProbabilityDocumentError::Unsupported)),

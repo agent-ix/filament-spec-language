@@ -56,6 +56,7 @@ pub fn acyclic_model_graph_with_identity(
         edges: limits.model.limits.max_transitions,
         storage_bytes,
         identity,
+        expand: None,
     };
     // The item's system hands out meters under its one work allowance, so
     // this reading spends what the item's build left (FR-203).

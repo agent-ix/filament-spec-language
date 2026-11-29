@@ -74,6 +74,35 @@ impl ProbabilityProofDocument {
     }
 }
 
+/// The closed exact profile an assembled proof document selects.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProofProfile {
+    /// The acyclic, cyclic-DTMC or bounded profile, with fairness records
+    /// for the bounded fair profile.
+    Exact,
+    /// FR-201's cyclic MDP profile, expected reward when the base has one.
+    CyclicMdp,
+    /// FR-200's unbounded fair reachability profile.
+    FairMdp,
+}
+
+/// FR-1051 C-2: assemble an exact proof document from members its caller
+/// already computed: the base, the profile it selects and its fairness
+/// records. It derives nothing and grants no acceptance; writing still
+/// validates the wire shape.
+pub fn assemble_probability_proof_document(
+    document: ProbabilityCertificateDocument,
+    profile: ProofProfile,
+    fairness: Vec<super::fairness::Record>,
+) -> ProbabilityProofDocument {
+    ProbabilityProofDocument {
+        document,
+        cyclic_mdp: profile == ProofProfile::CyclicMdp,
+        fair_mdp: profile == ProofProfile::FairMdp,
+        fairness,
+    }
+}
+
 /// Read a strict exact profile without discarding its wire discriminator.
 pub fn read_probability_proof_document(
     bytes: &[u8],
@@ -160,56 +189,8 @@ fn write_probability_proof_document_in_scope(
     Ok(bytes)
 }
 
-/// Prefer existing eligible profiles before constructing cyclic MDP evidence.
-/// All admission attempts share the same arithmetic and retained-storage scope.
-pub fn probability_proof_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    probability_proof_document_in_scope(system, claims, item, certificate, limits, cancel, None)
-}
-
-#[implements("FR-203-AC-29")]
-/// Produce an exact proof document using the caller's remaining item allowance.
-pub fn probability_proof_document_with_work_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: &filament_exact::WorkScope,
-) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    probability_proof_document_in_scope(
-        system,
-        claims,
-        item,
-        certificate,
-        limits,
-        cancel,
-        Some(work),
-    )
-}
-
-fn probability_proof_document_in_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    let mut cx = Context::new_with_work(limits, cancel, None, work);
-    proof_document_in(system, claims, item, certificate, &mut cx)
-}
-
-/// [`probability_proof_document`], with the arithmetic and retained-storage
-/// scope its attempts spent, for a further attempt to continue.
+/// The checker-side exact proof document attempts, with the arithmetic and
+/// retained-storage scope they spent, for a further attempt to continue.
 #[implements("FR-203-AC-29")]
 pub(super) fn probability_proof_document_spending(
     system: &ModelSystem<'_>,

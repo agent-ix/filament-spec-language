@@ -196,7 +196,6 @@ fn fallback_attempts_keep_the_caller_storage_ledger() {
     };
     let system = ModelSystem::new(fixture.subject().simulation).unwrap();
     let item = claim_identity(fixture.claim("Likely")).unwrap();
-    let claims = fixture.package.graph().probabilistic_model().claims();
     let minimum = |fallback: bool| {
         let mut low = 0;
         let mut high = limits().storage_bytes;
@@ -205,22 +204,24 @@ fn fallback_attempts_keep_the_caller_storage_ledger() {
             let mut bound = limits();
             bound.storage_bytes = middle;
             let result = if fallback {
-                fsl_replay::probability_proof_document(
+                fsl_analyze::analyze::probability_proof_document(
                     &system,
-                    claims,
+                    fixture.claim("Likely"),
                     &item,
                     &certificate,
                     bound,
                     &Cancel::new(),
+                    None,
                 )
             } else {
-                fsl_replay::cyclic_mdp_probability_certificate_document(
+                fsl_analyze::analyze::cyclic_mdp_proof_document(
                     &system,
-                    claims,
+                    fixture.claim("Likely"),
                     &item,
                     &certificate,
                     bound,
                     &Cancel::new(),
+                    None,
                 )
             };
             match result {
@@ -261,13 +262,14 @@ fn undefined_query_after_target_does_not_skip_original_markov_admission() {
     let system = ModelSystem::new(invalid.subject().simulation).unwrap();
     let item = claim_identity(invalid.claim("Likely")).unwrap();
     assert!(
-        fsl_replay::cyclic_mdp_probability_certificate_document(
+        fsl_analyze::analyze::cyclic_mdp_proof_document(
             &system,
-            invalid.package.graph().probabilistic_model().claims(),
+            invalid.claim("Likely"),
             &item,
             &certificate,
             limits(),
-            &Cancel::new()
+            &Cancel::new(),
+            None,
         )
         .is_err(),
         "multiple post-state choices after P must still refuse"
@@ -294,14 +296,14 @@ fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
         let fixture = World::new_with_mode(&specification, CheckMode::Kernel);
         let system = ModelSystem::new(fixture.subject().simulation).unwrap();
         let item = claim_identity(fixture.claim("Likely")).unwrap();
-        let claims = fixture.package.graph().probabilistic_model().claims();
-        let result = fsl_replay::probability_proof_document(
+        let result = fsl_analyze::analyze::probability_proof_document(
             &system,
-            claims,
+            fixture.claim("Likely"),
             &item,
             &certificate,
             limits(),
             &Cancel::new(),
+            None,
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),

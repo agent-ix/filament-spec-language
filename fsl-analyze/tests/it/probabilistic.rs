@@ -36,6 +36,7 @@ mod bounded_fair_certificate;
 mod probability_identity_guard;
 mod probability_subject_api;
 mod producer_fairness_records;
+mod producer_proof_document;
 mod producer_reward_admission;
 mod producer_subject_shape;
 mod bounded_probabilistic_replay;

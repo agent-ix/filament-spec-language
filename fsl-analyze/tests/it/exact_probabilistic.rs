@@ -2909,7 +2909,7 @@ fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
     use fsl_foundation::RequestIndex;
     use fsl_replay::{
-        probability_proof_document, write_probability_proof_document,
+        write_probability_proof_document,
         ExactProbabilityCertificateCheck,
     };
 
@@ -2944,13 +2944,14 @@ fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
         &ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,
     );
-    let forged = probability_proof_document(
+    let forged = fsl_analyze::analyze::probability_proof_document(
         &system,
-        world.package.graph().probabilistic_model().claims(),
+        world.claim("FairWait"),
         &item,
         &genuine,
         limits,
         &Cancel::new(),
+        None,
     )
     .expect("the claim-shaped value-one candidate has valid local equations and ranks");
     assert!(forged.is_fair_mdp());
@@ -3484,13 +3485,14 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     );
     let item = claim_identity(world.claim("DriftRefuted"))
         .expect("canonical FR-1041 identity");
-    let proof = fsl_replay::probability_proof_document(
+    let proof = fsl_analyze::analyze::probability_proof_document(
         &system,
-        system.input().probabilistic.claims(),
+        world.claim("DriftRefuted"),
         &item,
         &exact,
         limits,
         &Cancel::new(),
+        None,
     )
     .expect("the fair-MDP builder accepts the literal exact values");
     assert!(proof.is_fair_mdp());
@@ -5013,13 +5015,14 @@ fn fair_maximum_checker_accepts_a_positive_value_on_a_fair_end_component() {
         .collect::<Vec<_>>();
     assert_eq!(values.len(), 3);
     values.sort_by(|left, right| left.state.cmp(&right.state));
-    let proof = fsl_replay::probability_proof_document(
+    let proof = fsl_analyze::analyze::probability_proof_document(
         &system,
-        claims,
+        world.claim("FairGo"),
         &item,
         &fsl_replay::ExactProbabilityCertificate { values },
         limits,
         &Cancel::new(),
+        None,
     )
     .expect("the vector satisfies the local equations and ranks");
     assert!(proof.is_fair_mdp());
@@ -5197,13 +5200,14 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
             })
             .collect::<Vec<_>>();
         values.sort_by(|left, right| left.state.cmp(&right.state));
-        let proof = fsl_replay::probability_proof_document(
+        let proof = fsl_analyze::analyze::probability_proof_document(
             &system,
-            claims,
+            world.claim("Forged"),
             &item,
             &fsl_replay::ExactProbabilityCertificate { values },
             limits,
             &Cancel::new(),
+            None,
         )
         .expect("the zero vector satisfies the equations");
         let honest = fsl_replay::write_probability_proof_document(&proof, limits, &Cancel::new())
@@ -5419,13 +5423,14 @@ fn a_cycle_through_a_target_leaves_the_fair_minimum_at_one() {
         })
         .collect::<Vec<_>>();
     rows.sort_by(|left, right| left.state.cmp(&right.state));
-    let proof = fsl_replay::probability_proof_document(
+    let proof = fsl_analyze::analyze::probability_proof_document(
         &system,
-        claims,
+        world.claim("Returns"),
         &item,
         &fsl_replay::ExactProbabilityCertificate { values: rows },
         limits,
         &Cancel::new(),
+        None,
     )
     .expect("the vector satisfies the local equations and ranks");
     assert!(proof.is_fair_mdp());
@@ -5533,13 +5538,14 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
                 })
                 .to_vec();
             values.sort_by(|left, right| left.state.cmp(&right.state));
-            let proof = fsl_replay::probability_proof_document(
+            let proof = fsl_analyze::analyze::probability_proof_document(
                 &system,
-                claims,
+                world.claim("FairGo"),
                 &item,
                 &fsl_replay::ExactProbabilityCertificate { values },
                 limits,
                 &Cancel::new(),
+                None,
             )
             .expect("the vector satisfies the local equations and ranks");
             assert!(proof.is_fair_mdp());
