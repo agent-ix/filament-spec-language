@@ -1513,6 +1513,32 @@ fn run_with_providers_refuses_and_settles_the_negative_cases() {
     );
 }
 
+/// FR-961-AC-7: when request preparation and provider registration both
+/// refuse, the request-stage refusal comes first.
+#[trace("TC-2701", "FR-961-AC-7")]
+#[test]
+fn run_prepares_the_request_before_registering_providers() {
+    let directory = tempfile::tempdir().unwrap();
+    let request = directory.path().join("run.json");
+    std::fs::write(&request, "{}").unwrap();
+
+    let result = run_with_providers(&request, Scenario::RepeatedProvider)
+        .expect("the run-side entry returns a refusal envelope");
+    assert_eq!(
+        result.document["code"], "invalid-request",
+        "{}",
+        result.document
+    );
+    assert_eq!(result.document["stage"], "request", "{}", result.document);
+    assert_eq!(
+        result.document["details"]["missing"],
+        json!(["/format", "/request"]),
+        "{}",
+        result.document
+    );
+    assert_eq!((result.negotiations, result.settle_calls), (0, 0));
+}
+
 /// FR-287-AC-12: a provider's over-limit run total settles as `failed` with
 /// the exact typed `total-bytes` transport cause.
 #[trace("TC-2701", "FR-291-AC-1")]
