@@ -24,6 +24,9 @@ pub enum ExactProbBuildIssue {
         /// The configured value.
         value: u64,
     },
+    /// A subject-owned extent check reached a resource bound before the
+    /// product build could begin.
+    ResourceExhausted,
     /// The request was cancelled.
     Cancelled(CancelCause),
     /// Dyadic refinement reached its maximum precision with this interval
@@ -101,7 +104,7 @@ impl ExactProbBuildRecord {
 }
 
 /// FR-203's exhaustive map for FR-196's build stops and predicate refusals.
-#[implements("FSpec-FR-331-AC-74")]
+#[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
 pub fn settle_exact_prob_build_issue(
     issue: &ExactProbBuildIssue,
     subject: SubjectLimits<'_>,
@@ -122,6 +125,11 @@ pub fn settle_exact_prob_build_issue(
     };
     match issue {
         ExactProbBuildIssue::Limit { limit, value } => incomplete(*limit, *value),
+        ExactProbBuildIssue::ResourceExhausted => ExactProbBuildRecord {
+            value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            diagnostic: None,
+            region: None,
+        },
         ExactProbBuildIssue::Cancelled(source) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::Cancelled { source: *source }),
             diagnostic: None,
