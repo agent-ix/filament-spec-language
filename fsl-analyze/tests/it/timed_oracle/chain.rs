@@ -644,8 +644,10 @@ fn row_h4_retry_loop_at_most_3_999_is_not_proved() {
 #[ignore = "region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
 fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
-    let mut limits = ExactProbLimits::default();
-    limits.max_iterations = 100;
+    let limits = ExactProbLimits {
+        max_iterations: 100,
+        ..Default::default()
+    };
     let request = ProductRequest {
         subject: ModelSubject {
             simulation: world.request(),
