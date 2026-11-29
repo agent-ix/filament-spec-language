@@ -126,6 +126,7 @@ pub use build::{
 pub(crate) use digital::model_constraints;
 pub(crate) use digital::ELAPSED_REWARD;
 pub(crate) use fair::bottom_components;
+pub(crate) use fair::decide_fair_reachability_with_meter;
 pub use fair::{
     decide_fair_bounded_event, decide_fair_expected_reward, decide_fair_long_run_mdp,
     decide_fair_reachability, deterministic_policy_is_fair, induced_fair_randomized_chain,
