@@ -288,7 +288,6 @@ fn push_object<'a>(
     let mut walks = Vec::new();
     for attribute in attributes {
         let slot = environment
-            .objects()
             .attribute(types, reference, &attribute.identity())
             .ok_or_else(|| fault("admitted-object-member-not-stored"))?;
         let FieldValue::Present(value) = slot else {
