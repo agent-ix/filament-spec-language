@@ -577,11 +577,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     call("P-6", "fsl_replay::refinement::map::map_state", 1),
     call(
         "P-6",
-        "fsl_replay::refinement::operation_contract_simulation_occurrences",
-        2,
-    ),
-    call(
-        "P-6",
         "fsl_replay::refinement::package::PackageRefinement::read",
         1,
     ),
@@ -589,11 +584,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "P-6",
         "fsl_replay::refinement::package::PackageRefinement::read_with_position_limit",
         1,
-    ),
-    call(
-        "P-6",
-        "fsl_replay::refinement::package_operation_contract_simulation_occurrences",
-        2,
     ),
     call(
         "P-6",

@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
-    UnsupportedCause, UnsupportedEntry,
+    UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
 use filament_exact::{
     Cancel, Charge, ChargePoint, Integer, Meter, Outcome, Refusal, ScalarLimits, Value,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::stop::{outcome_from_stop, Stop};
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::{
@@ -24,6 +24,7 @@ use fsl_eval::value::{admit_arguments, QualifiedName};
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
+use ix_trace_rs::implements;
 
 use crate::coverage::coverage;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
@@ -150,6 +151,7 @@ fn refused_prepared<'p>(
 }
 
 impl Jit {
+    #[implements("FR-279-AC-6")]
     fn prepare_using<'p>(
         &self,
         package: &'p CheckedPackage,
@@ -198,14 +200,32 @@ impl Jit {
             }
             let mut clause_index = 0;
             for selection in entries {
-                if !seen.insert((selection.kind == EntryKind::Clause, selection.name.clone())) {
+                if selection.kind() == EntryKind::Expression {
+                    unsupported.push((
+                        selection.clone(),
+                        UnsupportedEntry {
+                            backend: ExecutionBackendChoice::Jit,
+                            cause: UnsupportedCause::Untranslatable {
+                                construct: UntranslatableConstruct::ExpressionForm(
+                                    "standalone-expression-entry".into(),
+                                ),
+                                location: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+                            },
+                        },
+                    ));
                     continue;
                 }
-                let name = selection.name.to_string();
-                if selection.kind == EntryKind::Clause {
+                let Some(name) = selection.name() else {
+                    continue;
+                };
+                if !seen.insert((selection.kind() == EntryKind::Clause, name.clone())) {
+                    continue;
+                }
+                let name_string = name.to_string();
+                if selection.kind() == EntryKind::Clause {
                     // The interpreter refuses an unknown clause at the call;
                     // so does this backend.
-                    let Some(clause) = graph.state_clause(&name) else {
+                    let Some(clause) = graph.state_clause(&name_string) else {
                         continue;
                     };
                     let body = clause.body();
@@ -237,7 +257,7 @@ impl Jit {
                         })
                         .collect::<Vec<_>>();
                     match compiler.clause_entry(index, &parameters, body) {
-                        Ok(entry) => translated_clauses.push((selection.name.clone(), entry)),
+                        Ok(entry) => translated_clauses.push((name.clone(), entry)),
                         Err(Failure::Unsupported(outside)) => {
                             unsupported.push((selection.clone(), untranslatable(outside)));
                         }
@@ -245,14 +265,14 @@ impl Jit {
                     }
                     continue;
                 }
-                let Some(callable) = graph.callable(&name) else {
+                let Some(callable) = graph.callable(&name_string) else {
                     continue;
                 };
                 let Some(index) = compiler.index_of(&callable.identity) else {
                     return Err(fault("jit-callable-without-index"));
                 };
                 match compiler.entry(index) {
-                    Ok(entry) => translated.push((selection.name.clone(), index, entry)),
+                    Ok(entry) => translated.push((name.clone(), index, entry)),
                     Err(Failure::Unsupported(outside)) => {
                         unsupported.push((selection.clone(), untranslatable(outside)));
                     }
@@ -431,11 +451,9 @@ impl PreparedEntries for PreparedJit<'_> {
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
-        if let Some((_, reason)) = self
-            .unsupported
-            .iter()
-            .find(|(selection, _)| selection.kind == EntryKind::Clause && selection.name == *clause)
-        {
+        if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
+            selection.kind() == EntryKind::Clause && selection.name() == Some(clause)
+        }) {
             return Err(CallFailure::Unsupported(reason.clone()));
         }
         let Some(compiled) = self.compiled_clauses.get(clause) else {
@@ -522,6 +540,31 @@ impl PreparedEntries for PreparedJit<'_> {
             ))),
         }
     }
+
+    #[implements("FR-279-AC-6")]
+    fn evaluate_expression(
+        &self,
+        _expression: &fsl_semantics::check::CheckedExpression,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &CallLimits,
+        cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        if let Some(cause) = cancel.cause() {
+            return Err(CallFailure::Cancelled(cause));
+        }
+        if let Some((_, reason)) = self
+            .unsupported
+            .iter()
+            .find(|(selection, _)| selection.kind() == EntryKind::Expression)
+        {
+            return Err(CallFailure::Unsupported(reason.clone()));
+        }
+        Err(CallFailure::Fault(InternalFault::new(
+            "FR-568",
+            "jit-expression-entry-not-selected",
+        )))
+    }
 }
 
 impl<'p> PreparedJit<'p> {
@@ -599,7 +642,7 @@ impl<'p> PreparedJit<'p> {
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
-            selection.kind == EntryKind::Function && selection.name == *function
+            selection.kind() == EntryKind::Function && selection.name() == Some(function)
         }) {
             return Err(CallFailure::Unsupported(reason.clone()));
         }
