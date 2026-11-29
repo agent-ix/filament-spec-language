@@ -555,7 +555,7 @@ impl Shared<'_, '_, '_> {
                     let readings = match shared.system.state_predicates_with_cancel(
                         run.state.discrete(),
                         &[(predicate, over)],
-                        &shared.cancel,
+                        shared.cancel,
                     ) {
                         Ok(readings) => readings,
                         Err(stop) => {
