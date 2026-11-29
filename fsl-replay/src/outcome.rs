@@ -1396,13 +1396,7 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
                     )
                 }),
         ),
-        Decision::Undecided(cause) => (
-            "undecided",
-            Some(ItemCause::kind(match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            })),
-        ),
+        Decision::Undecided(cause) => ("undecided", Some(ItemCause::kind(cause.name()))),
     }
 }
 
@@ -1924,13 +1918,7 @@ fn statistical_decision_wire(
             }
             rejected
         }
-        Decision::Undecided(cause) => serde_json::json!({
-            "type": "undecided",
-            "cause": {"type": match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            }}
-        }),
+        Decision::Undecided(cause) => serde_json::json!({"type": "undecided", "cause": cause}),
     })
 }
 
@@ -4226,9 +4214,26 @@ mod tests {
             statistical_verdict_wire(&measured_verdict_for_reader(decision))
                 .expect("the writer produces an FR-410 verdict")
         };
+        for (cause, name) in [
+            (
+                statistical::UndecidedCause::IndifferenceRegion,
+                "indifference-region",
+            ),
+            (
+                statistical::UndecidedCause::UndecidedSuccessor,
+                "undecided-successor",
+            ),
+        ] {
+            assert_eq!(cause.name(), name);
+            assert_eq!(
+                wire_for(Decision::Undecided(cause))["decision"],
+                json!({"type": "undecided", "cause": {"type": name}})
+            );
+        }
         for decision in [
             Decision::Accepted,
             Decision::Rejected,
+            Decision::Undecided(statistical::UndecidedCause::IndifferenceRegion),
             Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor),
         ] {
             let wire = wire_for(decision);
@@ -4362,6 +4367,61 @@ mod tests {
 
             assert_eq!(wire["operation"], written, "{identity}");
         }
+    }
+
+    /// FR-120-AC-40 (TC-471): source transitions encode every reference's
+    /// object identity bytes as FR-181 lowercase hexadecimal.
+    #[trace("TC-471", "FR-120-AC-40", "FSpec-FR-181-AC-21")]
+    #[test]
+    fn task_source_transition_wire_encodes_reference_identity_bytes() {
+        let reference = json!({
+            "type": "reference",
+            "universe": {
+                "package": "example/counter-cas",
+                "path": ["model", "object_type", "ix://example/counter-cas/Counter"],
+                "ordinal": 0,
+            },
+            "object_type": {
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            },
+            "identity": "c",
+        });
+        let reference_text = serde_json::to_string(&reference).expect("reference JSON");
+        let unicode_reference = json!({"type": "reference",
+            "universe": reference["universe"],
+            "object_type": reference["object_type"],
+            "identity": "é",
+        });
+        let transition = filament_semantic_value::model_transition::ModelTransition::new(
+            r#""inc""#.to_owned(),
+            Some(reference_text.clone()),
+            vec![
+                reference_text,
+                serde_json::to_string(&unicode_reference).expect("unicode reference JSON"),
+            ],
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("valid canonical model transition");
+
+        let wire = task_source_transition_wire(&transition).expect("a spelling");
+
+        assert_eq!(wire["receiver"]["identity"], "63");
+        assert_eq!(wire["arguments"][0]["identity"], "63");
+        assert_eq!(wire["arguments"][1]["identity"], "c3a9");
+        assert_eq!(
+            wire["receiver"]["object_type"],
+            json!({
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            })
+        );
     }
 
     #[trace("FR-237-AC-10")]

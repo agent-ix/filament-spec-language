@@ -1863,11 +1863,44 @@ fn zero_rational() -> Rational {
 ///
 /// [`CounterexampleWireError::Unspelled`] when the receiver or an argument
 /// text cannot be read as JSON.
+#[implements("FR-120-AC-40")]
 pub fn task_source_transition_wire(
     identity: &ModelTransition,
 ) -> Result<Json, CounterexampleWireError> {
-    serde_json::to_value(TransitionIdentity::borrowed(identity))
-        .map_err(|_| CounterexampleWireError::Unspelled("source transition"))
+    let mut written = serde_json::to_value(TransitionIdentity::borrowed(identity))
+        .map_err(|_| CounterexampleWireError::Unspelled("source transition"))?;
+    reference_identity_bytes_to_hex(&mut written);
+    Ok(written)
+}
+
+/// Write every reference's object-identity bytes as FR-181's lowercase hex.
+#[implements("FR-120-AC-40")]
+fn reference_identity_bytes_to_hex(value: &mut Json) {
+    match value {
+        Json::Object(object) => {
+            let is_reference = object.get("type").and_then(Json::as_str) == Some("reference");
+            if is_reference {
+                if let Some(Json::String(identity)) = object.get_mut("identity") {
+                    let mut hex = String::with_capacity(identity.len().saturating_mul(2));
+                    for byte in identity.as_bytes() {
+                        const HEX: &[u8; 16] = b"0123456789abcdef";
+                        hex.push(char::from(HEX[usize::from(byte >> 4)]));
+                        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
+                    }
+                    *identity = hex;
+                }
+            }
+            for member in object.values_mut() {
+                reference_identity_bytes_to_hex(member);
+            }
+        }
+        Json::Array(elements) => {
+            for element in elements {
+                reference_identity_bytes_to_hex(element);
+            }
+        }
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
+    }
 }
 
 /// FSpec FR-181's finite task-transition identity spelling.

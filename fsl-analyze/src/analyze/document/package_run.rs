@@ -1860,11 +1860,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         {
             return Err(fault());
         }
-        let input = match occurrence.origin().role().as_str() {
-            "declaration" if occurrence.origin().ordinal() == 0 => {
+        let role = fsl_package::occurrence_role(occurrence.origin().role().as_str());
+        let input = match role {
+            Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
+                if occurrence.origin().ordinal() == 0 =>
+            {
                 PackageOperationContractInput::not_step_simulatable(occurrence.clone())
             }
-            "generated" => {
+            Some(filament_contract_model::CheckedOccurrenceRole::Generated) => {
                 let input = self.input.ok_or_else(fault)?;
                 let abstract_initial = selection
                     .temporal
@@ -1893,7 +1896,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let extent = input.extent().unwrap_or(ExtentClassification::Bounded);
         let (claim, simulation) = input.into_parts();
         let claim = claim.map_err(|_| fault())?;
-        if occurrence.origin().role().as_str() == "declaration" && claim.refusal().is_none() {
+        if role == Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
+            && claim.refusal().is_none()
+        {
             return Err(fault());
         }
         let input = match simulation {

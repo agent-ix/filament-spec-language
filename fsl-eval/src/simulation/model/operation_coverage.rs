@@ -55,6 +55,7 @@ impl Serialize for ModelOperationCoverageLimit {
 }
 
 impl<'de> Deserialize<'de> for ModelOperationCoverageLimit {
+    #[ix_trace_rs::string_edge]
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -369,6 +370,7 @@ impl Serialize for ModelOperationCoverageReasonKind {
 }
 
 impl<'de> Deserialize<'de> for ModelOperationCoverageReasonKind {
+    #[ix_trace_rs::string_edge]
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -597,5 +599,19 @@ mod tests {
             );
         }
         assert!(serde_json::from_value::<ModelOperationCoverageReasonKind>(json!("lost")).is_err());
+    }
+
+    /// A grouping key is read from a string only: another string is refused
+    /// by name, and the map form of a variant is refused.
+    #[trace("TC-2956", "FR-752-AC-4")]
+    #[test]
+    fn an_uncovered_reason_key_is_read_from_a_string_only() {
+        let unknown = serde_json::from_value::<ModelOperationCoverageReasonKind>(json!("lost"))
+            .expect_err("an unknown reason");
+        assert_eq!(unknown.to_string(), "unknown uncovered reason `lost`");
+        assert!(serde_json::from_value::<ModelOperationCoverageReasonKind>(
+            json!({"unreachable": null})
+        )
+        .is_err());
     }
 }

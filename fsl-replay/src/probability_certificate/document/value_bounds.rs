@@ -100,6 +100,27 @@ pub struct ValueBoundsProbabilityProofDocument {
     pub policy: Option<Vec<ValueBoundsPolicyHint>>,
 }
 
+/// The objective profiles a proof-role wrapper document names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WrapperProfile {
+    /// `value-bounds/v1`, which wraps an untimed base objective.
+    ValueBounds,
+    /// FR-920's timed profile, which states its side in `kind`.
+    Timed,
+}
+
+impl WrapperProfile {
+    #[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[ix_trace_rs::string_edge]
+    fn from_name(profile: &str) -> Option<Self> {
+        match profile {
+            measure::bounds::PROFILE => Some(Self::ValueBounds),
+            TIMED_PROFILE => Some(Self::Timed),
+            _ => None,
+        }
+    }
+}
+
 struct ReaderProjection {
     base_bytes: Vec<u8>,
     side: SubsystemBoundKind,
@@ -272,6 +293,7 @@ fn read_wrapper_projection(
     let profile = require_member(objective_object, &objective_path, "profile")?
         .as_str()
         .ok_or(ProbabilityDocumentError::MalformedMember("objective"))?;
+    let wrapper = WrapperProfile::from_name(profile);
     let policy = root
         .get("policy")
         .map(|value| read_policy_hints(value, limits, cancel))
@@ -279,7 +301,7 @@ fn read_wrapper_projection(
     let mut fair = false;
     let mut reward = false;
 
-    if profile == measure::bounds::PROFILE {
+    if wrapper == Some(WrapperProfile::ValueBounds) {
         reject_unknown_members(objective_object, &["base", "profile"], &objective_path)?;
         let base = require_member(objective_object, &objective_path, "base")?;
         require_member(objective_object, &objective_path, "profile")?;
@@ -293,14 +315,14 @@ fn read_wrapper_projection(
         reward = is_reward_base(base_profile);
         fair = is_fair_base(base_profile);
         root.insert("objective".into(), base.to_owned());
-    } else if profile != TIMED_PROFILE {
+    } else if wrapper.is_none() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
 
     root.insert("kind".into(), json!("exact"));
     root.remove("policy");
 
-    if profile == measure::bounds::PROFILE {
+    if wrapper == Some(WrapperProfile::ValueBounds) {
         let existential =
             if fair {
                 let optimization = objective["base"]
@@ -341,7 +363,7 @@ fn read_wrapper_projection(
             }
             SubsystemBoundKind::Lower => {}
         }
-    } else if profile == TIMED_PROFILE {
+    } else if wrapper == Some(WrapperProfile::Timed) {
         let quantile =
             objective.pointer("/timed/form").and_then(Value::as_str) == Some("elapsed-quantile");
         if quantile && side == SubsystemBoundKind::Upper {
