@@ -17,7 +17,7 @@ use fsl_route::reductions::{ObligationReductions, Reductions};
 use fsl_semantics::check::{
     BinaryTemporal, Bound, BoundedMeasure, CheckedInterval, CheckedPredicate,
     CheckedProbabilisticClaim, CheckedTemporalFormula, ClaimActivation, DelayDistribution, Event,
-    FormulaNode, FractionMeasure, ProbForm, ReachTarget, UnaryTemporal, Weighting,
+    FormulaNode, FractionMeasure, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal, Weighting,
 };
 use ix_trace_rs::implements;
 use num_traits::Zero;
@@ -65,6 +65,39 @@ pub(crate) fn timed_route(
     })
 }
 
+/// Whether the region process builds `claim`: the table's route is
+/// [`RouteChoice::Region`]. Where no region route is chosen the strict
+/// reading decides, as before the table named the other causes. The one
+/// reading of the route the product's scale and the certificate's scale share
+/// (QSL-3495 6.4).
+///
+/// # Errors
+///
+/// The stop of the time-lock search, where the table asks for it.
+#[implements("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+pub(crate) fn region_product(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+) -> Result<bool, ProductStop> {
+    let strict = digital::region_route(timed, claim);
+    let Some(conditions) = conditions(system, timed, claim, cancel) else {
+        return Ok(strict);
+    };
+    let lock = || match time_lock(timed, limits, cancel) {
+        TimeLockFact::None => Ok(false),
+        TimeLockFact::ReachableOrUnknown => Ok(true),
+        TimeLockFact::Stopped(stop) => Err(stop),
+    };
+    Ok(match en5_route(conditions, lock)? {
+        RouteChoice::Region => true,
+        RouteChoice::Digital => false,
+        RouteChoice::NotBuilt(_) => strict,
+    })
+}
+
 /// Each condition a row of the table tests, as EN-5 reads it.
 fn conditions(
     system: &ModelSystem<'_>,
@@ -93,6 +126,7 @@ fn conditions(
         read_from,
         takes_event_maximum,
         workload_mean_time: workload_mean_time(claim),
+        workload: matches!(claim.scheduler, ProbScheduler::Workload(_)),
     })
 }
 
@@ -203,10 +237,14 @@ fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     };
     let shape = |interval: &Option<CheckedInterval>| match interval {
         None => Some(ClaimForm::Reachability),
-        Some(CheckedInterval::Timed(interval))
-            if interval.lower().numerator().as_big().is_zero() && interval.upper().is_some() =>
-        {
-            Some(ClaimForm::DeadlineEvent)
+        Some(CheckedInterval::Timed(interval)) if interval.upper().is_some() => {
+            // A window opening later has no plain-deadline tail (FR-196): the
+            // table reads it as one window the region process builds.
+            Some(if interval.lower().numerator().as_big().is_zero() {
+                ClaimForm::DeadlineEvent
+            } else {
+                ClaimForm::SingleWindow
+            })
         }
         Some(_) => None,
     };

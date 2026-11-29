@@ -1221,27 +1221,13 @@ fn row_3468_time_lock_closed_early_routes() {
     assert_routes(&time_lock_claim("Early"));
 }
 
-/// `Later` waits on the region process (QSL-3495, ADR-038 step 6): the
-/// admission table sends a time-locked free subject to the region route.
+/// `Later` reads the position the lock never reaches: the admission table
+/// sends a time-locked free subject to the region route (QSL-3495 6.4), which
+/// decides it.
 #[trace("FSpec-FR-421-AC-8")]
 #[test]
-#[ignore = "QSL-3495: region MDP decides time-locked free subject; settles incomplete:UnresolvedDynamics until step 6"]
 fn row_3468_time_lock_closed_later_routes() {
     assert_routes(&time_lock_claim("Later"));
-}
-
-/// Until step 6, `Later` settles the typed `incomplete`, never a verdict: a
-/// wrong answer fails here.
-#[trace("FSpec-FR-421-AC-8")]
-#[test]
-fn row_3468_time_lock_closed_later_settles_incomplete() {
-    let mut row = time_lock_claim("Later");
-    row.claims = row
-        .claims
-        .into_iter()
-        .map(|claim| claim.exact_expects(Expect::Declines("incomplete:UnresolvedDynamics")))
-        .collect();
-    assert_routes(&row);
 }
 
 #[trace("FSpec-FR-421-AC-8")]
@@ -1274,8 +1260,7 @@ fn split() -> Row {
             AtLeast(ratio(1, 4)),
             zero(),
             half(),
-        )
-        .exact_expects(Expect::HandOrIncomplete)],
+        )],
     }
 }
 

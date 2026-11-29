@@ -734,13 +734,18 @@ fn run_timed(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let route = if crate::exact_probabilistic::timed_region_route(&timed, claim) {
+    let region =
+        match crate::exact_probabilistic::region_product(&system, &timed, claim, &limits, cancel) {
+            Ok(region) => region,
+            Err(stop) => return settled(&stop_issue(stop), subject),
+        };
+    let route = if region {
         TimedProbabilityRoute::Region
     } else {
         TimedProbabilityRoute::Digital
     };
     let certificate_scale =
-        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim) {
+        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, region) {
             Ok(scale) => scale,
             Err(refusal) => return build_refusal(refusal, subject),
         };
@@ -1176,17 +1181,23 @@ fn run_timed_mean(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let route = if crate::exact_probabilistic::timed_region_route(&timed, claim) {
+    let region =
+        match crate::exact_probabilistic::region_product(&system, &timed, claim, &limits, cancel) {
+            Ok(region) => region,
+            Err(stop) => return settled(&stop_issue(stop), subject),
+        };
+    let route = if region {
         TimedProbabilityRoute::Region
     } else {
         TimedProbabilityRoute::Digital
     };
-    let scale = match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim) {
-        Ok(scale) => scale,
-        Err(refusal) => {
-            return build_refusal(refusal, subject);
-        }
-    };
+    let scale =
+        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, region) {
+            Ok(scale) => scale,
+            Err(refusal) => {
+                return build_refusal(refusal, subject);
+            }
+        };
     let built = match build_retaining_monitor_in_scope(
         ProductRequest {
             subject: request.subject,
@@ -1423,12 +1434,17 @@ fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Eng
     let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel)? {
         TimedRoute::Product => return None,
         TimedRoute::RegionNotBuilt(cause) => ExactProbBuildIssue::RegionNotBuilt(cause),
-        TimedRoute::Stopped(ProductStop::Limit { limit, value }) => {
-            ExactProbBuildIssue::Limit { limit, value }
-        }
-        TimedRoute::Stopped(ProductStop::Cancelled(cause)) => ExactProbBuildIssue::Cancelled(cause),
+        TimedRoute::Stopped(stop) => stop_issue(stop),
     };
     Some(settled(&issue, subject))
+}
+
+/// The issue a stopped time-lock search settles.
+fn stop_issue(stop: ProductStop) -> ExactProbBuildIssue {
+    match stop {
+        ProductStop::Limit { limit, value } => ExactProbBuildIssue::Limit { limit, value },
+        ProductStop::Cancelled(cause) => ExactProbBuildIssue::Cancelled(cause),
+    }
 }
 
 pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) -> EngineReport {

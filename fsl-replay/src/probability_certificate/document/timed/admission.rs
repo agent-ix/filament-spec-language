@@ -50,6 +50,10 @@ pub(super) fn certificate_route(
         read_from: position_of(system, timed, claim, cancel)?,
         takes_event_maximum,
         workload_mean_time: workload_mean_time(claim),
+        workload: matches!(
+            claim.scheduler,
+            fsl_semantics::check::ProbScheduler::Workload(_)
+        ),
     };
     match en5_route(conditions, || {
         time_lock_reachable(system, timed, limits, cancel)
@@ -247,10 +251,14 @@ fn single_event(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, SingleEv
         None => ClaimForm::Reachability,
         Some(CheckedInterval::Timed(window)) => {
             let from_zero = window.lower() == &Rational::from_integer(Integer::from(0_i64));
-            if !from_zero || window.upper().is_none() {
+            if window.upper().is_none() {
                 return None;
             }
-            ClaimForm::DeadlineEvent
+            if from_zero {
+                ClaimForm::DeadlineEvent
+            } else {
+                ClaimForm::SingleWindow
+            }
         }
         Some(CheckedInterval::Steps(_)) => return None,
     };
