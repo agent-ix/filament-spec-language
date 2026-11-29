@@ -1398,17 +1398,25 @@ pub fn claim_binding(
     let filament_exact::ValueType::Reference(object) = &over.value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
-    let mut instances = system
-        .instances(&over.value_type)
-        .map_err(instance_graph_error)?;
-    let (Some(instance), None) = (instances.pop(), instances.pop()) else {
+    let instances = system
+        .claim_instances(&over.value_type)
+        .map_err(|refusal| match refusal {
+            fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
+                instance_graph_error(error)
+            }
+            fsl_eval::simulation::model::NoClaimInstances::NoInitialState
+            | fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                ExactProbabilityGraphError::UnsupportedBinding
+            }
+        })?;
+    let [instance] = instances.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
     let reference = system
-        .written_reference(object.clone(), &instance)
+        .written_reference(object.clone(), instance)
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     Ok(Some(ClaimBinding {
-        instance,
+        instance: instance.clone(),
         reference,
     }))
 }

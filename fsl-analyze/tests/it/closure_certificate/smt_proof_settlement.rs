@@ -141,10 +141,12 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             OsString::from("--dump-proofs"),
             OsString::from("--proof-format-mode=alethe"),
         ],
+        None,
         ProcessLimits {
             input_bytes: NonZeroUsize::new(1 << 20).expect("positive input limit"),
             wall_clock: Duration::from_secs(2),
             output_bytes: NonZeroUsize::new(1 << 20).expect("positive output limit"),
+            memory_bytes: None,
         },
         &CertificateCheckLimits::default(),
         &cancel,
