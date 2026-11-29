@@ -1321,7 +1321,10 @@ pub(super) fn bounded_proof_document(
     let mut targets = Vec::new();
     let mut ranking = Vec::with_capacity(product.states.len());
     for state in &product.states {
-        cx.tick()?;
+        // The rows are read from the product EN-5 already built and charged;
+        // reading them charges no further work (FR-203-AC-29), as the
+        // checker-side writer this replaces did not.
+        poll(cancel)?;
         let (rank, accepted) = match state.monitor {
             Some(MonitorState::Formula(FormulaState::Running(running))) => (
                 monitor
