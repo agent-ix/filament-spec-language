@@ -76,13 +76,13 @@ fn a_partial_order_counterexample_is_concrete() {
 
 /// FSpec FR-383's pure-call reads preserve the verdict and concrete replay
 /// for a genuine admitted atom. QSL-2829 implements the missing atom rule.
-#[trace("TC-1583", "FR-623-AC-1")]
+#[trace("TC-1583", "FR-156-AC-6", "FSpec-FR-383-AC-16")]
 #[test]
-#[ignore = "QSL-2829: partial-order reduction has no atom footprint for function calls yet"]
 fn an_atom_pure_call_preserves_the_verdict_and_replayed_refutations() {
     let ws = Workspace::new("pure-call-por");
-    let body = "function same_truth using v(x: Boolean): Boolean pure { x }\n".to_owned()
-        + &clause("Fails", "", "always holds(same_truth(c.value <= 2))");
+    let body = "function same_truth using v(c: M::Counter): Boolean pure { c.value <= 2 }\n"
+        .to_owned()
+        + &clause("Fails", "", "always holds(same_truth(c))");
     let run = analyze(&request(
         &ws,
         &body,
