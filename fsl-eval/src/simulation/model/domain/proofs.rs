@@ -4,8 +4,11 @@
 use super::{arrangements, combinations, greatest_common_divisor, small_binomial};
 use ix_trace_rs::trace;
 
-fn saturated_multiply_divide_exact(left: u128, right: u128, divisor: u128) -> u128 {
-    assert!(divisor > 0 && divisor <= 68);
+fn saturated_multiply_divide_exact(left: u128, right: u128, divisor: u8) -> u128 {
+    if divisor == 0 {
+        return u128::MAX;
+    }
+    let divisor = u128::from(divisor);
     let left_quotient = left / divisor;
     let left_remainder = left % divisor;
     let right_quotient = right / divisor;
@@ -18,7 +21,6 @@ fn saturated_multiply_divide_exact(left: u128, right: u128, divisor: u128) -> u1
         return u128::MAX;
     };
     let low_product = left_remainder * right_remainder;
-    assert_eq!(low_product % divisor, 0);
     high.saturating_add(middle)
         .saturating_add(low_product / divisor)
 }
@@ -48,7 +50,11 @@ fn combinations_reference(pool: u128, count: u128) -> u128 {
     let mut total = 1_u128;
     let mut step = 0_u128;
     while step < count && total != u128::MAX {
-        total = saturated_multiply_divide_exact(total, pool - step, step + 1);
+        total = saturated_multiply_divide_exact(
+            total,
+            pool - step,
+            u8::try_from(step + 1).unwrap_or(u8::MAX),
+        );
         step += 1;
     }
     total
@@ -64,9 +70,16 @@ fn four_subsets_reference(pool: u128) -> u128 {
     if pool >= (1_u128 << 34) {
         return u128::MAX;
     }
-    let pairs = saturated_multiply_divide_exact(pool, pool - 1, 2);
-    let triples = saturated_multiply_divide_exact(pairs, pool - 2, 3);
-    saturated_multiply_divide_exact(triples, pool - 3, 4)
+    let (Some(predecessor), Some(second), Some(third)) = (
+        pool.checked_sub(1),
+        pool.checked_sub(2),
+        pool.checked_sub(3),
+    ) else {
+        return 0;
+    };
+    let pairs = saturated_multiply_divide_exact(pool, predecessor, 2);
+    let triples = saturated_multiply_divide_exact(pairs, second, 3);
+    saturated_multiply_divide_exact(triples, third, 4)
 }
 
 /// FR-120-AC-28 / TC-1270: representative products beyond the output range

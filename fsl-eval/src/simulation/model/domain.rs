@@ -1812,7 +1812,9 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
         0 => 1,
         1 => pool,
         2 => {
-            let predecessor = pool - 1;
+            let Some(predecessor) = pool.checked_sub(1) else {
+                return 0;
+            };
             if pool % 2 == 0 {
                 (pool / 2).saturating_mul(predecessor)
             } else {
@@ -1820,7 +1822,11 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
             }
         }
         3 => {
-            let factors = [pool, pool - 1, pool - 2];
+            let (Some(predecessor), Some(second)) = (pool.checked_sub(1), pool.checked_sub(2))
+            else {
+                return 0;
+            };
+            let factors = [pool, predecessor, second];
             let (a, b, c) = if factors[0] % 2 == 0 {
                 (factors[0] / 2, factors[1], factors[2])
             } else if factors[1] % 2 == 0 {
@@ -1838,7 +1844,14 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
             a.saturating_mul(b).saturating_mul(c)
         }
         4 => {
-            let mut factors = [pool, pool - 1, pool - 2, pool - 3];
+            let (Some(predecessor), Some(second), Some(third)) = (
+                pool.checked_sub(1),
+                pool.checked_sub(2),
+                pool.checked_sub(3),
+            ) else {
+                return 0;
+            };
+            let mut factors = [pool, predecessor, second, third];
             let mut denominator = 24_u128;
             cancel_small_prime(&mut factors, &mut denominator, 2);
             cancel_small_prime(&mut factors, &mut denominator, 2);
@@ -1854,6 +1867,9 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
 #[inline(always)]
 #[implements("FR-120-AC-26", "FR-120-AC-28")]
 fn cancel_small_prime(factors: &mut [u128; 4], denominator: &mut u128, prime: u128) {
+    if prime == 0 {
+        return;
+    }
     debug_assert!(prime > 0);
     if *denominator % prime == 0 {
         if factors[0] % prime == 0 {
