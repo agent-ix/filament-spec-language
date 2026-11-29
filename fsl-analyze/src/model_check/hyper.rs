@@ -123,8 +123,8 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
-    check_model_bounds, EmptyClaim, ModelFinding, ModelKey, ModelSimState, ModelSystem,
-    NoClaimInstances,
+    check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelFinding, ModelKey,
+    ModelSimState, ModelSystem, NoClaimInstances,
 };
 use fsl_eval::simulation::{
     Expansion, ExpansionLimit, ExpansionStop, Limit, Limits, Outcome, SymmetryClass, SymmetryGroup,
@@ -2009,8 +2009,8 @@ impl<'a> Run<'_, 'a> {
             for finding in &state.findings {
                 match finding {
                     HyperFinding::Contract { component, finding } => {
-                        if let Some(undefined) = finding.undefined_contract() {
-                            offer(
+                        match guard_stop(std::slice::from_ref(finding)) {
+                            Some(GuardStop::Undefined(GuardSite::Contract(undefined))) => offer(
                                 state.depth,
                                 0,
                                 Candidate::Found(
@@ -2022,13 +2022,16 @@ impl<'a> Run<'_, 'a> {
                                         cause: undefined.cause,
                                     },
                                 ),
-                            );
-                        } else if finding.is_refused_contract() {
-                            sooner(
+                            ),
+                            Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                                return Err(fault("a-model-expansion-has-no-protocol-finding"));
+                            }
+                            Some(GuardStop::Refused) => sooner(
                                 &mut refused,
                                 state.depth,
                                 UndecidedCause::UndecidedSuccessor,
-                            );
+                            ),
+                            None => {}
                         }
                     }
                     HyperFinding::MatchUndefined {
