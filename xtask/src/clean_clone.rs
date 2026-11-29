@@ -198,6 +198,9 @@ fn reject_ambient_cargo_config(clone: &Path) -> Result<(), String> {
         for name in ["config.toml", "config"] {
             let config = path.join(".cargo").join(name);
             if config.exists() {
+                if path == clone && repository_alias_only(&config)? {
+                    continue;
+                }
                 return Err(format!(
                     "ambient Cargo configuration at {}",
                     config.display()
@@ -207,6 +210,24 @@ fn reject_ambient_cargo_config(clone: &Path) -> Result<(), String> {
         dir = path.parent();
     }
     Ok(())
+}
+
+fn repository_alias_only(path: &Path) -> Result<bool, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let config: toml::Value = toml::from_str(&text)
+        .map_err(|error| format!("cannot parse {}: {error}", path.display()))?;
+    let Some(root) = config.as_table() else {
+        return Ok(false);
+    };
+    if root.len() != 1 {
+        return Ok(false);
+    }
+    let Some(aliases) = root.get("alias").and_then(toml::Value::as_table) else {
+        return Ok(false);
+    };
+    Ok(aliases.len() == 1
+        && aliases.get("xtask").and_then(toml::Value::as_str) == Some("run --locked -p xtask --"))
 }
 
 fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
@@ -493,6 +514,21 @@ mod tests {
         std::fs::create_dir_all(&config).expect("cargo config directory");
         std::fs::write(config.join("config.toml"), "[net]\noffline = true\n").expect("config");
         let refusal = reject_ambient_cargo_config(&clone).expect_err("ancestor config refuses");
+        assert!(refusal.contains("ambient Cargo configuration"), "{refusal}");
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-1")]
+    fn repository_xtask_alias_does_not_change_the_clean_build() {
+        let root = tempfile::tempdir().expect("temp root");
+        let clone = root.path().join("clone");
+        let config = clone.join(".cargo/config.toml");
+        std::fs::create_dir_all(config.parent().expect("config parent")).expect("config dir");
+        std::fs::write(&config, "[alias]\nxtask = \"run --locked -p xtask --\"\n")
+            .expect("alias config");
+        reject_ambient_cargo_config(&clone).expect("the harmless repository alias is permitted");
+        std::fs::write(&config, "[net]\noffline = true\n").expect("network config");
+        let refusal = reject_ambient_cargo_config(&clone).expect_err("offline config is refused");
         assert!(refusal.contains("ambient Cargo configuration"), "{refusal}");
     }
 
