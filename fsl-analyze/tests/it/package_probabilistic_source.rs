@@ -65,8 +65,10 @@ fn routes(name: &str, extra: &str, items: Value) -> (Run, Run) {
 ///   the package's probabilistic claim projection reads (only `eventually`,
 ///   expected elapsed and elapsed quantile are), so the request is refused
 ///   whole `unsupported_construct`/`not-yet-implemented` with no item, exit
-///   21. No criterion names this package-route gap; it is stated here as the
-///   route's current boundary.
+///   21. FR-940 requires the program route's item instead: this asserted
+///   package outcome is the current behaviour of defect QSL-3708, and the
+///   assertion turns into item parity with the program route when it is
+///   fixed.
 ///
 /// Neither is a fault: the source objects' rebuilt model normalizes.
 fn assert_hand_derived_settlement(source: &Run, package: &Run) {
