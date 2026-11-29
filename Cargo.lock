@@ -2390,6 +2390,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "qsl3300-drop-profile"
+version = "0.0.0"
+dependencies = [
+ "filament-exact",
+ "fsl-foundation",
+ "fsl-semantics",
+ "ix-trace-rs",
+]
+
+[[package]]
 name = "quire-canonical"
 version = "0.3.3"
 source = "git+https://github.com/agent-ix/quire-canonical?tag=quire-canonical-v0.3.3#9e6c3002a71944899c532b727dd05957d3c97265"
