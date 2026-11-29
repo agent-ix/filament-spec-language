@@ -6,6 +6,9 @@
 //! product, the step check and replay all call these, so a verdict and its
 //! replay never disagree about what the abstract model saw.
 
+use filament_exact::NodeKey;
+use ix_trace_rs::implements;
+
 mod clock_enabled;
 mod clock_rows;
 mod failure;
@@ -76,5 +79,27 @@ pub use subject::{
     open_systems_with_initial_limit, AbstractInitial, ProtocolSystemsRefusal, RefinementSystems,
     SubjectRefusal,
 };
+
+/// The exact generated operation-contract occurrences owned by a refinement,
+/// in ordinal order, shared by source and admitted-package selection.
+#[implements("FR-940-AC-54")]
+pub fn operation_contract_simulation_occurrences(
+    owner: &NodeKey,
+    refinement: &dyn RefinementRead,
+) -> Vec<fsl_foundation::source::provenance::OccurrenceKey> {
+    let mut occurrences: Vec<_> = refinement
+        .step_simulation_occurrences()
+        .filter_map(|(role, ordinal)| {
+            (role == "generated").then(|| {
+                fsl_foundation::source::provenance::OccurrenceKey::new(
+                    owner.clone(),
+                    filament_exact::Origin::new(filament_exact::Role::new("generated"), ordinal),
+                )
+            })
+        })
+        .collect();
+    occurrences.sort_by_key(|occurrence| occurrence.origin().ordinal());
+    occurrences
+}
 
 pub(crate) use step::stop_verdict;

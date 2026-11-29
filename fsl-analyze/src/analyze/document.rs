@@ -1792,6 +1792,7 @@ pub(crate) fn boolean_value_clause_extent(
 /// the request's source units in request order (the program, then each
 /// library as listed). Each result is either an item to negotiate and run
 /// or an item already settled.
+#[implements("FR-940-AC-54")]
 pub fn resolve_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -1812,8 +1813,24 @@ pub fn resolve_items(
             };
             let mut resolved = Vec::with_capacity(selections.len());
             let mut premises = Vec::new();
-            for (position, selection) in selections.iter().enumerate() {
-                let index = RequestIndex::new(position);
+            for selection in selections {
+                let occurrences = refinement_operation_contract_occurrences(package, selection);
+                if !occurrences.is_empty() {
+                    for occurrence in occurrences {
+                        let index = RequestIndex::new(resolved.len());
+                        resolved.push(resolve_one_at_occurrence(
+                            package,
+                            subject,
+                            index,
+                            selection,
+                            registry,
+                            binding,
+                            Some(occurrence),
+                        ));
+                    }
+                    continue;
+                }
+                let index = RequestIndex::new(resolved.len());
                 match composition_item::resolve(&compositions, index, selection) {
                     Some(selected) => {
                         resolved.push(selected.item);
@@ -1841,6 +1858,32 @@ pub fn resolve_items(
         }
         None => default_items(package, subject, registry, units, binding, limits),
     }
+}
+
+/// Every generated simulation occurrence a named refinement's
+/// `operation-contract` selection requests, in ordinal order.
+#[implements("FR-940-AC-54")]
+fn refinement_operation_contract_occurrences(
+    package: &CheckedPackage,
+    selection: &ItemSelection,
+) -> Vec<OccurrenceKey> {
+    if selection.kind.as_deref() != Some(Capability::OperationContract.to_wire()) {
+        return Vec::new();
+    }
+    let Some(name) = selection.claim.as_deref() else {
+        return Vec::new();
+    };
+    let Some(node) = declarations(package).get(name) else {
+        return Vec::new();
+    };
+    let Some(refinement) = package.graph().refinements().iter().find(|refinement| {
+        refinement
+            .requirement_occurrence()
+            .is_some_and(|occurrence| occurrence.node() == node)
+    }) else {
+        return Vec::new();
+    };
+    fsl_replay::operation_contract_simulation_occurrences(node, refinement)
 }
 
 mod composition_item;
@@ -1984,6 +2027,19 @@ fn resolve_one(
     registry: &Registry,
     binding: &SubjectBinding<'_>,
 ) -> ResolvedItem {
+    resolve_one_at_occurrence(package, subject, index, selection, registry, binding, None)
+}
+
+#[implements("FR-940-AC-54")]
+fn resolve_one_at_occurrence(
+    package: &CheckedPackage,
+    subject: &SubjectSelection,
+    index: RequestIndex,
+    selection: &ItemSelection,
+    registry: &Registry,
+    binding: &SubjectBinding<'_>,
+    occurrence: Option<OccurrenceKey>,
+) -> ResolvedItem {
     let name = selection.claim.as_deref();
     let Some(name) = name else {
         // FR-634: a claimless `simulation` item runs on the in-process
@@ -2051,13 +2107,16 @@ fn resolve_one(
     // FR-940 "Claim occurrence ordinals": an authored temporal clause is its
     // own `claim` occurrence of a node structurally equal clauses share, so
     // the name keys the whole occurrence, never the node's first.
-    let Some(claim) = package
-        .graph()
-        .temporal_clauses()
-        .iter()
-        .find(|clause| clause.clause().name() == name)
-        .map(|clause| OccurrenceKey::new(clause.identity(), clause.claim().clone()))
-        .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
+    let Some(claim) = occurrence
+        .or_else(|| {
+            package
+                .graph()
+                .temporal_clauses()
+                .iter()
+                .find(|clause| clause.clause().name() == name)
+                .map(|clause| OccurrenceKey::new(clause.identity(), clause.claim().clone()))
+                .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
+        })
     else {
         return unknown_claim(index, name);
     };
