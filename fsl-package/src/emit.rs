@@ -6788,15 +6788,18 @@ fn push_scalar_type(
 /// map `rekey_timed_model_nodes` applies to the graph, applied to the sidecar.
 fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
-    old: &CheckedNodeId,
-    new: &CheckedNodeId,
+    changes: &[(CheckedNodeId, CheckedNodeId)],
 ) {
     use filament_contract_model::{
         CheckedBodyLocationOrigin, CheckedResolvedEqualityUnitForm as UnitForm,
     };
     let fix = |id: &mut CheckedNodeId| {
-        if id == old {
-            *id = new.clone();
+        // Preserve the old sequential-replacement semantics while walking
+        // the sidecar only once for this rekey pass.
+        for (old, new) in changes {
+            if id == old {
+                *id = new.clone();
+            }
         }
     };
     for row in &mut data.equality_decisions {
@@ -6936,6 +6939,7 @@ fn rekey_timed_model_nodes(
                 "timed-node operand propagation did not converge",
             ));
         }
+        let mut keyed_changes = Vec::with_capacity(changes.len());
         for (old, new) in changes {
             substitutions.push((
                 keys.key(&old)
@@ -6943,17 +6947,28 @@ fn rekey_timed_model_nodes(
                 keys.key(&new)
                     .map_err(|_| EmitRefusal::SourceMapInvariant)?,
             ));
-            for node in nodes.iter_mut() {
-                node.replace_node_id(&old, &new);
-            }
-            for entry in source_map.iter_mut() {
-                if entry.node_id == old {
+            keyed_changes.push((old, new));
+        }
+        for node in nodes.iter_mut() {
+            node.map_node_ids(|id| {
+                let mut mapped = None;
+                for (old, new) in &keyed_changes {
+                    if mapped.as_ref().unwrap_or(id) == old {
+                        mapped = Some(new.clone());
+                    }
+                }
+                mapped
+            });
+        }
+        for entry in source_map.iter_mut() {
+            for (old, new) in &keyed_changes {
+                if entry.node_id == *old {
                     entry.node_id = new.clone();
                 }
             }
-            if let Some(data) = term_data.as_mut() {
-                replace_term_data_node(data, &old, &new);
-            }
+        }
+        if let Some(data) = term_data.as_mut() {
+            replace_term_data_node(data, &keyed_changes);
         }
     }
     Err(EmitRefusal::TimedModelWriterInvariant(

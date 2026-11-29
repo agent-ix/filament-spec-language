@@ -1396,9 +1396,7 @@ pub(super) fn finish(
     let rekey = Rekey(changes);
     let mut checked_term_data = base.checked_term_data().cloned();
     if let Some(data) = &mut checked_term_data {
-        for (old, new) in changes {
-            super::replace_term_data_node(data, old, new);
-        }
+        super::replace_term_data_node(data, changes);
         super::value_validity_requirements::ordinals::relabel_term_data(
             &renumbered,
             &synthetics,
