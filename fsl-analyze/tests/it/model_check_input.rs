@@ -138,13 +138,18 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     }
 }
 
-/// Unsupported timed definitions do not publish partially reconstructed tables.
+/// A derived time unit is a timed definition the direct dense reader does not
+/// reconstruct, so it publishes no partial table; a clock guard over a direct
+/// unit is read, as the package route's timed guards are.
 #[trace("FR-940-AC-6")]
 #[test]
-fn package_direct_dense_reader_refuses_derived_units_and_timed_guards() {
-    for body in [
-        crate::timed_world::DENSE.to_owned(),
-        format!("{DIRECT_DENSE}pre Guard using v on M::Call::send {{ self.x >= 1 ms }}\n"),
+fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
+    for (body, direct) in [
+        (crate::timed_world::DENSE.to_owned(), false),
+        (
+            format!("{DIRECT_DENSE}pre Guard using v on M::Call::send {{ self.x >= 1 ms }}\n"),
+            true,
+        ),
     ] {
         let world = crate::timed_world::world(
             &crate::timed_world::document(&["x"], &[("send", &[])]),
@@ -172,13 +177,19 @@ fn package_direct_dense_reader_refuses_derived_units_and_timed_guards() {
             equality,
         };
         let bare = bare(&handoff);
-        assert!(matches!(
-            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default()),
-            Err(fsl_eval::simulation::model::PendingPackageForm::Form {
-                form: fsl_package::UnreadModelForm::TimedModel,
-                ..
-            })
-        ));
+        let read =
+            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default());
+        if direct {
+            assert!(read.is_ok(), "the direct guard is read: {:?}", read.err());
+        } else {
+            assert!(matches!(
+                read,
+                Err(fsl_eval::simulation::model::PendingPackageForm::Form {
+                    form: fsl_package::UnreadModelForm::TimedModel,
+                    ..
+                })
+            ));
+        }
         assert!(
             PackageModelInput::of_timed_trace(
                 &bare,
@@ -289,17 +300,11 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         .graph()
         .state_graph_claim("Reach")
         .expect("Reach");
+    let read = input.state_graph_claim(reach.occurrence().expect("occurrence"), 1000);
     assert!(
-        matches!(
-            input.state_graph_claim(reach.occurrence().expect("occurrence"), 1000),
-            Err(fsl_eval::simulation::model::PendingClauseForm::Read(
-                fsl_package::BareClauseRefusal::Pending {
-                    fact: "dense-state-graph-predicate",
-                    ..
-                }
-            ))
-        ),
-        "the bounded package CLI route keeps data-bearing predicates explicitly pending"
+        read.is_ok(),
+        "the package route reads a data-bearing state-graph predicate: {:?}",
+        read.err()
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("timed source");
