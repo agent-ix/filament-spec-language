@@ -36,8 +36,8 @@ mod node_key;
 
 pub use claim::{
     ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedTemporalFormula, ClaimActivation, ClaimMemberPath, ClaimNormalForm, Confidence, Event,
-    FractionMeasure, ModelSubjectRef, OverBinding, PackageProbabilityClaimBody,
+    CheckedTemporalFormula, ClaimActivation, ClaimClockPart, ClaimMemberPath, ClaimNormalForm,
+    Confidence, Event, FractionMeasure, ModelSubjectRef, OverBinding, PackageProbabilityClaimBody,
     PackageProbabilityClaimForm, ProbForm, ProbScheduler, ReachTarget, Weighting,
 };
 pub use model::{

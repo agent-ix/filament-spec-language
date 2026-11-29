@@ -215,7 +215,8 @@ pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
     ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimMemberPath,
+    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
+    ClaimMemberPath,
     ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault, Delay,
     DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
     OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler,

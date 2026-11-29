@@ -51,7 +51,7 @@ use num_bigint::BigInt;
 
 use region_walk::initial_walk;
 
-use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
+use super::items::{BROKEN, InstanceStop, NOT_YET, admission, instance_stop};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
@@ -1470,6 +1470,11 @@ fn run(
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
+    // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
+    // claim predicate at a timed state's clocks, so none is read as discrete.
+    if request.claim.reads_clock() {
+        return not_yet();
+    }
     if let Some(report) = region_not_built(&request, cancel) {
         return report;
     }
