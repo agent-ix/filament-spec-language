@@ -13,6 +13,7 @@ use fsl_replay::contract_check::{
 use fsl_replay::{PackageRefinement, RefinementRead, RefinementWorld};
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::model::observation::DocumentRef;
+use fsl_semantics::model::operation::OperationLookup;
 use ix_trace_rs::implements;
 
 /// The generated relation code claim, selected from admitted owner facts.
@@ -21,6 +22,7 @@ pub(super) enum PackageOperationContractInput<'a> {
         claim: Result<ContractClaim, ContractSelection>,
         relation: ModelRelationDescriptor,
         form: PackageModelRelationForm,
+        extent: ExtentClassification,
     },
     NotStepSimulatable(ContractClaim),
     Simulation {
@@ -82,7 +84,12 @@ impl<'a> PackageOperationContractInput<'a> {
         form: &PackageModelRelationForm,
         relation: ModelRelationDescriptor,
         claim: OccurrenceKey,
+        input: &PackageModelInput<'_>,
+        position_limit: u64,
     ) -> Result<Self, &'static str> {
+        if !std::ptr::eq(input.package(), package) {
+            return Err("relation model input owner");
+        }
         let bindings = package
             .abstraction_bindings()
             .map_err(|_| "abstraction bindings")?;
@@ -163,10 +170,12 @@ impl<'a> PackageOperationContractInput<'a> {
             };
             execution.implementation.is_some() && bindings.binds_frame(context, name)
         });
+        let extent = relation_operation_contract_extent(&relation, input, position_limit)?;
         Ok(Self::Relation {
             claim: ContractClaim::package_step_relation(claim, all_executions_bound),
             relation,
             form: form.clone(),
+            extent,
         })
     }
 
@@ -184,6 +193,7 @@ impl<'a> PackageOperationContractInput<'a> {
                 claim,
                 relation,
                 form,
+                ..
             } => {
                 debug_assert_eq!(form.occurrence(), relation.occurrence());
                 (claim, None)
@@ -196,10 +206,11 @@ impl<'a> PackageOperationContractInput<'a> {
     }
 
     #[implements("FR-940-AC-54")]
+    #[implements("FR-940-AC-53")]
     pub(super) fn extent(&self) -> Option<ExtentClassification> {
         match self {
-            Self::Simulation { extent, .. } => Some(*extent),
-            Self::Relation { .. } | Self::NotStepSimulatable(_) => None,
+            Self::Simulation { extent, .. } | Self::Relation { extent, .. } => Some(*extent),
+            Self::NotStepSimulatable(_) => None,
         }
     }
 
@@ -250,6 +261,53 @@ impl<'a> PackageOperationContractInput<'a> {
             claim,
             simulation,
             extent,
+        })
+    }
+}
+
+/// Classify the relation code claim's receiver and argument roots from the
+/// admitted operation signatures, in relation execution order.
+#[implements("FR-940-AC-53")]
+fn relation_operation_contract_extent(
+    relation: &ModelRelationDescriptor,
+    input: &PackageModelInput<'_>,
+    position_limit: u64,
+) -> Result<ExtentClassification, &'static str> {
+    let model_input = input.input();
+    let model = input.refinement_model();
+    let mut roots = Vec::new();
+    for (_, operation_key) in relation.executions() {
+        let selected_type = model
+            .type_identity(&operation_key.declaring)
+            .ok_or("relation operation declaring type")?;
+        let OperationLookup::Declared {
+            declaring,
+            operation,
+        } = model_input.operations.resolve(
+            model_input.types,
+            selected_type,
+            operation_key.operation.as_str(),
+        )
+        else {
+            return Err("relation operation signature");
+        };
+        roots.push(filament_exact::ValueType::Reference(declaring));
+        roots.extend(
+            operation
+                .parameters()
+                .iter()
+                .map(|(_, value_type)| value_type.clone()),
+        );
+    }
+    let root_refs: Vec<_> = roots.iter().collect();
+    let domains =
+        fsl_semantics::family::classify_domains(&root_refs, model_input.types, position_limit)
+            .map_err(|_| "relation operation-contract extent")?;
+    if domains.is_empty() {
+        Ok(ExtentClassification::Bounded)
+    } else {
+        Ok(ExtentClassification::Unbounded {
+            finite_bound_available: domains.values().all(|kind| kind.finite_kind().is_some()),
         })
     }
 }

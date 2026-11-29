@@ -3218,6 +3218,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 &form,
                 relation.clone(),
                 claim.clone(),
+                input,
+                self.limits.position_limit,
             )
             .map_err(|fact| {
                 PackageRunError::Pending(PendingPackageFamily {
@@ -3227,6 +3229,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     note: Some(fact.to_owned()),
                 })
             })?;
+            let extent = operation_contract.extent().ok_or_else(fault)?;
             let candidates = tie(
                 self.registry.candidates(kind, named.as_ref()),
                 kind,
@@ -3236,7 +3239,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 request_index: index,
                 claim,
                 kind,
-                extent: ExtentClassification::Bounded,
+                extent,
                 backend: named,
                 candidates: candidate_list(&candidates),
                 options: options(selection, backend_options),
