@@ -1900,13 +1900,12 @@ fn is_root_shared_test_path(path: &str) -> bool {
 /// Selects every test of each library or test target that declares the changed
 /// root shared file. An unattributed file fails closed so the recipe cannot
 /// print a partial command set.
-#[implements("NFR-142-AC-12")]
 fn plan_root_shared_test_file(
     workspace_root: &Path,
     path: &str,
     recipe: &mut Recipe,
 ) -> Result<()> {
-    if add_declaring_targets(workspace_root, recipe, path)? {
+    if add_declaring_targets(workspace_root, recipe, path, Reach::DeclaringScope)? {
         return Ok(());
     }
     Err(Error::MergeGateRecipe(format!(
@@ -1918,14 +1917,13 @@ fn plan_root_shared_test_file(
 /// file. A module file runs where its targets declare it; data, an `include!`d
 /// file or any other file no target declares as a module runs every
 /// integration module of its crate.
-#[implements("NFR-142-AC-12")]
 fn add_crate_shared_file(
     workspace_root: &Path,
     recipe: &mut Recipe,
     package: &str,
     path: &str,
 ) -> Result<()> {
-    if add_declaring_targets(workspace_root, recipe, path)? {
+    if add_declaring_targets(workspace_root, recipe, path, Reach::DeclaringScope)? {
         return Ok(());
     }
     recipe.notes.insert(format!(
@@ -1936,7 +1934,6 @@ fn add_crate_shared_file(
 
 /// Selects, besides the xtask library tests, every xtask integration target
 /// whose module files name the changed fixture file.
-#[implements("NFR-142-AC-12")]
 fn add_xtask_fixture_readers(workspace_root: &Path, recipe: &mut Recipe, path: &str) -> Result<()> {
     let Some(name) = path.rsplit('/').next().filter(|name| !name.is_empty()) else {
         return Ok(());
@@ -2331,7 +2328,6 @@ fn workspace_targets(workspace_root: &Path) -> Result<Arc<[TargetRoot]>> {
 
 /// The library and test targets in `metadata`, each root relative to the
 /// metadata's workspace root. A library is a target rooted at `lib.rs`.
-#[implements("NFR-142-AC-12")]
 fn target_roots(metadata: &driver::Metadata) -> Result<Vec<TargetRoot>> {
     let workspace_root = metadata.workspace_root.as_deref().ok_or_else(|| {
         Error::MergeGateRecipe("cargo metadata names no workspace root".to_owned())
@@ -2487,14 +2483,13 @@ fn add_target_modules(
 
 /// Selects what a changed integration module file can affect in every target
 /// that declares it. A file no test target declares fails closed.
-#[implements("NFR-142-AC-12")]
 fn add_changed_module(
     workspace_root: &Path,
     recipe: &mut Recipe,
     package: &str,
     path: &str,
 ) -> Result<()> {
-    if add_declaring_targets(workspace_root, recipe, path)? {
+    if add_declaring_targets(workspace_root, recipe, path, Reach::Module)? {
         Ok(())
     } else {
         Err(Error::MergeGateRecipe(format!(
@@ -2503,25 +2498,55 @@ fn add_changed_module(
     }
 }
 
+/// What a changed module file can break in a test target that declares it.
+#[derive(Clone, Copy)]
+enum Reach {
+    /// The declared module, or every test of the target when neither the file
+    /// nor its child files hold a test.
+    Module,
+    /// Every test of the top-level module that declares the file, or of the
+    /// whole target when its root, or a top-level module with no test,
+    /// declares it: a shared file's items are used beside it, not only by its
+    /// own tests.
+    DeclaringScope,
+}
+
 /// Selects the tests that can read the module file at `path`, in every library
-/// and test target of the workspace: in a test target, the declared module, or
-/// the whole target when neither the file nor its child files hold a test; in
-/// a library, every library test. Returns whether any target declares it.
-#[implements("NFR-142-AC-12")]
-fn add_declaring_targets(workspace_root: &Path, recipe: &mut Recipe, path: &str) -> Result<bool> {
+/// and test target of the workspace: in a test target, what `reach` gives; in a
+/// library, every library test. Returns whether any target declares it.
+fn add_declaring_targets(
+    workspace_root: &Path,
+    recipe: &mut Recipe,
+    path: &str,
+    reach: Reach,
+) -> Result<bool> {
     let changed = normalize_components(&workspace_root.join(path));
     let mut declared = false;
     for target in workspace_targets(workspace_root)?.iter() {
         let walk = root_walk(workspace_root, &target.root)?;
         for module in walk.files.iter().filter(|module| module.path == changed) {
             declared = true;
-            match &target.target {
-                TestTarget::Library => add_all_library_tests(recipe, &target.package),
-                TestTarget::Integration(test) if module.tests.is_empty() => {
+            let TestTarget::Integration(test) = &target.target else {
+                add_all_library_tests(recipe, &target.package);
+                continue;
+            };
+            let scope = match reach {
+                Reach::Module if module.tests.is_empty() => None,
+                Reach::Module => Some(module.name.as_str()),
+                Reach::DeclaringScope => module
+                    .name
+                    .split_once("::")
+                    .map(|(top_level, _)| top_level)
+                    .filter(|top_level| {
+                        walk.files.iter().any(|file| {
+                            file.name == *top_level && !file.tests.is_empty()
+                        })
+                    }),
+            };
+            match scope {
+                Some(scope) => add_integration_target(recipe, &target.package, test, scope),
+                None => {
                     add_whole_target(workspace_root, recipe, &target.package, test, &target.root)?
-                }
-                TestTarget::Integration(test) => {
-                    add_integration_target(recipe, &target.package, test, &module.name)
                 }
             }
         }
@@ -2531,6 +2556,7 @@ fn add_declaring_targets(workspace_root: &Path, recipe: &mut Recipe, path: &str)
 
 /// Selects every test of the target rooted at `root`: one filter per top-level
 /// module when those modules hold all of its tests, else the unfiltered target.
+/// A target with no test fails closed.
 fn add_whole_target(
     workspace_root: &Path,
     recipe: &mut Recipe,
@@ -2545,7 +2571,12 @@ fn add_whole_target(
         .filter(|module| !module.name.contains("::"))
         .map(|module| module.tests.len())
         .sum::<usize>();
-    if in_modules > 0 && in_modules == walk.tests.len() {
+    if walk.tests.is_empty() {
+        return Err(Error::MergeGateRecipe(format!(
+            "{package} --test {target} declares a changed file but holds no test; refusing to print a recipe that would run none"
+        )));
+    }
+    if in_modules == walk.tests.len() {
         add_target_modules(workspace_root, recipe, package, target, root)
     } else {
         add_unfiltered_target(recipe, package, target);
@@ -4430,7 +4461,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn a_support_file_declared_by_an_auto_discovered_test_target_selects_that_target() {
         for path in [
             "fsl-semantics/tests/support/tc1070.rs",
@@ -4454,10 +4484,15 @@ mod tests {
                 displays(&recipe).join("\n")
             );
         }
+        // A shared file declared inside a module runs that whole top-level
+        // module, whose other tests use its items.
+        let recipe = plan(workspace_root(), &["fsl-semantics/tests/support/tc1070.rs"]);
+        let runs = integration_runs(&recipe, "fsl-eval");
+        assert!(runs.contains(&pair("it", "protocol_over")), "{runs:?}");
+        assert!(!runs.contains(&pair("it", "protocol_over::tc1070")), "{runs:?}");
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn a_shared_module_selects_every_cargo_test_target_that_declares_it() {
         let workspace = tempfile::tempdir().expect("a temporary workspace");
         write_files(
@@ -4522,7 +4557,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn cargo_metadata_lists_library_and_test_target_roots_relative_to_the_workspace() {
         let metadata: driver::Metadata = serde_json::from_value(serde_json::json!({
             "workspace_root": "/workspace",
@@ -4593,7 +4627,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn an_xtask_fixture_also_selects_each_xtask_integration_target_that_names_it() {
         let workspace = tempfile::tempdir().expect("a temporary workspace");
         write_files(
@@ -4645,7 +4678,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn a_crate_fixture_that_is_no_module_runs_every_integration_module_of_its_crate() {
         let workspace = tempfile::tempdir().expect("a temporary workspace");
         write_files(
@@ -4685,7 +4717,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn live_crate_data_and_include_fixtures_get_a_recipe() {
         let rover = plan(
             workspace_root(),
