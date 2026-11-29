@@ -767,6 +767,31 @@ pub fn call_site<'a, S: CallSiteSelection>(
     })
 }
 
+/// Locate a call site using FSL's default parser context.
+///
+/// Consumers that do not need to configure parsing can use this entry point
+/// without depending directly on `fsl-cst`.
+#[implements("NFR-141-AC-10")]
+pub fn call_site_with_default_context<'a, S: CallSiteSelection>(
+    source: SourceIdentity,
+    unit: CallSiteUnit<'_>,
+    packages: impl IntoIterator<Item = &'a [u8]>,
+    dependencies: &DependencyInput,
+    clocks: &spine::RequestClocks,
+    selection: &S,
+) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
+    let parser = fsl_cst::ParserContext::new();
+    call_site(
+        &parser,
+        source,
+        unit,
+        packages,
+        dependencies,
+        clocks,
+        selection,
+    )
+}
+
 /// Locate `selection` in a unit that is already checked, named `package_name`
 /// (FR-121, FR-027): the location [`call_site`] makes after its own compile,
 /// with no parse, selection, check or emission of its own. A caller whose
