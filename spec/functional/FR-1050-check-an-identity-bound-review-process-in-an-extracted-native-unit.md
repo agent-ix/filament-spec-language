@@ -36,11 +36,15 @@ When a caller supplies Quire review authority, it supplies the already-resolved
 Principal identity, the referenced external RoleSpec identity, the
 RoleAssignment declaration identity and its assigned-principal,
 assigned-role and applies-to-scope references, together with the classification
-returned by PLAT-1864. FSL consumes these as typed references and a typed
-classification result. It does not resolve Quire declarations, classify an
-assignment, or derive authority from a relay or runtime session. The Quire
-references are carried into the checked protocol binding as provenance; they do
-not change FSL's protocol semantics or assert live authority.
+returned by PLAT-1864. Each protocol-role binding also supplies its expected
+RoleSpec identity and selected scope independently of the RoleAssignment. FSL
+requires the assignment's resolved RoleSpec reference to equal the expected
+RoleSpec and its applies-to-scope references to include the selected scope. FSL
+consumes these as typed references and a typed classification result. It does
+not resolve Quire declarations, classify an assignment, or derive authority
+from a relay or runtime session. The Quire references are carried into the
+checked protocol binding as provenance; they do not change FSL's protocol
+semantics or assert live authority.
 
 For this example, receipt and acknowledgement are separate event facts. A
 receipt alone does not satisfy the acknowledgement predicate. An acknowledgement
@@ -101,9 +105,9 @@ an accepted assignment when it is reassigned.
 | FR-1050-AC-4 | With a receipt at tick 3, no qualifying acknowledgement, an open scope, watermark 3 and completeness through 3, the temporal result is `Pending` with deadline 5. With a receipt at tick 3, no qualifying acknowledgement, a closed scope, watermark 5 and `Incomplete` completeness, the temporal result is `Indeterminate` with reason `IncompleteInput`. Neither result has a completed truth. | Test |
 | FR-1050-AC-5 | Each complete closed trace below settles violation: (a) the reviewer equals the author; (b) the reviewed source-content digest differs from the active source-content digest; (c) the event is reassigned but its assignment is not accepted; or (d) the event is acknowledged but not accepted. A complete closed trace with `reassigned` true and `assignment_accepted` true qualifies and settles success. | Test |
 | FR-1050-AC-6 | Source identity is evaluated, not merely copied: changing the source-authority identity or a provider-event identity from its bound synthetic value while leaving all other event data unchanged makes the complete closed temporal result a violation. | Test |
-| FR-1050-AC-7 | Given synthetic typed Principal, external RoleSpec reference and scoped RoleAssignment inputs whose references identify the Principal, RoleSpec and scope selected for one protocol role, plus PLAT-1864 classification `effective`, FSL accepts the role binding and preserves the declaration, Principal, RoleSpec, scope and assignment identities and classification in its checked protocol binding. | Test |
+| FR-1050-AC-7 | Given synthetic typed Principal, expected RoleSpec and selected-scope identities supplied independently for one protocol role, plus a scoped RoleAssignment whose references identify those same Principal, RoleSpec and scope and PLAT-1864 classification `effective`, FSL accepts the role binding and preserves the expected RoleSpec and selected scope along with the RoleAssignment declaration, Principal, RoleSpec, scope and assignment identities and classification in its checked protocol binding. | Test |
 | FR-1050-AC-8 | Given an otherwise matching typed assignment, FSL preserves each PLAT-1864 classification (`not_yet_effective`, `effective`, `expired`, or `out_of_scope`) as supplied. It does not recompute time-interval or scope rules; only `effective` is eligible to supply the checked role binding. | Test |
-| FR-1050-AC-9 | A typed role binding with a missing or ambiguous Principal, RoleSpec or scope reference, or an assignment whose declared Principal, RoleSpec or scope identities do not match the requested binding, is rejected before protocol analysis and cannot bind another role or count as effective. A relay identity or runtime session identity alone is not a Principal or RoleAssignment reference and is rejected. | Test |
+| FR-1050-AC-9 | A typed role binding with a missing or ambiguous Principal, expected RoleSpec, selected scope or assignment reference, or an assignment whose assigned Principal, resolved RoleSpec or applies-to-scope identities do not match the independently supplied expected Principal, RoleSpec and selected scope, is rejected before protocol analysis and cannot bind another role or count as effective. An internally consistent effective assignment for a different RoleSpec or scope is rejected. A relay identity or runtime session identity alone is not a Principal or RoleAssignment reference and is rejected. | Test |
 | FR-1050-AC-10 | Typed Quire inputs and results in this example are synthetic. The command result makes no claim that any person currently has authority or that a live review is accepted. | Test |
 
 ## Dependencies
