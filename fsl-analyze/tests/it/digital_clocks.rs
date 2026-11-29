@@ -1769,6 +1769,89 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
     assert!(member.formulas.is_empty());
 }
 
+/// Nested bounded forms outside the implemented dual-punctual shape retain a
+/// typed refusal at the selected claim and formula-member path.
+#[trace("FR-498-AC-3")]
+#[test]
+fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
+    let cases = [
+        (
+            "SameKind",
+            "eventually[0 ms, 4 ms] eventually[1 ms, 2 ms] holds(c.late)",
+            2,
+        ),
+        (
+            "NonPunctualInner",
+            "eventually[0 ms, 4 ms] always[1 ms, 2 ms] holds(c.late)",
+            2,
+        ),
+        (
+            "ThreeLevels",
+            "eventually[0 ms, 4 ms] always[1 ms, 2 ms] eventually[2 ms, 2 ms] holds(c.late)",
+            3,
+        ),
+        (
+            "TemporalUntilOperand",
+            "eventually[0 ms, 1 ms] holds(c.late) until[0 ms, 4 ms] holds(c.late)",
+            2,
+        ),
+    ];
+    let claims = cases
+        .iter()
+        .map(|(name, formula, _)| {
+            format!(
+                "probabilistic {name} using ev on M over (c: M::Call) under every scheduler \
+                 on origin {{ probability >= 0.5 [ {formula} ] }}\n"
+            )
+        })
+        .collect::<String>();
+    let world = retx(GUARD, true, "", &claims);
+
+    for (name, _, expected_formula_nodes) in cases {
+        let selected_claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .unwrap_or_else(|| panic!("{name} is a checked claim"));
+        let (claim, member) = timed_form_shape(&world, name);
+        assert_eq!(
+            claim,
+            selected_claim.occurrence().cloned(),
+            "{name} refusal retains the selected claim identity"
+        );
+        let member = member.unwrap_or_else(|| panic!("{name} has a formula member path"));
+        assert_eq!(member.body, ["form", "event", "formula"], "{name}");
+
+        let ProbForm::Probability {
+            event: Event::Formula { formula, .. },
+            ..
+        } = &selected_claim.form
+        else {
+            panic!("{name} is a bounded formula claim");
+        };
+        let checked_formula = formula.formula();
+        let nodes = checked_formula.nodes();
+        let mut chain = vec![checked_formula.root().index()];
+        while chain.len() < expected_formula_nodes {
+            let current = *chain.last().expect("the formula path starts at its root");
+            let next = match nodes.get(current) {
+                Some(fsl_semantics::check::FormulaNode::Unary { operand, .. }) => operand.index(),
+                Some(fsl_semantics::check::FormulaNode::Binary { left, .. }) => left.index(),
+                other => panic!("{name} has a temporal node along its expected path: {other:?}"),
+            };
+            chain.push(next);
+        }
+        let expected_member = selected_claim
+            .formula_member_path(&chain)
+            .unwrap_or_else(|| panic!("{name} has keyed nodes along the expected formula path"));
+        assert_eq!(
+            member.formulas, expected_member.formulas,
+            "{name} reports the exact outer-to-rejected formula node keys"
+        );
+    }
+}
+
 /// FR-498-AC-8 (TC-1288 step 3) and FR-204-AC-21: a punctual `eventually`
 /// inside a bounded `always` window settles an exact verdict for the selected
 /// claim, whose wire locus is exactly `{node, occurrence}`. Every scheduler

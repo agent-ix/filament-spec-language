@@ -223,6 +223,7 @@ enum Form<'c> {
 
 impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
+    #[implements("FR-498-AC-3")]
     fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.span,
@@ -299,13 +300,16 @@ impl<'c> Form<'c> {
                                 let Some(inner_upper) = inner.upper() else {
                                     return Err(shape_at(&[root_at, operand.index()]));
                                 };
-                                if inner.lower() != inner_upper
-                                    || !interval.lower_closed()
+                                if !interval.lower_closed()
                                     || !interval.upper_closed()
+                                {
+                                    return Err(shape_at(&[root_at]));
+                                }
+                                if inner.lower() != inner_upper
                                     || !inner.lower_closed()
                                     || !inner.upper_closed()
                                 {
-                                    return Err(shape_at(&[root_at]));
+                                    return Err(shape_at(&[root_at, operand.index()]));
                                 }
                                 return Ok(Self::NestedDeadline(Box::new(NestedDeadline {
                                     outer_kind: kind,
