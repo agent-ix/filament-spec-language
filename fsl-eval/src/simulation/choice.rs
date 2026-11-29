@@ -12,6 +12,7 @@
 //! function at choice index 0.
 
 use filament_exact::{Integer, NonZeroInteger, Rational};
+use ix_trace_rs::implements;
 use quire_canonical::FixedShape;
 use serde::Serialize;
 
@@ -248,16 +249,118 @@ fn proven_positive(value: &Integer) -> NonZeroInteger<'_> {
     NonZeroInteger::try_from(value).expect("a weight denominator, gcd or total is positive")
 }
 
+/// A digest split into two unsigned halves, read as one big-endian Integer.
+#[implements("FR-188-AC-2")]
+fn big_endian_words(digest: [u8; 32]) -> Integer {
+    let [first, second, third, fourth] = digest_words(digest);
+    let high = Integer::from(first)
+        .shifted_left(64)
+        .add(&Integer::from(second));
+    let low = Integer::from(third)
+        .shifted_left(64)
+        .add(&Integer::from(fourth));
+    high.shifted_left(128).add(&low)
+}
+
 /// A draw digest read as a big-endian unsigned 256-bit integer.
+#[implements("FR-188-AC-2")]
 fn big_endian(digest: [u8; 32]) -> Integer {
-    digest.iter().fold(Integer::zero(), |value, byte| {
-        value.shifted_left(8).add(&Integer::from(u64::from(*byte)))
+    big_endian_words(digest)
+}
+
+/// Read one digest as four big-endian words.
+#[implements("FR-188-AC-2")]
+fn digest_words(digest: [u8; 32]) -> [u64; 4] {
+    core::array::from_fn(|index| {
+        let start = index * 8;
+        u64::from_be_bytes(
+            digest[start..start + 8]
+                .try_into()
+                .expect("each digest word has 8 bytes"),
+        )
     })
+}
+
+/// Whether the 256-bit digest is below the largest multiple of `total` in
+/// the draw range. For small totals the bound has the form `2^256 - r`, so
+/// its four words can be compared directly without materializing an Integer.
+#[implements("FR-188-AC-2")]
+fn accepts_fixed(words: [u64; 4], total: u64) -> bool {
+    debug_assert!(total > 0);
+    let modulus = u128::from(total);
+    let two_to_64 = (u128::from(1_u64) << 64) % modulus;
+    let remainder = (0..4).fold(1_u128, |value, _| value * two_to_64 % modulus) as u64;
+    if remainder == 0 {
+        return true;
+    }
+    let bound = [u64::MAX, u64::MAX, u64::MAX, 0_u64.wrapping_sub(remainder)];
+    words < bound
+}
+
+/// The accepted digest's remainder modulo a `u64` total, computed a word at
+/// a time. `remainder < total`, so the concatenation fits in `u128`.
+#[implements("FR-188-AC-2")]
+fn remainder_fixed(words: [u64; 4], total: u64) -> u64 {
+    let modulus = u128::from(total);
+    words.iter().fold(0_u128, |remainder, word| {
+        ((remainder << 64) | u128::from(*word)) % modulus
+    }) as u64
+}
+
+/// Select a scaled item using the same cumulative boundary as [`Weights::select`].
+#[implements("FR-188-AC-2")]
+fn select_fixed(items: &Items, remainder: u64) -> Option<usize> {
+    match items {
+        Items::Unit(_) => usize::try_from(remainder).ok(),
+        Items::Scaled(scaled) => {
+            let mut cumulative = 0_u64;
+            for (index, weight) in scaled.iter().enumerate() {
+                cumulative = cumulative.checked_add(weight.to_u64()?)?;
+                if remainder < cumulative {
+                    return Some(index);
+                }
+            }
+            None
+        }
+    }
+}
+
+/// Try an exact weighted draw using fixed-width arithmetic when the total and
+/// every cumulative weight fit in `u64`.
+#[implements("FR-188-AC-2")]
+fn choose_fixed(at: ChoicePoint, weights: &Weights) -> Option<(usize, u64)> {
+    if weights.items.len() == 1 {
+        return Some((0, 0));
+    }
+    let total = weights.total.to_u64()?;
+    let mut draw = 0_u64;
+    loop {
+        let words = digest_words(plain_digest(&DrawPreimage::at(at, draw)));
+        draw = draw.wrapping_add(1);
+        if !accepts_fixed(words, total) {
+            continue;
+        }
+        let remainder = remainder_fixed(words, total);
+        return Some((select_fixed(&weights.items, remainder)?, draw));
+    }
 }
 
 /// The index `weights` selects at `at`, and how many draw digests the
 /// selection computed: none for a one-item choice.
+#[implements("FR-188-AC-2")]
 pub(crate) fn choose(at: ChoicePoint, weights: &Weights) -> (usize, u64) {
+    if weights.items.len() == 1 {
+        return (0, 0);
+    }
+    if let Some(choice) = choose_fixed(at, weights) {
+        return choice;
+    }
+    choose_big(at, weights)
+}
+
+/// Arbitrary-precision path for totals that do not fit the fixed-width draw.
+#[implements("FR-188-AC-2")]
+fn choose_big(at: ChoicePoint, weights: &Weights) -> (usize, u64) {
     if weights.items.len() == 1 {
         return (0, 0);
     }
@@ -370,6 +473,71 @@ mod tests {
 
     fn integers(values: &[u64]) -> Vec<Integer> {
         values.iter().copied().map(Integer::from).collect()
+    }
+
+    fn choose_slow(at: ChoicePoint, weights: &Weights) -> (usize, u64) {
+        if weights.items.len() == 1 {
+            return (0, 0);
+        }
+        let modulus = proven_positive(&weights.total);
+        let mut draw = 0_u64;
+        loop {
+            let value = big_endian(plain_digest(&DrawPreimage::at(at, draw)));
+            draw = draw.wrapping_add(1);
+            if weights.accepts(&value) {
+                let (_, remainder) = value.div_mod_floor(modulus);
+                return (weights.select(&remainder), draw);
+            }
+        }
+    }
+
+    /// FR-188-AC-2: the digest's two big-endian 128-bit halves form the same
+    /// unsigned integer without narrowing or changing byte order.
+    #[trace("TC-623", "FR-188-AC-2")]
+    #[test]
+    fn digest_words_form_the_unsigned_big_endian_integer() {
+        let digest = core::array::from_fn(|index| index as u8);
+        let expected = digest.iter().fold(Integer::zero(), |value, byte| {
+            value.shifted_left(8).add(&Integer::from(u64::from(*byte)))
+        });
+        assert_eq!(big_endian_words(digest), expected);
+        assert_eq!(big_endian_words([0; 32]), Integer::zero());
+        let mut high_bit = [0; 32];
+        high_bit[0] = 0x80;
+        assert_eq!(big_endian_words(high_bit), Integer::one().shifted_left(255));
+    }
+
+    /// FR-188-AC-2: the fixed-width weighted path maps the same draw bytes to
+    /// the same item and digest count as the exact integer path.
+    #[trace("TC-623", "FR-188-AC-2")]
+    #[test]
+    fn fixed_width_choices_match_the_exact_integer_path() {
+        let weights = [
+            Weights::from_scaled(integers(&[1, 2])).expect("total 3"),
+            Weights::from_scaled(integers(&[3, 4, 5])).expect("total 12"),
+            Weights::uniform(7).expect("seven unit weights"),
+        ];
+        for weights in &weights {
+            for trace in 0..128 {
+                let point = at(trace);
+                assert_eq!(
+                    choose_fixed(point, weights),
+                    Some(choose_slow(point, weights))
+                );
+            }
+        }
+    }
+
+    /// FR-188-AC-2: the fixed-width rejection bound excludes exactly the
+    /// final `2^256 mod n` values and accepts its predecessor.
+    #[trace("TC-623", "FR-188-AC-2")]
+    #[test]
+    fn fixed_width_acceptance_matches_the_exact_draw_range_bound() {
+        let last = [u64::MAX; 4];
+        let predecessor = [u64::MAX, u64::MAX, u64::MAX, u64::MAX - 1];
+        assert!(!accepts_fixed(last, 3));
+        assert!(accepts_fixed(predecessor, 3));
+        assert!(accepts_fixed(last, 2));
     }
 
     /// FR-188-AC-2: the acceptance bound at `n = 7` is the real
