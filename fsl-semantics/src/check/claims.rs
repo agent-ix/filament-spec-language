@@ -209,6 +209,7 @@ impl<T> Default for SharedPath<T> {
 }
 
 impl<T> SharedPath<T> {
+    #[implements("FR-062-AC-13")]
     fn push(&self, value: T) -> Self {
         Self {
             tail: Some(Arc::new(PathNode {
@@ -264,6 +265,7 @@ pub(super) struct PathConditionBuilder {
 }
 
 impl PathConditionBuilder {
+    #[implements("FR-062-AC-13")]
     pub(super) fn intern(
         &mut self,
         guards: impl IntoIterator<Item = PathGuard>,
@@ -275,10 +277,12 @@ impl PathConditionBuilder {
         path
     }
 
+    #[implements("FR-062-AC-13")]
     pub(super) fn intern_path(&mut self, path: &SharedPath<PathGuard>) -> SharedPath<PathGuard> {
         self.intern(path.iter().cloned())
     }
 
+    #[implements("FR-062-AC-13")]
     fn append(&mut self, parent: SharedPath<PathGuard>, guard: PathGuard) -> SharedPath<PathGuard> {
         let parent_identity = parent.tail().map_or(0, |tail| Arc::as_ptr(tail) as usize);
         let key = (parent_identity, guard.clone());
