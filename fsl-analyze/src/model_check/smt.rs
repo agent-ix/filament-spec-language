@@ -46,7 +46,7 @@ pub enum SolverStatus {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum TemporalSmtEvidenceValue {
-    Proof(SmtProofSettlement),
+    Proof(Box<SmtProofSettlement>),
     NonProof(SolverStatus),
 }
 
@@ -166,7 +166,7 @@ impl TemporalSmtOutcomeEvidence {
 
     pub(crate) fn settlement(&self) -> Option<&SmtProofSettlement> {
         match &self.value {
-            TemporalSmtEvidenceValue::Proof(settlement) => Some(settlement),
+            TemporalSmtEvidenceValue::Proof(settlement) => Some(&**settlement),
             TemporalSmtEvidenceValue::NonProof(_) => None,
         }
     }
@@ -203,13 +203,15 @@ pub fn temporal_smt_outcome_evidence(
     cancel: &Cancel,
 ) -> TemporalSmtOutcomeEvidence {
     let value = match outcome {
-        Ok(outcome) => TemporalSmtEvidenceValue::Proof(fsl_replay::settle_smt_proof_with_evidence(
-            &request.certificate_request,
-            outcome,
-            None,
-            limits,
-            cancel,
-        )),
+        Ok(outcome) => {
+            TemporalSmtEvidenceValue::Proof(Box::new(fsl_replay::settle_smt_proof_with_evidence(
+                &request.certificate_request,
+                outcome,
+                None,
+                limits,
+                cancel,
+            )))
+        }
         Err(status) => TemporalSmtEvidenceValue::NonProof(status),
     };
     TemporalSmtOutcomeEvidence {
