@@ -462,7 +462,7 @@ fn dropped_token_is_caught() {
     match outcome {
         Err(proptest::test_runner::TestError::Fail(why, minimal)) => {
             assert!(
-                why.contains("significant tokens changed"),
+                why.message().contains("significant tokens changed"),
                 "negative control failed before token comparison: {why}"
             );
             assert!(
