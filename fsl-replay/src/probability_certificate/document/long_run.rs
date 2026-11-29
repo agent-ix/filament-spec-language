@@ -105,7 +105,7 @@ pub struct LongRunProbabilityDocument {
     /// The scheduler optimisation the document is written for.
     pub optimization: LongRunOptimization,
     /// The claim's fairness set, empty unless `optimization` is not `Workload`.
-    pub(crate) fairness: Vec<super::fairness::Record>,
+    pub fairness: Vec<super::fairness::Record>,
     /// Exact reachable keys where the independently checked predicate holds.
     pub predicate_states: Vec<ProbabilityProductKey>,
     /// Exact long-run values on the whole original reachable graph.
@@ -1249,120 +1249,6 @@ fn subject(
     })
 }
 
-/// Build candidate transport with independently derived predicate keys.
-/// Component membership and equations still require the independent checker.
-pub fn long_run_probability_certificate_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    values: Vec<ExactProbabilityValue>,
-    components: Vec<LongRunProbabilityComponent>,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<LongRunProbabilityDocument, ProbabilityDocumentError> {
-    long_run_probability_certificate_document_with_work_scope(
-        system, claims, item, values, components, limits, cancel, None,
-    )
-}
-
-/// Build long-run candidate transport under the item's shared work allowance.
-#[implements("FR-203-AC-29")]
-#[allow(clippy::too_many_arguments)]
-pub fn long_run_probability_certificate_document_with_work_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    values: Vec<ExactProbabilityValue>,
-    components: Vec<LongRunProbabilityComponent>,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> Result<LongRunProbabilityDocument, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
-    cx.meter = limits.accounting_meter_in_scope(cancel, work);
-    let subject = subject(system, claims, item, &mut cx)?;
-    if subject.weight.is_some() {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    let graph = subject.graph;
-    let predicate_bytes = graph
-        .states
-        .iter()
-        .filter(|(_, state)| state.terminal == Some(true))
-        .fold(0usize, |bytes, (key, _)| {
-            bytes
-                .saturating_add(key.as_bytes().len())
-                .saturating_add(std::mem::size_of::<ProbabilityProductKey>())
-        });
-    cx.reserve(predicate_bytes)?;
-    Ok(LongRunProbabilityDocument {
-        identity: item.clone(),
-        optimization: subject.optimization,
-        fairness: subject.fairness,
-        predicate_states: target_keys(&graph),
-        values,
-        components,
-    })
-}
-
-/// Construct weighted transport from independently admitted checked objectives.
-/// The returned rows still require independent component/equation checking.
-pub fn weighted_long_run_probability_certificate_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    values: Vec<ExactProbabilityValue>,
-    components: Vec<LongRunProbabilityComponent>,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<WeightedLongRunProbabilityDocument, ProbabilityDocumentError> {
-    weighted_long_run_probability_certificate_document_with_work_scope(
-        system, claims, item, values, components, limits, cancel, None,
-    )
-}
-
-/// Build weighted long-run candidate transport under the shared work allowance.
-#[implements("FR-203-AC-29")]
-#[allow(clippy::too_many_arguments)]
-pub fn weighted_long_run_probability_certificate_document_with_work_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    values: Vec<ExactProbabilityValue>,
-    components: Vec<LongRunProbabilityComponent>,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> Result<WeightedLongRunProbabilityDocument, ProbabilityDocumentError> {
-    let mut cx = Context::new(limits, cancel);
-    cx.meter = limits.accounting_meter_in_scope(cancel, work);
-    let subject = subject(system, claims, item, &mut cx)?;
-    let weight = subject
-        .weight
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
-    let predicate_bytes = subject
-        .graph
-        .states
-        .iter()
-        .filter(|(_, s)| s.terminal == Some(true))
-        .fold(0usize, |n, (key, _)| {
-            n.saturating_add(key.as_bytes().len())
-                .saturating_add(std::mem::size_of::<ProbabilityProductKey>())
-        });
-    cx.reserve(predicate_bytes)?;
-    Ok(WeightedLongRunProbabilityDocument {
-        certificate: LongRunProbabilityDocument {
-            identity: item.clone(),
-            optimization: subject.optimization,
-            fairness: subject.fairness.clone(),
-            predicate_states: target_keys(&subject.graph),
-            values,
-            components,
-        },
-        weight,
-    })
-}
-
 fn malformed(member: &'static str) -> ExactProbabilityCertificateCheck {
     ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
         rule: ProbabilityCertificateRule::Malformed,
@@ -1435,7 +1321,7 @@ pub(in crate::probability_certificate) fn admit(
 
 /// Check with a phase observer while retaining the original caller controls.
 #[cfg(feature = "test-support")]
-pub fn check_long_run_probability_certificate_observing(
+pub(crate) fn check_long_run_probability_certificate_observing(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -1451,7 +1337,7 @@ pub fn check_long_run_probability_certificate_observing(
 
 /// Check using an explicit raw/full identity byte ceiling for resource controls.
 #[cfg(feature = "test-support")]
-pub fn check_long_run_probability_certificate_with_identity(
+pub(crate) fn check_long_run_probability_certificate_with_identity(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,

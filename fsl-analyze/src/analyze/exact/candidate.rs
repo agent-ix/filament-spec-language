@@ -64,14 +64,8 @@ impl<'a> CandidateBudget<'a> {
         let identity = self.identity;
         let cancel = self.cancel;
         let mut admission = self.admission();
-        ProbabilityProductKey::for_model_state_with_budget(
-            binding,
-            raw,
-            identity,
-            &mut admission,
-            cancel,
-        )
-        .map_err(|error| admission.refusal(error))
+        keys::model_state_key_with_budget(binding, raw, identity, &mut admission, cancel)
+            .map_err(|error| admission.refusal(error))
     }
     pub(super) fn retain_row(
         &mut self,

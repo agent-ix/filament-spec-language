@@ -11252,6 +11252,9 @@ fn reachable_ids(node: &mut CheckedSemanticNodeV2) -> Vec<&mut CheckedNodeId> {
                 creates, deletes, ..
             } => ids.extend(creates.iter_mut().chain(deletes.iter_mut())),
             CheckedTerm::ExtensionForm { clauses, .. } => pending.extend(clauses.iter_mut()),
+            CheckedTerm::ModelCorrespondence { literal_types, .. } => {
+                ids.extend(literal_types.iter_mut());
+            }
             CheckedTerm::OperationAnchorBody(body) => pending.extend(body.members.iter_mut()),
             CheckedTerm::ImplementationGuarantee {
                 clause,
