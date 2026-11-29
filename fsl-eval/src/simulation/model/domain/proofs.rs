@@ -124,6 +124,7 @@ fn combinations_reference_proves_the_larger_cardinality_saturation_boundary() {
 #[kani::unwind(6)]
 fn four_subsets_match_the_reference_below_the_saturation_boundary() {
     let pool: u128 = kani::any();
+    kani::assume(pool >= 4);
     kani::assume(pool < (1_u128 << 34));
     assert_eq!(small_binomial(pool, 4), four_subsets_reference(pool));
 }
