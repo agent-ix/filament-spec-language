@@ -1629,7 +1629,7 @@ fn resolve_names<'s>(
                 selection,
                 ..
             } if selection.kind.as_deref() == Some(Capability::OperationContract.to_wire()) => {
-                let occurrences = fsl_replay::package_operation_contract_simulation_occurrences(
+                let occurrences = super::package_operation_contract_simulation_occurrences(
                     view,
                     &declaration,
                 )
