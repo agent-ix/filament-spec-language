@@ -313,7 +313,9 @@ fn sampler() -> DefinitionRef {
 }
 
 /// `claim` settled by EN-4 under TC-709 step 5's method and seed, keeping
-/// one witness.
+/// one witness. A decided run here draws 46,052 samples; the draw limit
+/// stops a run whose samples are never counted (a quantile that no sample
+/// activates) after about twice that, instead of FR-191's default 2^26.
 fn settle(world: &World, claim: &CheckedProbabilisticClaim) -> StatisticalOutcome {
     check_statistical(
         StatisticalRequest {
@@ -326,7 +328,10 @@ fn settle(world: &World, claim: &CheckedProbabilisticClaim) -> StatisticalOutcom
             method: StatisticalMethod::Okamoto,
             seed: 7,
             sampler: sampler(),
-            limits: StatisticalLimits::default(),
+            limits: StatisticalLimits {
+                max_draws: 100_000,
+                ..StatisticalLimits::default()
+            },
             max_witnesses: 1,
             symmetry: Vec::new(),
             timed_sampling: TimedSampling::default(),
