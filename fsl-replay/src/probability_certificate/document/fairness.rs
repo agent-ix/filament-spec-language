@@ -717,26 +717,38 @@ pub(super) fn fair_end_component_keys(
         for obligation in &obligations {
             refinement.work(1)?;
             let mut enabled = Vec::with_capacity(candidate.len());
+            let mut any_enabled = false;
+            let mut all_enabled = true;
             for state in &candidate {
                 refinement.work(1)?;
-                enabled.push(nodes[*state].enabled.iter().any(|identity| {
-                    identity.operation == obligation.operation
-                        && (obligation.whole || obligation.identity.as_ref() == Some(identity))
-                }));
+                let mut enabled_at_state = false;
+                for identity in &nodes[*state].enabled {
+                    refinement.work(1)?;
+                    enabled_at_state |= identity.operation == obligation.operation
+                        && (obligation.whole || obligation.identity.as_ref() == Some(identity));
+                }
+                any_enabled |= enabled_at_state;
+                all_enabled &= enabled_at_state;
+                enabled.push(enabled_at_state);
             }
             let mut taken = false;
             for state in &candidate {
                 refinement.work(1)?;
                 for action in &nodes[*state].actions {
                     refinement.work(1)?;
-                    if action.identity.as_ref().is_some_and(|identity| {
+                    let matches_obligation = action.identity.as_ref().is_some_and(|identity| {
                         identity.operation == obligation.operation
                             && (obligation.whole || obligation.identity.as_ref() == Some(identity))
-                            && action
-                                .successors
-                                .iter()
-                                .all(|successor| candidate.contains(successor))
-                    }) {
+                    });
+                    if matches_obligation {
+                        let mut internal = true;
+                        for successor in &action.successors {
+                            refinement.work(1)?;
+                            internal &= candidate.contains(successor);
+                        }
+                        if !internal {
+                            continue;
+                        }
                         taken = true;
                         break;
                     }
@@ -749,16 +761,12 @@ pub(super) fn fair_end_component_keys(
                 continue;
             }
             match obligation.kind {
-                FairnessKind::Weak if enabled.iter().all(|value| *value) => {
+                FairnessKind::Weak if !enabled.is_empty() && all_enabled => {
                     rejected = true;
                     break;
                 }
-                FairnessKind::Strong if enabled.iter().any(|value| *value) => {
-                    let retained = candidate
-                        .iter()
-                        .copied()
-                        .filter(|state| !enabled[candidate.range(..*state).count()])
-                        .collect();
+                FairnessKind::Strong if any_enabled => {
+                    let retained = retain_disabled_states(&candidate, &enabled, &mut refinement)?;
                     split = Some(maximal_mecs(&nodes, retained, &mut refinement)?);
                     break;
                 }
@@ -784,6 +792,23 @@ pub(super) fn fair_end_component_keys(
                 .collect()
         })
         .collect())
+}
+
+#[implements("FR-1041-AC-6")]
+fn retain_disabled_states(
+    candidate: &std::collections::BTreeSet<usize>,
+    enabled: &[bool],
+    refinement: &mut Admission<'_>,
+) -> Result<std::collections::BTreeSet<usize>, ProbabilityDocumentError> {
+    debug_assert_eq!(candidate.len(), enabled.len());
+    let mut retained = std::collections::BTreeSet::new();
+    for (state, is_enabled) in candidate.iter().copied().zip(enabled.iter().copied()) {
+        refinement.work(1)?;
+        if !is_enabled {
+            retained.insert(state);
+        }
+    }
+    Ok(retained)
 }
 
 #[implements("FR-1041-AC-6")]
@@ -1110,6 +1135,60 @@ mod tests {
 
         assert!(matches!(
             maximal_mecs(&nodes, [0].into_iter().collect(), &mut admission),
+            Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
+        ));
+    }
+
+    /// Trace: FR-1041-AC-6. Strong-fairness splitting charges each candidate
+    /// state and stops promptly when its work budget or cancellation is reached.
+    #[trace("TC-3150", "FR-1041-AC-6")]
+    #[test]
+    fn fair_checker_strong_split_charges_and_polls_cancellation() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::{Arc, OnceLock};
+
+        let candidate = [0, 1, 2].into_iter().collect();
+        let enabled = [true, false, true];
+        let cancel = Cancel::new();
+        let mut bounded = limits();
+        bounded.accounting.work_units = 2;
+        let mut meter = filament_exact::Meter::new(bounded.accounting);
+        let mut storage = 0;
+        let mut admission = Admission {
+            limits: bounded,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        assert!(matches!(
+            retain_disabled_states(&candidate, &enabled, &mut admission),
+            Err(ProbabilityDocumentError::Accounting(_))
+        ));
+
+        let slot = Arc::new(OnceLock::<Cancel>::new());
+        let weak = Arc::downgrade(&slot);
+        let polls = AtomicU32::new(0);
+        let cancel = Cancel::observing(move || {
+            if polls.fetch_add(1, Ordering::Relaxed) == 0 {
+                weak.upgrade()
+                    .expect("the test owns the cancel slot")
+                    .get()
+                    .expect("the cancel slot is initialized")
+                    .cancel(CancelCause::Requested);
+            }
+        });
+        slot.set(cancel.clone()).expect("initialize once");
+        let limits = limits();
+        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+        let mut storage = 0;
+        let mut admission = Admission {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        assert!(matches!(
+            retain_disabled_states(&candidate, &enabled, &mut admission),
             Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
         ));
     }

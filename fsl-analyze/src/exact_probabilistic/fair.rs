@@ -302,19 +302,24 @@ fn fair_components(
             work()?;
             for choice in &graph.choices[state] {
                 work()?;
-                if choice
-                    .edges
-                    .iter()
-                    .all(|edge| candidate.contains(&edge.to.index()))
-                {
+                let mut internal = true;
+                for edge in &choice.edges {
+                    work()?;
+                    internal &= candidate.contains(&edge.to.index());
+                }
+                if internal {
                     if let Some(identity) =
                         choice.edges.first().and_then(|edge| edge.action.as_ref())
                     {
-                        if !fair_actions.iter().any(
-                            |(at, seen): &(ProbStateId, super::ScheduledIdentity)| {
-                                *at == ProbStateId(state) && seen == identity
-                            },
-                        ) {
+                        let mut already_present = false;
+                        for (at, seen) in &fair_actions {
+                            work()?;
+                            if *at == ProbStateId(state) && seen == identity {
+                                already_present = true;
+                                break;
+                            }
+                        }
+                        if !already_present {
                             fair_actions.push((ProbStateId(state), identity.clone()));
                         }
                     }
