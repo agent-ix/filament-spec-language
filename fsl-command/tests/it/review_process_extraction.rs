@@ -358,6 +358,10 @@ fn result(
 }
 
 fn analyze_embedded_protocol(body: &[u8]) -> Outcome {
+    analyze_embedded_protocol_with_classification(body, "effective")
+}
+
+fn analyze_embedded_protocol_with_classification(body: &[u8], classification: &str) -> Outcome {
     let case = Case::new();
     case.write("review.native", body);
     case.write("counter.json", MODEL);
@@ -385,8 +389,10 @@ fn analyze_embedded_protocol(body: &[u8]) -> Outcome {
     request["request"]["subject"]["universes"] =
         json!([{"authority": "synthetic", "identity": "synthetic:review-process-start"}]);
     request["request"]["subject"]["protocol"]["roles"] = json!({
-        "Requester": {"type": "model-binding", "selection": "test/counter"},
-        "Reviewer": {"type": "model-binding", "selection": "test/counter"}
+        "Requester": {"type": "model-binding", "selection": "test/counter",
+            "quire_assignment": quire_assignment("requester", classification)},
+        "Reviewer": {"type": "model-binding", "selection": "test/counter",
+            "quire_assignment": quire_assignment("reviewer", classification)}
     });
     assert_eq!(
         request["request"]["program"]["source"]["identity"],
@@ -399,8 +405,23 @@ fn analyze_embedded_protocol(body: &[u8]) -> Outcome {
     analyze(&case.json("analyze.json", &request))
 }
 
+fn quire_assignment(role: &str, classification: &str) -> Value {
+    let identity =
+        |kind: &str| json!({"authority": "synthetic", "identity": format!("review/{role}/{kind}")});
+    json!({
+        "declaration": identity("declaration"),
+        "principal": identity("principal"),
+        "role_spec": identity("role-spec"),
+        "assigned_principal": identity("principal"),
+        "assigned_role": identity("role-spec"),
+        "assignment": identity("assignment"),
+        "applies_to_scope": [identity("scope")],
+        "classification": classification
+    })
+}
+
 #[test]
-#[trace("FR-1050-AC-1")]
+#[trace("FR-1050-AC-1", "FR-1050-AC-7")]
 fn an_embedded_review_trace_keeps_source_identity_and_repeats_deterministically() {
     let first_dir = tempfile::tempdir().expect("first case directory");
     let first = result(first_dir.path(), EventVariant::Qualified, 3, false, false);
@@ -468,10 +489,187 @@ fn an_embedded_review_trace_keeps_source_identity_and_repeats_deterministically(
         protocol_document["items"][0]["request"]["claim"]["node"]["package"],
         BODY_IDENTITY
     );
+    let assignment = &protocol_document["items"][0]["request"]["temporal"]["subject"]["protocol"]
+        ["roles"]["Reviewer"]["quire_assignment"];
+    assert_eq!(
+        assignment["declaration"]["identity"],
+        "review/reviewer/declaration"
+    );
+    assert_eq!(
+        assignment["principal"]["identity"],
+        "review/reviewer/principal"
+    );
+    assert_eq!(
+        assignment["role_spec"]["identity"],
+        "review/reviewer/role-spec"
+    );
+    assert_eq!(
+        assignment["assignment"]["identity"],
+        "review/reviewer/assignment"
+    );
+    assert_eq!(
+        assignment["assigned_principal"]["identity"],
+        "review/reviewer/principal"
+    );
+    assert_eq!(
+        assignment["assigned_role"]["identity"],
+        "review/reviewer/role-spec"
+    );
+    assert_eq!(
+        assignment["applies_to_scope"][0]["identity"],
+        "review/reviewer/scope"
+    );
+    assert_eq!(assignment["classification"], "effective");
 
     let second_dir = tempfile::tempdir().expect("second case directory");
     let second = result(second_dir.path(), EventVariant::Qualified, 3, false, false);
     assert_eq!(first_doc, second.value.as_value());
+}
+
+#[test]
+#[trace("FR-1050-AC-8", "FR-1050-AC-9")]
+fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_role() {
+    let effective = PROTOCOL_SNAPSHOT;
+    let request_case = Case::new();
+    request_case.write("review.native", native_source().as_bytes());
+    request_case.write("counter.json", MODEL);
+    let mut snapshot: Value = serde_json::from_slice(effective).expect("snapshot fixture");
+    snapshot["identity"] = json!({"authority": "synthetic", "identity": "start"});
+    request_case.json("start.json", &snapshot);
+    let mut request: Value = serde_json::from_str(PROTOCOL_REQUEST).expect("request fixture");
+    request["request"]["program"]["source"] = json!({
+        "file": "review.native", "authority": "synthetic", "identity": "review", "document": "Review", "formal_revision": 1
+    });
+    request["request"]["models"][0]["source"] = json!({
+        "file": "counter.json", "authority": "synthetic", "identity": "counter", "document": "Counter", "formal_revision": 1
+    });
+    request["request"]["documents"][0]["file"] = json!("start.json");
+    request["request"]["clocks"] = json!({
+        "review-ms": {"kind": "timestamped_event", "timestamp_unit": "ms"}
+    });
+    request["request"]["subject"]["initial_states"] =
+        json!([{"authority":"synthetic","identity":"start"}]);
+    request["request"]["subject"]["universes"] =
+        json!([{"authority":"synthetic","identity":"start"}]);
+    request["request"]["subject"]["protocol"]["protocol"] = json!("Review");
+    request["request"]["subject"]["protocol"]["roles"] = json!({
+        "Requester": {"type":"model-binding", "selection":"test/counter", "quire_assignment":quire_assignment("requester", "effective")},
+        "Reviewer": {"type":"model-binding", "selection":"test/counter", "quire_assignment":quire_assignment("reviewer", "effective")}
+    });
+    for classification in ["not_yet_effective", "expired", "out_of_scope"] {
+        request["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
+            ["classification"] = json!(classification);
+        let result = analyze(&request_case.json("analyze.json", &request));
+        assert_eq!(result.exit, 20, "{}", result.document);
+        assert_eq!(result.document["items"][0]["record"]["result"], "declined");
+        let assignment = &result.document["items"][0]["request"]["temporal"]["subject"]["protocol"]
+            ["roles"]["Reviewer"]["quire_assignment"];
+        assert_eq!(
+            assignment["declaration"]["identity"],
+            "review/reviewer/declaration"
+        );
+        assert_eq!(
+            assignment["principal"]["identity"],
+            "review/reviewer/principal"
+        );
+        assert_eq!(
+            assignment["role_spec"]["identity"],
+            "review/reviewer/role-spec"
+        );
+        assert_eq!(
+            assignment["assignment"]["identity"],
+            "review/reviewer/assignment"
+        );
+        assert_eq!(
+            assignment["assigned_principal"]["identity"],
+            "review/reviewer/principal"
+        );
+        assert_eq!(
+            assignment["assigned_role"]["identity"],
+            "review/reviewer/role-spec"
+        );
+        assert_eq!(
+            assignment["applies_to_scope"][0]["identity"],
+            "review/reviewer/scope"
+        );
+        assert_eq!(assignment["classification"], classification);
+    }
+
+    let mut missing_principal = request.clone();
+    missing_principal["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
+        .as_object_mut()
+        .expect("typed assignment is an object")
+        .remove("principal");
+    missing_principal["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
+        ["relay_session"] = json!("synthetic/relay/session");
+
+    let mut missing_role_spec = request.clone();
+    missing_role_spec["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
+        .as_object_mut()
+        .expect("typed assignment is an object")
+        .remove("role_spec");
+
+    let mut missing_scope = request.clone();
+    missing_scope["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
+        ["applies_to_scope"] = json!([]);
+
+    let mut mismatched_principal = request.clone();
+    mismatched_principal["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        ["quire_assignment"]["assigned_principal"]["identity"] =
+        json!("review/reviewer/other-principal");
+
+    let mut mismatched_role = request.clone();
+    mismatched_role["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
+        ["assigned_role"]["identity"] = json!("review/reviewer/other-role");
+
+    let mut ambiguous_scope = request.clone();
+    let scope = ambiguous_scope["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        ["quire_assignment"]["applies_to_scope"][0]
+        .clone();
+    ambiguous_scope["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
+        ["applies_to_scope"]
+        .as_array_mut()
+        .expect("scopes are an array")
+        .push(scope);
+
+    let mut duplicate_assignment = request.clone();
+    duplicate_assignment["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        ["quire_assignment"]["assignment"] = duplicate_assignment["request"]["subject"]["protocol"]
+        ["roles"]["Requester"]["quire_assignment"]["assignment"]
+        .clone();
+
+    let mut duplicate_declaration = request.clone();
+    duplicate_declaration["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        ["quire_assignment"]["declaration"] = duplicate_declaration["request"]["subject"]
+        ["protocol"]["roles"]["Requester"]["quire_assignment"]["declaration"]
+        .clone();
+
+    for (label, invalid_request) in [
+        (
+            "principal is missing despite relay session",
+            missing_principal,
+        ),
+        ("RoleSpec reference is missing", missing_role_spec),
+        ("scope reference is missing", missing_scope),
+        (
+            "assigned Principal reference disagrees",
+            mismatched_principal,
+        ),
+        ("assigned RoleSpec reference disagrees", mismatched_role),
+        ("scope reference is ambiguous", ambiguous_scope),
+        (
+            "RoleAssignment reference is ambiguous",
+            duplicate_assignment,
+        ),
+        (
+            "RoleAssignment declaration is ambiguous",
+            duplicate_declaration,
+        ),
+    ] {
+        let result = analyze(&request_case.json("analyze.json", &invalid_request));
+        assert_eq!(result.exit, 20, "{label}: {}", result.document);
+        assert_eq!(result.document["category"], "refusal", "{label}");
+    }
 }
 
 #[test]

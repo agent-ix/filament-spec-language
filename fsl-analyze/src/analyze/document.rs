@@ -31,7 +31,7 @@ use fsl_route::{CandidateOutcome, EvidenceKind, ItemEvidence, Registry};
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
@@ -175,6 +175,57 @@ pub struct RoleSelection {
     pub kind: String,
     /// The domain package identity bound to the role.
     pub selection: String,
+    /// The optional, already-classified Quire RoleAssignment used as input
+    /// provenance for this protocol role. FSL never resolves or classifies it.
+    #[serde(default)]
+    pub quire_assignment: Option<QuireRoleAssignmentSelection>,
+}
+
+/// A typed identity reference supplied by a Quire consumer.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct QuireIdentity {
+    /// The reference authority.
+    pub authority: String,
+    /// The reference identity.
+    pub identity: String,
+}
+
+/// PLAT-1864's result for an already-resolved RoleAssignment.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum AssignmentClassification {
+    /// The event time precedes the supplied assignment interval.
+    NotYetEffective,
+    /// The supplied PLAT-1864 result is effective.
+    Effective,
+    /// The event time follows the supplied assignment interval.
+    Expired,
+    /// The event scope is outside the supplied assignment scopes.
+    OutOfScope,
+}
+
+/// Resolved Quire declarations and PLAT-1864's classification, supplied as
+/// typed protocol-binding provenance. FSL does not interpret validity or scope.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct QuireRoleAssignmentSelection {
+    /// RoleAssignment declaration identity.
+    pub declaration: QuireIdentity,
+    /// Principal declaration identity resolved by `assigned_principal`.
+    pub principal: QuireIdentity,
+    /// External RoleSpec identity resolved by `assigned_role`.
+    pub role_spec: QuireIdentity,
+    /// RoleAssignment's `assigned_principal` reference.
+    pub assigned_principal: QuireIdentity,
+    /// RoleAssignment's `assigned_role` reference.
+    pub assigned_role: QuireIdentity,
+    /// RoleAssignment object identity.
+    pub assignment: QuireIdentity,
+    /// Resolved organizational unit/team references from `applies_to_scope`.
+    pub applies_to_scope: Vec<QuireIdentity>,
+    /// The classification already returned by PLAT-1864.
+    pub classification: AssignmentClassification,
 }
 
 /// FSL FR-1033: the `protocol` member of a subject.
@@ -195,13 +246,72 @@ pub struct ProtocolSelection {
 }
 
 impl ProtocolSelection {
+    /// Checks that every supplied Quire identity is present and unambiguous.
+    /// Classification semantics stay with PLAT-1864 and are not recomputed.
+    #[implements("FR-1050-AC-9")]
+    pub fn validate_quire_assignments(&self) -> Result<(), &'static str> {
+        let mut declarations = BTreeSet::new();
+        let mut assignments = BTreeSet::new();
+        for role in self.roles.values() {
+            let Some(input) = &role.quire_assignment else {
+                continue;
+            };
+            let identities = [
+                &input.declaration,
+                &input.principal,
+                &input.role_spec,
+                &input.assigned_principal,
+                &input.assigned_role,
+                &input.assignment,
+            ];
+            if identities
+                .iter()
+                .any(|reference| reference.authority.is_empty() || reference.identity.is_empty())
+            {
+                return Err("subject.protocol.roles.quire_assignment contains an empty identity");
+            }
+            if input.assigned_principal != input.principal {
+                return Err("subject.protocol.roles.quire_assignment assigned_principal does not resolve to its Principal");
+            }
+            if input.assigned_role != input.role_spec {
+                return Err("subject.protocol.roles.quire_assignment assigned_role does not resolve to its RoleSpec");
+            }
+            if input.applies_to_scope.is_empty()
+                || input.applies_to_scope.iter().any(|reference| {
+                    reference.authority.is_empty() || reference.identity.is_empty()
+                })
+            {
+                return Err("subject.protocol.roles.quire_assignment.applies_to_scope must contain resolved identities");
+            }
+            let scopes: BTreeSet<_> = input.applies_to_scope.iter().collect();
+            if scopes.len() != input.applies_to_scope.len() {
+                return Err("subject.protocol.roles.quire_assignment.applies_to_scope contains an ambiguous duplicate reference");
+            }
+            if !declarations.insert((
+                input.declaration.authority.as_str(),
+                input.declaration.identity.as_str(),
+            )) {
+                return Err("subject.protocol.roles contains an ambiguous duplicate RoleAssignment declaration");
+            }
+            if !assignments.insert((
+                input.assignment.authority.as_str(),
+                input.assignment.identity.as_str(),
+            )) {
+                return Err("subject.protocol.roles contains an ambiguous duplicate RoleAssignment reference");
+            }
+        }
+        Ok(())
+    }
+
     /// The binding this selection states, over the request's `memory`; `None`
     /// when a capacity is no decimal count.
+    #[implements("FR-1050-AC-8")]
     pub(super) fn binding(
         &self,
         package: &CheckedPackage,
         memory: &[fsl_eval::simulation::protocol::MemorySelection],
     ) -> Option<super::request::ProtocolBinding> {
+        self.validate_quire_assignments().ok()?;
         // The selections naming this protocol's `parallel`s; another protocol's
         // change nothing here (FR-1033 "Reading `memory`").
         let memory: Vec<_> = memory
@@ -245,9 +355,29 @@ impl ProtocolSelection {
             roles: self
                 .roles
                 .iter()
+                .filter(|(_, selection)| {
+                    selection
+                        .quire_assignment
+                        .as_ref()
+                        .is_none_or(|assignment| {
+                            assignment.classification == AssignmentClassification::Effective
+                        })
+                })
                 .map(|(role, binding)| fsl_eval::model_subject::RoleBinding {
                     role: role.clone(),
                     model: binding.selection.clone(),
+                })
+                .collect(),
+            quire_assignments: self
+                .roles
+                .iter()
+                .filter_map(|(role, selection)| {
+                    selection.quire_assignment.clone().map(|assignment| {
+                        super::request::QuireRoleAssignmentBinding {
+                            role: role.clone(),
+                            assignment,
+                        }
+                    })
                 })
                 .collect(),
             capacities,
@@ -256,6 +386,7 @@ impl ProtocolSelection {
         })
     }
 
+    #[implements("FR-1050-AC-7")]
     fn wire(&self) -> Value {
         let mut member = Map::new();
         member.insert("protocol".to_owned(), json!(self.protocol));
@@ -272,10 +403,12 @@ impl ProtocolSelection {
                 self.roles
                     .iter()
                     .map(|(role, binding)| {
-                        (
-                            role.clone(),
-                            json!({"type": binding.kind, "selection": binding.selection}),
-                        )
+                        let mut value =
+                            json!({"type": binding.kind, "selection": binding.selection});
+                        if let Some(assignment) = &binding.quire_assignment {
+                            value["quire_assignment"] = json!(assignment);
+                        }
+                        (role.clone(), value)
                     })
                     .collect(),
             ),
