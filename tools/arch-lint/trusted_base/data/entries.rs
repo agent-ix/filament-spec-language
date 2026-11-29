@@ -818,18 +818,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         1,
     ),
     object(
-        "O-1",
-        "fsl_replay::probability_certificate::document::check_timed_chain_refutation",
-        "ModelSystem",
-        1,
-    ),
-    object(
-        "O-1",
-        "fsl_replay::probability_certificate::document::reproduce_timed_chain_refutation",
-        "ModelSystem",
-        1,
-    ),
-    object(
         "O-2",
         "fsl_replay::certificate::zone_certificate::check_free_delay_zone_certificate",
         "ModelLetters",

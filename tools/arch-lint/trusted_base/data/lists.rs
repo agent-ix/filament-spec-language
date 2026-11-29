@@ -110,14 +110,6 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         EN5,
     ),
     (
-        "fsl_replay::probability_certificate::document::check_timed_chain_refutation",
-        &["R-17", "R-18"],
-    ),
-    (
-        "fsl_replay::probability_certificate::document::reproduce_timed_chain_refutation",
-        &["R-17", "R-18"],
-    ),
-    (
         "fsl_replay::certificate::zone_certificate::check_zone_certificate",
         ZONE,
     ),

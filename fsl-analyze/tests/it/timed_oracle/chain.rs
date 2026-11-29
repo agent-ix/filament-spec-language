@@ -15,9 +15,9 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_timed_chain_refutation, write_probability_certificate, ChainRefusal,
-    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityObjective, TimedChain,
-    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
+    write_probability_certificate, ChainRefusal, ProbabilityCertificateDocument,
+    ProbabilityDocumentError, ProbabilityObjective, TimedChain, TimedChainBranch, TimedChainState,
+    TimedProbabilityForm, TimedProbabilityObjective,
 };
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use ix_trace_rs::trace;
@@ -139,8 +139,7 @@ fn verdict_edited(
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new())
         .map_err(|error| panic!("the document writes: {error:?}"))
         .expect("written");
-    check_timed_chain_refutation(
-        &system,
+    world.checker().check_timed_chain_refutation(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &bytes,

@@ -1427,6 +1427,7 @@ fn run_timed_mean(
         if let (Ok(identity), Ok(binding)) = (&identity, &binding) {
             let refutation = chain_search::Refutation {
                 system: &system,
+                checker: &checker,
                 timed: &timed,
                 claim,
                 identity,

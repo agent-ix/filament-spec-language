@@ -6,7 +6,7 @@
 
 #[cfg(feature = "test-support")]
 use filament_exact::CancelCause;
-use filament_exact::{Cancel, ScalarLimits, WorkScope};
+use filament_exact::{Cancel, Rational, ScalarLimits, WorkScope};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
     PopulationUniverse,
@@ -23,7 +23,7 @@ use super::{
     bind_claim, instancing_outcome, CertificateRole, ExactProbabilityCertificate,
     ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ProbabilisticCounterexample,
     ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityUndefinedWitness,
-    ProbabilityWitnessError, ProbabilityWitnessReplay,
+    ProbabilityWitnessError, ProbabilityWitnessReplay, ReproducedTimedChain,
 };
 #[cfg(feature = "test-support")]
 use super::{
@@ -279,6 +279,50 @@ impl<'p> ProbabilityCheckSubject<'p> {
             max_states,
             max_edges,
             cancel,
+        )
+    }
+
+    /// [`super::check_timed_chain_refutation`] over this subject: the
+    /// refuting chain of an expected-elapsed claim (FR-922 "Behavior").
+    ///
+    /// # Errors
+    /// As [`super::check_timed_chain_refutation`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_timed_chain_refutation(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+        work: Option<&WorkScope>,
+    ) -> Result<Rational, ProbabilityDocumentError> {
+        super::check_timed_chain_refutation(&self.system, claims, item, bytes, limits, cancel, work)
+    }
+
+    /// [`super::reproduce_timed_chain_refutation`] over this subject: the
+    /// checker's acceptance of the chain as the token a `refuted` record is
+    /// built from.
+    ///
+    /// # Errors
+    /// As [`super::check_timed_chain_refutation`].
+    pub fn reproduce_timed_chain_refutation(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        bytes: &[u8],
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+        work: Option<&WorkScope>,
+    ) -> Result<ReproducedTimedChain, ProbabilityDocumentError> {
+        super::reproduce_timed_chain_refutation(
+            &self.system,
+            claims,
+            item,
+            bytes,
+            limits,
+            cancel,
+            work,
         )
     }
 
