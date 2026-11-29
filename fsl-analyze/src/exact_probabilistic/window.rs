@@ -224,9 +224,10 @@ impl WindowMeasure {
     }
 
     /// A delay of `units` scaled units. It reads no position; taking the
-    /// window clock past `H` ends the window of a `steps` or `accumulate`
-    /// measure. A fraction keeps collecting, because the step leaving its
-    /// last window position still weighs it.
+    /// window clock past `H` ends the window. That decides a `steps` or
+    /// `accumulate` measure and an unweighted fraction, whose positions are
+    /// then all read. A reward-weighted fraction keeps collecting, because
+    /// the step leaving its last window position still weighs it.
     pub(crate) fn delay(&self, state: &mut WindowState, units: u64) {
         if state.is_decided() {
             return;
@@ -236,8 +237,16 @@ impl WindowMeasure {
             .saturating_add(units)
             .min(state.horizon.saturating_add(1));
         if !state.in_window() {
-            if let WindowControl::Interval { phase, .. } = &mut state.control {
-                *phase = ended(*phase);
+            match (self, &mut state.control) {
+                (_, WindowControl::Interval { phase, .. }) => *phase = ended(*phase),
+                (
+                    Self::Fraction {
+                        weight: FractionWeight::Positions,
+                        ..
+                    },
+                    WindowControl::Fraction { phase, .. },
+                ) => *phase = FractionPhase::Complete,
+                (_, WindowControl::Fraction { .. }) => {}
             }
         }
     }
@@ -919,6 +928,27 @@ mod tests {
             }
         ));
         assert_eq!(value(measure.payoff(&state)), q(3, 4));
+    }
+
+    /// A delay from `w = 0` past `H` with no step fixes an unweighted
+    /// window's positions, so the fraction is complete there: `P` at
+    /// position 0 only gives `1/1`. A reward-weighted fraction stays
+    /// collecting until the step leaving position 0 weighs it.
+    #[test]
+    #[trace("FSpec-FR-407-AC-21", "FSpec-FR-421-AC-15")]
+    fn a_delay_past_the_window_completes_only_an_unweighted_fraction() {
+        let unweighted = mean(FractionWeight::Positions);
+        let state = walk(&unweighted, 5, p(true), &[Move::Delay(6)]);
+        assert_eq!(state.clock, 6);
+        assert!(state.is_decided(), "no position is left to read");
+        assert_eq!(value(unweighted.payoff(&state)), n(1));
+
+        let weighted = mean(FractionWeight::Reward);
+        let mut state = walk(&weighted, 5, p(true), &[Move::Delay(6)]);
+        assert_eq!(state.clock, 6);
+        assert_eq!(weighted.payoff(&state), None, "awaits its leaving step");
+        weighted.step(&mut state, &n(2), p(false));
+        assert_eq!(value(weighted.payoff(&state)), n(1));
     }
 
     /// A `probability [fraction ... op θ']` payoff compares the value, and a

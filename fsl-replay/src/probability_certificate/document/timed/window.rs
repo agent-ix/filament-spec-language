@@ -184,15 +184,23 @@ impl WindowQuery {
     }
 
     /// A delay of `units`: it advances the clock of an open measure and reads
-    /// no position. Past `H` it ends an interval measure's window; a fraction
-    /// waits for the step that leaves its last window position.
+    /// no position. Past `H` it ends the window of an interval measure and of
+    /// an unweighted fraction, whose positions are then all read; a weighted
+    /// fraction waits for the step that leaves its last window position.
     pub(super) fn advance(&self, window: &Window, units: u64) -> Window {
         let mut next = window.clone();
         if !next.open() {
             return next;
         }
         next.w = next.w.saturating_add(units).min(self.cap());
-        if next.w > self.horizon && !matches!(next.monitor, Monitor::Collecting { .. }) {
+        let awaits_leaving_step = matches!(
+            (&self.kind, &next.monitor),
+            (
+                WindowKind::Fraction { weighted: true, .. },
+                Monitor::Collecting { .. }
+            )
+        );
+        if next.w > self.horizon && !awaits_leaving_step {
             next.end();
         }
         next
@@ -721,6 +729,28 @@ mod tests {
         let closed = query.fire(&open, &int(3), at(false));
         assert!(matches!(closed.monitor, Monitor::Closed { .. }));
         assert_eq!(paid(&query, &closed), ratio(3, 4));
+    }
+
+    /// A delay from `w = 0` past `H` with no step fixes an unweighted
+    /// window's positions, so it is closed there at `1/1`; a weighted window
+    /// stays collecting until the step leaving position 0 weighs it.
+    #[test]
+    #[trace("FSpec-FR-407-AC-21", "FSpec-FR-421-AC-15")]
+    fn checker_closes_only_an_unweighted_fraction_on_a_delay_past_the_window() {
+        let unweighted = fraction(5, false);
+        let window = run(&unweighted, at(true), &[Event::Wait(6)]);
+        assert_eq!(window.w, 6);
+        assert!(matches!(window.monitor, Monitor::Closed { .. }));
+        assert_eq!(paid(&unweighted, &window), int(1));
+
+        let weighted = fraction(5, true);
+        let open = run(&weighted, at(true), &[Event::Wait(6)]);
+        assert_eq!(open.w, 6);
+        assert_eq!(weighted.payoff(&open), None);
+        assert_eq!(
+            paid(&weighted, &weighted.fire(&open, &int(2), at(false))),
+            int(1)
+        );
     }
 
     /// A compared fraction pays its comparison; a time-lock before the window
