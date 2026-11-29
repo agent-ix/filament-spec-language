@@ -235,6 +235,9 @@ pub struct TimedProbabilityObjective {
     pub scale: u64,
     /// The timed formula shape.
     pub form: TimedProbabilityForm,
+    /// The refuting chain of an expected-elapsed bound, for a refutation
+    /// document; absent for a value certificate.
+    pub chain: Option<TimedChain>,
 }
 
 /// FR-196's actual model-scoped reward identity and checked comparison unit.
@@ -548,12 +551,77 @@ struct WireTimedObjective {
     unit: Box<serde_json::value::RawValue>,
     scale: String,
     form: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chain: Option<WireChain>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireChain {
+    initial: u32,
+    value: WireRational,
+    states: Vec<WireChainState>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireChainState {
+    state: String,
+    delay: WireRational,
+    action: String,
+    branches: Vec<WireChainBranch>,
+    goal: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireChainBranch {
+    target: u32,
+    probability: WireRational,
+}
+
+fn read_chain(
+    wire: WireChain,
+    bits: u64,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<TimedChain, ProbabilityDocumentError> {
+    let mut states = Vec::with_capacity(wire.states.len());
+    for state in wire.states {
+        poll(cancel)?;
+        let mut branches = Vec::with_capacity(state.branches.len());
+        for branch in state.branches {
+            branches.push(TimedChainBranch {
+                target: branch.target,
+                probability: ratio(branch.probability, bits, meter, cancel)?,
+            });
+        }
+        states.push(TimedChainState {
+            state: state.state,
+            delay: reward_ratio(state.delay, bits, true, meter, cancel)?,
+            action: state.action,
+            branches,
+            goal: state.goal,
+        });
+    }
+    Ok(TimedChain {
+        initial: wire.initial,
+        value: reward_ratio(wire.value, bits, true, meter, cancel)?,
+        states,
+    })
 }
 
 #[ix_trace_rs::string_edge]
 fn read_timed_objective(
     wire: WireTimedObjective,
+    bits: u64,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
 ) -> Result<TimedProbabilityObjective, ProbabilityDocumentError> {
+    let chain = wire
+        .chain
+        .map(|chain| read_chain(chain, bits, meter, cancel))
+        .transpose()?;
     let route = match wire.route.as_str() {
         "digital" => TimedProbabilityRoute::Digital,
         "region" => TimedProbabilityRoute::Region,
@@ -591,6 +659,7 @@ fn read_timed_objective(
         unit,
         scale,
         form,
+        chain,
     })
 }
 
@@ -1349,7 +1418,11 @@ fn read_document_profile(
     {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    let timed = wire.objective.timed.map(read_timed_objective).transpose()?;
+    let timed = wire
+        .objective
+        .timed
+        .map(|timed| read_timed_objective(timed, limits.scalar_bits, meter, cancel))
+        .transpose()?;
     let extended_timed_value_profile = timed
         .as_ref()
         .is_some_and(|objective| objective.form == TimedProbabilityForm::ExpectedElapsed);
@@ -3372,6 +3445,77 @@ mod tests {
             write_probability_certificate(&read, limits(), &Cancel::new()).unwrap(),
             bytes
         );
+    }
+
+    fn chain_document() -> ProbabilityCertificateDocument {
+        let ratio = |numerator: i64, denominator: i64| {
+            Rational::new(numerator.into(), denominator.into()).expect("nonzero denominator")
+        };
+        let mut original = document();
+        original.timed = Some(TimedProbabilityObjective {
+            route: TimedProbabilityRoute::Region,
+            unit: crate::fixture_node(2),
+            scale: 1,
+            form: TimedProbabilityForm::ExpectedElapsed,
+            chain: Some(TimedChain {
+                initial: 0,
+                value: ratio(98, 25),
+                states: vec![
+                    TimedChainState {
+                        state: "00ff".to_owned(),
+                        delay: ratio(49, 25),
+                        action: "try".to_owned(),
+                        branches: vec![
+                            TimedChainBranch {
+                                target: 0,
+                                probability: ratio(1, 2),
+                            },
+                            TimedChainBranch {
+                                target: 1,
+                                probability: ratio(1, 2),
+                            },
+                        ],
+                        goal: false,
+                    },
+                    TimedChainState {
+                        state: "0a0b".to_owned(),
+                        delay: ratio(0, 1),
+                        action: String::new(),
+                        branches: Vec::new(),
+                        goal: true,
+                    },
+                ],
+            }),
+        });
+        original
+    }
+
+    #[trace("FR-922-AC-6")]
+    #[test]
+    fn a_refuting_chain_round_trips_through_its_one_wire_type() {
+        let original = chain_document();
+        let bytes = write_probability_certificate(&original, limits(), &Cancel::new()).unwrap();
+        let read = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        assert_eq!(read, original);
+        assert_eq!(
+            write_probability_certificate(&read, limits(), &Cancel::new()).unwrap(),
+            bytes
+        );
+    }
+
+    #[trace("FR-922-AC-7")]
+    #[test]
+    fn a_chain_with_an_unknown_member_or_a_noncanonical_rational_is_refused() {
+        let bytes = write_probability_certificate(&chain_document(), limits(), &Cancel::new())
+            .unwrap();
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        value["objective"]["timed"]["chain"]["extra"] = json!(1);
+        let extra = canonical(&value, limits().bytes).unwrap();
+        assert!(read_probability_certificate(&extra, limits(), &Cancel::new()).is_err());
+        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        value["objective"]["timed"]["chain"]["value"]["numerator"] = json!("098");
+        let padded = canonical(&value, limits().bytes).unwrap();
+        assert!(read_probability_certificate(&padded, limits(), &Cancel::new()).is_err());
     }
 
     #[trace("FR-201-AC-9", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]

@@ -490,6 +490,7 @@ pub(super) fn run(
             unit: timed.source().unit_node.clone(),
             scale: certificate_scale,
             form: TimedProbabilityForm::ElapsedQuantile,
+            chain: None,
         }),
         values: certificate.values.clone(),
         ranking: Vec::new(),
