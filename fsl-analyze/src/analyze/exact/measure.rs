@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared-control finite-horizon induction and independently accepted proofs.
+use super::measure_document::{
+    measure_document, measure_objective, measure_product_key, vacuous_measure_document,
+};
 use super::*;
 use crate::exact_probabilistic::{
     backward_induction, decide_measure_exact, Dyadic, FhObjective, QualifiedFhError,
-};
-use super::measure_document::{
-    measure_document, measure_objective, measure_product_key, vacuous_measure_document,
 };
 use fsl_replay::{
     conditional_measure_probability_certificate, write_measure_probability_certificate,
@@ -1075,13 +1075,7 @@ fn refute_mean(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    match checker.replay_witness_with_work_scope(
-        &item,
-        &witness,
-        limits,
-        cancel,
-        Some(work),
-    ) {
+    match checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)) {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let mut spelled = Vec::new();
             for (key, action) in &token.evidence().scheduler {

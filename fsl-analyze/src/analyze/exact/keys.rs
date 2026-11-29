@@ -119,7 +119,13 @@ pub(super) fn on_each_state_key(
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let phase = if active { "active" } else { "waiting" };
-    activated_key(binding, Some((instance, phase)), model_bytes, limits, cancel)
+    activated_key(
+        binding,
+        Some((instance, phase)),
+        model_bytes,
+        limits,
+        cancel,
+    )
 }
 
 /// The eight members of an untimed key, in FR-196 order.

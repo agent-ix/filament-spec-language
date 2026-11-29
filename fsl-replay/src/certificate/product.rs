@@ -464,7 +464,11 @@ pub(crate) fn complete_scope(
 
 /// One object parameter of a hyper clause: its name, its object type and the
 /// model system of its alias.
-type ParameterSubject<'r, 'm> = (&'r str, &'r filament_exact::EffectiveId, &'r ModelSystem<'m>);
+type ParameterSubject<'r, 'm> = (
+    &'r str,
+    &'r filament_exact::EffectiveId,
+    &'r ModelSystem<'m>,
+);
 
 /// FR-125 "Instancing" over a clause's object parameters (ADR-023 HS-3),
 /// re-derived by the checker (FR-1051: `fsl-analyze` derives the producer's
@@ -691,19 +695,17 @@ fn check(
         ));
     }
     let subjects: Vec<&ModelSystem<'_>> = systems.iter().collect();
-    let tuples = instance_tuples(&subjects, &requests).map_err(
-        |refusal| match refusal {
-            fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
-                ProductClosureRefusal::Input("no-initial-state")
-            }
-            fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                ProductClosureRefusal::Input("instance-key")
-            }
-            fsl_eval::simulation::model::NoClaimInstances::NotSimulated(_) => {
-                ProductClosureRefusal::Input("parameter-universe")
-            }
-        },
-    )?;
+    let tuples = instance_tuples(&subjects, &requests).map_err(|refusal| match refusal {
+        fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+            ProductClosureRefusal::Input("no-initial-state")
+        }
+        fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+            ProductClosureRefusal::Input("instance-key")
+        }
+        fsl_eval::simulation::model::NoClaimInstances::NotSimulated(_) => {
+            ProductClosureRefusal::Input("parameter-universe")
+        }
+    })?;
     for (parameter, (name, key)) in clause.parameters().iter().zip(&certificate.instance) {
         if name != &parameter.name {
             return Err(ProductClosureRefusal::Input("parameter"));

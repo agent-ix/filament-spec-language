@@ -36,7 +36,9 @@ use super::model_graph::poll;
 /// # Errors
 /// `Unsupported` for any other claim.
 #[implements("FR-201-AC-48")]
-pub fn admit_fair_profile(claim: &CheckedProbabilisticClaim) -> Result<(), ProbabilityDocumentError> {
+pub fn admit_fair_profile(
+    claim: &CheckedProbabilisticClaim,
+) -> Result<(), ProbabilityDocumentError> {
     let profile = TemporalProfile::from_identity(claim.profile.identity());
     let fair = !claim.fairness.is_empty() && matches!(claim.scheduler, ProbScheduler::Every);
     let admitted = match &claim.form {

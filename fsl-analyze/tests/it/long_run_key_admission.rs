@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual raw/full identity admission and producer expansion use one caller scope.
 
-use fsl_analyze::analyze::{
-    admit_expected_reward_subject, admit_expected_reward_subject_with_identity, claim_binding,
-    claim_identity,
-};
 use crate::long_run_certificate::{availability, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{
     Cancel, CancelCause, Integer, IntegerDecimalBudget, LimitKind, Meter, Reservation,
     ReservationDenied,
+};
+use fsl_analyze::analyze::{
+    admit_expected_reward_subject, admit_expected_reward_subject_with_identity, claim_binding,
+    claim_identity,
 };
 use fsl_analyze::exact_probabilistic::{
     build_product_with_key_budget, BudgetedProductError, ProbBuild,

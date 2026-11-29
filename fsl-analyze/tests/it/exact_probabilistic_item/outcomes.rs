@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2850: the exact engine's limit, cancel and fault exits settle as their
 //! own outcome, never as `unsupported`/`not-yet-implemented`.
-use fsl_analyze::analyze::claim_identity;
 use super::*;
 use crate::long_run_certificate::availability_with_claims;
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::terminal_records;
 
 const NOT_YET: &str = "unsupported_construct/not-yet-implemented";

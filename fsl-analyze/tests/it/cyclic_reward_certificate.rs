@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite first-target reward proofs with cyclic continuations.
 
-use fsl_analyze::analyze::{admit_expected_reward_subject, claim_binding, claim_identity};
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
+use fsl_analyze::analyze::{admit_expected_reward_subject, claim_binding, claim_identity};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::{model::ModelSystem, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    read_probability_certificate, write_probability_certificate,
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityValue,
-    ModelCheckLimits, ProbabilityCertificateDocument, ProbabilityCertificateLocus,
-    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityDocumentError,
-    ProbabilityDocumentLimits, ProbabilityProductKey,
+    read_probability_certificate, write_probability_certificate, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityValue, ModelCheckLimits,
+    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
+    ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimits,
+    ProbabilityProductKey,
 };
 use ix_trace_rs::trace;
 

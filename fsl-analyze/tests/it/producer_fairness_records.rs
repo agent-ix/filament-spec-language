@@ -479,7 +479,10 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
         .unwrap()
         .expect("an `over` binding");
     let initial = system.initial().remove(0);
-    let actions = system.actions_with_cancel(&initial, &cancel).unwrap().unwrap();
+    let actions = system
+        .actions_with_cancel(&initial, &cancel)
+        .unwrap()
+        .unwrap();
     let [action] = actions.as_slice() else {
         panic!("one enabled action at the initial state");
     };

@@ -2,9 +2,9 @@
 //! TC-3162 to TC-3165: unwindowed `always` and `until` over a cyclic subject
 //! are refuted through the event-avoidance subsystem certificate, on either
 //! bound side, and never by a path-set search.
-use fsl_analyze::analyze::{claim_binding, claim_identity};
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_analyze::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts,
 };

@@ -1315,7 +1315,10 @@ fn an_hp5_item_with_an_undefined_read_is_refuted_with_its_evaluation() {
 #[trace("TC-3219", "FR-125-AC-22")]
 #[test]
 fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
-    let held = world(&[("pets", &["Thing"])], &[("pets", &[("l", "Lamp"), ("k", "Lamp")])]);
+    let held = world(
+        &[("pets", &["Thing"])],
+        &[("pets", &[("l", "Lamp"), ("k", "Lamp")])],
+    );
     let listed: &[(&str, &[&str])] = &[("pets", &["l", "k", "z"])];
     let package = checked(
         &held,
@@ -1330,10 +1333,20 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         .iter()
         .map(|certificate| certificate.instance.clone())
         .collect();
-    let pair = |v: &str, w: &str| vec![("v".to_owned(), v.to_owned()), ("w".to_owned(), w.to_owned())];
+    let pair = |v: &str, w: &str| {
+        vec![
+            ("v".to_owned(), v.to_owned()),
+            ("w".to_owned(), w.to_owned()),
+        ]
+    };
     assert_eq!(
         certified,
-        [pair("l", "l"), pair("l", "k"), pair("k", "l"), pair("k", "k")],
+        [
+            pair("l", "l"),
+            pair("l", "k"),
+            pair("k", "l"),
+            pair("k", "k")
+        ],
         "the engine's tuples"
     );
     let [clause] = package.graph().hyper_clauses() else {

@@ -33,12 +33,6 @@ mod units;
 
 mod bounded_closure;
 mod bounded_fair_certificate;
-mod probability_identity_guard;
-mod probability_subject_api;
-mod producer_fairness_records;
-mod producer_proof_document;
-mod producer_reward_admission;
-mod producer_subject_shape;
 mod bounded_probabilistic_replay;
 mod bounded_successors;
 mod cyclic_key_admission;
@@ -75,7 +69,13 @@ mod package_probabilistic_source;
 mod probabilistic_replay;
 mod probabilistic_request_items;
 mod probability_from_source;
+mod probability_identity_guard;
+mod probability_subject_api;
 mod probability_value_guard;
+mod producer_fairness_records;
+mod producer_proof_document;
+mod producer_reward_admission;
+mod producer_subject_shape;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod reward_evaluator_port;

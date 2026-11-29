@@ -10,7 +10,8 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile Compl
 
 fn parse(text: &str) -> fsl_cst::ParsedSource {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity {
             authority: "test".into(),
             identity: "test:cst-identity".into(),

@@ -3,8 +3,8 @@
 //! inside the default work allowance: the independent product check expands
 //! each model state once, however many (remaining, count) product states
 //! stand over it.
-use fsl_analyze::analyze::claim_identity;
 use super::*;
+use fsl_analyze::analyze::claim_identity;
 // The window-10 work boundary pins the current accounting of the independent
 // product check; it is not stated by a requirement.
 

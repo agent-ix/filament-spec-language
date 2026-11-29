@@ -4,10 +4,10 @@
 //! over ADR-028 §15.5's `Retx`, and the core checker that rebuilds the
 //! digital or region product itself.
 
-use fsl_analyze::analyze::claim_identity;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalyzeRecord,
     DispositionKind, Engines, Settlement,
@@ -760,8 +760,7 @@ fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
             .probabilistic_model()
             .claim("MeanTime")
             .expect("target claim");
-        typed.identity =
-            claim_identity(target_claim).expect("target identity");
+        typed.identity = claim_identity(target_claim).expect("target identity");
         typed.targets.clear();
         let doc: Value = serde_json::from_slice(
             &fsl_replay::write_probability_certificate(&typed, limits(), &Cancel::new())

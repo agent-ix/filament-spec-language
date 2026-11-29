@@ -1430,7 +1430,11 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
     }
     let seams = world.seams();
     let system = seams.per_trace()[0];
-    let initial = system.initial().into_iter().next().expect("an initial state");
+    let initial = system
+        .initial()
+        .into_iter()
+        .next()
+        .expect("an initial state");
     let (_, initial_key) = system
         .state_key(&initial, fsl_foundation::IdentityLimits::default())
         .expect("the state has a key");

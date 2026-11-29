@@ -9,12 +9,12 @@
 //! witness route R-21 the claim is true and a refutation forged for it is not
 //! reproduced.
 
-use fsl_analyze::analyze::claim_identity;
 use crate::long_run_certificate::availability_with_claims;
 use crate::prob_world::{self, World};
 use crate::probability_forgery_support::{
     accepted, check, proof, rational, rejected_rule, retarget, settled,
 };
+use fsl_analyze::analyze::claim_identity;
 use fsl_replay::{ProbabilityCertificateRule, TerminalValue};
 use ix_trace_rs::trace;
 

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's closed cyclic until and always proof profiles: emission by EN-5,
 //! the independent checker's own component classification, and limits.
-use fsl_analyze::analyze::{acyclic_model_graph, claim_identity};
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
+use fsl_analyze::analyze::{acyclic_model_graph, claim_identity};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_until, ProbBuild, UnboundedError, UnboundedObjective,
@@ -13,12 +13,12 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    read_probability_proof_document,
-    write_probability_proof_document, BoundsMethod, CyclicMdpProbabilityPhase as P, ExactBound,
-    ExactProbabilityCertificateCheck as Check, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    PhaseProbe, ProbabilityBoundSide, ProbabilityCertificateLocus as Locus,
-    ProbabilityCertificateRule as Rule, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityObjective, ProbabilityStateEvent, ProofBasis, TerminalValue,
+    read_probability_proof_document, write_probability_proof_document, BoundsMethod,
+    CyclicMdpProbabilityPhase as P, ExactBound, ExactProbabilityCertificateCheck as Check,
+    IncompleteCause, ModelCheckLimit, ModelCheckLimits, PhaseProbe, ProbabilityBoundSide,
+    ProbabilityCertificateLocus as Locus, ProbabilityCertificateRule as Rule,
+    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityObjective,
+    ProbabilityStateEvent, ProofBasis, TerminalValue,
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -1707,8 +1707,7 @@ fn every_mutation_of_a_cyclic_document_keeps_its_existing_rule_and_locus() {
         let other = |bytes: &[u8]| {
             let mut document =
                 read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
-            document.document_mut().identity =
-                claim_identity(world.claim("Other")).unwrap();
+            document.document_mut().identity = claim_identity(world.claim("Other")).unwrap();
             write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap()
         };
         let kind = |kind: &str| {
@@ -2228,9 +2227,8 @@ fn one_short_of_the_build_and_the_cyclic_check(world: &World, name: &str) -> u64
         let mut request = world.request(name, ModelCheckLimits::default());
         request.subject.simulation.meter.work_units = work_units;
         let limits = request.limits;
-        ModelSystem::new(request.subject.simulation).is_ok_and(|system| {
-            acyclic_model_graph(&system, &limits, &Cancel::new()).is_ok()
-        })
+        ModelSystem::new(request.subject.simulation)
+            .is_ok_and(|system| acyclic_model_graph(&system, &limits, &Cancel::new()).is_ok())
     });
     build + check - 1
 }

@@ -325,9 +325,7 @@ fn requests_for(
             let binding = binding
                 .as_ref()
                 .expect("a probability claim names its over instance");
-            let context =
-                monitor_context(claim, Some(&binding.reference))
-                    .unwrap();
+            let context = monitor_context(claim, Some(&binding.reference)).unwrap();
             assert_eq!(context.binding[0].parameter, *over.node().unwrap());
             assert!(
                 matches!(&context.binding[0].value, fsl_eval::automaton::ContextBindingValue::Instance(key) if key == &binding.instance.key)
@@ -363,10 +361,7 @@ fn requests_for(
             .as_ref()
             .expect("a native bounded refutation retains its reproduced path evidence");
         let evidence = token.evidence();
-        assert_eq!(
-            evidence.item,
-            claim_identity(claim).unwrap()
-        );
+        assert_eq!(evidence.item, claim_identity(claim).unwrap());
         let fsl_replay::ProbabilityWitnessReplay::Reproduced(replayed) = subject
             .replay_witness(&evidence.item, evidence, &exact, &cancel)
             .expect("the retained native evidence independently replays")
@@ -1605,14 +1600,8 @@ fn replace_source_and_rebind_with_mode(
         };
         let system = fsl_eval::simulation::model::ModelSystem::new(simulation).unwrap();
         let binding = claim_binding(&system, claim).unwrap().unwrap();
-        let previous_context = monitor_context(
-            previous_claim,
-            Some(&binding.reference),
-        )
-        .unwrap();
-        let context =
-            monitor_context(claim, Some(&binding.reference))
-                .unwrap();
+        let previous_context = monitor_context(previous_claim, Some(&binding.reference)).unwrap();
+        let context = monitor_context(claim, Some(&binding.reference)).unwrap();
         let mut previous_monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
             previous_formula.formula(),
             &previous_context,

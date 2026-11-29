@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual checked fairness, cancellation phases and caller admission ceilings.
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
@@ -9,11 +8,12 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    read_probability_proof_document, BoundedFairProbabilityPhase,
-    ExactProbabilityCertificateCheck, ModelCheckLimits, PhaseProbe, ProbabilityDocumentError,
+    read_probability_proof_document, BoundedFairProbabilityPhase, ExactProbabilityCertificateCheck,
+    ModelCheckLimits, PhaseProbe, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
 
@@ -39,10 +39,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     let subject = undefined.checker();
     let claim = undefined.claim("Likely");
     let item = claim_identity(claim).unwrap();
-    assert_ne!(
-        item,
-        claim_identity(valid.claim("Likely")).unwrap()
-    );
+    assert_ne!(item, claim_identity(valid.claim("Likely")).unwrap());
     let mut document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
     document.document_mut().identity = item.clone();
     let bytes =
@@ -55,8 +52,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     else {
         panic!("the bounded event must remain a checked formula");
     };
-    let context =
-        monitor_context(claim, Some(&binding.reference)).unwrap();
+    let context = monitor_context(claim, Some(&binding.reference)).unwrap();
     let monitor =
         fsl_eval::automaton::QualifiedBoundedMonitor::new(formula.formula(), &context, u64::MAX)
             .unwrap();

@@ -34,8 +34,8 @@ use fsl_replay::{
     ProbabilityWitnessPath, ProbabilityWitnessStep, ProductAction,
 };
 use fsl_semantics::check::{
-    ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation,
-    ProbForm, ReachTarget, StatePredicate, TemporalProfile, Workload,
+    ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm,
+    ReachTarget, StatePredicate, TemporalProfile, Workload,
 };
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
@@ -110,7 +110,11 @@ struct Spent {
 }
 
 impl Spent {
-    fn state(&mut self, key: &Key, limits: ProbabilityDocumentLimits) -> Result<(), ProbabilityDocumentError> {
+    fn state(
+        &mut self,
+        key: &Key,
+        limits: ProbabilityDocumentLimits,
+    ) -> Result<(), ProbabilityDocumentError> {
         self.states = self.states.saturating_add(1);
         if self.states > limits.states {
             return Err(ExactProbabilityGraphError::LimitReached.into());
@@ -210,7 +214,6 @@ impl Instances {
             each: references(system, value_type)?,
         })
     }
-
 }
 
 /// What an `on each` claim's instances are (FR-125 "Instancing").
@@ -506,9 +509,13 @@ struct Arith<'a> {
 }
 
 impl Arith<'_> {
-    fn apply(&mut self, operation: RationalArithmetic<'_>) -> Result<Rational, ProbabilityDocumentError> {
+    fn apply(
+        &mut self,
+        operation: RationalArithmetic<'_>,
+    ) -> Result<Rational, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let value = match filament_exact::evaluate_rational_arithmetic(operation, None, self.meter) {
+        let value = match filament_exact::evaluate_rational_arithmetic(operation, None, self.meter)
+        {
             filament_exact::Outcome::Completed(value) => value,
             filament_exact::Outcome::Incomplete(incomplete) => {
                 return Err(match self.cancel.tripped() {
@@ -541,7 +548,10 @@ fn rational(value: i64) -> Rational {
 
 /// Successors before predecessors. A cycle has no ordering and is refused:
 /// the rows below are the unique solution only on an acyclic graph.
-fn postorder<'a>(walk: &'a Walk, cancel: &Cancel) -> Result<Vec<&'a Key>, ProbabilityDocumentError> {
+fn postorder<'a>(
+    walk: &'a Walk,
+    cancel: &Cancel,
+) -> Result<Vec<&'a Key>, ProbabilityDocumentError> {
     let mut order = Vec::with_capacity(walk.states.len());
     let mut done: BTreeSet<&Key> = BTreeSet::new();
     let mut open: BTreeSet<&Key> = BTreeSet::from([&walk.root]);
@@ -592,7 +602,9 @@ fn row(
             let mut sum = rational(0);
             let mut mass = rational(0);
             for edge in &state.edges {
-                let next = rows.get(&edge.to).ok_or(ProbabilityDocumentError::Malformed)?;
+                let next = rows
+                    .get(&edge.to)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
                 let product = arith.apply(RationalArithmetic::Multiply(&edge.probability, next))?;
                 sum = arith.apply(RationalArithmetic::Add(&sum, &product))?;
                 mass = arith.apply(RationalArithmetic::Add(&mass, &edge.probability))?;
@@ -660,7 +672,9 @@ fn conditioned(
     if lower.is_zero() {
         return Ok(None);
     }
-    arith.apply(RationalArithmetic::Divide(upper, lower)).map(Some)
+    arith
+        .apply(RationalArithmetic::Divide(upper, lower))
+        .map(Some)
 }
 
 fn meets(bound: &Bound, value: &Rational) -> bool {
@@ -753,9 +767,13 @@ pub fn on_each_outcome(
     let document = encode(
         &Document {
             identity: item,
-            parts: parts
-                .as_ref()
-                .map(|(numerator, denominator)| (numerator.as_slice(), denominator.as_slice(), ranking.as_slice())),
+            parts: parts.as_ref().map(|(numerator, denominator)| {
+                (
+                    numerator.as_slice(),
+                    denominator.as_slice(),
+                    ranking.as_slice(),
+                )
+            }),
         },
         limits,
         cancel,
@@ -765,7 +783,10 @@ pub fn on_each_outcome(
 
 /// The keys from which an active state is reachable, the state itself
 /// included.
-fn activatable<'a>(walk: &'a Walk, cancel: &Cancel) -> Result<BTreeSet<&'a Key>, ProbabilityDocumentError> {
+fn activatable<'a>(
+    walk: &'a Walk,
+    cancel: &Cancel,
+) -> Result<BTreeSet<&'a Key>, ProbabilityDocumentError> {
     let mut set: BTreeSet<&Key> = BTreeSet::new();
     for key in postorder(walk, cancel)? {
         let state = walk
@@ -799,7 +820,11 @@ fn leaf_of(bound: &Bound, state: &WalkState, activates: bool) -> Option<Leaf> {
             Bound::AtLeast(_) => state.terminal == Some(false),
             Bound::AtMost(_) => state.terminal == Some(true),
         };
-        return Some(if violating { Leaf::Violating } else { Leaf::Other });
+        return Some(if violating {
+            Leaf::Violating
+        } else {
+            Leaf::Other
+        });
     }
     None
 }
@@ -814,7 +839,9 @@ fn refutes(
 ) -> Result<bool, ProbabilityDocumentError> {
     let rest = arith.apply(RationalArithmetic::Subtract(&rational(1), not_activated))?;
     let share = match bound {
-        Bound::AtLeast(threshold) => arith.apply(RationalArithmetic::Subtract(&rational(1), threshold))?,
+        Bound::AtLeast(threshold) => {
+            arith.apply(RationalArithmetic::Subtract(&rational(1), threshold))?
+        }
         Bound::AtMost(threshold) => threshold.clone(),
     };
     let goal = arith.apply(RationalArithmetic::Multiply(&share, &rest))?;
@@ -899,8 +926,10 @@ fn evidence(
             None => {
                 for edge in &state.edges {
                     order += 1;
-                    let chance =
-                        arith.apply(RationalArithmetic::Multiply(&node.probability, &edge.probability))?;
+                    let chance = arith.apply(RationalArithmetic::Multiply(
+                        &node.probability,
+                        &edge.probability,
+                    ))?;
                     let mut trail = node.trail.clone();
                     trail.push(edge.clone());
                     frontier.push(Frontier {
@@ -966,11 +995,19 @@ fn path_of(
 /// ranks, or mode `vacuous` with empty top-level `values`.
 struct Document<'a> {
     identity: &'a ObligationIdentity,
-    parts: Option<(&'a [ExactProbabilityValue], &'a [ExactProbabilityValue], &'a [(Key, u64)])>,
+    parts: Option<(
+        &'a [ExactProbabilityValue],
+        &'a [ExactProbabilityValue],
+        &'a [(Key, u64)],
+    )>,
 }
 
 impl Document<'_> {
-    fn head<S: Sink + ?Sized>(&self, kind: &str, writer: &mut Writer<'_, S>) -> Result<(), quire_canonical::Error> {
+    fn head<S: Sink + ?Sized>(
+        &self,
+        kind: &str,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
         writer.name("identity")?;
         writer.begin_object()?;
         writer.name("node_id")?;
@@ -1034,7 +1071,10 @@ impl Document<'_> {
 }
 
 impl Encode for Document<'_> {
-    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), quire_canonical::Error> {
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
         writer.begin_object()?;
         self.head("conditional", writer)?;
         if self.parts.is_none() {

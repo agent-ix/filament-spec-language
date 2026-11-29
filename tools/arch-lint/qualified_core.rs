@@ -68,11 +68,11 @@ use serde_json::Value;
 use syn::visit::Visit;
 
 use crate::api_surface::{
-    CallPattern, cfg_test_lines, cfg_test_module_declarations, enclosing_function, flatten_tokens,
-    module_path_of, pattern_match_lines, walk_rs_files,
+    cfg_test_lines, cfg_test_module_declarations, enclosing_function, flatten_tokens,
+    module_path_of, pattern_match_lines, walk_rs_files, CallPattern,
 };
 use crate::error::{Code, Error, Result};
-use crate::graph::{Repo, classify};
+use crate::graph::{classify, Repo};
 
 /// The FSL crates of the qualified core (ADR-029 CB-2), by package name.
 /// Each crate's source root is `<name>/src` under the FSL root.
@@ -1353,11 +1353,9 @@ mod tests {
             [pair("fsl-eval", frontend), pair("fsl-replay", frontend)]
         );
         let findings = check_direction(&eval.graph).unwrap();
-        assert!(
-            findings
-                .iter()
-                .all(|finding| finding.offence == Offence::FcdFrontend)
-        );
+        assert!(findings
+            .iter()
+            .all(|finding| finding.offence == Offence::FcdFrontend));
 
         // A second route into the frontend beside the sanctioned one fails
         // whichever route the walk discovers first.

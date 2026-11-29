@@ -18,8 +18,14 @@ fn identity() -> SourceIdentity {
 
 fn parse(source: &str) -> ParsedSource {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    fsl_cst::parse(&qsl3309_parser_context, identity(), PATH, source.as_bytes(), Limits::default())
-        .expect("original UTF-8 input and valid source labels")
+    fsl_cst::parse(
+        &qsl3309_parser_context,
+        identity(),
+        PATH,
+        source.as_bytes(),
+        Limits::default(),
+    )
+    .expect("original UTF-8 input and valid source labels")
 }
 
 fn accepted(body: &str, production: Production) {

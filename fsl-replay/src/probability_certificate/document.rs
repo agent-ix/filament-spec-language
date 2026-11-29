@@ -12,8 +12,8 @@ use crate::ExactProbLimits;
 pub(super) mod measure;
 pub use measure::{
     assemble_measure_probability_document, conditional_measure_probability_certificate,
-    read_measure_probability_certificate, write_measure_probability_certificate,
-    MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
+    read_measure_probability_certificate, write_measure_probability_certificate, MeasureObjective,
+    MeasurePayoffKind, MeasureProbabilityDocument,
 };
 mod fairness;
 pub(super) mod instances;
@@ -25,15 +25,15 @@ mod key;
 mod mdp;
 #[cfg(feature = "test-support")]
 pub use mdp::CyclicMdpProbabilityPhase;
+pub use mdp::{
+    assemble_probability_proof_document, read_probability_proof_document,
+    write_probability_proof_document, write_probability_proof_document_with_work_scope,
+    ProbabilityProofDocument, ProofProfile,
+};
 #[cfg(feature = "test-support")]
 pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_observing,
     check_cyclic_mdp_probability_certificate_with_identity,
-};
-pub use mdp::{
-    assemble_probability_proof_document, ProofProfile, read_probability_proof_document,
-    write_probability_proof_document, write_probability_proof_document_with_work_scope,
-    ProbabilityProofDocument,
 };
 pub(super) mod long_run;
 mod partial;
@@ -2990,15 +2990,17 @@ mod tests {
             0,
         );
         let cancel = Cancel::new();
-        let bytes =
-            write_value_bounds_certificate(
-                &original,
-                SubsystemBoundKind::Lower,
-                crate::BoundMembers { ranking: true, policy: true },
-                limits(),
-                &cancel,
-            )
-                .unwrap();
+        let bytes = write_value_bounds_certificate(
+            &original,
+            SubsystemBoundKind::Lower,
+            crate::BoundMembers {
+                ranking: true,
+                policy: true,
+            },
+            limits(),
+            &cancel,
+        )
+        .unwrap();
         assert_backend_provider_schema(&bytes);
         let decoded = read_value_bounds_probability_certificate(&bytes, limits(), &cancel).unwrap();
         assert_eq!(
@@ -3017,15 +3019,17 @@ mod tests {
     ) {
         let limits = limits();
         let cancel = Cancel::new();
-        let bytes =
-            write_value_bounds_certificate(
-                &document(),
-                SubsystemBoundKind::Lower,
-                crate::BoundMembers { ranking: true, policy: true },
-                limits,
-                &cancel,
-            )
-                .unwrap();
+        let bytes = write_value_bounds_certificate(
+            &document(),
+            SubsystemBoundKind::Lower,
+            crate::BoundMembers {
+                ranking: true,
+                policy: true,
+            },
+            limits,
+            &cancel,
+        )
+        .unwrap();
         let mut unknown: Value = serde_json::from_slice(&bytes).unwrap();
         unknown["unexpected"] = json!(true);
         let unknown = canonical(&unknown, limits.bytes).unwrap();
@@ -3060,7 +3064,10 @@ mod tests {
             &write_value_bounds_certificate(
                 &document(),
                 SubsystemBoundKind::Lower,
-                crate::BoundMembers { ranking: true, policy: true },
+                crate::BoundMembers {
+                    ranking: true,
+                    policy: true,
+                },
                 limits,
                 &cancel,
             )
@@ -3100,7 +3107,10 @@ mod tests {
             &write_value_bounds_certificate(
                 &document(),
                 SubsystemBoundKind::Lower,
-                crate::BoundMembers { ranking: true, policy: true },
+                crate::BoundMembers {
+                    ranking: true,
+                    policy: true,
+                },
                 limits,
                 &cancel,
             )
@@ -3125,7 +3135,10 @@ mod tests {
             &write_value_bounds_certificate(
                 &document(),
                 SubsystemBoundKind::Lower,
-                crate::BoundMembers { ranking: true, policy: true },
+                crate::BoundMembers {
+                    ranking: true,
+                    policy: true,
+                },
                 limits,
                 &cancel,
             )

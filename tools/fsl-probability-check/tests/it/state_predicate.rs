@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct infinite-trace proof documents cross a fresh core-only process.
-use fsl_analyze::analyze::claim_identity;
 use super::bounded::{alter_keys, document, key, mutate, proof, request, run};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

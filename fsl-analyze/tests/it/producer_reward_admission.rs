@@ -81,7 +81,13 @@ fn read(
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    admit_expected_reward_subject_with_identity(&system, world.claim("Cost"), limits, cancel, identity)
+    admit_expected_reward_subject_with_identity(
+        &system,
+        world.claim("Cost"),
+        limits,
+        cancel,
+        identity,
+    )
 }
 
 fn admit(world: &World, limits: ProbabilityDocumentLimits) -> Result<(), ProbabilityDocumentError> {

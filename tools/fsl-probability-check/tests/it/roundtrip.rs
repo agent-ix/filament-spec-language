@@ -2,8 +2,8 @@
 //! Real EN-5 evidence crosses an operating-system process boundary and is
 //! admitted using production source/model/checker code in the child.
 
-use fsl_analyze::analyze::claim_identity;
 use base64::Engine;
+use fsl_analyze::analyze::claim_identity;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -15,15 +15,12 @@ use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::{ClaimItem, Diagnostic};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelSimulationRequest, PopulationUniverse,
-};
+use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_foundation::{RequestIndex, SourceIdentity};
 use fsl_package::{ModelIdentity, ObligationIdentity};
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::{
-    write_probability_certificate, ProbabilityDocumentError,
-    ProbabilityDocumentLimits,
+    write_probability_certificate, ProbabilityDocumentError, ProbabilityDocumentLimits,
 };
 use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};

@@ -5,9 +5,9 @@
 //!
 //! The model is the architecture example's service: `call(ok)` sets `up` to
 //! `ok`; the workload draws `ok` 99:1 and every call costs 1.
-use fsl_analyze::analyze::{claim_binding, claim_identity};
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityWitnessError,
     ProbabilityWitnessReplay, ProductAction, Schedule,

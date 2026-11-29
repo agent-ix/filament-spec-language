@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-202 native finite-horizon producer and independent replay controls.
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use crate::prob_world::{Model, Operation, World, BOOLEAN};
 use filament_exact::{Cancel, Integer, Rational, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
@@ -336,8 +336,7 @@ fn zero_horizon_and_terminal_false_extension_need_no_model_steps() {
         assert!(witness.scheduler.is_empty());
         assert_eq!(mass(&world, &witness), ratio(1, 1));
         let mut wrong_verdict = witness;
-        wrong_verdict.item =
-            claim_identity(world.claim("Opposite")).unwrap();
+        wrong_verdict.item = claim_identity(world.claim("Opposite")).unwrap();
         rekey(&world, "Opposite", &mut wrong_verdict);
         assert!(matches!(
             replay(
@@ -833,8 +832,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
     ));
     let claim = world.claim("Min");
     let parameter = claim.over.as_ref().unwrap().node().unwrap();
-    let context =
-        monitor_context(claim, witness.binding.as_ref()).unwrap();
+    let context = monitor_context(claim, witness.binding.as_ref()).unwrap();
     let [actual] = context.binding.as_slice() else {
         panic!("one admitted binding");
     };

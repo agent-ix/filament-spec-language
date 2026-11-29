@@ -133,7 +133,8 @@ fn assemble_under(
         ModelNormalizationLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"));
-    let raw = fsl_cst::parse(&qsl3309_parser_context,
+    let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-597"),
         "unit.native",
         unit.as_bytes(),

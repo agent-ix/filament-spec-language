@@ -92,8 +92,15 @@ pub fn measure_objective(
                 threshold,
                 q,
             },
-            MeasurePayoffKind::Satisfied | MeasurePayoffKind::Activated | MeasurePayoffKind::Shifted,
-        ) => (Measured::Bounded(measure), threshold, Some(q), Some(threshold)),
+            MeasurePayoffKind::Satisfied
+            | MeasurePayoffKind::Activated
+            | MeasurePayoffKind::Shifted,
+        ) => (
+            Measured::Bounded(measure),
+            threshold,
+            Some(q),
+            Some(threshold),
+        ),
         (ProbForm::MeanOfFraction { fraction, bound }, MeasurePayoffKind::Fraction) => {
             (Measured::Fraction(fraction), bound, None, None)
         }
@@ -124,7 +131,9 @@ pub fn measure_objective(
         Measured::Bounded(_) => return Err(ProbabilityDocumentError::Unsupported),
     };
     let reward = match reward_name {
-        Some(name) => Some(reward_objective(system, claim, name, limits, cancel, storage)?),
+        Some(name) => Some(reward_objective(
+            system, claim, name, limits, cancel, storage,
+        )?),
         None => None,
     };
     // FR-1043 "Product and payoff": the minimum for `AtLeast` and the `<= c`
@@ -143,7 +152,9 @@ pub fn measure_objective(
         super::fairness_records::admit_fair_profile(claim)?;
         super::fairness_records::fairness_records(system, claim, limits, cancel, meter, storage)?
             .iter()
-            .map(|octets| FairnessRecord::from_canonical_bytes(octets, limits, cancel, meter, storage))
+            .map(|octets| {
+                FairnessRecord::from_canonical_bytes(octets, limits, cancel, meter, storage)
+            })
             .collect::<Result<Vec<_>, _>>()?
     };
     let compared = || match (comparison, threshold.clone()) {
@@ -162,7 +173,11 @@ pub fn measure_objective(
         MeasurePayoffKind::Activated => MeasurePayoff::Activated,
         MeasurePayoffKind::Shifted => {
             let (op, value) = compared()?;
-            MeasurePayoff::Shifted(op, value, level.cloned().ok_or(ProbabilityDocumentError::Malformed)?)
+            MeasurePayoff::Shifted(
+                op,
+                value,
+                level.cloned().ok_or(ProbabilityDocumentError::Malformed)?,
+            )
         }
         MeasurePayoffKind::Fraction => MeasurePayoff::Fraction,
     };
@@ -180,7 +195,9 @@ pub fn measure_objective(
             reward,
             comparison: comparison.filter(|_| written),
             threshold: threshold.filter(|_| written),
-            level: level.filter(|_| payoff == MeasurePayoffKind::Shifted).cloned(),
+            level: level
+                .filter(|_| payoff == MeasurePayoffKind::Shifted)
+                .cloned(),
             optimization,
             fairness,
         },
@@ -301,15 +318,13 @@ fn parse(
             quire_canonical::ReadError::Allocation { requested } => {
                 ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
             }
-            quire_canonical::ReadError::Limit(limit) => {
-                ModelKeyError::Encoding(EncodingRefusal::Limit(
-                    fsl_foundation::diagnostic::LimitExceeded::new(
-                        fsl_foundation::Setting::IdentityInputBytes,
-                        identity.input_bytes,
-                        u128::from(limit.required),
-                    ),
-                ))
-            }
+            quire_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
+                EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::IdentityInputBytes,
+                    identity.input_bytes,
+                    u128::from(limit.required),
+                )),
+            ),
             other => ModelKeyError::Encoding(EncodingRefusal::NoEncoding(other.to_string())),
         })
 }
@@ -469,7 +484,10 @@ mod tests {
         }
     }
 
-    fn key(control: MonitorState, accumulator: &Accumulator) -> Result<String, ProbabilityDocumentError> {
+    fn key(
+        control: MonitorState,
+        accumulator: &Accumulator,
+    ) -> Result<String, ProbabilityDocumentError> {
         let cancel = Cancel::new();
         let mut meter = Meter::new(limits().accounting).with_cancel(cancel.clone());
         measure_product_key(
@@ -522,7 +540,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(censored.ends_with(r#"["measure","0","censored"],["steps",true,["censored"]],null]"#), "{censored}");
+        assert!(
+            censored.ends_with(r#"["measure","0","censored"],["steps",true,["censored"]],null]"#),
+            "{censored}"
+        );
     }
 
     /// A noncanonical model body and a fraction control over steps sums are

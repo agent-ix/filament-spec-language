@@ -31,11 +31,11 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::source::MAX_SOURCE_BYTES;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_replay::{
-    ReplayRefusal,
     spine::{
         self, CheckedUnit, DependencyInput, DependencyInputRefusal, EmittedUnit, ParseRequest,
         SpineLimits, StateClauseExecutionPoints, SuppliedLibrary,
     },
+    ReplayRefusal,
 };
 use fsl_semantics::library::LibraryName;
 
@@ -767,7 +767,11 @@ fn per_trace_clocks(checked: &CheckedUnit, clause: &str, span: fsl_foundation::S
 /// the spine's parse, select, check and package operations.
 pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
     let parser = fsl_cst::ParserContext::new();
-    Ok(compile(&parser, request)?.emitted.package().bytes().to_vec())
+    Ok(compile(&parser, request)?
+        .emitted
+        .package()
+        .bytes()
+        .to_vec())
 }
 
 /// Parse `arguments`, emit, and write the bytes to `--out` or `stdout`.

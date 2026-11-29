@@ -12,7 +12,7 @@ use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::check::{CheckCause, TimedConstruct};
 use ix_trace_rs::trace;
 
-use super::models::{PROFILES, formula, sampled};
+use super::models::{formula, sampled, PROFILES};
 use crate::timed_world::{self, DENSE};
 
 /// The hand model of QSL-3678: `go` takes `phase` 0 to 1 after exactly

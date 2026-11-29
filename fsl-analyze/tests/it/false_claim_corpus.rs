@@ -643,8 +643,8 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
             retarget_key(key);
         }
     }
-    let false_identity = claim_identity(world.claim("FalseBound"))
-        .expect("the false claim has a checked identity");
+    let false_identity =
+        claim_identity(world.claim("FalseBound")).expect("the false claim has a checked identity");
     candidate.identity = false_identity.clone();
     let candidate = fsl_replay::write_probability_certificate(&candidate, limits, &Cancel::new())
         .expect("the retargeted exact-value certificate is well formed");

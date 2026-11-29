@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-3152: finite-horizon products, independent payoff/rank checking and limits.
-use fsl_analyze::analyze::claim_identity;
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use fsl_analyze::analyze::claim_identity;
 use fsl_replay::ExactProbabilityCertificate;
 use serde_json::{json, Value};
 
@@ -71,9 +71,11 @@ fn objective(
     let limits = document_limits();
     let cancel = Cancel::new();
     let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    fsl_analyze::analyze::measure_objective(system, claim, payoff, limits, &cancel, &mut meter, &mut 0)
-        .unwrap()
-        .objective
+    fsl_analyze::analyze::measure_objective(
+        system, claim, payoff, limits, &cancel, &mut meter, &mut 0,
+    )
+    .unwrap()
+    .objective
 }
 fn key(row: &Value) -> Value {
     serde_json::from_slice(

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Cyclic and native admission exercise the actual bounded owner route.
 
-use fsl_analyze::analyze::{
-    acyclic_model_graph, acyclic_model_graph_with_identity, admit_cyclic_eventual_subject_with_identity,
-    claim_binding,
-};
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause};
+use fsl_analyze::analyze::{
+    acyclic_model_graph, acyclic_model_graph_with_identity,
+    admit_cyclic_eventual_subject_with_identity, claim_binding,
+};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::{IdentityLimits, Setting};
@@ -193,8 +193,7 @@ fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() 
         admit(&world, &system, limits(), IdentityLimits::default(), cancel)
     });
     assert_mid_operation_cancellation(|cancel| {
-        acyclic_model_graph(&system, &fsl_replay::ExactProbLimits::default(), cancel)
-            .map(|_| ())
+        acyclic_model_graph(&system, &fsl_replay::ExactProbLimits::default(), cancel).map(|_| ())
     });
     let mut storage = limits();
     storage.storage_bytes = 0;

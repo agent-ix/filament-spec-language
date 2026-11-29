@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct infinite-trace state-event witnesses use independent native replay.
-use fsl_analyze::analyze::{claim_binding, claim_identity};
 use crate::prob_world::{self, Operation, World};
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
@@ -263,8 +263,7 @@ fn equality_source_identity_and_opposite_verdicts_do_not_reproduce() {
         };
         let changed_formula = world(changed_event, "every scheduler", ">=", "0.5");
         let mut wrong_formula = witness.clone();
-        wrong_formula.item =
-            claim_identity(changed_formula.claim("Claim")).unwrap();
+        wrong_formula.item = claim_identity(changed_formula.claim("Claim")).unwrap();
         no_token(&changed_formula, &wrong_formula);
         let opposite = world(event, "every scheduler", "<=", "0.5");
         rebound.item = claim_identity(opposite.claim("Claim")).unwrap();

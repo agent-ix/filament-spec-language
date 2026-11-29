@@ -9,7 +9,7 @@ use fsl_replay::spine::{
     SuppliedLibrary, SuppliedObservation,
 };
 
-use super::{FormalSource, Intake, Result, RunCause, wire};
+use super::{wire, FormalSource, Intake, Result, RunCause};
 
 fn invalid(member: impl Into<String>, reason: impl Into<String>) -> RunCause {
     RunCause::ClauseRequest {

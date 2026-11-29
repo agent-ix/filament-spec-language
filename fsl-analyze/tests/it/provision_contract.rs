@@ -6,8 +6,8 @@
 //! supplied by this caller. Genuine CG negotiation and the complete FR-331
 //! wire projection remain integration obligations, not coverage claimed here.
 
-use fsl_analyze::analyze::claim_identity;
 use filament_exact::Cancel;
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem, ClaimRefusal, ClauseLimits,
     Counterexample, DeadlineSupply, Engines, ItemForm, ItemOptions, NegotiatedItem,

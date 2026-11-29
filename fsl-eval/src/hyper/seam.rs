@@ -16,8 +16,8 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::check::FormulaNodeId;
 
 use crate::model_subject::{AtomStop, ModelInstance};
-use crate::simulation::model::ModelSimState;
 use crate::simulation::model::ClauseOutcome;
+use crate::simulation::model::ModelSimState;
 use crate::temporal::{AtomReading, UndefinedCause};
 
 /// One object parameter of the clause bound to a key of its population's

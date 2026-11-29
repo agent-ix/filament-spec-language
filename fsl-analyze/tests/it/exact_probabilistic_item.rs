@@ -4,11 +4,11 @@
 //! adapter, which builds the product, solves it exactly, has the core's
 //! checker accept the certificate and only then settles `proved`.
 //!
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 use filament_exact::{Cancel, CancelCause, Integer, LimitKind, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines,
 };
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 #[cfg(feature = "test-support")]
 use fsl_analyze::analyze::{
     exact_work_checkpoints, reset_exact_work_checkpoints, ExactWorkCheckpoint, ExactWorkPhase,
@@ -18,13 +18,13 @@ use fsl_eval::simulation::{Limits, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::InconclusiveCause;
 use fsl_replay::ProbabilityCertificateDocument;
-use fsl_replay::{
-    Certification, ExactOrBounds, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, Extremum, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProbabilityBoundSide, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
-};
 use fsl_replay::{CertificateLocus, CertificateRule};
+use fsl_replay::{
+    Certification, ExactOrBounds, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
+    Extremum, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProbabilityBoundSide,
+    ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+    ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
+};
 use ix_trace_rs::trace;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};

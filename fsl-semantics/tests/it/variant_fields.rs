@@ -11,7 +11,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, CollectionKind, IllTypedCause, Presence, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::CompositeShape;
-use fsl_forms::{BinaryOperator, BinderQuery, Expression, build_unit};
+use fsl_forms::{build_unit, BinaryOperator, BinderQuery, Expression};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
     AssemblyLimits, CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal,
@@ -487,12 +487,10 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
         names(vec!["Config::Grade", "Config::Level", "Config::Tier"]),
         "each variant type is declared once, under the first alias"
     );
-    assert!(
-        declarations
-            .types
-            .composites()
-            .all(|declared| !declared.name().starts_with("Cfg::"))
-    );
+    assert!(declarations
+        .types
+        .composites()
+        .all(|declared| !declared.name().starts_with("Cfg::")));
     let tier = enum_of(&declarations, "Config", "Tier");
     let checked = declarations
         .check(
@@ -1277,8 +1275,8 @@ fn an_unknown_variant_type_name_in_a_type_position_refuses_at_the_assembler() {
 use filament_exact::{EnumMember, FieldValue, Value as Datum};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_semantics::model::observation::{
-    AdmissionFailure, DocumentRef, ObservationLimits, PathStep, admit_current_snapshot,
-    population_universe_for,
+    admit_current_snapshot, population_universe_for, AdmissionFailure, DocumentRef,
+    ObservationLimits, PathStep,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -1798,8 +1796,8 @@ fn a_variant_typed_parameter_and_result_check_and_lower() {
 // ---------------------------------------------------------------------------
 
 use fsl_semantics::model::observation::{
-    AdmittedObservations, ClauseFacts, ClauseSelection, ClauseSelectionInput, OperationFacts,
-    Provisions, admit_observations,
+    admit_observations, AdmittedObservations, ClauseFacts, ClauseSelection, ClauseSelectionInput,
+    OperationFacts, Provisions,
 };
 
 fn identity_json(reference: &DocumentRef) -> serde_json::Value {
@@ -2216,14 +2214,12 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
     );
 
     // A value of no variant type does not encode.
-    assert!(
-        encoder
-            .encode(&Datum::Enum(EnumMember::new(
-                filament_exact::VariantId::new(fixture_key(9), "case").expect("a nonempty case"),
-                0
-            )))
-            .is_none()
-    );
+    assert!(encoder
+        .encode(&Datum::Enum(EnumMember::new(
+            filament_exact::VariantId::new(fixture_key(9), "case").expect("a nonempty case"),
+            0
+        )))
+        .is_none());
 }
 
 /// FR-360-AC-7: a tuple naming a variant type checks and lowers, so its
@@ -2439,12 +2435,10 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         .expect("the collection forms")
     };
     let written = |spellings: &[&str]| {
-        json!(
-            spellings
-                .iter()
-                .map(|spelling| json!({"integer": spelling}))
-                .collect::<Vec<_>>()
-        )
+        json!(spellings
+            .iter()
+            .map(|spelling| json!({"integer": spelling}))
+            .collect::<Vec<_>>())
     };
     let set = encoder
         .encode(&integers(CollectionKind::Set, &["9", "10"], &mut meter))

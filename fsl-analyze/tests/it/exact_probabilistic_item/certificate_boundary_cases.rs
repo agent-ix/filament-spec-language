@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent certificate checks starting from real EN-5 proof evidence.
 
-use fsl_analyze::analyze::claim_identity;
 use super::*;
+use fsl_analyze::analyze::claim_identity;
 use fsl_replay::{
     read_probability_certificate, write_probability_certificate, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits,

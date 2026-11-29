@@ -4,11 +4,11 @@
 //! entry, and change a member of every product key of a document. Shared by
 //! `probability_value_guard` and `false_claim_probability`.
 
-use fsl_analyze::analyze::claim_identity;
 use crate::long_run_support::limits;
 use crate::prob_world::World;
 use base64::Engine as _;
 use filament_exact::Cancel;
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
@@ -49,8 +49,7 @@ pub(crate) fn check(
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let subject = world.checker();
-    let item = claim_identity(world.claim(name))
-        .expect("the claim has a checked identity");
+    let item = claim_identity(world.claim(name)).expect("the claim has a checked identity");
     subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,

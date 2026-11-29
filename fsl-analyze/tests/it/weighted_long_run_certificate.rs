@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Weighted long-run proofs checked from actual named draw rewards.
 
-use fsl_analyze::analyze::claim_identity;
 use super::long_run_certificate::{availability_with_claims, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
@@ -112,8 +112,7 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         LongRunOptimization::Minimum
     );
     forged.certificate.optimization = LongRunOptimization::Maximum;
-    forged.certificate.identity =
-        claim_identity(world.claim("Maximum")).unwrap();
+    forged.certificate.identity = claim_identity(world.claim("Maximum")).unwrap();
     assert_eq!(forged.certificate.components.len(), 1);
 
     let system = ModelSystem::new(world.subject().simulation).unwrap();
@@ -253,8 +252,7 @@ fn rebound(
         Err(ProbabilityDocumentError::IdentityMismatch)
     );
     let mut rebound = document.clone();
-    rebound.certificate.identity =
-        claim_identity(world.claim(name)).unwrap();
+    rebound.certificate.identity = claim_identity(world.claim(name)).unwrap();
     let bytes = write_weighted_long_run_probability_certificate(&rebound, limits(), &Cancel::new())
         .unwrap();
     let canonical =

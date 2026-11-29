@@ -477,9 +477,8 @@ pub use outcome::{
     claim_locus_wire, graph_evidence_wire, hyper_counterexample_wire, omitted_witnesses,
     probabilistic_undefined_wire, probabilistic_wire, protocol_temporal_wire,
     read_outcome_diagnostics, read_outcome_document, read_task_temporal_counterexample,
-    read_task_temporal_document,
-    read_temporal_counterexample, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    read_task_temporal_document, read_temporal_counterexample, replay_model_trace_document,
+    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
     task_transition_wire, temporal_wire, ClauseRunNotAnItem, ConformanceClosureOutput,
     ConformanceGlobalOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
@@ -487,9 +486,9 @@ pub use outcome::{
     ConformanceReplayOutput, CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel,
     OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument,
     OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeReadError,
-    OutcomeStage, OutcomeWriteError, ParityReason,
-    ProbabilisticValueSchema, ProtocolConformanceOutput, ProtocolWire, ReadCounterexample,
-    ResultLimit, ResultValue, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
+    ProtocolConformanceOutput, ProtocolWire, ReadCounterexample, ResultLimit, ResultValue,
+    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessOmission, OUTCOME_FORMAT,
 };
 pub use planner::{
@@ -497,52 +496,50 @@ pub use planner::{
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
 pub use probability_certificate::FairnessRecord;
-pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 #[cfg(feature = "test-support")]
 pub use probability_certificate::PhaseProbe;
-#[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    BoundedFairProbabilityPhase,
-    CyclicMdpProbabilityPhase, RewardProbabilityPhase,
-};
-pub use probability_certificate::{
-    check_probability_certificate_package, check_probability_certificate_source, assemble_measure_probability_document, assemble_probability_proof_document, ProofProfile, conditional_measure_probability_certificate, digital_key_clocks,
-    digital_probability_product_key,
-    read_long_run_probability_certificate, read_measure_probability_certificate,
-    read_probability_certificate, read_probability_proof_document,
-    read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
-    read_value_bounds_probability_proof_document, read_weighted_long_run_probability_certificate,
+    assemble_measure_probability_document, assemble_probability_proof_document,
+    check_probability_certificate_package, check_probability_certificate_source,
+    conditional_measure_probability_certificate, digital_key_clocks,
+    digital_probability_product_key, read_long_run_probability_certificate,
+    read_measure_probability_certificate, read_probability_certificate,
+    read_probability_proof_document, read_value_bounds_measure_certificate,
+    read_value_bounds_probability_certificate, read_value_bounds_probability_proof_document,
+    read_weighted_long_run_probability_certificate, write_fair_probability_certificate,
     write_long_run_probability_certificate, write_measure_probability_certificate,
     write_probability_certificate, write_probability_proof_document,
-    write_probability_proof_document_with_work_scope, write_fair_probability_certificate,
-    write_value_bounds_certificate, write_value_bounds_measure_certificate,
-    write_value_bounds_proof_document,
-    write_weighted_long_run_probability_certificate, ActivationPhase, CertificateRole,
-    ClaimBinding, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
-    DigitalProductKeyInput, DigitalTail, ExactProbabilityAcceptance, ExactProbabilityCertificate,
-    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ExactProbabilityValue,
-    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
-    LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
-    ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
-    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
-    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityDocumentError,
-    ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
-    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, ProbabilityKeyAdmission,
-    ProbabilityObjective, ProbabilityPackageRequest, ProbabilityProductKey,
-    ProbabilityProofDocument, ProbabilityRewardObjective, ProbabilitySourceError,
-    ProbabilitySourceLimits, ProbabilitySourceRequest, ProbabilityStateEvent,
-    ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance,
-    ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay,
-    ProbabilityWitnessStep, BoundMembers, RegionClock, RegionKey, ReproducedProbabilityWitness,
-    SubsystemBoundKind, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
-    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
-    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
-    WorkloadFreeDelayRefusal,
+    write_probability_proof_document_with_work_scope, write_value_bounds_certificate,
+    write_value_bounds_measure_certificate, write_value_bounds_proof_document,
+    write_weighted_long_run_probability_certificate, ActivationPhase, BoundMembers,
+    CertificateRole, ClaimBinding, ClaimClock, ClockPlace, Corner, DigitalClockKey,
+    DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ExactProbabilityAcceptance,
+    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
+    ExactProbabilityValue, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
+    MeasureProbabilityDocument, ProbabilisticCounterexample, ProbabilisticSchedulerChoice,
+    ProbabilityBoundSide, ProbabilityCertificateDocument, ProbabilityCertificateLocus,
+    ProbabilityCertificatePart, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+    ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
+    ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
+    ProbabilityKeyAdmission, ProbabilityObjective, ProbabilityPackageRequest,
+    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
+    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
+    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
+    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
+    ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey,
+    ReproducedProbabilityWitness, SubsystemBoundKind, TimedProbabilityForm,
+    TimedProbabilityObjective, TimedProbabilityRoute, ValueBoundsMeasureCertificate,
+    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+    WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase,
+    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
 };
+#[cfg(feature = "test-support")]
+pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
+pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub use product_action::{
     FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer, NotMixedRace,
     ProductAction, ProductActionError, ProductActionRefusal, Schedule,

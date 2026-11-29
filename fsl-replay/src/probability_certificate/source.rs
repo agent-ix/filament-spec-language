@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-282 source-backed probability certificate checking without an analyzer.
 
-use super::document::{
-    ProbabilityDocumentError, ProbabilityDocumentLimits,
-};
+use super::document::{ProbabilityDocumentError, ProbabilityDocumentLimits};
 use super::{
     CertificateRole, ExactProbabilityCertificateCheck, ObligationIdentity, ProbabilityCheckSubject,
     ProbabilitySubjectInput,
@@ -13,9 +11,7 @@ use crate::spine::{
 };
 use crate::{ByteProvision, DefinitionSourceRef};
 use filament_exact::{Cancel, ScalarLimits};
-use fsl_eval::simulation::model::{
-    ExpansionLimits, PopulationUniverse,
-};
+use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::node_wire::{node_key_from_text, node_key_to_json};
 use fsl_foundation::source::{Source, SourceReadCause, SourceReadError};
 use fsl_foundation::SourceIdentity;

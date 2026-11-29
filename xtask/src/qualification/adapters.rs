@@ -13,7 +13,7 @@ use fsl_replay::spine;
 use fsl_replay::{Cancel, OutcomeDocument};
 use fsl_semantics::model::{intake, observation};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
@@ -581,7 +581,7 @@ fn run(
                 )
             })?;
             if let filament_exact::ValueType::Population(maximum) = parameter_type {
-                use fsl_semantics::model::population::{AdmissionOutcome, admit_binding};
+                use fsl_semantics::model::population::{admit_binding, AdmissionOutcome};
                 let pointer = format!("/arguments/{index}");
                 let name = text(&value["name"], &pointer)?;
                 let provenance = objects

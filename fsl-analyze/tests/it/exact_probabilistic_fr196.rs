@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Focused FR-196 acceptance coverage isolated from FR191's shared tests.
 
-use fsl_analyze::analyze::claim_identity;
 use base64::Engine as _;
 use filament_exact::Cancel;
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::exact_probabilistic::{build_product, ProbBuild, ProductRefusal, ProductStop};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{

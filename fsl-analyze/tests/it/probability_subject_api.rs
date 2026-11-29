@@ -4,20 +4,19 @@
 //! both the source route (`from_checked`) and the package route
 //! (`from_package`). Expected rules come from the specification and the
 //! fixtures' own claims, never from this checker's output.
-use fsl_analyze::analyze::claim_identity;
 use super::cyclic_mdp_certificate::world as mdp_world;
 use super::cyclic_reward_certificate::model as reward_model;
 use super::long_run_certificate::{availability, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
 use filament_exact::{Cancel, CancelCause, WorkScope};
+use fsl_analyze::analyze::claim_identity;
 use fsl_foundation::{IdentityLimits, Setting};
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    BoundedFairProbabilityPhase, CertificateRole,
-    CyclicMdpProbabilityPhase, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, LongRunProbabilityPhase, PhaseProbe, ProbabilityDocumentError,
-    RewardProbabilityPhase,
+    BoundedFairProbabilityPhase, CertificateRole, CyclicMdpProbabilityPhase,
+    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
+    LongRunProbabilityPhase, PhaseProbe, ProbabilityDocumentError, RewardProbabilityPhase,
 };
 use ix_trace_rs::trace;
 

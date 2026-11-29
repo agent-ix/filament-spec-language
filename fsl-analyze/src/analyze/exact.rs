@@ -8,8 +8,8 @@
 //! settle `refuted` only when FR-202 replay independently reproduces the
 //! native path set or subsystem certificate; a solved value alone never does.
 
-mod candidate;
 mod bound_members;
+mod candidate;
 mod claim_subject;
 mod cyclic_admission;
 mod elapsed;
@@ -21,74 +21,77 @@ mod long_run_document;
 mod long_run_subject;
 mod measure;
 mod measure_document;
+mod model_graph;
 mod on_each;
 mod partial_document;
 mod proof_document;
 mod proof_mdp;
-mod model_graph;
+mod region_walk;
 mod reward_admission;
 mod subject_shape;
-mod region_walk;
 mod subsystem;
 mod undefined;
 
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
-use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
+use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
-    ProbabilityCheckSubject, ProbabilitySubjectInput,
-    write_probability_certificate,
-    write_probability_proof_document_with_work_scope, ExactProbBuildIssue, ExactProbBuildRecord,
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
-    ExactProbabilityValue, Extremum, ModelCheckLimit, ProbabilityBoundSide,
-    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimits,
-    ProbabilityObjective, ProbabilityProductKey, TerminalRecord, TimedProbabilityForm,
+    write_probability_certificate, write_probability_proof_document_with_work_scope,
+    ExactProbBuildIssue, ExactProbBuildRecord, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ExactProbabilityValue, Extremum,
+    ModelCheckLimit, ProbabilityBoundSide, ProbabilityCertificateDocument, ProbabilityCheckSubject,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityObjective,
+    ProbabilityProductKey, ProbabilitySubjectInput, TerminalRecord, TimedProbabilityForm,
     TimedProbabilityObjective, TimedProbabilityRoute,
 };
+use fsl_replay::{CertificateLocus, CertificateRule};
+use fsl_replay::{InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule};
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilityWitnessError, ProbabilityWitnessPath,
     ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
 };
-use fsl_semantics::model::observation::AdmissionFailure;
-use fsl_replay::{CertificateLocus, CertificateRule};
-use fsl_replay::{InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule};
 use fsl_route::Mode;
 use fsl_semantics::check::{
     Bound, Capability, CheckedInterval, DeclarationFamily, Event, FormulaNode, ProbForm,
     ProbScheduler, ReachTarget, UnaryTemporal,
 };
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
+#[cfg(feature = "test-support")]
+pub use bound_members::proof_members;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use claim_subject::{claim_binding, claim_identity};
 #[cfg(feature = "test-support")]
-pub use bound_members::proof_members;
+pub use claim_subject::{claim_binding, claim_identity, monitor_context};
 #[cfg(feature = "test-support")]
 pub use cyclic_admission::{
     admit_cyclic_eventual_subject, admit_cyclic_eventual_subject_with_identity,
 };
-#[cfg(feature = "test-support")]
-pub use claim_subject::{claim_binding, claim_identity, monitor_context};
 #[cfg(feature = "test-support")]
 pub use fairness_records::{admit_fair_profile, fairness_records, write_timed_fair_document};
 #[cfg(feature = "test-support")]
 pub use long_run_document::{long_run_document, weighted_long_run_document};
 #[cfg(feature = "test-support")]
 pub use long_run_subject::{long_run_subject, LongRunSubject};
+#[cfg(feature = "test-support")]
+pub use measure_document::{
+    measure_objective, measure_product_key, measure_rank, MeasureSelection,
+};
 pub(crate) use on_each::{on_each_has_instance, OnEachInstances};
 #[cfg(feature = "test-support")]
 pub use on_each::{on_each_outcome, OnEach};
 #[cfg(feature = "test-support")]
-pub use measure_document::{measure_objective, measure_product_key, measure_rank, MeasureSelection};
-#[cfg(feature = "test-support")]
-pub use reward_admission::{admit_expected_reward_subject, admit_expected_reward_subject_with_identity};
-#[cfg(feature = "test-support")]
 pub use partial_document::partial_lower_proof_document;
 #[cfg(feature = "test-support")]
 pub use proof_document::{cyclic_mdp_proof_document, probability_proof_document};
+#[cfg(feature = "test-support")]
+pub use reward_admission::{
+    admit_expected_reward_subject, admit_expected_reward_subject_with_identity,
+};
 #[cfg(feature = "test-support")]
 pub use subject_shape::{acyclic_model_graph, acyclic_model_graph_with_identity};
 
@@ -98,10 +101,10 @@ use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
-    ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal, ProductRequest,
-    ProductStop, TimedRoute, UnboundedError, UnboundedObjective, admit_in_scope,
-    build_retaining_monitor_in_scope, decide_always, decide_bounded_event, decide_expected_reward,
-    decide_reachability, decide_until, manifest as en5, settle_product_refusal, timed_route,
+    admit_in_scope, build_retaining_monitor_in_scope, decide_always, decide_bounded_event,
+    decide_expected_reward, decide_reachability, decide_until, manifest as en5,
+    settle_product_refusal, timed_route, ExtRational, FhError, FhResult, ProbBuild, ProbProduct,
+    ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
 };
 
 /// The certificate EN-5 produced and the core's checker accepted for a
@@ -941,23 +944,21 @@ fn run_timed(
             };
             checked = (|| {
                 let bytes = match side {
-                    Some(side) => {
-                        fsl_replay::write_value_bounds_certificate(
-                            &document,
+                    Some(side) => fsl_replay::write_value_bounds_certificate(
+                        &document,
+                        side,
+                        bound_members::members(
+                            bound_members::Base {
+                                timed: true,
+                                fair: false,
+                                reward: false,
+                                optimization,
+                            },
                             side,
-                            bound_members::members(
-                                bound_members::Base {
-                                    timed: true,
-                                    fair: false,
-                                    reward: false,
-                                    optimization,
-                                },
-                                side,
-                            )?,
-                            limits,
-                            cancel,
-                        )?
-                    }
+                        )?,
+                        limits,
+                        cancel,
+                    )?,
                     None => write_probability_certificate(&document, limits, cancel)?,
                 };
                 checker.check_document_as_with_work_scope(
@@ -1736,7 +1737,7 @@ fn run(
     record_work_checkpoint(ExactWorkPhase::Product, &work, false);
     let built = if let Some(budget) = candidate_budget.as_mut() {
         use crate::exact_probabilistic::{
-            BudgetedProductError, build_retaining_monitor_with_budget_in_scope,
+            build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
         };
         record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, &work, false);
         let identity = budget.identity;
@@ -2458,11 +2459,10 @@ fn run(
         if let Some(fair_policy) = fair_policy.as_deref() {
             let bounded_monitor = match (bounded_formula, monitor) {
                 (Some(formula), Some(monitor)) => {
-                    let context =
-                        match claim_subject::monitor_context(claim, reference) {
-                            Ok(context) => context,
-                            Err(error) => return graph_failure(error, &limits, subject),
-                        };
+                    let context = match claim_subject::monitor_context(claim, reference) {
+                        Ok(context) => context,
+                        Err(error) => return graph_failure(error, &limits, subject),
+                    };
                     match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
                         formula.formula(),
                         &context,
@@ -2534,11 +2534,10 @@ fn run(
         }
         let bounded_monitor = match (bounded_formula, monitor) {
             (Some(formula), Some(monitor)) => {
-                let context =
-                    match claim_subject::monitor_context(claim, reference) {
-                        Ok(context) => context,
-                        Err(error) => return graph_failure(error, &limits, subject),
-                    };
+                let context = match claim_subject::monitor_context(claim, reference) {
+                    Ok(context) => context,
+                    Err(error) => return graph_failure(error, &limits, subject),
+                };
                 match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
                     formula.formula(),
                     &context,
@@ -2572,11 +2571,10 @@ fn run(
     if let Some(interval) = interval {
         let qualified_monitor = match (bounded_formula, monitor) {
             (Some(formula), Some(monitor)) => {
-                let context =
-                    match claim_subject::monitor_context(claim, reference) {
-                        Ok(context) => context,
-                        Err(error) => return graph_failure(error, &limits, subject),
-                    };
+                let context = match claim_subject::monitor_context(claim, reference) {
+                    Ok(context) => context,
+                    Err(error) => return graph_failure(error, &limits, subject),
+                };
                 match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
                     formula.formula(),
                     &context,
@@ -2633,8 +2631,7 @@ fn run(
     record_work_checkpoint(ExactWorkPhase::CertificateProduction, &work, false);
     let qualified = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
-            let context = match claim_subject::monitor_context(claim, reference)
-            {
+            let context = match claim_subject::monitor_context(claim, reference) {
                 Ok(context) => context,
                 Err(error) => return graph_failure(error, &limits, subject),
             };
@@ -2651,20 +2648,18 @@ fn run(
         _ => None,
     };
     let certificate = match (bounded_formula, qualified.as_ref()) {
-        (Some(_), Some(monitor)) => {
-            bounded_certificate_of(
-                &product,
-                reference,
-                &values,
-                monitor,
-                fsl_replay::ProbabilityDocumentIoLimits {
-                    bytes: document_limits.bytes,
-                    storage_bytes: document_limits.storage_bytes,
-                },
-                cancel,
-                candidate_budget.as_mut(),
-            )
-        }
+        (Some(_), Some(monitor)) => bounded_certificate_of(
+            &product,
+            reference,
+            &values,
+            monitor,
+            fsl_replay::ProbabilityDocumentIoLimits {
+                bytes: document_limits.bytes,
+                storage_bytes: document_limits.storage_bytes,
+            },
+            cancel,
+            candidate_budget.as_mut(),
+        ),
         (None, _) if candidate_budget.is_some() => candidate::values(
             &product,
             reference,
@@ -3940,7 +3935,7 @@ fn replay_fair_refutation(
                             && rows[0].1
                                 == Rational::from_integer(filament_exact::Integer::from(1i64)) =>
                     {
-                        deterministic[state] = Some(rows[0].0.0);
+                        deterministic[state] = Some(rows[0].0 .0);
                     }
                     Some(crate::exact_probabilistic::SchedulerChoice::Randomized(_)) => {
                         return not_yet();
@@ -4029,12 +4024,7 @@ fn replay_produced_witness(
         if let Some(monitor) = monitor {
             bounded_product_key(state, binding, monitor, limits.document, cancel)
         } else {
-            keys::model_state_key(
-                binding,
-                &state.model,
-                limits.document,
-                cancel,
-            )
+            keys::model_state_key(binding, &state.model, limits.document, cancel)
         }
     };
     let replay_choice = |choice: &ProductAction| canonical_action(system, product, choice, &key_of);
@@ -4390,7 +4380,9 @@ pub(super) fn check_subject<'p>(
         emit: simulation.emit,
     };
     if let Some(package) = simulation.source_package() {
-        return Some(ProbabilityCheckSubject::from_checked(package, input, cancel));
+        return Some(ProbabilityCheckSubject::from_checked(
+            package, input, cancel,
+        ));
     }
     let owner = simulation.input.package_owner()?;
     Some(ProbabilityCheckSubject::from_package(owner, input, cancel))
@@ -4555,7 +4547,7 @@ fn replay_timed_refutation(
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &WorkScope,
 ) -> EngineReport {
-    use crate::exact_probabilistic::{MonitorVerdict, WitnessScope, produce_witness_stopping};
+    use crate::exact_probabilistic::{produce_witness_stopping, MonitorVerdict, WitnessScope};
     let forbidden = match bound {
         Bound::AtMost(_) => MonitorVerdict::Accept,
         Bound::AtLeast(_) => MonitorVerdict::Reject,

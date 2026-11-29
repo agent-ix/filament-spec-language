@@ -60,10 +60,9 @@
 use fsl_eval::automaton::translate_negation;
 use fsl_eval::hyper::{
     closed_executions, horizon as closed_horizon, judge_closed_tuple, search_partner,
-    ClosedExecution, ClosedInputs, ClosedStep,
-    ClosedStop, ClosedVerdict, ComponentStep, Halt, HyperFinding, HyperLetters, HyperState,
-    HyperTransition, MatchReading, ParameterBinding, PartnerSearch, Property, StepLabel, StepMatch,
-    WitnessInputs, WitnessProduct,
+    ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, ComponentStep, Halt,
+    HyperFinding, HyperLetters, HyperState, HyperTransition, MatchReading, ParameterBinding,
+    PartnerSearch, Property, StepLabel, StepMatch, WitnessInputs, WitnessProduct,
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{

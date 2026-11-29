@@ -7,8 +7,8 @@ use crate::{ExactProbLimits, ModelCheckLimit};
 use filament_exact::Value as SemanticValue;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    same_values, PredicateReading, ScheduledIdentity, TimedSubjectRefusal,
-    TimedSystem, TransitionId,
+    same_values, PredicateReading, ScheduledIdentity, TimedSubjectRefusal, TimedSystem,
+    TransitionId,
 };
 use ix_trace_rs::implements;
 

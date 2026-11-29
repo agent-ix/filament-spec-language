@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual MDP reward subjects, infinity coverage and cumulative caller controls.
-use fsl_analyze::analyze::claim_identity;
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
 use fsl_replay::{
-    read_probability_proof_document,
-    ExactProbabilityCertificateCheck, ProbabilityDocumentError,
+    read_probability_proof_document, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
 };
 use ix_trace_rs::trace;
 fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Model {

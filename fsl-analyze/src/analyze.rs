@@ -100,29 +100,31 @@ pub use clause_item::{
 };
 pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
 pub(crate) use derived_item::{derived_target, NoLetters};
-pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use exact::claim_identity;
 #[cfg(feature = "test-support")]
 pub use exact::{
     acyclic_model_graph, acyclic_model_graph_with_identity, admit_cyclic_eventual_subject,
     admit_cyclic_eventual_subject_with_identity, admit_expected_reward_subject,
-    admit_expected_reward_subject_with_identity, exact_probabilistic_item_tampered,
-    admit_fair_profile, fairness_records, long_run_document, long_run_subject, proof_members, LongRunSubject, exact_probabilistic_item_witness_tampered,
-    weighted_long_run_document, write_timed_fair_document,
-    exact_work_checkpoints, reset_exact_work_checkpoints, settle_exact_engine_report,
-    ExactWorkCheckpoint, ExactWorkPhase,
+    admit_expected_reward_subject_with_identity, admit_fair_profile,
+    exact_probabilistic_item_tampered, exact_probabilistic_item_witness_tampered,
+    exact_work_checkpoints, fairness_records, long_run_document, long_run_subject, proof_members,
+    reset_exact_work_checkpoints, settle_exact_engine_report, weighted_long_run_document,
+    write_timed_fair_document, ExactWorkCheckpoint, ExactWorkPhase, LongRunSubject,
 };
+#[cfg(feature = "test-support")]
+pub use exact::{claim_binding, claim_identity, monitor_context};
+#[cfg(feature = "test-support")]
+pub use exact::{
+    cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document,
+};
+pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
 #[cfg(feature = "test-support")]
 pub use exact::{
     measure_objective, measure_product_key, measure_rank, on_each_outcome, MeasureSelection, OnEach,
 };
-#[cfg(feature = "test-support")]
-pub use exact::{cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document};
 pub(crate) use exact::{on_each_has_instance, OnEachInstances};
 pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use exact::claim_identity;
-#[cfg(feature = "test-support")]
-pub use exact::{claim_binding, claim_identity, monitor_context};
 pub(crate) use items::admission;
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,

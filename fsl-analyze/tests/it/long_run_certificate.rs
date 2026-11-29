@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! End-to-end exact long-run candidates checked against an independent graph.
 
-use fsl_analyze::analyze::{claim_binding, claim_identity};
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
@@ -1122,9 +1122,7 @@ fn product_key(
     state: &fsl_eval::simulation::model::ModelSimState,
 ) -> fsl_replay::ProbabilityProductKey {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let binding = claim_binding(&system, world.claim(name))
-        .unwrap()
-        .unwrap();
+    let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let raw = system
         .state_key(state, fsl_foundation::IdentityLimits::default())
         .unwrap()

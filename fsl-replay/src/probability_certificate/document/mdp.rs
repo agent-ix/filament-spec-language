@@ -164,7 +164,6 @@ fn write_probability_proof_document_in_scope(
     Ok(bytes)
 }
 
-
 /// Actual stages of the cyclic MDP checker, for default-off test observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CyclicMdpProbabilityPhase {
@@ -1910,7 +1909,10 @@ mod tests {
         let bytes = write_value_bounds_proof_document(
             &proof,
             crate::probability_certificate::SubsystemBoundKind::Upper,
-            crate::BoundMembers { ranking: false, policy: true },
+            crate::BoundMembers {
+                ranking: false,
+                policy: true,
+            },
             limits,
             &cancel,
             None,
@@ -1946,16 +1948,18 @@ mod tests {
             fair_mdp: false,
             fairness: Vec::new(),
         };
-        let bytes =
-            write_value_bounds_proof_document(
-                &proof,
-                SubsystemBoundKind::Upper,
-                crate::BoundMembers { ranking: false, policy: true },
-                limits,
-                &cancel,
-                None,
-            )
-                .unwrap();
+        let bytes = write_value_bounds_proof_document(
+            &proof,
+            SubsystemBoundKind::Upper,
+            crate::BoundMembers {
+                ranking: false,
+                policy: true,
+            },
+            limits,
+            &cancel,
+            None,
+        )
+        .unwrap();
         let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         unknown["unexpected"] = serde_json::json!(true);
         let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
