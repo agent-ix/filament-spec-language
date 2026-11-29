@@ -14,8 +14,9 @@ const BOUND_RELATION: &str = "abstraction A using v {\n\
     type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
     population Config::config_history to \"store::history\";\n\
     operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
-}\n\
-relation Det using t over (x: Config::ConfigVersion::attemptUpdate, y: Config::ConfigVersion::attemptUpdate) {\n\
+}\n";
+
+const RELATION: &str = "relation Det using t over (x: Config::ConfigVersion::attemptUpdate, y: Config::ConfigVersion::attemptUpdate) {\n\
     pre(x.self.versionNumber) = pre(y.self.versionNumber) implies x.self.versionNumber = y.self.versionNumber\n\
 }\n";
 
@@ -41,13 +42,18 @@ fn config_snapshot(value: i64) -> Vec<u8> {
 }
 
 fn relation_request(ws: &Workspace) -> std::path::PathBuf {
+    relation_request_with_binding(ws, true)
+}
+
+fn relation_request_with_binding(ws: &Workspace, bound: bool) -> std::path::PathBuf {
+    let abstraction = if bound { BOUND_RELATION } else { "" };
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          profile m = \"filament.model.complete/v1\";\n\
          profile t = \"filament.temporal.infinite-trace/v1\";\n\
          model Config = \"test/config\";\n\
-         {CONFIG_CONTRACT}{BOUND_RELATION}"
+         {CONFIG_CONTRACT}{abstraction}{RELATION}"
     );
     request_over(
         ws,
@@ -146,6 +152,14 @@ fn generated_relation_operation_contract_is_equal_from_package_forms() {
             .is_some(),
         "the same occurrence owns the code claim with a distinct item kind"
     );
+    let code_elements = graph
+        .item_elements(occurrence)
+        .expect("the generated relation code claim has item references")
+        .expect("the checked relation code references admitted model elements");
+    assert!(
+        code_elements.is_empty(),
+        "the source code claim's checked item-element set is empty: {code_elements:?}"
+    );
     let wire: Value = serde_json::from_slice(&bytes).expect("the emitted package is JSON");
     let rows = wire["requirement_items"]
         .as_array()
@@ -182,4 +196,62 @@ fn generated_relation_operation_contract_is_equal_from_package_forms() {
         package.stdout, source.stdout,
         "the full package result matches"
     );
+}
+
+/// An unbound execution has no generated operation-contract obligation on either route.
+#[trace("FR-940-AC-53", "FSpec-FR-397-AC-4", "FSpec-FR-485-AC-8")]
+#[test]
+fn unbound_relation_has_no_generated_operation_contract_item() {
+    let ws = Workspace::new("unbound-relation-operation-contract-package");
+    let path = relation_request_with_binding(&ws, false);
+    let source = analyze(&path);
+    let source_items = source.document()["items"]
+        .as_array()
+        .expect("source items");
+    let source_contract = source_items
+        .iter()
+        .find(|item| item["request"]["kind"] == "operation-contract")
+        .expect("the explicit operation-contract request has a source result");
+
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the source request is written"))
+            .expect("the source request is JSON");
+    let (members, _) = package_selection(&ws, &request["request"]);
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
+        .expect("the source handoff compiles");
+    let graph = compiled.checked().graph();
+    let [relation] = graph.step_relations() else {
+        panic!("the checked source has one relation");
+    };
+    let occurrence = relation
+        .occurrence()
+        .expect("the relation has an occurrence");
+    assert!(
+        graph
+            .requirements()
+            .get_kind(occurrence, Capability::OperationContract)
+            .is_none(),
+        "the unbound relation has no generated source code claim"
+    );
+
+    std::fs::remove_file(ws.path("program.fsl")).expect("the source file is removed");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("the handoff sources are removed");
+    let package = analyze(
+        &ws.write(
+            "package-analyze.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    let package_items = package.document()["items"]
+        .as_array()
+        .expect("package items");
+    let package_contract = package_items
+        .iter()
+        .find(|item| item["request"]["kind"] == "operation-contract")
+        .expect("the explicit operation-contract request has a package result");
+    assert_eq!(package_contract["record"], source_contract["record"]);
+    assert_eq!(package.exit, source.exit);
 }
