@@ -1783,6 +1783,7 @@ fn plan_paths(workspace_root: &Path, paths: &[String]) -> Result<Recipe> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("NFR-142-AC-12")]
 fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<()> {
     if path == "Cargo.toml" || path == "Cargo.lock" {
         apply_manifest_rule(workspace_root, recipe)?;
@@ -1831,8 +1832,7 @@ fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<(
     }
     if path.contains("/tests/fixtures/") || path.contains("/tests/support/") {
         let package = path.split('/').next().unwrap_or_default();
-        add_all_it_modules(workspace_root, package, recipe)?;
-        return Ok(());
+        return add_changed_module(workspace_root, recipe, package, path);
     }
     if is_test_path(path) {
         return plan_test_path(workspace_root, path, recipe);
@@ -1884,14 +1884,14 @@ fn plan_probability_check(
 }
 
 /// A file under the workspace root's `tests/support/` or `tests/fixtures/`,
-/// which the test binaries of any package may declare by `#[path]`.
+/// which test targets across packages may declare by `#[path]`.
 #[ix_trace_rs::string_edge]
 fn is_root_shared_test_path(path: &str) -> bool {
     path.starts_with("tests/support/") || path.starts_with("tests/fixtures/")
 }
 
-/// The packages whose integration binaries can declare a root shared file: the
-/// root package, the probability checker, and every `fsl-` crate directory.
+/// The packages whose test targets can declare a root shared file: the root
+/// package, the probability checker, and every `fsl-` crate directory.
 #[ix_trace_rs::string_edge]
 fn integration_packages(workspace_root: &Path) -> Result<BTreeSet<String>> {
     let unlisted = |error: std::io::Error| {
@@ -1913,10 +1913,10 @@ fn integration_packages(workspace_root: &Path) -> Result<BTreeSet<String>> {
     Ok(packages)
 }
 
-/// Selects every module of each integration binary, in any package, that
-/// declares the changed root shared file. A file no binary declares (data a
-/// test reads, a module only library code includes, or a deleted file) runs
-/// every root-package module, with a note.
+/// Selects every integration module or library test target that declares the
+/// changed root shared file. An unattributed file fails closed so the recipe
+/// cannot print a partial command set.
+#[implements("NFR-142-AC-12")]
 fn plan_root_shared_test_file(
     workspace_root: &Path,
     path: &str,
@@ -1937,16 +1937,20 @@ fn plan_root_shared_test_file(
                 add_target_modules(workspace_root, recipe, &package, &target, &root)?;
             }
         }
+        if library_module_declares(workspace_root, &package, &changed)? {
+            declared = true;
+            add_all_library_tests(recipe, &package);
+        }
     }
     if declared {
         return Ok(());
     }
-    recipe.notes.insert(format!(
-        "no integration-test binary declares {path}; running every filament-spec-language integration module"
-    ));
-    add_all_it_modules(workspace_root, "filament-spec-language", recipe)
+    Err(Error::MergeGateRecipe(format!(
+        "no test target declares changed root shared file {path:?}; refusing to print a partial recipe"
+    )))
 }
 
+#[implements("NFR-142-AC-12")]
 #[ix_trace_rs::string_edge]
 fn plan_test_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<()> {
     if path.starts_with("xtask/tests/") {
@@ -1988,6 +1992,9 @@ fn plan_test_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Res
             );
         }
         return Ok(());
+    }
+    if path.contains("/tests/support/") {
+        return add_changed_module(workspace_root, recipe, crate_name(path).unwrap_or(""), path);
     }
     if let Some(package) = crate_name(path) {
         if path.starts_with("xtask/tests/") {
@@ -2143,6 +2150,7 @@ fn apply_it_filters(
     Ok(())
 }
 
+#[implements("NFR-142-AC-12")]
 #[ix_trace_rs::string_edge]
 fn integration_roots(package: &str) -> Vec<(String, String)> {
     if package == "fsl-analyze" {
@@ -2150,6 +2158,12 @@ fn integration_roots(package: &str) -> Vec<(String, String)> {
             .iter()
             .map(|(target, path)| ((*target).to_owned(), (*path).to_owned()))
             .collect();
+    }
+    if package == "fsl-bench" {
+        return vec![(
+            "property_generators".to_owned(),
+            "fsl-bench/tests/it/main.rs".to_owned(),
+        )];
     }
     let path = match package {
         "filament-spec-language" => "tests/it/main.rs".to_owned(),
@@ -2355,8 +2369,9 @@ fn add_target_modules(
 
 /// Selects what a changed integration module file can affect in every binary
 /// that declares it: the module itself, or, when neither the file nor its child
-/// files hold a test, every module of the binary. A file no binary declares has
-/// nothing to select and fails closed.
+/// files hold a test, every module of the binary. A file no test target declares
+/// fails closed.
+#[implements("NFR-142-AC-12")]
 fn add_changed_module(
     workspace_root: &Path,
     recipe: &mut Recipe,
@@ -2365,20 +2380,28 @@ fn add_changed_module(
 ) -> Result<()> {
     let changed = normalize_components(&workspace_root.join(path));
     let mut declared = false;
-    for (target, root) in integration_roots(package) {
-        if !workspace_root.join(&root).is_file() {
-            continue;
-        }
-        for module in integration_module_files(workspace_root, &root)?.iter() {
-            if module.path != changed {
+    for reader_package in integration_packages(workspace_root)? {
+        for (target, root) in integration_roots(&reader_package) {
+            if !workspace_root.join(&root).is_file() {
                 continue;
             }
-            declared = true;
-            if module.tests.is_empty() {
-                add_target_modules(workspace_root, recipe, package, &target, &root)?;
-            } else {
-                add_integration_target(recipe, package, &target, &module.name);
+            for module in integration_module_files(workspace_root, &root)?.iter() {
+                if module.path != changed {
+                    continue;
+                }
+                declared = true;
+                if module.tests.is_empty() {
+                    add_target_modules(workspace_root, recipe, &reader_package, &target, &root)?;
+                } else {
+                    add_integration_target(recipe, &reader_package, &target, &module.name);
+                }
             }
+        }
+    }
+    for reader_package in integration_packages(workspace_root)? {
+        if library_module_declares(workspace_root, &reader_package, &changed)? {
+            declared = true;
+            add_all_library_tests(recipe, &reader_package);
         }
     }
     if declared {
@@ -2388,6 +2411,39 @@ fn add_changed_module(
             "no {package} integration target declares changed file {path:?}; refusing to print a recipe that would run none of its tests"
         )))
     }
+}
+
+#[implements("NFR-142-AC-12")]
+fn library_module_declares(workspace_root: &Path, package: &str, changed: &Path) -> Result<bool> {
+    let root = if package == "filament-spec-language" {
+        "src/lib.rs".to_owned()
+    } else {
+        format!("{package}/src/lib.rs")
+    };
+    if !workspace_root.join(&root).is_file() {
+        return Ok(false);
+    }
+    Ok(integration_module_files(workspace_root, &root)?
+        .iter()
+        .any(|module| module.path == changed))
+}
+
+#[implements("NFR-142-AC-12")]
+fn add_all_library_tests(recipe: &mut Recipe, package: &str) {
+    add_target_filter(
+        recipe,
+        TestSelector {
+            package: package.to_owned(),
+            target: TestTarget::Library,
+            filter: None,
+            exact: false,
+            skip: Vec::new(),
+            timed: false,
+            threads: None,
+            no_match_is_note: false,
+            features: Vec::new(),
+        },
+    );
 }
 
 fn add_all_it_modules(workspace_root: &Path, package: &str, recipe: &mut Recipe) -> Result<()> {
@@ -4053,6 +4109,7 @@ mod tests {
     }
 
     #[test]
+    #[trace("NFR-142-AC-12")]
     fn a_root_shared_file_runs_every_module_of_each_binary_that_declares_it() {
         let workspace = tempfile::tempdir().expect("a temporary workspace");
         write_files(
@@ -4106,16 +4163,11 @@ mod tests {
         assert_eq!(displays(&child), root_modules);
         assert!(child.notes.is_empty());
 
-        // No binary declares a data file, and a deleted file is not declared.
+        // Unattributed files and deleted files cannot produce a partial green
+        // recipe.
         for path in ["tests/fixtures/data.native", "tests/support/deleted.rs"] {
-            let recipe = plan(workspace.path(), &[path]);
-            assert_eq!(displays(&recipe), root_modules, "{path}");
             assert!(
-                recipe
-                    .notes
-                    .iter()
-                    .any(|note| note
-                        .contains(&format!("no integration-test binary declares {path}"))),
+                plan_paths(workspace.path(), &[path.to_owned()]).is_err(),
                 "{path}"
             );
         }
@@ -4135,10 +4187,7 @@ mod tests {
                     "fsl-analyze/src/lib.rs",
                     "#[cfg(test)]\n#[path = \"../../tests/support/shared.rs\"]\nmod shared;\n",
                 ),
-                (
-                    "fsl-analyze/tests/it/main.rs",
-                    "#[test]\nfn analyze() {}\n",
-                ),
+                ("fsl-analyze/tests/it/main.rs", "#[test]\nfn analyze() {}\n"),
             ],
         );
 
@@ -4153,6 +4202,70 @@ mod tests {
     }
 
     #[test]
+    #[trace("NFR-142-AC-12")]
+    fn analyzer_library_test_helpers_select_the_library_target() {
+        let recipe = plan(workspace_root(), &["fsl-analyze/tests/it/counter.rs"]);
+
+        assert!(recipe.selectors.iter().any(|selector| {
+            selector.package == "fsl-analyze" && selector.target == TestTarget::Library
+        }));
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-12")]
+    fn semantics_support_helpers_select_cross_crate_declaring_binaries() {
+        let recipe = plan(
+            workspace_root(),
+            &["fsl-semantics/tests/support/tc235_k2.rs"],
+        );
+
+        assert!(
+            integration_runs(&recipe, "fsl-eval")
+                .iter()
+                .any(|(target, filter)| target == "it" && filter.contains("witnessed_environment")),
+            "the fsl-eval binary that imports this helper must run: {}",
+            displays(&recipe).join("\n")
+        );
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-12")]
+    fn fsl_bench_integration_root_uses_its_declared_target_and_feature() {
+        let recipe = plan(workspace_root(), &["fsl-bench/tests/it/main.rs"]);
+
+        let selector = recipe
+            .selectors
+            .iter()
+            .find(|selector| selector.package == "fsl-bench")
+            .expect("fsl-bench selector");
+        assert_eq!(
+            selector.target,
+            TestTarget::Integration("property_generators".to_owned())
+        );
+        let metadata: driver::Metadata = serde_json::from_value(serde_json::json!({
+            "packages": [{
+                "name": "fsl-bench",
+                "manifest_path": "/workspace/fsl-bench/Cargo.toml",
+                "dependencies": [],
+                "targets": [{
+                    "name": "property_generators",
+                    "kind": ["test"],
+                    "src_path": "/workspace/fsl-bench/tests/it/main.rs",
+                    "required-features": ["property-generators"]
+                }]
+            }]
+        }))
+        .expect("Cargo metadata fixture");
+        let mut selector = selector.clone();
+        selector.features = target_required_features(&metadata, "fsl-bench", &selector.target);
+        assert_eq!(
+            selector.command(false).join(" "),
+            "test --locked -p fsl-bench --features property-generators --test property_generators -- generators"
+        );
+    }
+
+     #[test]
+    #[trace("NFR-142-AC-12")]
     fn a_live_root_support_file_selects_declaring_binaries_across_packages() {
         let recipe = plan(workspace_root(), &["tests/support/refinement_aux.rs"]);
         for (package, target) in [
