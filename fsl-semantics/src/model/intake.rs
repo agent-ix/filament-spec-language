@@ -749,6 +749,7 @@ impl PackageDocument {
     /// field's, an operation parameter's or an operation result's
     /// multiplicity, in every type, used or not. A multiplicity with no
     /// `upper` declares no maximum.
+    #[implements("FR-506-AC-2")]
     fn check_collection_maxima(&self, bound: u32) -> Result<(), ModelRefusal> {
         let multiplicity_upper = |holder: &Value| {
             holder
@@ -758,22 +759,25 @@ impl PackageDocument {
         };
         let exceeds =
             |holder: &Value| multiplicity_upper(holder).filter(|upper| *upper > u64::from(bound));
-        fn elements<'v>(holder: &'v Value, name: &str) -> Vec<&'v Value> {
+        fn elements<'v>(holder: &'v Value, name: &str) -> impl Iterator<Item = &'v Value> + 'v {
             holder
                 .get(name)
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .collect()
         }
         for declared in elements(&self.tree, "types") {
-            let mut holders = elements(declared, "fields");
-            for operation in elements(declared, "operations") {
-                holders.extend(elements(operation, "params"));
-                holders.extend(operation.get("returns"));
+            for holder in elements(declared, "fields") {
+                if let Some(upper) = exceeds(holder) {
+                    return Err(sequence_maximum_exceeded(bound, upper));
+                }
             }
-            if let Some(upper) = holders.into_iter().find_map(exceeds) {
-                return Err(sequence_maximum_exceeded(bound, upper));
+            for operation in elements(declared, "operations") {
+                for holder in elements(operation, "params").chain(operation.get("returns")) {
+                    if let Some(upper) = exceeds(holder) {
+                        return Err(sequence_maximum_exceeded(bound, upper));
+                    }
+                }
             }
         }
         Ok(())
