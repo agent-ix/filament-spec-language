@@ -29,7 +29,16 @@ pub fn run_at(repo: &std::ffi::OsStr, rev: &str, include_examples: bool) -> Outc
     let tmp_root = std::env::var_os("TMPDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let temp = match tempfile::tempdir_in(&tmp_root) {
+    run_at_in(repo, rev, include_examples, &tmp_root)
+}
+
+fn run_at_in(
+    repo: &std::ffi::OsStr,
+    rev: &str,
+    include_examples: bool,
+    tmp_root: &Path,
+) -> Outcome {
+    let temp = match tempfile::tempdir_in(tmp_root) {
         Ok(temp) => temp,
         Err(error) => {
             return failed(1, format!("cannot create temporary directory: {error}"));
@@ -369,11 +378,19 @@ fn check_patch_paths(
     Ok(())
 }
 
+#[implements("NFR-017-AC-3")]
 fn run_examples(clone: &Path, home: &Path, target: &Path) -> Result<String, String> {
     let temp = clone
         .parent()
         .ok_or_else(|| "clone has no temporary parent".to_owned())?;
     let config = temp.join("config-version");
+    let requests_script = clone.join("examples/config-version/requests.sh");
+    if !requests_script.is_file() {
+        return Err(format!(
+            "documented example script is missing: {}",
+            requests_script.display()
+        ));
+    }
     let output = cargo(
         clone,
         home,
@@ -404,7 +421,9 @@ fn run_examples(clone: &Path, home: &Path, target: &Path) -> Result<String, Stri
     let output = command(
         "sh",
         [
-            "examples/config-version/requests.sh",
+            requests_script
+                .to_str()
+                .ok_or_else(|| "non-UTF8 requests script path".to_owned())?,
             config
                 .join("healthy-parent")
                 .to_str()
@@ -521,6 +540,54 @@ fn failed(step: usize, message: String) -> Outcome {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+    use std::path::PathBuf;
+
+    fn scratch_repo(root: &Path, manifest: &str, lock: &str) -> PathBuf {
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join("src")).expect("repo source directory");
+        std::fs::write(repo.join("Cargo.toml"), manifest).expect("manifest");
+        std::fs::write(repo.join("Cargo.lock"), lock).expect("lockfile");
+        std::fs::write(repo.join("src/lib.rs"), "pub fn fixture() {}\n").expect("library");
+        assert!(command("git", ["init", "--quiet"], Some(&repo))
+            .expect("git init")
+            .status
+            .success());
+        for args in [
+            vec!["config", "user.name", "QSL test"],
+            vec!["config", "user.email", "qsl-test@example.invalid"],
+            vec!["add", "--all"],
+            vec!["commit", "--quiet", "-m", "fixture"],
+        ] {
+            let output = command("git", args, Some(&repo)).expect("git fixture command");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        repo
+    }
+
+    fn base_manifest() -> &'static str {
+        "[package]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+    }
+
+    fn base_lock() -> &'static str {
+        "version = 4\n\n[[package]]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\n"
+    }
+
+    fn assert_tmpdir_empty(path: &Path) {
+        assert_eq!(
+            std::fs::read_dir(path)
+                .expect("gate temp root")
+                .next()
+                .transpose()
+                .expect("read temp root"),
+            None,
+            "gate left entries under {}",
+            path.display()
+        );
+    }
 
     #[test]
     #[trace("TC-1397", "NFR-017-AC-3")]
@@ -570,5 +637,173 @@ mod tests {
             refusal.contains("path dependency outside is outside the clone"),
             "{refusal}"
         );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
+    fn missing_locked_dependency_fails_at_step_three_and_cleans_tmpdir() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let dependency = root.path().join("dependency");
+        std::fs::create_dir_all(dependency.join("src")).expect("dependency source");
+        std::fs::write(
+            dependency.join("Cargo.toml"),
+            "[package]\nname = \"locked-fixture-dependency\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("dependency manifest");
+        std::fs::write(dependency.join("src/lib.rs"), "pub fn fixture() {}\n")
+            .expect("dependency source file");
+        let manifest = format!(
+            "{}\n[dependencies]\nlocked-fixture-dependency = {{ path = {:?} }}\n",
+            base_manifest(),
+            dependency.to_string_lossy()
+        );
+        let repo = scratch_repo(root.path(), &manifest, base_lock());
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", false, &tmpdir);
+
+        assert_eq!(result.code, 1, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("first failing step: 3 (locked workspace build)"),
+            "{}",
+            result.stdout
+        );
+        assert!(result.stdout.contains("--locked"), "{}", result.stdout);
+        assert!(result.stdout.contains("lock"), "{}", result.stdout);
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
+    fn outside_path_dependency_fails_at_step_four_and_cleans_tmpdir() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let outside = root.path().join("outside");
+        std::fs::create_dir_all(outside.join("src")).expect("outside dependency");
+        std::fs::write(
+            outside.join("Cargo.toml"),
+            "[package]\nname = \"outside-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("outside manifest");
+        std::fs::write(outside.join("src/lib.rs"), "pub fn fixture() {}\n")
+            .expect("outside source file");
+        let manifest = format!(
+            "{}\n[dependencies]\noutside-fixture = {{ path = {:?} }}\n",
+            base_manifest(),
+            outside.to_string_lossy()
+        );
+        let lock = format!(
+            "version = 4\n\n[[package]]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\ndependencies = [\n \"outside-fixture\",\n]\n\n[[package]]\nname = \"outside-fixture\"\nversion = \"0.1.0\"\n"
+        );
+        let repo = scratch_repo(root.path(), &manifest, &lock);
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", false, &tmpdir);
+
+        assert_eq!(result.code, 1, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("first failing step: 4 (verify package sources)"),
+            "{}",
+            result.stdout
+        );
+        assert!(
+            result
+                .stdout
+                .contains("path dependency outside-fixture is outside the clone"),
+            "{}",
+            result.stdout
+        );
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
+    fn missing_requests_script_fails_at_step_five_and_cleans_tmpdir() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let repo = scratch_repo(root.path(), base_manifest(), base_lock());
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", true, &tmpdir);
+
+        assert_eq!(result.code, 1, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("first failing step: 5 (run documented examples)"),
+            "{}",
+            result.stdout
+        );
+        assert!(
+            result
+                .stdout
+                .contains("documented example script is missing"),
+            "{}",
+            result.stdout
+        );
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
+    fn ancestor_cargo_config_fails_at_step_one_and_cleans_tmpdir() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let config = root.path().join(".cargo");
+        std::fs::create_dir(&config).expect("ancestor Cargo config directory");
+        std::fs::write(config.join("config.toml"), "[net]\noffline = true\n")
+            .expect("ancestor Cargo config");
+        let repo = scratch_repo(root.path(), base_manifest(), base_lock());
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", false, &tmpdir);
+
+        assert_eq!(result.code, 1, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("first failing step: 1 (clone and reject ambient Cargo configuration)"),
+            "{}",
+            result.stdout
+        );
+        assert!(
+            result.stdout.contains("ambient Cargo configuration"),
+            "{}",
+            result.stdout
+        );
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-4")]
+    fn passing_clean_clone_run_cleans_tmpdir() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let repo = scratch_repo(root.path(), base_manifest(), base_lock());
+
+        let result = run_at_in(repo.as_os_str(), "HEAD", false, &tmpdir);
+
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("step 3 (locked workspace build): passed"),
+            "{}",
+            result.stdout
+        );
+        assert!(
+            result
+                .stdout
+                .contains("step 4 (verify package sources): passed"),
+            "{}",
+            result.stdout
+        );
+        assert_tmpdir_empty(&tmpdir);
     }
 }
