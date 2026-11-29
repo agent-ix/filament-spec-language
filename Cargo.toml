@@ -30,7 +30,7 @@ filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "4304
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
 quire-rs = { git = "https://github.com/agent-ix/quire-rs", tag = "v0.62.3", default-features = false }
 # IR-owned staged identity, operation-member, and model-enum witness joins.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "230d73eb22332e6262337898979a73a1e06fabf8" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "97bc4db0d94fc890ce156233b8894877c2650157" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "73783ce458f9d4bdee20372d1b3f8c7fc04f7487" }
 
