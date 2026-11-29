@@ -1386,13 +1386,7 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
                     )
                 }),
         ),
-        Decision::Undecided(cause) => (
-            "undecided",
-            Some(ItemCause::kind(match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            })),
-        ),
+        Decision::Undecided(cause) => ("undecided", Some(ItemCause::kind(cause.name()))),
     }
 }
 
@@ -1911,13 +1905,7 @@ fn statistical_decision_wire(
             }
             rejected
         }
-        Decision::Undecided(cause) => serde_json::json!({
-            "type": "undecided",
-            "cause": {"type": match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            }}
-        }),
+        Decision::Undecided(cause) => serde_json::json!({"type": "undecided", "cause": cause}),
     })
 }
 
@@ -4213,9 +4201,26 @@ mod tests {
             statistical_verdict_wire(&measured_verdict_for_reader(decision))
                 .expect("the writer produces an FR-410 verdict")
         };
+        for (cause, name) in [
+            (
+                statistical::UndecidedCause::IndifferenceRegion,
+                "indifference-region",
+            ),
+            (
+                statistical::UndecidedCause::UndecidedSuccessor,
+                "undecided-successor",
+            ),
+        ] {
+            assert_eq!(cause.name(), name);
+            assert_eq!(
+                wire_for(Decision::Undecided(cause))["decision"],
+                json!({"type": "undecided", "cause": {"type": name}})
+            );
+        }
         for decision in [
             Decision::Accepted,
             Decision::Rejected,
+            Decision::Undecided(statistical::UndecidedCause::IndifferenceRegion),
             Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor),
         ] {
             let wire = wire_for(decision);

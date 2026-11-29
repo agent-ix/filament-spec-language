@@ -336,7 +336,7 @@ pub enum Decision {
 }
 
 /// Why a completed test is undecided (FR-189).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum UndecidedCause {
     /// The interval straddles the threshold: the true value lies within the
@@ -345,6 +345,16 @@ pub enum UndecidedCause {
     /// A contract conjunction evaluated undecided during a sampled step
     /// (ADR-024 ST-10).
     UndecidedSuccessor,
+}
+
+impl UndecidedCause {
+    /// The cause's wire name, the `type` of its serialized form.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::IndifferenceRegion => "indifference-region",
+            Self::UndecidedSuccessor => "undecided-successor",
+        }
+    }
 }
 
 /// The sample on which a claim evaluated undefined (ADR-024 SV-11): the

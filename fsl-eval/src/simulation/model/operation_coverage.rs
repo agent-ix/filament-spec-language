@@ -179,6 +179,15 @@ enum EntryStatus {
     Uncovered,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum EntryReason {
+    Unreachable,
+    UnreachableWithinBound,
+    NotGenerated,
+    Undetermined,
+}
+
 /// The members of one coverage entry, each omitted when the entry's form has
 /// no use for it.
 #[derive(Deserialize)]
@@ -195,7 +204,7 @@ struct EntryWire {
         default,
         deserialize_with = "fsl_foundation::serde_object::omitted_not_null"
     )]
-    reason: Option<ModelOperationCoverageReasonKind>,
+    reason: Option<EntryReason>,
     #[serde(
         default,
         deserialize_with = "fsl_foundation::serde_object::omitted_not_null"
@@ -269,23 +278,23 @@ impl<'de> Deserialize<'de> for ModelOperationCoverageEntry {
                     Ok(())
                 };
                 let reason = match reason {
-                    ModelOperationCoverageReasonKind::Unreachable => {
+                    EntryReason::Unreachable => {
                         only(&[])?;
                         ModelOperationCoverageReason::Unreachable
                     }
-                    ModelOperationCoverageReasonKind::UnreachableWithinBound => {
+                    EntryReason::UnreachableWithinBound => {
                         only(&["bounds"])?;
                         ModelOperationCoverageReason::UnreachableWithinBound {
                             bounds: wire.bounds.ok_or_else(|| missing("bounds"))?,
                         }
                     }
-                    ModelOperationCoverageReasonKind::NotGenerated => {
+                    EntryReason::NotGenerated => {
                         only(&["enabled_at"])?;
                         ModelOperationCoverageReason::NotGenerated {
                             enabled_at: wire.enabled_at.ok_or_else(|| missing("enabled_at"))?,
                         }
                     }
-                    ModelOperationCoverageReasonKind::Undetermined => {
+                    EntryReason::Undetermined => {
                         only(&["limit", "value", "setting"])?;
                         let limit = wire.limit.ok_or_else(|| missing("limit"))?;
                         let value = wire.value.ok_or_else(|| missing("value"))?;
@@ -334,8 +343,7 @@ pub struct ModelOperationCoverage {
 }
 
 /// Stable grouping key for uncovered-operation summary counts.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ModelOperationCoverageReasonKind {
     /// Reachability was exhaustively disproved.
     Unreachable,
@@ -345,6 +353,39 @@ pub enum ModelOperationCoverageReasonKind {
     NotGenerated,
     /// Reachability exploration stopped before deciding.
     Undetermined,
+}
+
+impl Serialize for ModelOperationCoverageReasonKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(match self {
+            Self::Unreachable => "unreachable",
+            Self::UnreachableWithinBound => "unreachable-within-bound",
+            Self::NotGenerated => "not-generated",
+            Self::Undetermined => "undetermined",
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for ModelOperationCoverageReasonKind {
+    #[ix_trace_rs::string_edge]
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let name = String::deserialize(deserializer)?;
+        match name.as_str() {
+            "unreachable" => Ok(Self::Unreachable),
+            "unreachable-within-bound" => Ok(Self::UnreachableWithinBound),
+            "not-generated" => Ok(Self::NotGenerated),
+            "undetermined" => Ok(Self::Undetermined),
+            other => Err(serde::de::Error::custom(format!(
+                "unknown uncovered reason `{other}`"
+            ))),
+        }
+    }
 }
 
 /// Whether all declared operations were covered by evaluated cases.
@@ -558,5 +599,19 @@ mod tests {
             );
         }
         assert!(serde_json::from_value::<ModelOperationCoverageReasonKind>(json!("lost")).is_err());
+    }
+
+    /// A grouping key is read from a string only: another string is refused
+    /// by name, and the map form of a variant is refused.
+    #[trace("TC-2956", "FR-752-AC-4")]
+    #[test]
+    fn an_uncovered_reason_key_is_read_from_a_string_only() {
+        let unknown = serde_json::from_value::<ModelOperationCoverageReasonKind>(json!("lost"))
+            .expect_err("an unknown reason");
+        assert_eq!(unknown.to_string(), "unknown uncovered reason `lost`");
+        assert!(serde_json::from_value::<ModelOperationCoverageReasonKind>(
+            json!({"unreachable": null})
+        )
+        .is_err());
     }
 }
