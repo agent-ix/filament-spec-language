@@ -24,12 +24,15 @@ use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionUsage, DocumentProvision, ModelSelections, ObservationLimits,
 };
+use ix_trace_rs::implements;
 
 use super::super::model_trace::{behaviour_payload, expansion_stop, replay_refusal, universes};
 use super::super::trace_refusal::{PackageClauseSite, TraceSite};
 use super::super::{ClauseDisposition, ClauseRunReport, ClauseRunUsage, TemporalVerdict};
 use super::{refused, resolve_over_in, with_counterexample, OverObject, TraceInput};
-use crate::model_check::replay::{evaluate_model_trace, ModelTraceEnd, ModelTraceRun};
+use crate::model_check::replay::{
+    claim_instances_for_replay, evaluate_model_trace, ModelTraceEnd, ModelTraceRun,
+};
 
 /// A run the package route reads no verdict for, and why.
 #[derive(Debug)]
@@ -388,6 +391,7 @@ fn finished(
 /// behaviour is re-executed over the model system the package and the
 /// universe snapshots define, and the clause evaluated over the reconstructed
 /// states through the package's evaluator.
+#[implements("FR-330-AC-20")]
 fn run_model(
     request: &PackageSnapshotRequest<'_, '_>,
     clause: &CheckedTemporalClause,
@@ -488,13 +492,16 @@ fn run_model(
         Ok(system) => system,
         Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instance = match system.instances(&clause.over().1) {
-        Ok(instances) => instances
-            .into_iter()
-            .find(|instance| instance.key == over.key),
-        Err(_) => return fault("model-instances-are-listed"),
+    let instances = match claim_instances_for_replay(&system, &clause.over().1) {
+        Ok(instances) => instances,
+        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
     };
-    let Some(instance) = instance else {
+    let Some(instance) = instances
+        .as_slice()
+        .iter()
+        .find(|instance| instance.key == over.key)
+        .cloned()
+    else {
         return stopped(
             refused(
                 "wrong-role-mapping",

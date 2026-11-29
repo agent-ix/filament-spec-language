@@ -190,10 +190,11 @@ fn hyper_bindings(
         .iter()
         .zip(over)
         .map(|(parameter, instance)| {
-            let admitted = system
-                .instances(&ValueType::Reference(parameter.object.clone()))
-                .map_err(|_| refused(ModelTraceRefusal::OverBinding))?;
-            if !admitted.iter().any(|candidate| {
+            let admitted = super::replay::claim_instances_for_replay(
+                system,
+                &ValueType::Reference(parameter.object.clone()),
+            )?;
+            if !admitted.as_slice().iter().any(|candidate| {
                 candidate.population == instance.population && candidate.key == instance.key
             }) {
                 return Err(refused(ModelTraceRefusal::OverBinding));

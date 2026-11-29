@@ -598,6 +598,7 @@ fn rational_bits_limit(
 /// graph does not build (a cycle, a multi-state draw, several initial states or
 /// bindings, another claim form) are `not-yet-implemented`; the rest are the
 /// engine's own faults.
+#[implements("FR-201-AC-87")]
 fn graph_failure(
     error: ExactProbabilityGraphError,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -647,6 +648,17 @@ fn graph_failure(
         ExactProbabilityGraphError::MissingSuccessor
         | ExactProbabilityGraphError::InvalidDigitalKey
         | ExactProbabilityGraphError::ClaimNotBound => broken(),
+        ExactProbabilityGraphError::ClaimIdentity(
+            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+        ) => {
+            let mut detail = serde_json::Map::new();
+            detail.insert(
+                "identity_error".to_owned(),
+                serde_json::Value::String("claim-ordinal-out-of-range".to_owned()),
+            );
+            detail.insert("ordinal".to_owned(), serde_json::Value::from(ordinal));
+            EngineReport::Refused(Refusal::failed_with_detail(BROKEN, detail))
+        }
     }
 }
 

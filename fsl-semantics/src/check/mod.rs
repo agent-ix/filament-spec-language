@@ -194,7 +194,7 @@ mod settings;
 mod source_model;
 pub use source_model::{
     object_types_of_source_rows, package_of_source_rows, source_identity, source_type_node_key,
-    SourceRowObject, SourceRowOperation, SourceRowParameter,
+    SourceRowField, SourceRowObject, SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
 mod plan_value;
@@ -288,7 +288,8 @@ use std::fmt;
 
 pub use check::Scope;
 pub use claims::{
-    ClaimSite, PathGuard, RequirementMap, RequirementRecord, ResultBound, SiteGuard, ValueClaim,
+    ClaimSite, PathConditionView, PathGuard, RequirementMap, RequirementRecord, ResultBound,
+    SiteGuard, SitePathConditionView, ValueClaim,
 };
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
 pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
