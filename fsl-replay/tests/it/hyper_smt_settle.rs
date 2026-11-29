@@ -7,7 +7,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::smt::{Measure, Refusal as SmtRefusal};
 use fsl_replay::{
-    settle_hyper_smt, BoundCovers, Certification, HyperProductIdentity, HyperQueryRequest,
+    settle_hyper_smt, BoundCovers, Certification, Code, HyperProductIdentity, HyperQueryRequest,
     HyperSettleRefusal, HyperSmtOutcome, HyperSmtResult, IncompleteCause, InconclusiveCause,
     ModelCheckLimit, ModelCheckLimits, ProductMember, ProofBasis, ReachedLimit, SettlementBasis,
     SmtEncodingLimits, SmtMethod, TerminalValue,
@@ -511,7 +511,7 @@ fn smt_counterexample_instance_must_match_the_outcome_identity() {
 
 /// A recorded instance over no initial state is refused as an instance
 /// binding, rather than surfacing as an internal replay fault.
-#[trace("TC-1190", "FR-182-AC-12", "FR-183-AC-13")]
+#[trace("TC-1190", "FR-183-AC-13")]
 #[test]
 fn smt_counterexample_over_no_initial_state_is_replay_refused() {
     let world = World::new(&["v"], false, &non_interference("", "")).without_initial_states();
@@ -533,7 +533,7 @@ fn smt_counterexample_over_no_initial_state_is_replay_refused() {
     .expect("the outcome answers the item");
     assert!(matches!(
         record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
     ));
 }
 
