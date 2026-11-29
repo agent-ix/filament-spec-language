@@ -438,6 +438,9 @@ pub enum ProbabilityDocumentError {
     /// (the route, unit, scale, form and targets stay `ObjectiveMismatch`).
     #[error("invalid_runtime_input: probability certificate optimization mismatch")]
     OptimizationMismatch,
+    /// A refuting chain failed the checker's own replay or solve.
+    #[error("probability certificate chain refused: {0:?}")]
+    Chain(ChainRefusal),
     /// A caller byte, row or arithmetic ceiling was reached.
     #[error("probability certificate limit reached: {} ({actual} > {bound})", limit.setting())]
     Limit {
@@ -2377,6 +2380,27 @@ pub fn check_probability_certificate_document_as_with_work_scope(
         &fairness::Control::new(cancel),
         Some(work),
     )
+}
+
+/// Check the refuting chain of an expected-elapsed claim (FR-922 "Behavior"):
+/// the checker rebuilds the chain from the stated delays, solves its value in
+/// exact rationals and requires the stated value to equal it and to violate
+/// the claim's bound. Returns the refuting value.
+///
+/// # Errors
+/// [`ProbabilityDocumentError::Chain`] naming why the chain is refused, or the
+/// admission, limit and cancellation errors of a value certificate.
+#[implements("FR-922-AC-6", "FR-922-AC-7")]
+pub fn check_timed_chain_refutation(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<Rational, ProbabilityDocumentError> {
+    timed::check_chain_refutation(system, claims, item, bytes, limits, cancel, work)
 }
 
 /// Observe actual cyclic reward stages while retaining the caller's real control.

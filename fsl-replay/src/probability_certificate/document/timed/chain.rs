@@ -8,11 +8,7 @@
 //! goal itself, by exact Gaussian elimination, and never reads a value from
 //! the producer. Nothing here calls into the producer's code.
 
-#![cfg_attr(
-    not(test),
-    allow(dead_code, reason = "the chain witness is wired in QSL-3495 step 6.5")
-)]
-
+use crate::probability_certificate::ChainRefusal;
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
@@ -25,21 +21,6 @@ pub(super) struct ChainState {
     pub(super) branches: Vec<(usize, Rational)>,
     /// Whether the state is in the claim's target.
     pub(super) goal: bool,
-}
-
-/// Why a chain was refused.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ChainRefusal {
-    /// A non-goal state's probabilities do not sum to 1, or one is negative.
-    ProbabilitiesDoNotSumToOne,
-    /// A branch names a state the chain does not have.
-    TargetOutOfRange,
-    /// A goal state has branches, or the chain has no initial state.
-    Malformed,
-    /// Some state cannot reach the goal: its expected time is infinite.
-    Improper,
-    /// The solve would exceed the work bound.
-    LimitReached,
 }
 
 fn integer(value: i64) -> Rational {

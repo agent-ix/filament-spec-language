@@ -16,6 +16,7 @@ use serde_json::{json, Value as JsonValue};
 
 mod admission;
 mod chain;
+mod chain_replay;
 mod elapsed;
 mod region;
 mod tail;
@@ -52,6 +53,11 @@ pub(super) fn check(
     let Some(objective) = document.timed.as_ref() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective"));
     };
+    // A refuting chain is evidence against a claim, never a value certificate
+    // for it: it is read only by `check_chain_refutation`.
+    if objective.chain.is_some() {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     // The route the declared table admits for the conditions the checker
@@ -231,6 +237,106 @@ pub(super) fn check(
         accepted.document = Some(bytes.into());
     }
     Ok(checked)
+}
+
+/// Check a refutation document of an expected-elapsed claim: the checker
+/// rebuilds the stated chain, solves its value itself, requires the stated
+/// value to equal it and the value to violate the claim's bound (FR-922-AC-6,
+/// FR-922-AC-7). The refuting value, on success.
+///
+/// # Errors
+/// [`ProbabilityDocumentError::Chain`] naming why the chain is refused;
+/// admission errors as for a value certificate.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-922-AC-6", "FR-922-AC-7")]
+pub(super) fn check_chain_refutation(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<Rational, ProbabilityDocumentError> {
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let mut storage = 0;
+    let document =
+        read_document_profile(bytes, limits, cancel, &mut meter, false, None, &mut storage)?;
+    if &document.identity != item {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
+    let claim = bind_claim(claims, item, cancel)?;
+    let Some(objective) = document.timed.as_ref() else {
+        return Err(ProbabilityDocumentError::MalformedMember("objective"));
+    };
+    let Some(chain) = objective.chain.as_ref() else {
+        return Err(ProbabilityDocumentError::MalformedMember("chain"));
+    };
+    let Some((bound, predicate)) = mean_time_query(claim) else {
+        return Err(ProbabilityDocumentError::Unsupported);
+    };
+    if objective.form != TimedProbabilityForm::ExpectedElapsed
+        || matches!(
+            claim.scheduler,
+            fsl_semantics::check::ProbScheduler::Workload(_)
+        )
+        || !claim.fairness.is_empty()
+        || !document.targets.is_empty()
+        || !document.values.is_empty()
+        || !document.ranking.is_empty()
+        || document.event.is_some()
+        || document.reward.is_some()
+        || document.cyclic_dtmc
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    let timed = TimedSystem::new(system, &claim.subject.alias)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
+    // A chain states exact delays: its scale is the plain FR-196 LCD, with no
+    // region refinement.
+    let scale = certificate_scale(system, &timed, claim, TimedProbabilityRoute::Digital)?;
+    if objective.route != route
+        || objective.unit != timed.source().unit_node
+        || objective.scale != scale
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    let optimization = match bound {
+        Bound::AtLeast(_) => ProbabilityObjective::Minimum,
+        Bound::AtMost(_) => ProbabilityObjective::Maximum,
+    };
+    if document.optimization != optimization {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
+    let binding = claim_binding(system, claim)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        .map(|binding| binding.reference);
+    let value = chain_replay::solve(
+        system,
+        &timed,
+        predicate,
+        binding.as_ref(),
+        chain,
+        limits,
+        cancel,
+        &mut meter,
+    )?;
+    if value != chain.value {
+        return Err(ProbabilityDocumentError::Chain(
+            crate::probability_certificate::ChainRefusal::ValueDiffers,
+        ));
+    }
+    let refutes = match &bound {
+        Bound::AtLeast(threshold) => value < *threshold,
+        Bound::AtMost(threshold) => value > *threshold,
+    };
+    if !refutes {
+        return Err(ProbabilityDocumentError::Chain(
+            crate::probability_certificate::ChainRefusal::DoesNotRefute,
+        ));
+    }
+    Ok(value)
 }
 
 #[allow(clippy::too_many_arguments)]

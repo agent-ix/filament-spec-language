@@ -2852,6 +2852,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
         | ProbabilityDocumentError::IdentityMismatch
         | ProbabilityDocumentError::ObjectiveMismatch
         | ProbabilityDocumentError::OptimizationMismatch
+        | ProbabilityDocumentError::Chain(_)
         | ProbabilityDocumentError::Graph(_) => broken(),
     }
 }

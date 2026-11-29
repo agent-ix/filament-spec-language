@@ -352,3 +352,24 @@ pub(super) fn lock_after_a_step(claims: &str) -> World {
         ),
     )
 }
+
+/// QSL-3469's H4 retry loop (FR-922-AC-6): `attempt` needs `x > 1 ms`, resets
+/// `x`, loses half the time and must run before `x = 2 ms` until delivery
+/// (`late`). One expected attempt delay `t` in (1, 2) ms gives `2t` ms to
+/// delivery: infimum 2 ms, supremum 4 ms, neither attained.
+pub(super) fn retry_loop(claims: &str) -> World {
+    let document = with_lost(
+        &timed_world::document(&["x"], &[("attempt", &["late", "x"])]),
+        "attempt",
+    );
+    model(
+        &document,
+        &format!(
+            "pre Attempt using v on M::Call::attempt {{ not self.late and self.x > 1 ms }}\n\
+             post Attempted using v on M::Call::attempt {{ self.late = not lost and self.x = 0 ms }}\n\
+             random M::Call::attempt(lost) ~ {{ true: 1, false: 1 }};\n\
+             time invariant Wait when {{ not self.late }} {{ self.x < 2 ms }}\n\
+             {claims}"
+        ),
+    )
+}
