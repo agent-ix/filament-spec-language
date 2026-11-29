@@ -17,6 +17,8 @@
 //! the object type's `EffectiveId` exactly as `crate::value::model_query`
 //! does (ADR-013 §8 OQ-C ruling).
 
+use std::sync::Arc;
+
 use filament_checked::key::DeclarationKey;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, SessionLimits};
 use filament_eval::{FamilyOutcome, FamilyResult};
@@ -814,6 +816,114 @@ fn check_postcondition(
             CheckingLimits::default(),
         )
         .unwrap()
+}
+
+/// TC-1121 FR-403-AC-13: checked expressions enter the no_std evaluator
+/// through the same prepared execution seam for ordinary and postcondition
+/// checking, including the postcondition-only outside-value-family fault.
+#[trace("TC-1121", "FR-279-AC-6", "FR-403-AC-13", "FR-401-AC-11")]
+#[test]
+fn checked_expression_is_an_execute_entry_for_both_check_origins() {
+    let scenario = scenario();
+    let package = package_with_size_function(&scenario, 3);
+    let parameters = [("p", ValueType::Population(Some(3)))];
+    let argument = population_argument(&scenario);
+    let environment = population_environment(&scenario);
+    let expression = Expression::call("F".to_owned(), vec![Expression::name("p".to_owned())]);
+    let limits = ExecuteLimits {
+        accounting: SCALAR_UNLIMITED,
+        prepare: fsl_eval::execution::PrepareLimits::default(),
+        session: SessionLimits {
+            live_occurrences: 0,
+            held: 0,
+        },
+    };
+
+    for postcondition in [false, true] {
+        let checked = if postcondition {
+            check_postcondition(&package, &parameters, &expression)
+        } else {
+            check(&package, &parameters, &expression)
+        };
+        let checked = Arc::new(checked);
+        let request = ExecuteRequest {
+            selection: ExecuteSelection::Expression {
+                expression: Arc::clone(&checked),
+                arguments: vec![argument.clone()],
+                environment: environment.clone(),
+            },
+            backend: ExecutionBackendChoice::Interpreter,
+        };
+        let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+            filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+            filament_exact::Cancel::new(),
+        )
+        .expect("supplied run initializes");
+        let through_execute = fsl_eval::execution::execute(
+            &package,
+            &request,
+            &SuppliedBackends::default(),
+            &limits,
+            &mut supplied_run,
+            &filament_exact::Cancel::new(),
+        )
+        .expect("checked expression enters through execute");
+
+        let mut meter = Meter::new(SCALAR_UNLIMITED);
+        let through_package = package
+            .evaluate_with_session_limits(
+                &checked,
+                vec![argument.clone()],
+                &environment,
+                limits.session,
+                &mut meter,
+            )
+            .expect("checked expression evaluates directly");
+        assert!(
+            matches!(
+                &through_package.outcome,
+                FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete))
+                    if incomplete.limit_kind == LimitKind::LiveOccurrences
+                        && incomplete.limit == 0
+            ),
+            "the non-default session bound is active: {:?}",
+            through_package.outcome
+        );
+        assert_eq!(
+            format!("{:?}", through_execute),
+            format!("{:?}", through_package),
+            "the execute and checked-package routes agree"
+        );
+    }
+
+    let postcondition_only = pre(all_instances(ValueType::Reference(scenario.a.clone())));
+    let checked = check_postcondition(&package, &parameters, &postcondition_only);
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Expression {
+            expression: Arc::new(checked),
+            arguments: vec![argument],
+            environment,
+        },
+        backend: ExecutionBackendChoice::Interpreter,
+    };
+    let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        filament_exact::Cancel::new(),
+    )
+    .expect("supplied run initializes");
+    let result = fsl_eval::execution::execute(
+        &package,
+        &request,
+        &SuppliedBackends::default(),
+        &limits,
+        &mut supplied_run,
+        &filament_exact::Cancel::new(),
+    );
+    let Err(CallFailure::Fault(fault)) = result else {
+        panic!("pre(allInstances) outside its value family faults: {result:?}");
+    };
+    assert_eq!(fault.stage(), "filament-eval");
+    assert_eq!(fault.invariant(), "outside-value-family");
 }
 
 /// Like [`check_refusal`], but as an operation's postcondition (via

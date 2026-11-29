@@ -3,8 +3,8 @@
 //! seam, the interpreter backend and `execute`.
 //!
 //! Every backend is an [`ExecutionBackend`]. It prepares the selected
-//! entries from a [`CheckedPackage`], the only input a backend admits, and
-//! the prepared value runs them. An entry a backend cannot run is recorded
+//! functions, clauses or expressions from a [`CheckedPackage`], the only
+//! input a backend admits, and the prepared value runs them. An entry a backend cannot run is recorded
 //! beside the prepared value as unsupported, for that entry only. The
 //! interpreter is the reference: it accepts every entry S6a accepts and runs
 //! S6a, and replay runs only through it.
@@ -59,7 +59,8 @@
 //! FR-106 admitted for it, the inputs of S6a's `evaluate_clause`. `execute`
 //! does not compile, select or admit; `fsl_replay::spine::run_clause` is the
 //! reference pipeline that does and calls `evaluate_clause` itself, so clause
-//! execution has one evaluator and two callers.
+//! execution has one evaluator and two callers. An expression entry takes a
+//! checked expression, its parameter values and its `ObjectEnvironment`.
 //!
 //! `ExecuteLimits` has no `Default`, because `ScalarLimits` has none: the
 //! caller states `accounting` (FR-277 Inputs).
@@ -100,19 +101,22 @@
 //! is that case.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, PrepareLimitReached, PrepareSetting,
     SessionLimits, UnsupportedCause, UnsupportedEntry,
 };
-use filament_exact::{Cancel, CancelCause, ScalarLimits, Value};
+use filament_exact::{Cancel, CancelCause, NodeKey, ScalarLimits, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_package::CheckedPackage;
+use fsl_semantics::check::CheckedExpression;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
+use ix_trace_rs::implements;
 
 use crate::value::{CheckedPackageEvaluation, QualifiedName};
 
@@ -276,34 +280,69 @@ pub enum EntryKind {
     Function,
     /// A checked state clause.
     Clause,
+    /// A checked standalone expression.
+    Expression,
 }
 
-/// One entry to prepare: a checked function or a checked state clause, by
-/// name.
+/// One entry to prepare: a checked function, state clause or expression.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EntrySelection {
-    /// Whether `name` is a function or a clause.
-    pub kind: EntryKind,
-    /// The entry's name.
-    pub name: QualifiedName,
+pub enum EntrySelection {
+    /// A checked function.
+    Function {
+        /// The function's name.
+        name: QualifiedName,
+    },
+    /// A checked state clause.
+    Clause {
+        /// The clause's name.
+        clause: QualifiedName,
+    },
+    /// A checked expression, identified by its root node when the graph
+    /// admits a key for it. Inline expressions without a key are still a
+    /// selectable entry.
+    Expression {
+        /// The checked expression's root node key, if it has one.
+        root: Option<NodeKey>,
+    },
 }
 
 impl EntrySelection {
     /// The checked function `name`.
     #[must_use]
     pub const fn function(name: QualifiedName) -> Self {
-        Self {
-            kind: EntryKind::Function,
-            name,
-        }
+        Self::Function { name }
     }
 
     /// The checked state clause `name`.
     #[must_use]
     pub const fn clause(name: QualifiedName) -> Self {
-        Self {
-            kind: EntryKind::Clause,
-            name,
+        Self::Clause { clause: name }
+    }
+
+    /// The checked expression rooted at `root`, when its graph admits a key.
+    #[must_use]
+    #[implements("FR-279-AC-6")]
+    pub const fn expression(root: Option<NodeKey>) -> Self {
+        Self::Expression { root }
+    }
+
+    /// The kind of selected entry.
+    #[must_use]
+    pub const fn kind(&self) -> EntryKind {
+        match self {
+            Self::Function { .. } => EntryKind::Function,
+            Self::Clause { .. } => EntryKind::Clause,
+            Self::Expression { .. } => EntryKind::Expression,
+        }
+    }
+
+    /// The entry name for named functions and clauses.
+    #[must_use]
+    pub const fn name(&self) -> Option<&QualifiedName> {
+        match self {
+            Self::Function { name } => Some(name),
+            Self::Clause { clause } => Some(clause),
+            Self::Expression { .. } => None,
         }
     }
 }
@@ -364,6 +403,24 @@ pub trait PreparedEntries {
         accounting: &ScalarLimits,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
+
+    /// Evaluate a checked expression over its parameter values and object
+    /// environment, metered by `limits.accounting` and bounded by
+    /// `limits.session`. Backends that prepare the selected expression during
+    /// `prepare` can retain it by its [`EntrySelection::Expression`] root.
+    fn evaluate_expression(
+        &self,
+        _expression: &CheckedExpression,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &CallLimits,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Fault(InternalFault::new(
+            "FR-279",
+            "prepared-backend-implements-expression-entry",
+        )))
+    }
 }
 
 /// An execution backend (ADR-029 EB-1).
@@ -594,6 +651,26 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         }
         evaluated.map(|clause| clause.evaluation)
     }
+
+    #[implements("FR-279-AC-6", "FR-403-AC-13")]
+    fn evaluate_expression(
+        &self,
+        expression: &CheckedExpression,
+        arguments: &[Value],
+        environment: &ObjectEnvironment,
+        limits: &CallLimits,
+        cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
+        self.package
+            .evaluate_execute_expression_with_session_limits(
+                expression,
+                arguments.to_vec(),
+                environment,
+                limits.session,
+                &mut meter,
+            )
+    }
 }
 
 /// What `execute` calls.
@@ -620,6 +697,16 @@ pub enum ExecuteSelection {
         clause: QualifiedName,
         /// The admitted observations.
         input: AdmittedObservations,
+    },
+    /// A checked expression and the values and objects it reads.
+    Expression {
+        /// The checked expression, retained by reference-counted handle so
+        /// requests remain cloneable.
+        expression: Arc<CheckedExpression>,
+        /// Parameter values in the order the expression declares them.
+        arguments: Vec<Value>,
+        /// The object environment the expression reads.
+        environment: ObjectEnvironment,
     },
 }
 
@@ -654,6 +741,7 @@ pub struct ExecuteLimits {
 /// listed the entry unsupported; [`CallFailure::Limit`] when `prepare`
 /// reached a prepare limit; [`CallFailure::Cancelled`] or
 /// [`CallFailure::Fault`] from `prepare` or the run; otherwise the run's.
+#[implements("FR-279-AC-6", "FR-403-AC-13")]
 pub fn execute(
     package: &CheckedPackage,
     request: &ExecuteRequest,
@@ -665,6 +753,9 @@ pub fn execute(
     let entry = match &request.selection {
         ExecuteSelection::Function { name, .. } => EntrySelection::function(name.clone()),
         ExecuteSelection::Clause { clause, .. } => EntrySelection::clause(clause.clone()),
+        ExecuteSelection::Expression { expression, .. } => {
+            EntrySelection::expression(package.graph().node_key(expression.root()).cloned())
+        }
     };
     let interpreter = Interpreter;
     let chosen: &dyn SuppliedBackend = backends
@@ -705,6 +796,20 @@ pub fn execute(
         ExecuteSelection::Clause { clause, input } => {
             prepared.evaluate(clause, input, &limits.accounting, cancel)
         }
+        ExecuteSelection::Expression {
+            expression,
+            arguments,
+            environment,
+        } => prepared.evaluate_expression(
+            expression,
+            arguments,
+            environment,
+            &CallLimits {
+                accounting: limits.accounting,
+                session: limits.session,
+            },
+            cancel,
+        ),
     }
 }
 
