@@ -17,6 +17,7 @@ use fsl_cst::{Limits, ParsedSource, Production};
 use fsl_foundation::source::SourceIdentity;
 use fsl_proptest_policy as prop;
 use ix_trace_rs::trace;
+use logos::Logos;
 use proptest::prelude::*;
 
 const GAPS: &[&str] = &[
@@ -93,23 +94,17 @@ fn significant(parsed: &ParsedSource) -> Vec<Vec<u8>> {
 }
 
 fn lexed_significant(source_text: &str) -> Option<Vec<Vec<u8>>> {
-    let source = fsl_foundation::source::Source::read_typed(
-        identity(),
-        "unit.native",
-        source_text.as_bytes(),
-        Limits::default().source_bytes,
-    )
-    .ok()?;
-    fsl_cst::lexer::recognize(&source, Limits::default())
-        .ok()?
-        .into_iter()
-        .filter(|token| token.kind != fsl_cst::token::Kind::End)
-        .map(|token| {
-            source
-                .slice(token.span)
-                .map(|spelling| spelling.as_bytes().to_vec())
-        })
-        .collect()
+    let mut tokens = Vec::new();
+    for (kind, span) in fsl_cst::token::Kind::lexer(source_text).spanned() {
+        let kind = kind.ok()?;
+        if !matches!(
+            kind,
+            fsl_cst::token::Kind::Comment | fsl_cst::token::Kind::End
+        ) {
+            tokens.push(source_text[span].as_bytes().to_vec());
+        }
+    }
+    Some(tokens)
 }
 
 /// Render a derivation with its layout replaced. `None` when the derivation does not lex.
