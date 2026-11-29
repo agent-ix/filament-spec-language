@@ -3499,9 +3499,19 @@ fn read_contract_clauses(
                     )
                 })?;
             let (artifact, span) = node_span(clause);
+            let identity = clause
+                .get("identity")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    ctx.malformed_in(
+                        &format!("{member}[{position}]"),
+                        format!("clause {clause_id:?} has no identity string"),
+                    )
+                })?;
             Ok(OperationContractClause {
                 operation: operation.clone(),
                 position,
+                clause: declaration_key(&operation.package, identity),
                 language: clause
                     .get("language")
                     .and_then(Value::as_str)

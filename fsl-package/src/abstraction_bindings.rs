@@ -23,7 +23,7 @@ impl PackageAbstractionBindings {
             .resolved_graph()
             .nodes
             .iter()
-            .filter(|node| node.semantic_form.as_ref() == "abstraction_relation")
+            .filter(|node| is_abstraction_relation_form(&node.semantic_form))
         {
             let CheckedTerm::AbstractionRelation {
                 objects,
@@ -69,6 +69,14 @@ impl PackageAbstractionBindings {
     pub fn binds_frame(&self, context: &CheckedNodeId, operation: &str) -> bool {
         self.frames.contains(&(context.clone(), operation.into()))
     }
+}
+
+/// Whether the `semantic_form` word names an abstraction relation: the
+/// admitted graph carries the form as a string, and a node so named whose
+/// body is another term is refused (FR-064's string edge).
+#[ix_trace_rs::string_edge]
+fn is_abstraction_relation_form(semantic_form: &str) -> bool {
+    semantic_form == "abstraction_relation"
 }
 
 /// An admitted abstraction-relation node did not expose its typed term.

@@ -22,7 +22,8 @@ use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, TerminalRecord, TerminalValue,
+    CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, SmtCrossCheckTool,
+    TerminalRecord, TerminalValue,
 };
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::Disposition;
@@ -4419,7 +4420,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
             CrossCheckRun::Absent { tool } => tool,
         });
         if let Some(tool) = tool {
-            if tool != "z3" {
+            if SmtCrossCheckTool::from_name(tool).is_none() {
                 return Err(TemporalSmtOutcomeRefusal::UnexpectedCrossCheckTool {
                     request_index: *index,
                     tool: tool.clone(),
@@ -4685,7 +4686,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
             .first()
             .cloned()
             .unwrap_or_else(|| CrossCheckRun::Absent {
-                tool: "z3".to_owned(),
+                tool: SmtCrossCheckTool::Z3.name().to_owned(),
             });
         record = record.with_cross_check(run).map_err(|refused| {
             if let Some(status) = evidence.non_proof_status() {

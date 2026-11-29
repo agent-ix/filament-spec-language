@@ -10,7 +10,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 #[path = "../../../tests/support/catalog_bound_mutations.rs"]
-mod catalog_bound_mutations;
+pub(crate) mod catalog_bound_mutations;
 use catalog_bound_mutations::catalog_refusal_cases;
 
 const FLOOR_HALF: &str = "language \"ix:native\" edition \"1-draft\";\n\
