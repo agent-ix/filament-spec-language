@@ -670,7 +670,7 @@ pub(super) fn subject(
         reward: None,
     };
     match &claim.form {
-        ProbForm::ExpectedReward { reward, .. } => {
+        ProbForm::ExpectedReward { .. } => {
             if !infinite_trace(claim) {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
@@ -689,14 +689,9 @@ pub(super) fn subject(
                 &mut cx.scope(),
                 expand,
             )?;
-            let objective = reward_admission::reward_objective(
-                system,
-                claim,
-                reward,
-                limits,
-                cancel,
-                &mut cx.storage,
-            )?;
+            let objective = found
+                .objective
+                .ok_or(ProbabilityDocumentError::Unsupported)?;
             Ok(Subject {
                 reward: Some(objective),
                 ..plain(found.graph, Some(found.ranks))

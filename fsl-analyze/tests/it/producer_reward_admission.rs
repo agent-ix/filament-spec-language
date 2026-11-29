@@ -10,6 +10,7 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::IdentityLimits;
 use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits};
+use ix_trace_rs::trace;
 
 /// `Server.level` in `0..=99`: `grow` takes 0 to 99 at cost 3, and with
 /// `back` the server returns from 99 to 0 at cost 1. `scheduler` is the
@@ -99,6 +100,7 @@ fn admit(world: &World, limits: ProbabilityDocumentLimits) -> Result<(), Probabi
 /// subject (acyclic), a workload subject that returns from 99 (cyclic
 /// DTMC, one choice at each live state), and the same model over every
 /// scheduler (cyclic MDP).
+#[trace("FR-1051-AC-26")]
 #[test]
 fn each_reward_profile_admits_its_subject() {
     let cases = [
@@ -113,6 +115,7 @@ fn each_reward_profile_admits_its_subject() {
 
 /// The terminating subject has two states (level 0 and level 99) and one
 /// positive edge, at cost 3.
+#[trace("FR-1051-AC-26")]
 #[test]
 fn the_ceilings_stop_at_the_hand_counted_subject() {
     let world = server("Steady", false, true);
@@ -151,6 +154,7 @@ fn the_ceilings_stop_at_the_hand_counted_subject() {
     );
 }
 
+#[trace("FR-1051-AC-26")]
 #[test]
 fn identity_ceiling_and_cancellation_are_typed_refusals() {
     let world = server("Steady", false, true);

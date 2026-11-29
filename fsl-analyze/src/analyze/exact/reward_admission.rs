@@ -242,7 +242,7 @@ impl Subject<'_, '_> {
         let limits = self.limits;
         poll(self.cancel)?;
         poll(self.cancel)?;
-        let unit = reward_unit(
+        let objective = reward_objective(
             self.system,
             self.claim,
             self.reward,
@@ -250,6 +250,7 @@ impl Subject<'_, '_> {
             self.cancel,
             scope.storage,
         )?;
+        let unit = objective.unit.clone();
         let mut reading = Costs {
             system: self.system,
             binding,
@@ -309,11 +310,12 @@ impl Subject<'_, '_> {
             self.cancel,
         ))?;
         let costs = std::mem::take(&mut reading.costs);
-        match profile {
+        let found = match profile {
             Profile::CyclicMdp => Ok(RewardSubject {
                 graph,
                 ranks: BTreeMap::new(),
                 costs,
+                objective: None,
             }),
             Profile::CyclicDtmc => {
                 let ranks = progress_ranks(&graph, limits, self.cancel, scope)?;
@@ -321,10 +323,15 @@ impl Subject<'_, '_> {
                     graph,
                     ranks,
                     costs,
+                    objective: None,
                 })
             }
             Profile::Acyclic => acyclic_ranks(graph, costs, expand, limits, self.cancel, scope),
-        }
+        };
+        found.map(|found| RewardSubject {
+            objective: Some(objective),
+            ..found
+        })
     }
 }
 
@@ -335,6 +342,8 @@ pub(super) struct RewardSubject {
     pub(super) graph: Graph,
     pub(super) ranks: BTreeMap<Vec<u8>, u64>,
     pub(super) costs: BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
+    /// The claim's reward objective, read and charged once with the graph.
+    pub(super) objective: Option<fsl_replay::ProbabilityRewardObjective>,
 }
 
 /// The reward subject of `claim` under `profile` alone, for the producer's
@@ -942,5 +951,6 @@ fn acyclic_ranks(
         graph,
         ranks,
         costs,
+        objective: None,
     })
 }

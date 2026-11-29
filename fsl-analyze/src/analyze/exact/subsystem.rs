@@ -414,11 +414,9 @@ impl From<ProbabilityDocumentError> for Stop {
     }
 }
 
-/// Poll cancellation and charge one graph step to the candidate meter.
 /// The scheduler objective the claim fixes (FR-198): a workload has one
 /// distribution; every scheduler takes the minimum for `>=` and the maximum
 /// for `<=`.
-#[implements("FR-203-AC-31")]
 fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjective {
     match (scheduler, bound) {
         (ProbScheduler::Workload(_), _) => ProbabilityObjective::Workload,
@@ -433,7 +431,7 @@ fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjec
 /// the accepting stopped states, and for an `until` or `always` event its
 /// failures; an expected reward names its declared reward and unit. The
 /// checker derives the same base from its own graph and compares them.
-#[implements("FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-203-AC-31")]
 #[allow(clippy::too_many_arguments)]
 fn subsystem_base(
     system: &ModelSystem<'_>,
@@ -538,6 +536,7 @@ fn subsystem_base(
     })
 }
 
+/// Poll cancellation and charge one graph step to the candidate meter.
 fn step(budget: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
     if let Some(cause) = budget.cancel.tripped() {
         return Err(ProbabilityDocumentError::Cancelled(cause));

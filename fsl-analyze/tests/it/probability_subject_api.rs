@@ -68,7 +68,7 @@ fn wrong_ordinal(item: &ObligationIdentity) -> ObligationIdentity {
     ObligationIdentity::new(item.node().clone(), None, item.ordinal() + 1)
 }
 
-#[trace("FR-1051-AC-4", "FR-201-AC-1")]
+#[trace("FR-1051-AC-24")]
 #[test]
 fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ordinal() {
     let world = World::new(&prob_world::link(EXACT));
@@ -115,7 +115,7 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
     });
 }
 
-#[trace("FR-1051-AC-4", "FR-201-AC-30")]
+#[trace("FR-1051-AC-24", "FR-201-AC-30")]
 #[test]
 fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     let world = availability();
@@ -185,7 +185,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     });
 }
 
-#[trace("FR-1051-AC-4", "FR-201-AC-47")]
+#[trace("FR-1051-AC-24", "FR-201-AC-47")]
 #[test]
 fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     let world = World::new(&prob_world::link(FAIR));
@@ -232,7 +232,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     });
 }
 
-#[trace("FR-1051-AC-4", "FR-201-AC-42")]
+#[trace("FR-1051-AC-24", "FR-201-AC-42")]
 #[test]
 fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
     let world = mdp_world(">=", "x.phase = 1");
@@ -295,7 +295,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
     });
 }
 
-#[trace("FR-1051-AC-4", "FR-201-AC-35")]
+#[trace("FR-1051-AC-24", "FR-201-AC-35")]
 #[test]
 fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
     let world = World::new(&reward_model(
@@ -353,7 +353,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
     });
 }
 
-#[trace("FR-1051-AC-4", "FR-201-AC-1")]
+#[trace("FR-1051-AC-24")]
 #[test]
 fn reachability_over_no_instances_is_an_unsupported_binding_on_both_routes() {
     let world = World::with_objects(&prob_world::link(EXACT), &[]);

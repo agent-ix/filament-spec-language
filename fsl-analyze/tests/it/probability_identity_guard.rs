@@ -36,13 +36,13 @@ fn actual() -> ObligationIdentity {
     claim_identity(world.claim("Likely")).unwrap()
 }
 
-#[trace("FR-1051-AC-4")]
+#[trace("FR-1051-AC-24")]
 #[test]
 fn the_identity_the_claim_derives_is_accepted() {
     check_as(&actual()).expect("the claim's own identity binds");
 }
 
-#[trace("FR-1051-AC-4")]
+#[trace("FR-1051-AC-24")]
 #[test]
 fn an_identity_with_a_wrong_ordinal_is_refused() {
     let item = actual();
@@ -53,7 +53,7 @@ fn an_identity_with_a_wrong_ordinal_is_refused() {
     );
 }
 
-#[trace("FR-1051-AC-4")]
+#[trace("FR-1051-AC-24")]
 #[test]
 fn an_identity_naming_an_owning_model_is_refused_in_process() {
     let item = actual();

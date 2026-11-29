@@ -542,6 +542,9 @@ part of the fragment:
 | FR-1051-AC-21 | A route admits a form only when the checker derives the admission from the theorem's conditions: for each admission rule, a request outside the theorem is rejected by the check entry with the rule's name, and a request inside it is accepted, on both routes, with expected values written by hand. | Test |
 | FR-1051-AC-22 | `digital_closed_refusal` and the checker's closed-subject rule are one checker-side function that the producer calls and the checker applies: over fixture crates, the check fails, naming the function and both sites, when the producer defines its own refusal of a form that a checker rule also refuses. The FR-243-AC-6 declining of `always possible` and `unique path` under `digital-clocks` is carried by the timed consolidation (cons-timed), not by this criterion. | Test |
 | FR-1051-AC-23 | The arch-lint check's data records a call-site count for each exception entry; the check fails, naming the entry and both counts, when the number of call sites on the repository differs from the recorded count (a rise, or a fall the count does not follow), and fails as stale when an entry's count is zero. | Test |
+| FR-1051-AC-24 | On the source route (`from_checked`) and the package route (`from_package`), each check entry reached through `ProbabilityCheckSubject` gives the result its own rule states for the fixture's claim; an entry given a claim identity whose ordinal, node or owning model differs from the checked claim's, or a claim list other than the one the subject's system was built from, refuses it as an identity mismatch (`ClaimNotBound` on the reachability entry) and never checks the certificate over the subject. | Test |
+| FR-1051-AC-25 | For each member of an EN-5 certificate the checker derives with its own code (the objective's strictness, threshold, level and optimization, the ranks, the values, the binding reference and monitor context of every key, and the fairness records), a certificate the analyzer wrote, changed in that one member consistently in every row and key, is refused or rejected by the in-process check entry with the rule FR-201 or `ProbabilityDocumentError` names for it. | Test |
+| FR-1051-AC-26 | The producer's own subject readings (the expected-reward subject admission and the acyclicity reading) admit the fixture subjects with the profile written from their declarations, stop at the hand-counted state, edge and scalar ceilings with the typed limit, and refuse an identity ceiling and a cancellation with their typed causes. | Test |
 
 ## Status
 
@@ -554,7 +557,9 @@ Routes table; the routes marked "not yet" still carry hand-derived truth in
 the corpus, and the five timed, region and hyper reference procedures with
 their seeds and AC-16 route coverage are QSL-3550, a later commit of the
 block. AC-20 to AC-22 are PLANNED: route parity and admission (this block).
-AC-23, the call-site count of the exception rows, is implemented.
+AC-23, the call-site count of the exception rows, is implemented. AC-24 to
+AC-26, the runtime checks of the checker subject and of the producer's own
+derivations (QSL-3501), are implemented.
 
 The exception rows record the sharing on origin/main as of this requirement.
 The first QSL-3501 group is built: P-1, P-2's untimed key builders, P-3, P-4,

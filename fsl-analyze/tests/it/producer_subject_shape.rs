@@ -10,6 +10,7 @@ use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbLimits, ProbabilityDocumentError, ProbabilityDocumentLimit,
 };
+use ix_trace_rs::trace;
 
 const LINK_CLAIM: &str = "probabilistic Likely using ev on M over (m: M::Msg) under every scheduler on origin { probability >= 0.95 [ eventually[0,2] holds(m.delivered) ] }\n";
 
@@ -46,6 +47,7 @@ fn read(
     acyclic_model_graph_with_identity(&system, limits, cancel, identity)
 }
 
+#[trace("FR-1051-AC-26")]
 #[test]
 fn a_terminating_subject_reads_acyclic_and_a_self_loop_cyclic() {
     let cancel = Cancel::new();
@@ -63,6 +65,7 @@ fn a_terminating_subject_reads_acyclic_and_a_self_loop_cyclic() {
     );
 }
 
+#[trace("FR-1051-AC-26")]
 #[test]
 fn the_state_and_edge_ceilings_stop_at_the_hand_counted_graph() {
     let cancel = Cancel::new();
@@ -88,6 +91,7 @@ fn the_state_and_edge_ceilings_stop_at_the_hand_counted_graph() {
     );
 }
 
+#[trace("FR-1051-AC-26")]
 #[test]
 fn identity_ceiling_undecided_successor_and_cancellation_are_typed_refusals() {
     let cancel = Cancel::new();

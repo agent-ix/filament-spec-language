@@ -555,7 +555,7 @@ fn source_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_s
     );
 }
 
-#[trace("TC-636")]
+#[trace("TC-636", "FR-1051-AC-24")]
 #[test]
 fn subject_refuses_the_claims_of_another_package_with_the_same_node() {
     let world = world_with(UNLIKELY);

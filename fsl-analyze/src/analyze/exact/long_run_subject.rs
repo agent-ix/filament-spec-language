@@ -14,7 +14,6 @@ use fsl_replay::{
 use fsl_semantics::check::{
     CheckedProbabilisticClaim, ProbForm, TemporalProfile, Weighting, Workload,
 };
-use ix_trace_rs::implements;
 
 /// The admitted subject of a long-run claim.
 pub struct LongRunSubject<'a> {
@@ -38,7 +37,6 @@ pub struct LongRunSubject<'a> {
 /// subject, delay weighting, or a fair weighted claim under every
 /// scheduler); the binding's or workload's refusal; the fairness records'
 /// or reward unit's refusal; or the cancellation cause.
-#[implements("FR-199-AC-6")]
 pub fn long_run_subject<'a>(
     system: &ModelSystem<'a>,
     claim: &CheckedProbabilisticClaim,

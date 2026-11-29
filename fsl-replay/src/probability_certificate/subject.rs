@@ -18,7 +18,6 @@ use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     AdmissionFailure, DocumentProvision, DocumentRef, ObservationLimits,
 };
-use ix_trace_rs::implements;
 
 use super::{
     bind_claim, instancing_outcome, CertificateRole, ExactProbabilityCertificate,
@@ -164,7 +163,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The admission failure of the state or model.
-    #[implements("FR-1051-AC-4")]
     pub fn from_checked(
         package: &'p CheckedPackage,
         input: ProbabilitySubjectInput<'p>,
@@ -178,7 +176,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The admission failure of the state or model.
-    #[implements("FR-1051-AC-4")]
     pub fn from_package(
         owner: &'p PackageModelInput<'p>,
         input: ProbabilitySubjectInput<'p>,
@@ -191,7 +188,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-201-AC-1")]
     pub fn check_document(
         &self,
         claims: Claims<'_>,
@@ -214,7 +210,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-1042-AC-1")]
     pub fn check_document_as(
         &self,
         claims: Claims<'_>,
@@ -239,7 +234,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-1042-AC-1")]
     #[allow(clippy::too_many_arguments)]
     pub fn check_document_as_with_work_scope(
         &self,
@@ -268,7 +262,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// `ClaimNotBound` for another claim list; the graph refusals.
-    #[implements("FR-201-AC-1")]
     pub fn check_exact_reachability(
         &self,
         claims: Claims<'_>,
@@ -295,7 +288,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// As [`super::document::timed_certificate_route`].
-    #[implements("FR-921-AC-5")]
     #[cfg(feature = "test-support")]
     pub fn timed_certificate_route(
         &self,
@@ -310,7 +302,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-201-AC-47")]
     #[cfg(feature = "test-support")]
     pub fn check_bounded_fair_observing(
         &self,
@@ -336,7 +327,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-201-AC-47")]
     #[cfg(feature = "test-support")]
     pub fn check_cyclic_reward_observing(
         &self,
@@ -362,7 +352,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-201-AC-47")]
     #[cfg(feature = "test-support")]
     pub fn check_long_run_observing(
         &self,
@@ -388,7 +377,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-201-AC-47")]
     #[cfg(feature = "test-support")]
     pub fn check_long_run_with_identity(
         &self,
@@ -414,7 +402,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-201-AC-47")]
     #[cfg(feature = "test-support")]
     pub fn check_cyclic_mdp_observing(
         &self,
@@ -440,7 +427,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-201-AC-47")]
     #[cfg(feature = "test-support")]
     pub fn check_cyclic_mdp_with_identity(
         &self,
@@ -466,7 +452,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-201-AC-85")]
     pub fn replay_on_each_witness(
         &self,
         claims: Claims<'_>,
@@ -491,7 +476,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The checker's document refusals.
-    #[implements("FR-201-AC-85")]
     #[allow(clippy::too_many_arguments)]
     pub fn replay_on_each_witness_with_work_scope(
         &self,
@@ -521,7 +505,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The witness refusals.
-    #[implements("FR-201-AC-47")]
     pub fn replay_witness(
         &self,
         item: &ObligationIdentity,
@@ -536,7 +519,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The witness refusals.
-    #[implements("FR-201-AC-47")]
     pub fn replay_witness_with_work_scope(
         &self,
         item: &ObligationIdentity,
@@ -561,7 +543,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The witness refusals.
-    #[implements("FR-201-AC-47")]
     #[cfg(feature = "test-support")]
     pub fn replay_witness_observing(
         &self,
@@ -586,7 +567,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The witness refusals.
-    #[implements("FR-201-AC-47")]
     pub fn replay_undefined(
         &self,
         item: &ObligationIdentity,
@@ -601,7 +581,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The witness refusals.
-    #[implements("FR-201-AC-47")]
     pub fn replay_undefined_with_work_scope(
         &self,
         item: &ObligationIdentity,
@@ -628,7 +607,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
     /// # Errors
     /// `IdentityMismatch` for another claim list; the claim does not bind, or
     /// the run stopped.
-    #[implements("FR-201-AC-85")]
     pub fn instancing(
         &self,
         claims: Claims<'_>,
@@ -647,7 +625,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
 mod tests {
     use super::PhaseProbe;
     use filament_exact::{Cancel, CancelCause};
-    use ix_trace_rs::trace;
 
     const ADMISSION: u8 = 0;
     const MEMBERSHIP: u8 = 1;
@@ -656,7 +633,6 @@ mod tests {
     /// A probe that stops only at an occurrence after a prior phase: the
     /// arithmetic phase seen before membership does not stop it, the one
     /// after does, and the stop carries the named cause.
-    #[trace("FR-1051-AC-4")]
     #[test]
     fn stopping_after_stops_only_at_the_phase_that_follows_the_prior_phase() {
         let cancel = Cancel::new();
@@ -677,7 +653,6 @@ mod tests {
     }
 
     /// `stopping_at` stops at the first occurrence of its phase.
-    #[trace("FR-1051-AC-4")]
     #[test]
     fn stopping_at_stops_at_the_first_occurrence() {
         let cancel = Cancel::new();

@@ -4363,7 +4363,10 @@ fn replay_produced_witness(
 /// request is over neither.
 ///
 /// The build polls `cancel` as the producer's own admission does, and the
-/// caller settles its failure as it settles that admission's.
+/// caller settles its failure as it settles that admission's. Like that
+/// admission (`ModelSystem::new_with_cancel` at the same call sites), it runs
+/// on its own meter, not on the item's work scope, so the item's work total
+/// is the one the producer's product, production and replay charge.
 pub(super) fn check_subject<'p>(
     simulation: &ModelSimulationRequest<'p>,
     cancel: &Cancel,

@@ -13,7 +13,7 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_foundation::IdentityLimits;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    ExactProbabilityGraphError, ExactProbabilityValue, FairnessRecord, LongRunOptimization,
+    ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization,
     LongRunProbabilityComponent, LongRunProbabilityDocument, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
     ProbabilityProductKey, WeightedLongRunProbabilityDocument,

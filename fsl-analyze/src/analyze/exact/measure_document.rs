@@ -24,8 +24,8 @@ use fsl_eval::simulation::EncodingRefusal;
 use fsl_foundation::IdentityLimits;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    assemble_measure_probability_document, ExactProbabilityCertificate, FairnessRecord,
-    MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument, ProbabilityDocumentError,
+    assemble_measure_probability_document, ExactProbabilityCertificate, MeasureObjective,
+    MeasurePayoffKind, MeasureProbabilityDocument, ProbabilityDocumentError,
     ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityObjective,
     ProbabilityProductKey, ProbabilityRewardObjective,
 };

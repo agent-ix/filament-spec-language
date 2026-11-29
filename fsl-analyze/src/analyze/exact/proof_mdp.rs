@@ -144,7 +144,7 @@ fn subject(
     poll(cx.cancel)?;
     let binding = super::claim_subject::claim_binding(system, claim)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
-    if let ProbForm::ExpectedReward { bound, reward, .. } = &claim.form {
+    if let ProbForm::ExpectedReward { bound, .. } = &claim.form {
         if !matches!(claim.scheduler, ProbScheduler::Every)
             || !claim.fairness.is_empty()
             || !infinite_trace(claim)
@@ -163,14 +163,9 @@ fn subject(
             &mut cx.scope(),
             None,
         )?;
-        let objective = reward_admission::reward_objective(
-            system,
-            claim,
-            reward,
-            limits,
-            cancel,
-            &mut cx.storage,
-        )?;
+        let objective = found
+            .objective
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
         return Ok(Found {
             graph: found.graph,
             optimization: claim_optimization(&claim.scheduler, bound),
@@ -254,7 +249,10 @@ fn subject(
             workload: None,
             stop_at_target: true,
             full: true,
-            capture: mode.fair,
+            // Only a fair minimum reads the captured states (its zero
+            // states); a fair maximum stores none.
+            capture: mode.fair
+                && claim_optimization(&claim.scheduler, bound) == ProbabilityObjective::Minimum,
             expand: None,
         },
         cx,

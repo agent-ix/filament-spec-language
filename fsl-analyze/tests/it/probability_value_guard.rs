@@ -61,7 +61,7 @@ fn row_with<'a>(rows: &'a mut [Value], value: &Value) -> &'a mut Value {
 /// when the mass of `M < c` stays below the level, so the comparison is
 /// `lt`). A document whose strictness is flipped, whose threshold `c` or
 /// whose level is changed states another objective and is refused.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn a_flipped_strictness_or_a_changed_threshold_of_the_objective_is_refused() {
     let world = link();
@@ -88,7 +88,7 @@ fn a_flipped_strictness_or_a_changed_threshold_of_the_objective_is_refused() {
 /// minimum for a `>=` bound (FR-201); a document stating the maximum is
 /// refused, and so is a workload claim's document stating a scheduler
 /// optimization.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn a_changed_optimization_of_the_objective_is_refused() {
     let world = link();
@@ -109,7 +109,7 @@ fn a_changed_optimization_of_the_objective_is_refused() {
 /// rank 2 and the state after one loss rank 1. The start's rank lowered by
 /// one makes no progress over its successor and is rejected `RankBroken` at
 /// the start.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn a_rank_lowered_by_one_is_rejected_at_its_state() {
     let world = link();
@@ -151,7 +151,7 @@ fn a_rank_lowered_by_one_is_rejected_at_its_state() {
 /// 1. A numerator of `99/100` still meets the threshold `9/10` but not the
 /// start's equation, and is rejected `InequalityFails` at the start's
 /// numerator.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn an_on_each_value_changed_is_rejected_at_its_part() {
     let world = link();
@@ -178,7 +178,7 @@ fn an_on_each_value_changed_is_rejected_at_its_part() {
 /// FR-196: each product key names the claim's `over` binding, `m`. A
 /// document naming `n` in every key, targets included, is consistent with
 /// itself but names targets the checker's own binding does not reach.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn a_binding_reference_changed_in_every_key_is_refused() {
     let world = link();
@@ -196,7 +196,7 @@ fn a_binding_reference_changed_in_every_key_is_refused() {
 /// activation and the instance each parameter is bound to, `m`. A document
 /// whose every monitor key binds the parameter to `n` is refused as the
 /// binding reference is.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn a_monitor_context_key_changed_in_every_key_is_refused() {
     fn rebind(value: &mut Value, count: &std::cell::Cell<usize>) {
@@ -260,7 +260,7 @@ fn fairness_records_are_rederived(world: &World, name: &str, profile: &str) {
 
 /// `bounded-fair-eventual/v1`: two records, weak `send_a` and strong each
 /// `send_b`.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn a_bounded_fair_record_dropped_or_altered_is_refused() {
     fairness_records_are_rederived(&link(), "BoundedFair", "bounded-fair-eventual/v1");
@@ -268,7 +268,7 @@ fn a_bounded_fair_record_dropped_or_altered_is_refused() {
 
 /// `cyclic-mdp-fair-eventual/v1`: strong fairness to `go` from the waiting
 /// state.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn a_cyclic_mdp_fair_record_dropped_or_altered_is_refused() {
     let world = World::new(&prob_world::fair_bounds_w(
@@ -278,7 +278,7 @@ fn a_cyclic_mdp_fair_record_dropped_or_altered_is_refused() {
 }
 
 /// `dtmc-long-run/v1` under every scheduler: strong fairness to `flip`.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn a_long_run_fair_record_dropped_or_altered_is_refused() {
     let world = World::new(&prob_world::process(
@@ -291,7 +291,7 @@ fn a_long_run_fair_record_dropped_or_altered_is_refused() {
 /// set belongs to `every scheduler` and the unweighted form), under a
 /// workload or every scheduler: a document of each that carries one record
 /// is refused as outside the profile.
-#[trace("FR-1051")]
+#[trace("FR-1051-AC-25")]
 #[test]
 fn a_fairness_record_added_to_a_weighted_long_run_document_is_refused() {
     let fair = World::new(&prob_world::process(
