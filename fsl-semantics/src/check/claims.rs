@@ -238,7 +238,7 @@ impl<T> SharedPath<T> {
         Self { tail, len }
     }
 
-    fn iter<'a>(&'a self) -> std::vec::IntoIter<&'a T> {
+    fn iter(&self) -> std::vec::IntoIter<&T> {
         let mut values = Vec::with_capacity(self.len);
         let mut node = self.tail.as_deref();
         while let Some(current) = node {
@@ -311,7 +311,7 @@ impl PartialEq for PathConditionView<'_> {
     }
 }
 
-impl<'a, 'b> PartialEq<PathConditionView<'a>> for &'b [PathGuard] {
+impl<'a> PartialEq<PathConditionView<'a>> for &[PathGuard] {
     fn eq(&self, other: &PathConditionView<'a>) -> bool {
         self.iter().eq(other.iter())
     }
