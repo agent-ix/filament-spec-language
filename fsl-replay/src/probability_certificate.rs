@@ -685,6 +685,8 @@ pub enum ExactProbabilityGraphError {
     UnsupportedBinding,
     /// No unique checked claim has the requested complete obligation identity.
     ClaimNotBound,
+    /// A checked claim's occurrence ordinal exceeds O-09's `u32` field.
+    ClaimIdentity(fsl_package::ObligationIdentityError),
     /// The bound claim is not an unbounded `eventually` reachability claim,
     /// the only form this bounded slice checks.
     UnsupportedClaimForm,
@@ -1338,7 +1340,9 @@ pub(crate) fn check_claim_exact_reachability(
 ///
 /// # Errors
 ///
-/// Returns `ClaimNotBound` for an unassembled claim or an unrepresentable ordinal.
+/// Returns `ClaimNotBound` for an unassembled claim, or the typed identity
+/// error when the occurrence ordinal cannot be represented.
+#[implements("FR-201-AC-87")]
 pub fn probabilistic_claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
@@ -1348,8 +1352,12 @@ pub fn probabilistic_claim_identity(
     // The checker derives the identity with its own code (FR-282): the
     // claim's node and ordinal, no owning model, and a typed refusal for an
     // ordinal that does not fit.
-    let ordinal = u32::try_from(occurrence.origin().ordinal())
-        .map_err(|_| ExactProbabilityGraphError::ClaimNotBound)?;
+    let ordinal = occurrence.origin().ordinal();
+    let ordinal = u32::try_from(ordinal).map_err(|_| {
+        ExactProbabilityGraphError::ClaimIdentity(
+            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+        )
+    })?;
     Ok(ObligationIdentity::new(
         occurrence.node().clone(),
         None,

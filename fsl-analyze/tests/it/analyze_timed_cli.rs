@@ -359,10 +359,10 @@ fn a_timed_state_graph_claim_is_decided_from_a_package_selection() {
     let items = json!([{"claim": "Reaches"}]);
     let source_path = request_over(
         &ws,
-        &rpc_unit(
+        &direct_package_milliseconds(rpc_unit(
             4,
             "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
-        ),
+        )),
         &crate::zone_search::rpc_document(),
         &[rpc_snapshot()],
         json!({"items": items.clone()}),
@@ -445,8 +445,11 @@ fn package_retx_elapsed_quantile_matches_source_route() {
 }
 
 /// FR-940-AC-39, TC-633: fair timed Retx keeps package/source parity at the
-/// current typed-incomplete boundary. QSL-3496 adds region fairness support
-/// that will replace this current-parity expectation with the exact verdict.
+/// current typed-incomplete boundary: the required region MDP is not built,
+/// so both routes settle `incomplete` with FSpec FR-331's
+/// `route-unavailable{reason: region-mdp}` (FSpec FR-331-AC-74). QSL-3496
+/// adds region fairness support that will replace this current-parity
+/// expectation with the exact verdict.
 #[trace("FR-940-AC-39", "TC-633")]
 #[test]
 fn package_retx_fair_mean_time_matches_source_route() {
@@ -535,13 +538,13 @@ fn package_retx_claim_matches_source_route(
     if expected_label == "incomplete" {
         assert_eq!(
             source_item["record"]["cause"]["kind"],
-            "bounded-search-incomplete",
+            "route-unavailable",
             "{}",
             source.document()
         );
         assert_eq!(
             source_item["record"]["cause"]["reason"],
-            "unresolved-dynamics",
+            "region-mdp",
             "{}",
             source.document()
         );
@@ -569,13 +572,13 @@ fn package_retx_claim_matches_source_route(
     if expected_label == "incomplete" {
         assert_eq!(
             package_item["record"]["cause"]["kind"],
-            "bounded-search-incomplete",
+            "route-unavailable",
             "{}",
             package.document()
         );
         assert_eq!(
             package_item["record"]["cause"]["reason"],
-            "unresolved-dynamics",
+            "region-mdp",
             "{}",
             package.document()
         );
