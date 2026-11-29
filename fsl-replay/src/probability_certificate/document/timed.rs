@@ -2172,6 +2172,10 @@ struct RegionState {
     elapsed: u64,
     phase: Phase,
     tail: DigitalTail,
+    /// At a tie decision state (FR-204 "Ties under every scheduler"), the
+    /// tied identities not yet applied that are still enabled; empty
+    /// elsewhere.
+    tied: Vec<fsl_eval::simulation::model::ScheduledIdentity>,
 }
 
 #[allow(
@@ -2213,6 +2217,7 @@ fn enumerate_digital_deadline(
         elapsed,
         phase,
         tail: DigitalTail::Running,
+        tied: Vec::new(),
     };
     let first_key = digital_key(system, timed, binding, &first, &caps, key_scale, deadline)?;
     reserve_storage(
@@ -2301,6 +2306,40 @@ fn enumerate_digital_deadline(
             | Phase::Active
             | Phase::Bounded(_)
             | Phase::NestedBounded(_, _) => {}
+        }
+        if !current.tied.is_empty() {
+            let (choices, admitted_edges) = digital_tie_choices(
+                system,
+                timed,
+                claim,
+                watch,
+                binding,
+                &current,
+                &caps,
+                key_scale,
+                deadline,
+                limits,
+                cancel,
+                meter,
+                storage,
+                &mut reached,
+                &mut pending,
+            )?;
+            edges = edges.saturating_add(admitted_edges);
+            if choices.is_empty() {
+                return Err(ProbabilityDocumentError::Malformed);
+            }
+            insert_checker_state(
+                key,
+                CheckerState {
+                    terminal: None,
+                    choices,
+                },
+                &mut states,
+                storage,
+                limits,
+            )?;
+            continue;
         }
         if current.tail != DigitalTail::Running {
             let mut choices = Vec::new();
@@ -2618,6 +2657,7 @@ fn enumerate_digital_deadline(
                     elapsed,
                     phase,
                     tail: DigitalTail::Running,
+                    tied: Vec::new(),
                 };
                 let target = digital_key(
                     system,
@@ -2723,6 +2763,7 @@ fn enumerate_region_deadline(
         elapsed,
         phase,
         tail: DigitalTail::Running,
+        tied: Vec::new(),
     };
     let first_key = region_key(
         system,
@@ -2916,6 +2957,7 @@ fn enumerate_region_deadline(
                     elapsed,
                     phase,
                     tail: DigitalTail::IdleReady,
+                    tied: Vec::new(),
                 };
                 let target = region_key(
                     system,
@@ -3039,6 +3081,7 @@ fn enumerate_region_deadline(
                     elapsed,
                     phase,
                     tail: DigitalTail::Running,
+                    tied: Vec::new(),
                 };
                 let target = region_key(
                     system,
@@ -3624,7 +3667,8 @@ fn digital_key(
         tail: state.tail,
         monitor,
         accumulator: None,
-        pending: None,
+        pending: crate::probability_certificate::tied_pending_member(system, &state.tied)
+            .map_err(ProbabilityDocumentError::Graph)?,
         elapsed: measure.map(|(_, value)| (deadline, value)),
     })
     .map_err(ProbabilityDocumentError::Graph)
@@ -3679,6 +3723,7 @@ fn next_digital_delay(
             elapsed,
             phase,
             tail: current.tail,
+            tied: Vec::new(),
         };
         let key = digital_key(system, timed, binding, &reached, caps, scale, deadline)?;
         if key != current_key {
@@ -3760,6 +3805,7 @@ fn idle_delayed_state(
         elapsed,
         phase,
         tail: DigitalTail::IdleDelayed,
+        tied: Vec::new(),
     }))
 }
 
@@ -4090,9 +4136,9 @@ type GivenRacer = (
 /// The one choice of a race among two or more given identities under every
 /// scheduler (FR-204 "The every-scheduler race"): every combination of the
 /// racers' conditioned draws is an edge of it with the product of their
-/// probabilities, and the one racer drawing the least delay fires after that
-/// delay. A combination whose least delay two or more identities draw is a
-/// tie, whose decision states this checker does not build yet; it refuses.
+/// probabilities. The one racer drawing the least delay fires after that
+/// delay; when two or more draw it, the edge ends at the tie decision state
+/// after the delay, whose picks [`digital_tie_choices`] builds.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-29")]
 fn digital_every_scheduler_race(
@@ -4138,28 +4184,27 @@ fn digital_every_scheduler_race(
     loop {
         charge_work(meter, cancel, 1)?;
         let mut probability = one();
-        let mut least: Option<(u64, usize)> = None;
-        let mut tied = false;
+        let mut least: Option<u64> = None;
         for (racer, (_, draws)) in racers.iter().enumerate() {
             let (ticks, weight, _) = draws
                 .get(draw[racer])
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             probability = probability.mul(weight);
-            match least {
-                Some((best, _)) if *ticks > best => {}
-                Some((best, _)) if *ticks == best => tied = true,
-                _ => {
-                    least = Some((*ticks, racer));
-                    tied = false;
-                }
-            }
+            least = Some(least.map_or(*ticks, |best| best.min(*ticks)));
         }
-        let (_, winner) = least.ok_or(ProbabilityDocumentError::Malformed)?;
-        if tied {
+        let least = least.ok_or(ProbabilityDocumentError::Malformed)?;
+        let winners: Vec<usize> = (0..racers.len())
+            .filter(|racer| racers[*racer].1[draw[*racer]].0 == least)
+            .collect();
+        let first = *winners.first().ok_or(ProbabilityDocumentError::Malformed)?;
+        let (_, _, delayed) = &racers[first].1[draw[first]];
+        let free_enabled = !delayed.phase.decided()
+            && digital_enabled_actions(system, timed, &delayed.timed, claim, cancel)?
+                .iter()
+                .any(|candidate| discrete_delay(system, &candidate.identity.operation).is_none());
+        if free_enabled {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        let (identity, draws) = &racers[winner];
-        let (_, _, delayed) = &draws[draw[winner]];
         if delayed.phase.decided() {
             add(
                 &mut choice,
@@ -4170,17 +4215,7 @@ fn digital_every_scheduler_race(
                 storage,
             )?;
             edges = edges.saturating_add(1);
-        } else {
-            let free_enabled =
-                digital_enabled_actions(system, timed, &delayed.timed, claim, cancel)?
-                    .iter()
-                    .any(|candidate| {
-                        candidate.identity != *identity
-                            && discrete_delay(system, &candidate.identity.operation).is_none()
-                    });
-            if free_enabled {
-                return Err(ProbabilityDocumentError::Unsupported);
-            }
+        } else if let [winner] = winners.as_slice() {
             for (branch, state) in digital_fire_chain(
                 system,
                 timed,
@@ -4188,7 +4223,7 @@ fn digital_every_scheduler_race(
                 watch,
                 binding,
                 delayed,
-                std::slice::from_ref(identity),
+                std::slice::from_ref(&racers[*winner].0),
                 caps,
                 scale,
                 deadline,
@@ -4204,6 +4239,25 @@ fn digital_every_scheduler_race(
                 )?;
                 edges = edges.saturating_add(1);
             }
+        } else {
+            // A tie: the delay is taken once and the scheduler picks the tied
+            // identities one at a time at the tie decision state.
+            let decision = RegionState {
+                tied: winners
+                    .iter()
+                    .map(|racer| racers[*racer].0.clone())
+                    .collect(),
+                ..delayed.clone()
+            };
+            add(
+                &mut choice,
+                decision,
+                probability,
+                reached,
+                pending,
+                storage,
+            )?;
+            edges = edges.saturating_add(1);
         }
         let Some(position) =
             (0..racers.len()).find(|racer| draw[*racer].saturating_add(1) < racers[*racer].1.len())
@@ -4214,6 +4268,98 @@ fn digital_every_scheduler_race(
         draw[..position].iter_mut().for_each(|index| *index = 0);
     }
     Ok((choice, edges))
+}
+
+/// The scheduler's picks at the tie decision state `current` (FR-204 "Ties
+/// under every scheduler"): one choice per tied identity still enabled there,
+/// which applies that identity alone, with each of its draws, at the same
+/// instant. The state each draw reaches is a position, and is again a tie
+/// decision state over the tied identities not yet applied that are still
+/// enabled there, or a running state when none is.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-30")]
+fn digital_tie_choices(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    watch: &Watch<'_>,
+    binding: Option<&filament_exact::ObjectReference>,
+    current: &RegionState,
+    caps: &[u64],
+    scale: u64,
+    deadline: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
+    pending: &mut VecDeque<ProbabilityProductKey>,
+) -> Result<(Vec<Vec<ProbabilityEdge>>, u64), ProbabilityDocumentError> {
+    let enabled_at = |state: &RegionState| -> Result<Vec<_>, ProbabilityDocumentError> {
+        Ok(
+            digital_enabled_actions(system, timed, &state.timed, claim, cancel)?
+                .into_iter()
+                .map(|candidate| candidate.identity)
+                .collect(),
+        )
+    };
+    let here = enabled_at(current)?;
+    let start = RegionState {
+        tied: Vec::new(),
+        ..current.clone()
+    };
+    let mut choices = Vec::new();
+    let mut edges = 0_u64;
+    for identity in &current.tied {
+        charge_work(meter, cancel, 1)?;
+        if !here.contains(identity) {
+            continue;
+        }
+        let rest: Vec<_> = current
+            .tied
+            .iter()
+            .filter(|other| *other != identity)
+            .cloned()
+            .collect();
+        let mut choice: Vec<ProbabilityEdge> = Vec::new();
+        for (probability, mut state) in digital_fire_chain(
+            system,
+            timed,
+            claim,
+            watch,
+            binding,
+            &start,
+            std::slice::from_ref(identity),
+            caps,
+            scale,
+            deadline,
+            cancel,
+        )? {
+            if !state.phase.decided() {
+                let enabled = enabled_at(&state)?;
+                state.tied = rest
+                    .iter()
+                    .filter(|other| enabled.contains(other))
+                    .cloned()
+                    .collect();
+            }
+            let target = digital_key(system, timed, binding, &state, caps, scale, deadline)?;
+            admit_region_state(target.clone(), state, reached, pending, limits, storage)?;
+            if let Some(edge) = choice.iter_mut().find(|edge| edge.target == target) {
+                edge.probability = edge.probability.add(&probability);
+            } else {
+                choice.push(ProbabilityEdge {
+                    target,
+                    probability,
+                });
+            }
+            edges = edges.saturating_add(1);
+        }
+        if !choice.is_empty() {
+            choices.push(choice);
+        }
+    }
+    Ok((choices, edges))
 }
 
 /// Fire `order` one identity after another from `start`: each one that is
@@ -4289,6 +4435,7 @@ fn digital_fire_chain(
                         elapsed,
                         phase,
                         tail: DigitalTail::Running,
+                        tied: Vec::new(),
                     },
                 ));
             }
@@ -4374,6 +4521,7 @@ impl WorkloadRun<'_, '_> {
                         .min(self.deadline.saturating_add(1)),
                     phase: last.phase.clone(),
                     tail: last.tail,
+                    tied: Vec::new(),
                 })
             } else {
                 digital_state_after_delay(
@@ -5234,6 +5382,7 @@ fn digital_state_after_delay(
             elapsed,
             phase,
             tail: current.tail,
+            tied: Vec::new(),
         };
     }
     Ok(Some(state))
@@ -5302,6 +5451,7 @@ fn lower_fractions(
         elapsed,
         phase: current.phase.clone(),
         tail: current.tail,
+        tied: Vec::new(),
     })
 }
 
@@ -5375,6 +5525,7 @@ fn next_region_delay(
             elapsed,
             phase,
             tail: current.tail,
+            tied: Vec::new(),
         };
         let key = region_key(
             system,

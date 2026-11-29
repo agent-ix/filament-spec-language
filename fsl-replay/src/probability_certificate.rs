@@ -371,6 +371,48 @@ pub fn digital_probability_product_key(
     canonical_json(&product).map(ProbabilityProductKey)
 }
 
+/// FR-920's `pending` member of a tie decision state, `["tied",remaining]`:
+/// each identity of `remaining` as FR-196's `schedule`, in FR-187's canonical
+/// order. `None` when `remaining` is empty: such a state is no tie decision
+/// state, and its `pending` member is the one FR-196 states.
+///
+/// # Errors
+///
+/// [`ExactProbabilityGraphError::InvalidDigitalKey`] when an identity has no
+/// canonical schedule or appears twice.
+#[implements("FR-204-AC-30")]
+pub fn tied_pending_member(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    remaining: &[fsl_eval::simulation::model::ScheduledIdentity],
+) -> Result<Option<Value>, ExactProbabilityGraphError> {
+    if remaining.is_empty() {
+        return Ok(None);
+    }
+    let mut keyed = remaining
+        .iter()
+        .map(|identity| {
+            let order = system
+                .scheduled_identity_key(identity)
+                .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+            let schedule = system
+                .schedule_value(identity)
+                .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+            Ok((order, schedule))
+        })
+        .collect::<Result<Vec<_>, ExactProbabilityGraphError>>()?;
+    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+    if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
+    }
+    Ok(Some(json!([
+        "tied",
+        keyed
+            .into_iter()
+            .map(|(_, schedule)| schedule)
+            .collect::<Vec<_>>()
+    ])))
+}
+
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
     quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX))
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)

@@ -3104,3 +3104,246 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     let refuted = settle(&world, "RaceHigh");
     assert!(is_refuted(&refuted), "{refuted:#?}");
 }
+
+// --- FR-204 "Ties under every scheduler" (TC-639) ---------------------------
+
+/// FR-204-AC-30's fixture T for deadline claims: TC-709's `Send` with
+/// `send` (0 to 1) given `{2 ms: 1, 7 ms: 1}`, and `reply` (1 to 2) and
+/// `retry` (pre `phase = 1`, sets `retried`) both given 0 ms, so they tie
+/// where `send` landed; with `mark`, also `mark` (pre `phase = 1`, sets
+/// `inflight`) given 0 ms, a tie of three. A `send` at 7 ms lands past every
+/// claim's 5 ms window, which then rejects, so each claim's values are half
+/// the values of the tie at 2 ms.
+fn tie_world(mark: bool, claims: &str) -> World {
+    let mark_text = if mark {
+        "pre Mark using v on M::Call::mark { self.phase = 1 }\n\
+         post Marked using v on M::Call::mark { self.inflight = true }\n\
+         delay M::Call::mark ~ discrete { 0 ms: 1 };\n"
+    } else {
+        ""
+    };
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+         post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+         delay M::Call::send ~ discrete {{ 2 ms: 1, 7 ms: 1 }};\n\
+         pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+         post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+         delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+         pre Retry using v on M::Call::retry {{ self.phase = 1 }}\n\
+         post Retried using v on M::Call::retry {{ self.retried = true }}\n\
+         delay M::Call::retry ~ discrete {{ 0 ms: 1 }};\n\
+         {mark_text}{claims}",
+        timed_world::DENSE,
+    );
+    let mut operations: Vec<(&str, &[&str])> = vec![
+        ("send", &["phase"]),
+        ("reply", &["phase"]),
+        ("retry", &["retried"]),
+    ];
+    if mark {
+        operations.push(("mark", &["inflight"]));
+    }
+    timed_world::world(&timed_world::document(&[], &operations), PROFILES, &body)
+}
+
+fn tie_claim(name: &str, bound: &str, predicate: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability {bound} [ eventually[0 ms, 5 ms] holds({predicate}) ] }}\n"
+    )
+}
+
+/// The decoded product keys of a document's rows.
+fn document_keys(document: &Value) -> Vec<Value> {
+    document["values"]
+        .as_array()
+        .expect("value rows")
+        .iter()
+        .map(|row| {
+            let bytes = URL_SAFE_NO_PAD
+                .decode(row["state"].as_str().expect("an encoded key"))
+                .expect("a base64 key");
+            serde_json::from_slice(&bytes).expect("a canonical key")
+        })
+        .collect()
+}
+
+/// FR-204-AC-30 with deadline claims, by hand from "Ties under every
+/// scheduler": with probability 1/2 `send` lands at 7 ms, past the 5 ms
+/// window, and every claim below fails. Otherwise it lands at 2 ms, where
+/// `reply` and `retry` both draw 0 ms and tie. The delay (0) is taken once,
+/// to the tie decision state that names both. Picking `reply` first gives
+/// `phase = 2`, which disables `retry` (pre `phase = 1`), so no tied identity
+/// is left and `retried` never holds. Picking `retry` first gives a position
+/// with `retried` true, a tie decision state naming `reply` alone, and then
+/// `reply`. So `eventually[0, 5] holds(c.phase = 2)` has value 1/2 on both
+/// orders (`>= 0.4` proved at the minimum 1/2), and `eventually[0, 5]
+/// holds(c.retried)` has minimum 0 and maximum 1/2: `>= 0.4` is refuted on
+/// the minimum, `<= 0.6` is proved at the maximum 1/2 (the checker's maximum
+/// at the decision state must take `retry`), and `<= 0.4` is refuted on the
+/// maximum. Each proof's document holds rows for the decision states, each
+/// with `pending` `["tied", ...]`.
+#[trace("TC-639", "FR-204-AC-30")]
+#[test]
+fn a_tie_is_picked_one_identity_at_a_time() {
+    let world = tie_world(
+        false,
+        &format!(
+            "{}{}{}{}",
+            tie_claim("Replied", ">= 0.4", "c.phase = 2"),
+            tie_claim("RetriedMin", ">= 0.4", "c.retried"),
+            tie_claim("RetriedMax", "<= 0.4", "c.retried"),
+            tie_claim("RetriedHigh", "<= 0.6", "c.retried"),
+        ),
+    );
+    let replied = settle(&world, "Replied");
+    assert_eq!(proved_value(&replied), ratio(1, 2));
+    let doc = document(&replied);
+    assert!(accepted(&world, "Replied", &doc));
+    let tied: Vec<Value> = document_keys(&doc)
+        .into_iter()
+        .filter(|key| key[7].is_array())
+        .collect();
+    // The decision state after the delay names both tied identities; the one
+    // after `retry` names `reply` alone.
+    let mut sizes: Vec<usize> = tied
+        .iter()
+        .map(|key| {
+            assert_eq!(key[7][0], "tied", "{key}");
+            key[7][1].as_array().expect("remaining").len()
+        })
+        .collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, vec![1, 2], "{tied:?}");
+
+    let high = settle(&world, "RetriedHigh");
+    assert_eq!(proved_value(&high), ratio(1, 2));
+    assert!(accepted(&world, "RetriedHigh", &document(&high)));
+    for name in ["RetriedMin", "RetriedMax"] {
+        let record = settle(&world, name);
+        assert!(is_refuted(&record), "{name}: {record:#?}");
+    }
+}
+
+/// FR-204-AC-30, a tie of three: `reply`, `retry` and `mark` tie at 2 ms.
+/// `inflight` and `retried` both hold only when `retry` and `mark` are
+/// picked before `reply`, which disables the other two: the orders
+/// `retry, mark, reply` and `mark, retry, reply`. The scheduler reaches them,
+/// so with `send` at 2 ms (probability 1/2) the maximum of
+/// `eventually[0, 5] holds(c.inflight and c.retried)` is 1/2: `<= 0.4` is
+/// refuted and `<= 0.6` proved at 1/2. The three orders "first pick, then
+/// the rest in canonical order" would miss both orders, a maximum of 0.
+#[trace("TC-639", "FR-204-AC-30")]
+#[test]
+fn every_order_of_a_three_way_tie_is_reached() {
+    let world = tie_world(
+        true,
+        &format!(
+            "{}{}",
+            tie_claim("Both", "<= 0.4", "c.inflight and c.retried"),
+            tie_claim("BothHigh", "<= 0.6", "c.inflight and c.retried"),
+        ),
+    );
+    assert!(is_refuted(&settle(&world, "Both")));
+    let record = settle(&world, "BothHigh");
+    assert_eq!(proved_value(&record), ratio(1, 2));
+    assert!(accepted(&world, "BothHigh", &document(&record)));
+}
+
+/// FR-921-AC-9's forged tie keys over FR-204-AC-30's fixture T, by hand from
+/// FR-920's key text: in the accepted `<= 0.6` document for `retried`, the two
+/// tie decision states' `pending` members are rewritten to an empty
+/// `remaining`, the two tied identities out of canonical order, an identity
+/// the race did not tie (`send`), and an identity not enabled there (`retry`
+/// at the state `reply` reached, where `phase = 2`), and to the mixed forms
+/// `["tied",remaining,[]]` and `["drawn",remaining,[]]`. Each of the first
+/// four forged keys names a state the checker does not rebuild, `Malformed`
+/// at `values`; each mixed form is `Malformed` when the key is read. The
+/// unaltered key re-encodes to its own bytes, so only the rewrite differs.
+#[trace("TC-2490", "FR-921-AC-9")]
+#[test]
+fn forged_tie_keys_are_rejected() {
+    let world = tie_world(false, &tie_claim("RetriedHigh", "<= 0.6", "c.retried"));
+    let doc = document(&settle(&world, "RetriedHigh"));
+    assert!(accepted(&world, "RetriedHigh", &doc));
+    let keys = document_keys(&doc);
+    let encode = |key: &Value| URL_SAFE_NO_PAD.encode(serde_json::to_vec(key).expect("JSON"));
+    for (row, key) in keys.iter().enumerate() {
+        assert_eq!(
+            Some(encode(key).as_str()),
+            doc["values"][row]["state"].as_str(),
+            "row {row} re-encodes to its own bytes"
+        );
+    }
+    let pair = keys
+        .iter()
+        .position(|key| key[7][1].as_array().is_some_and(|rest| rest.len() == 2))
+        .expect("the decision state after the delay");
+    let schedules = keys[pair][7][1].as_array().expect("remaining").clone();
+    let retry = schedules
+        .iter()
+        .find(|schedule| schedule.to_string().contains("Call/retry"))
+        .expect("retry is tied")
+        .clone();
+    let send: Value = serde_json::from_str(&retry.to_string().replace("Call/retry", "Call/send"))
+        .expect("a schedule");
+    // The state `reply` reached first: `phase = 2`, `retried` false, no pick
+    // left, and the monitor still pending.
+    let after_reply = keys
+        .iter()
+        .position(|key| {
+            key[7].is_null()
+                && key[4][1][1].to_string().contains("\"2\"")
+                && key[5].to_string().contains("pending")
+        })
+        .expect("the state reply reached");
+    let forged = |row: usize, pending: Value| {
+        let mut key = keys[row].clone();
+        key[7] = pending;
+        let mut altered = doc.clone();
+        altered["values"][row]["state"] = Value::String(encode(&key));
+        altered
+    };
+    let mut reversed = schedules.clone();
+    reversed.reverse();
+    let cases = [
+        ("empty", forged(pair, json!(["tied", []]))),
+        ("reordered", forged(pair, json!(["tied", reversed]))),
+        (
+            "untied",
+            forged(pair, json!(["tied", [schedules[0].clone(), send]])),
+        ),
+        ("disabled", forged(after_reply, json!(["tied", [retry]]))),
+        (
+            "tied-with-random",
+            forged(pair, json!(["tied", schedules.clone(), []])),
+        ),
+        (
+            "drawn-with-remaining",
+            forged(pair, json!(["drawn", schedules, []])),
+        ),
+    ];
+    for (name, altered) in cases {
+        match check(&world, "RetriedHigh", &altered) {
+            // A mixed `pending` member is malformed before any state is
+            // rebuilt.
+            Err(ProbabilityDocumentError::Malformed) if name.contains("-with-") => {}
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                if !name.contains("-with-") =>
+            {
+                assert_eq!(
+                    rejection.rule,
+                    ProbabilityCertificateRule::Malformed,
+                    "{name}"
+                );
+                assert_eq!(
+                    rejection.at,
+                    ProbabilityCertificateLocus::Member("values"),
+                    "{name}"
+                );
+            }
+            other => panic!("{name}: expected a rejection, got {other:?}"),
+        }
+    }
+}
