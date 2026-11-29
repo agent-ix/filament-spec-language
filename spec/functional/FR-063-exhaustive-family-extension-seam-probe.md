@@ -39,6 +39,9 @@ on every build of the full gate, not only by inspection of the source.
   the root crate and `fsl-replay`, gives each seam `match` in `fsl-eval` its
   probe arm; the second, set only by the root crate's probe build, gives
   `fsl-replay`'s seam its probe arm.
+- The `seam_probe_route_downstream` build-configuration flag: set by the
+  probe builds of the root crate and `fsl-replay`, which depend on
+  `fsl-route`, it gives `fsl-route`'s seam its probe arm.
 - The `seam_probe_forms` build-configuration flag: set only by
   `fsl-forms`' own probe build, it adds `LeadingTokenKind::__SeamProbe`, so
   `dispatch` is non-exhaustive there and in no other build.
@@ -95,19 +98,22 @@ SHALL construct or match on a probe variant, and the `seam_probe` and `seam_prob
    the crates above `fsl-forms` compiling in the other builds;
 2. `fsl-semantics` with `RUSTFLAGS=--cfg seam_probe`;
 3. the root crate (`filament-spec-language`) with `RUSTFLAGS=--cfg seam_probe
-   --cfg seam_probe_downstream --cfg seam_probe_eval_downstream --cfg
-   seam_probe_replay_downstream`. The root crate depends on `fsl-replay`,
-   which depends on `fsl-eval`;
+   --cfg seam_probe_downstream --cfg seam_probe_route_downstream --cfg
+   seam_probe_eval_downstream --cfg seam_probe_replay_downstream`. The root
+   crate depends on `fsl-replay`, which depends on `fsl-eval` and
+   `fsl-route`;
 4. `fsl-route` with `RUSTFLAGS=--cfg seam_probe --cfg
-   seam_probe_downstream`. The root crate names `fsl-route` only as a dev
-   dependency, so building the root crate's library never compiles it;
+   seam_probe_downstream`, which reports `fsl-route`'s own seam. The builds
+   of the crates that depend on `fsl-route` set
+   `seam_probe_route_downstream`, so only this build reports it;
 5. `fsl-eval` (layer 5) with `RUSTFLAGS=--cfg seam_probe --cfg
    seam_probe_downstream`, which reports `fsl-eval`'s own seams. The root
    crate's build reaches `fsl-eval` through `fsl-replay` but sets
    `seam_probe_eval_downstream`, which gives those seams their probe arms,
    so only this build reports them;
 6. `fsl-replay` (layer 6) with `RUSTFLAGS=--cfg seam_probe --cfg
-   seam_probe_downstream --cfg seam_probe_eval_downstream`, which reports
+   seam_probe_downstream --cfg seam_probe_route_downstream --cfg
+   seam_probe_eval_downstream`, which reports
    the replay executor's seam over `FamilyOutcome`.
 
 A crate that fails to compile stops every crate that depends on it, so one
