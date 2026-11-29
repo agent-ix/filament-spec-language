@@ -232,7 +232,8 @@ impl<'a> PackageOperationContractInput<'a> {
         abstract_initial: Vec<DocumentRef>,
         position_limit: u64,
     ) -> Result<Self, &'static str> {
-        if occurrence.origin().role().as_str() != "generated"
+        if fsl_package::occurrence_role(occurrence.origin().role().as_str())
+            != Some(filament_contract_model::CheckedOccurrenceRole::Generated)
             || package.node_key(declaration).as_ref() != Some(occurrence.node())
         {
             return Err("generated refinement occurrence identity");
