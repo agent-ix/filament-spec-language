@@ -25,8 +25,8 @@ mod step;
 mod step_view;
 mod subject;
 
-pub use clock_enabled::{Segment, loop_segments};
-pub use clock_rows::{InvariantReading, RowClockStep, row_clock_step};
+pub use clock_enabled::{loop_segments, Segment};
+pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 pub use failure::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateStep, ObservationField, ObservationLabel, PairedAssumptionPath,
@@ -34,15 +34,15 @@ pub use failure::{
     ProtocolPathRef, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict,
     Taken, TerminalSuccessDirection, Undetermined,
 };
-pub use history::{HistoryValues, initial_history, step_history};
+pub use history::{initial_history, step_history, HistoryValues};
 pub use liveness::{
-    AbstractClass, CandidateFairHop, CandidateFairState, CandidateFairStep, CandidateLivenessError,
     abstract_classes, candidate_edge_target_ordinal, candidate_lasso_has_fair_run,
     candidate_lasso_has_fair_run_with_recurring_edge, candidate_stutter_target_ordinal,
+    AbstractClass, CandidateFairHop, CandidateFairState, CandidateFairStep, CandidateLivenessError,
 };
 pub use map::{
-    EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingRowRef, MappingUndetermined,
-    ObjectKey, StepArgument, map_state,
+    map_state, EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingRowRef,
+    MappingUndetermined, ObjectKey, StepArgument,
 };
 pub use outcome::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
 pub use package::{PackageRefinement, PackageRefinementRefusal};
@@ -52,10 +52,10 @@ pub use protocol_system::{
 };
 pub(crate) use step::closure_path_node_bytes;
 pub use step::{
-    ConcreteStep, ProtocolRelationError, ProtocolStateRelation, RefinementPosition, check_initial,
-    check_protocol_initial, check_protocol_initial_with_transition_limit,
+    check_initial, check_protocol_initial, check_protocol_initial_with_transition_limit,
     check_protocol_state_relations, check_protocol_step, check_protocol_step_with_transition_limit,
-    check_step, check_step_for_model, protocol_observation_label,
+    check_step, check_step_for_model, protocol_observation_label, ConcreteStep,
+    ProtocolRelationError, ProtocolStateRelation, RefinementPosition,
 };
 
 /// Canonical abstract step class spelling for one admitted protocol
@@ -72,13 +72,13 @@ pub use read::{
     RefinementRead, RefinementWorld, StepMapping,
 };
 pub use step_view::{
-    ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal, UnsteppedConstruct,
-    step_view_over,
+    step_view_over, ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal,
+    UnsteppedConstruct,
 };
 pub use subject::{
-    AbstractInitial, ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal,
     open_protocol_systems, open_protocol_systems_with_initial_limit, open_systems,
-    open_systems_with_initial_limit,
+    open_systems_with_initial_limit, AbstractInitial, ProtocolSystemsRefusal, RefinementSystems,
+    SubjectRefusal,
 };
 
 /// The exact generated operation-contract occurrences owned by a refinement,

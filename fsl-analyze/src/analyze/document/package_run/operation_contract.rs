@@ -20,8 +20,8 @@ use ix_trace_rs::implements;
 pub(super) enum PackageOperationContractInput<'a> {
     Relation {
         claim: Result<ContractClaim, ContractSelection>,
-        relation: ModelRelationDescriptor,
-        form: PackageModelRelationForm,
+        relation: Box<ModelRelationDescriptor>,
+        form: Box<PackageModelRelationForm>,
         extent: ExtentClassification,
     },
     NotStepSimulatable(ContractClaim),
@@ -177,8 +177,8 @@ impl<'a> PackageOperationContractInput<'a> {
         };
         Ok(Self::Relation {
             claim: ContractClaim::package_step_relation(claim, all_executions_bound),
-            relation,
-            form: form.clone(),
+            relation: Box::new(relation),
+            form: Box::new(form.clone()),
             extent,
         })
     }
@@ -254,7 +254,7 @@ impl<'a> PackageOperationContractInput<'a> {
         }
         let extent = refinement
             .simulation_extent(ordinal)
-            .ok_or_else(|| "generated refinement extent")?;
+            .ok_or("generated refinement extent")?;
         let extent = ExtentClassification::of(extent);
         let claim = ContractClaim::package_simulation(occurrence);
         let simulation: Box<dyn ContractSimulationInput + 'a> = Box::new(PackageSimulationInput {
