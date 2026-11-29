@@ -440,6 +440,15 @@ fn unbounded_failure(
             },
             subject,
         ),
+        UnboundedError::WorkLimit => settled(
+            &ExactProbBuildIssue::Limit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value: subject.meter.work_units,
+            },
+            subject,
+        ),
         UnboundedError::MaxWorkingBytes => working_bytes_limit(limits, subject),
         UnboundedError::Cancelled(cause) => {
             settled(&ExactProbBuildIssue::Cancelled(cause), subject)
@@ -1820,13 +1829,15 @@ fn run(
             solve_limits.max_rational_bits =
                 solve_limits.max_rational_bits.max(precision_scalar_cap);
         }
-        let fair = match crate::exact_probabilistic::decide_fair_reachability(
+        let mut refinement_meter = work.meter().with_cancel(cancel.clone());
+        let fair = match crate::exact_probabilistic::decide_fair_reachability_with_meter(
             &product,
             None,
             &target,
             objective,
             &solve_limits,
             cancel,
+            &mut refinement_meter,
         ) {
             Ok(fair) => fair,
             Err(crate::exact_probabilistic::FairProductError::Product(error)) => {
