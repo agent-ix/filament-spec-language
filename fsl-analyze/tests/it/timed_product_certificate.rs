@@ -3011,7 +3011,7 @@ fn at_the_bound(label: &str, bound: &str, set: impl Fn(&mut ExactProbLimits)) {
 
 #[trace("TC-2491", "FR-922-AC-8")]
 #[test]
-#[ignore = "heavy: builds a model at the 1048576-tick clock cap; run alone under a memory cap"]
+#[ignore = "QSL-3495: heavy: builds a model at the 1048576-tick clock cap; run alone under a memory cap"]
 fn a_region_subject_at_the_clock_cap_builds() {
     at_the_bound("max_clock_cap=1048576", "1048576 ms", |limits| {
         limits.max_clock_cap = 1_048_576;
@@ -3020,7 +3020,7 @@ fn a_region_subject_at_the_clock_cap_builds() {
 
 #[trace("TC-2491", "FR-922-AC-8")]
 #[test]
-#[ignore = "heavy: builds a model at the 1048576 clock scale; run alone under a memory cap"]
+#[ignore = "QSL-3495: heavy: builds a model at the 1048576 clock scale; run alone under a memory cap"]
 fn a_region_subject_at_the_clock_scale_builds() {
     at_the_bound(
         "max_clock_scale=1048576",

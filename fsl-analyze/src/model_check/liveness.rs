@@ -950,6 +950,10 @@ impl Totals {
     }
 
     #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats<S: SubjectSystem>(&self, system: &S) -> RunStats {
         let _ = system;
         RunStats {
@@ -965,6 +969,7 @@ impl Totals {
             bound_limited: 0,
             message_bound_limited: widen(self.message_limited.len()),
             instance_limited: widen(self.instance_limited.len()),
+            ..RunStats::default()
         }
     }
 

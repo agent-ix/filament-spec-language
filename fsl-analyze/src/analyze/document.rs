@@ -1883,15 +1883,106 @@ fn refinement_operation_contract_occurrences(
             .is_some_and(|occurrence| occurrence.node() == node)
     })?;
     if refinement.proof_eligible() {
-        Some(fsl_replay::operation_contract_simulation_occurrences(
-            node, refinement,
-        ))
+        Some(operation_contract_simulation_occurrences(node, refinement))
     } else {
         refinement
             .requirement_occurrence()
             .cloned()
             .map(|occurrence| vec![occurrence])
     }
+}
+
+/// The exact generated operation-contract occurrences owned by a refinement,
+/// in ordinal order, shared by source and admitted-package selection.
+#[implements("FR-940-AC-54")]
+fn operation_contract_simulation_occurrences(
+    owner: &filament_exact::NodeKey,
+    refinement: &dyn fsl_replay::RefinementRead,
+) -> Vec<OccurrenceKey> {
+    generated_operation_contract_occurrences(
+        owner,
+        (0..=refinement.steps().count()).filter_map(|ordinal| u64::try_from(ordinal).ok()),
+    )
+}
+
+/// The admitted occurrence keys selected for one named refinement's
+/// operation-contract item. Proof-eligible refinements return their generated
+/// simulation occurrences; a typed refinement with no generated occurrences
+/// returns its admitted declaration occurrence.
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-55")]
+#[implements("FR-940-AC-57")]
+fn package_operation_contract_simulation_occurrences(
+    package: &fsl_package::BarePackage<'_>,
+    declaration: &fsl_package::CheckedNodeId,
+) -> Option<Vec<OccurrenceKey>> {
+    let owner = package.node_key(declaration)?;
+    let checked_node = package
+        .package()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == *declaration)?;
+    let declaration_ordinal = checked_node
+        .occurrences
+        .iter()
+        .find(|occurrence| {
+            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration
+        })?
+        .ordinal;
+    if !matches!(
+        package.package().term(declaration),
+        Some(filament_contract_model::CheckedTerm::Refinement { .. })
+    ) {
+        return None;
+    }
+    let generated: Vec<_> = checked_node
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Generated
+        })
+        .map(|occurrence| occurrence.ordinal)
+        .collect();
+    if generated.is_empty() {
+        return Some(vec![OccurrenceKey::new(
+            owner,
+            filament_exact::Origin::new(
+                filament_exact::Role::new("declaration"),
+                declaration_ordinal,
+            ),
+        )]);
+    }
+    let filament_contract_model::CheckedTerm::Refinement { steps, .. } =
+        package.package().term(declaration)?
+    else {
+        return None;
+    };
+    let expected: Vec<_> = (0..=steps.len())
+        .filter_map(|ordinal| u64::try_from(ordinal).ok())
+        .collect();
+    if generated != expected {
+        return None;
+    }
+    Some(generated_operation_contract_occurrences(&owner, generated))
+}
+
+#[implements("FR-940-AC-54")]
+fn generated_operation_contract_occurrences(
+    owner: &filament_exact::NodeKey,
+    ordinals: impl IntoIterator<Item = u64>,
+) -> Vec<OccurrenceKey> {
+    let mut generated: Vec<_> = ordinals
+        .into_iter()
+        .map(|ordinal| {
+            OccurrenceKey::new(
+                owner.clone(),
+                filament_exact::Origin::new(filament_exact::Role::new("generated"), ordinal),
+            )
+        })
+        .collect();
+    generated.sort_by_key(|occurrence| occurrence.origin().ordinal());
+    generated
 }
 
 mod composition_item;
