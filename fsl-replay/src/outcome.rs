@@ -4079,7 +4079,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::OnceLock;
 
-    use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
+    use fsl_foundation::{
+        selection::DefinitionRef, BackendId, Position, RequestIndex, SourceIdentity,
+    };
     use ix_trace_rs::trace;
 
     use filament_exact::{Cancel, CancelCause, Identifier, ScalarLimits};
@@ -4091,6 +4093,181 @@ mod tests {
 
     use super::*;
     use crate::identity::QualifiedName;
+
+    fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {
+        let ratio = |n: i64, d: i64| {
+            filament_exact::Rational::new(
+                filament_exact::Integer::from(n),
+                filament_exact::Integer::from(d),
+            )
+            .expect("nonzero denominator")
+        };
+        let confidence = statistical::Confidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
+            .expect("valid confidence");
+        let estimate = match decision {
+            Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => None,
+            Decision::Accepted | Decision::Rejected | Decision::Undecided(_) => Some(ratio(1, 2)),
+        };
+        let bound = statistical::VerdictBound {
+            form: statistical::ClaimForm::Probability,
+            comparison: statistical::BoundComparison::GreaterOrEqual,
+            threshold: ratio(1, 2),
+            level: None,
+        };
+        StatisticalVerdict {
+            decision,
+            bound,
+            estimate: estimate.clone(),
+            interval: None,
+            quantile: None,
+            basis: statistical::StatisticalBasis {
+                method: statistical::StatisticalMethod::Sprt,
+                delay_grid_bits: None,
+                confidence,
+                samples: 1,
+                draws: 1,
+                tests: 1,
+                alpha_per_test: ratio(1, 100),
+                beta_per_test: ratio(1, 100),
+                coverage: statistical::Coverage::FiniteSample,
+            },
+            provenance: statistical::StatisticalProvenance {
+                seed: 7,
+                sampler: DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
+                    .expect("sampler"),
+                timed_horizon: None,
+                delay_grid_bits: None,
+                max_sample_steps: None,
+                tests: vec![statistical::TestProvenance {
+                    index: 0,
+                    initial: 0,
+                    binding: None,
+                    reference: None,
+                    traces: statistical::TraceRange {
+                        first: 0,
+                        step: 1,
+                        count: 1,
+                    },
+                }],
+            },
+            tests: vec![statistical::TestResult {
+                index: 0,
+                initial: 0,
+                binding: None,
+                reference: None,
+                decision,
+                estimate,
+                interval: None,
+                quantile: None,
+                samples: 1,
+                draws: 1,
+                undefined: None,
+            }],
+            witnesses: Vec::new(),
+        }
+    }
+
+    #[trace("TC-627", "FR-192-AC-9")]
+    #[test]
+    fn fr192_ac9_strict_reader_validates_writer_roundtrip_and_witnessed_wire() {
+        let expected = statistical::VerdictBound {
+            form: statistical::ClaimForm::Probability,
+            comparison: statistical::BoundComparison::GreaterOrEqual,
+            threshold: filament_exact::Rational::new(
+                filament_exact::Integer::one(),
+                filament_exact::Integer::from(2_i64),
+            )
+            .expect("threshold"),
+            level: None,
+        };
+        let wire_for = |decision| {
+            statistical_verdict_wire(&measured_verdict_for_reader(decision))
+                .expect("the writer produces an FR-410 verdict")
+        };
+        for decision in [
+            Decision::Accepted,
+            Decision::Rejected,
+            Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor),
+        ] {
+            let wire = wire_for(decision);
+            let read = statistical::read_statistical_verdict(&wire, &expected)
+                .expect("the strict reader admits its writer's verdict");
+            assert_eq!(read.decision(), decision);
+            assert_eq!(
+                serde_json::to_value(read.bound()).expect("typed bound serializes"),
+                wire["bound"]
+            );
+        }
+
+        let rejected = wire_for(Decision::Rejected);
+        let mut missing = rejected.clone();
+        missing
+            .as_object_mut()
+            .expect("verdict object")
+            .remove("bound");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&missing, &expected),
+            Err(statistical::StatisticalVerdictReadError::Bound(
+                statistical::StatisticalBoundReadError::Missing
+            ))
+        ));
+
+        let mut malformed = rejected.clone();
+        malformed["bound"]["threshold"]["numerator"] = json!("one");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&malformed, &expected),
+            Err(statistical::StatisticalVerdictReadError::Bound(
+                statistical::StatisticalBoundReadError::Malformed
+            ))
+        ));
+
+        let mut mismatched = rejected.clone();
+        mismatched["bound"]["comparison"] = json!("less-or-equal");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&mismatched, &expected),
+            Err(statistical::StatisticalVerdictReadError::Bound(
+                statistical::StatisticalBoundReadError::Mismatch
+            ))
+        ));
+
+        let mut extra_member = rejected.clone();
+        extra_member["unexpected"] = json!(true);
+        assert!(matches!(
+            statistical::read_statistical_verdict(&extra_member, &expected),
+            Err(statistical::StatisticalVerdictReadError::Schema { .. })
+        ));
+
+        let mut invalid_decision_shape = wire_for(Decision::Accepted);
+        invalid_decision_shape
+            .as_object_mut()
+            .expect("verdict object")
+            .remove("estimate");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&invalid_decision_shape, &expected),
+            Err(statistical::StatisticalVerdictReadError::Schema { .. })
+        ));
+
+        // A hand-built schema-valid witness is read without losing its full
+        // wire value; OutcomeDocumentRead remains the raw payload owner.
+        let mut witnessed = rejected;
+        witnessed["witnesses"] = json!([{
+            "test": 0,
+            "trace_index": "0",
+            "steps": [],
+            "probability": {"numerator": "1", "denominator": "1"},
+            "value": {"type": "event", "value": false}
+        }]);
+        let read = statistical::read_statistical_verdict(&witnessed, &expected)
+            .expect("a schema-valid witnessed verdict is admitted");
+        assert_eq!(read.decision(), Decision::Rejected);
+        assert_eq!(
+            witnessed["witnesses"]
+                .as_array()
+                .expect("witness list")
+                .len(),
+            1
+        );
+    }
 
     /// FR-286-AC-28: each diagnostic constructor attaches the exact catalog hint.
     #[trace("TC-3112", "FR-286-AC-28")]
