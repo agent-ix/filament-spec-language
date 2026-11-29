@@ -229,7 +229,7 @@ impl<'a> ClauseSubject<'a> {
                     }
                 }
                 let system = match ModelSystem::new(subject.simulation()) {
-                    Ok(system) => system,
+                    Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
                 let Ok(letters) = system.clause_letters(subject.node) else {
@@ -312,7 +312,9 @@ impl<'a> ClauseSubject<'a> {
         payload: &TemporalCounterexample,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let broken = || ReplayRefusal::Fault(InternalFault::new("analyze", "clause-letters"));
-        let system = ModelSystem::new(self.simulation()).map_err(ReplayRefusal::Admission)?;
+        let system = ModelSystem::new(self.simulation())
+            .map_err(ReplayRefusal::Admission)?
+            .with_proof_bounds(&self.proof_bounds);
         let letters = system.clause_letters(self.node).map_err(|_| broken())?;
         self.replay(payload, &letters)
     }
@@ -369,7 +371,9 @@ impl<'a> ClauseSubject<'a> {
         };
         if clause_has_reference_literal(self.package.graph(), self.node) {
             let (_, envelope) = replay_wire(&inputs, shape, payload)?;
-            let system = ModelSystem::new(self.simulation()).map_err(ReplayRefusal::Admission)?;
+            let system = ModelSystem::new(self.simulation())
+                .map_err(ReplayRefusal::Admission)?
+                .with_proof_bounds(&self.proof_bounds);
             let letters = system
                 .clause_letters(self.node)
                 .map_err(|_| fault("clause-letters"))?;
@@ -911,7 +915,7 @@ impl<'a> PackageClauseSubject<'a> {
                     }
                 }
                 let system = match ModelSystem::new(subject.simulation()) {
-                    Ok(system) => system,
+                    Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
                 let Ok(letters) = system.package_clause_letters(&subject.clause, &subject.key)
@@ -1019,7 +1023,9 @@ impl<'a> PackageClauseSubject<'a> {
         payload: &TemporalCounterexample,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let broken = || ReplayRefusal::Fault(InternalFault::new("analyze", "clause-letters"));
-        let system = ModelSystem::new(self.simulation()).map_err(ReplayRefusal::Admission)?;
+        let system = ModelSystem::new(self.simulation())
+            .map_err(ReplayRefusal::Admission)?
+            .with_proof_bounds(&self.proof_bounds);
         let letters = system
             .package_clause_letters(&self.clause, &self.key)
             .map_err(|_| broken())?;

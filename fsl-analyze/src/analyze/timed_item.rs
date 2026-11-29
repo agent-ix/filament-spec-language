@@ -26,7 +26,6 @@ use fsl_route::reductions::ObligationReductions;
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
-use fsl_semantics::family::ClassifyFailure;
 use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
@@ -39,6 +38,7 @@ use super::{
     AnalyzeItem, AnalyzeLimits, EngineBounds, EngineReport, Refusal, SourceProvision,
     SubjectBinding, TemporalItem, ENGINE_SETTINGS,
 };
+use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckLimits, ZoneCheckRequest};
 
 /// The alias of the model whose time source the package declares, which the
@@ -224,8 +224,13 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
         TimedSubjectRefusal::Unbounded { .. } => Refusal::Failed(INVALID_VALUE),
         TimedSubjectRefusal::ParameterizedGuard { .. }
         | TimedSubjectRefusal::NestedUnboundedCollection { .. } => Refusal::Unsupported(NOT_YET),
-        TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(ClassifyFailure::Limit(_))) => {
-            Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+        TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
+            match classify_extent_failure(failure) {
+                ExtentFailureDisposition::ResourceExhausted => {
+                    Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+                }
+                ExtentFailureDisposition::Failed(code) => Refusal::Failed(code),
+            }
         }
         TimedSubjectRefusal::NoTimedModel { .. } | TimedSubjectRefusal::NotSimulated(_) => {
             Refusal::Failed(BROKEN)
@@ -589,11 +594,13 @@ mod tests {
         });
         assert_eq!(code(absent), Some(BROKEN));
         let limit = subject_refusal(&TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(
-            ClassifyFailure::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::setting::Setting::S3Nodes,
-                1,
-                2,
-            )),
+            fsl_semantics::family::ClassifyFailure::Limit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::setting::Setting::S3Nodes,
+                    1,
+                    2,
+                ),
+            ),
         )));
         assert!(matches!(
             limit,

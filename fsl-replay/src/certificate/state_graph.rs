@@ -111,7 +111,7 @@ pub fn check_state_graph(
     }
     let simulation = request.subject.simulation.clone();
     let budgets = Budgets::of(&simulation);
-    let system = admit(simulation)?;
+    let system = admit(simulation, &request.subject.proof_bounds)?;
     if request.claim.over().is_none() && system.initial().is_empty() {
         return Err(ClosureRefusal::NoInitialState);
     }
