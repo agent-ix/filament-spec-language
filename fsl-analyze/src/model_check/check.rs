@@ -490,6 +490,7 @@ impl Finish {
     /// Whether this end gives way to a refutation the run already found: an
     /// undecided successor, a bound or a limit does; a cancellation does not
     /// (ADR-023 HV-8).
+    #[implements("FR-126-AC-27", "FR-126-AC-28")]
     fn yields_to_refutation(&self) -> bool {
         !matches!(
             self,
@@ -3012,6 +3013,7 @@ where
 
     /// The outcome of a refutation the run found: its counterexample, or the
     /// stop its concretisation ends in.
+    #[implements("FR-126-AC-27", "FR-126-AC-28")]
     fn refutation(
         &self,
         violation: Violation,

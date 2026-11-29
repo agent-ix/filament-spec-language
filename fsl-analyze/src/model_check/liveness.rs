@@ -57,8 +57,8 @@
 //! with the witness the fairness kernels found for it.
 //!
 //! Under symmetry (ADR-021 SYM-6, EI-3) each orbit of the `over` binding is
-//! one product, bound to its least key and reduced by that key's
-//! stabiliser: every product state is canonicalised and every retained edge
+//! one product, bound to its first key in canonical instance order and
+//! reduced by that key's stabiliser: every product state is canonicalised and every retained edge
 //! keeps its permutation. The second phase then runs on the annotated
 //! quotient (`quotient`, FR-153), which decides weak and strong fairness of
 //! either granularity; a run with no fair accepting component settles
@@ -882,6 +882,7 @@ type Verdict<T> = InstanceVerdict<Option<ModelCheckOutcome<T>>>;
 
 /// The verdict of a stop: a run-level end ends the run, any other stop only
 /// the binding (FR-126 "TP-4 items").
+#[implements("FR-126-AC-30", "FR-126-AC-31")]
 fn stop_verdict<T: SubjectTransition>(
     cause: IncompleteCause,
     limit: Option<ReachedLimit>,
@@ -2460,6 +2461,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// One binding's verdict (FR-126 "TP-4 items"): a refutation, a proof, a
     /// stop that ends only this binding, or a run-level end.
+    #[implements("FR-126-AC-30", "FR-126-AC-31")]
     fn decide_binding(
         &self,
         binding: &'r Binding,
@@ -2594,6 +2596,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// channel bound, an ignored fairness lasso or the instance bound that
     /// this binding's own states reached settles the binding before a
     /// reduced lasso or a proof (FR-126 "TP-4 items").
+    #[implements("FR-126-AC-30")]
     fn binding_chain(
         &self,
         run: &Explored<'_, S>,

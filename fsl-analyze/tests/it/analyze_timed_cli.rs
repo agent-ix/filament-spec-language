@@ -1164,7 +1164,7 @@ fn undefined_beside_a_refuted_branch(keys: &[&str]) -> crate::timed_world::World
 /// position whose state has no time-divergent continuation is pruned, not
 /// the end of its instance, so the refuting cycle on another branch of the
 /// same instance is found, whichever order the instances are decided in.
-#[trace("TC-1592", "FR-632-AC-2")]
+#[trace("TC-2290", "FR-243-AC-10")]
 #[test]
 fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
     for keys in [["a", "z"], ["z", "a"]] {
@@ -2611,7 +2611,7 @@ fn an_initial_position_violation_is_refuted_on_both_timed_routes() {
          post Blocked using v on M::Call::block {{ self.phase = 2 }}\n\
          pre Go using v on M::Call::go {{ self.phase = 0 }}\n\
          post Gone using v on M::Call::go {{ self.phase = 1 }}\n\
-         time invariant Locked when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
+         time invariant Locked when {{ self.phase = 2 }} {{ self.x <= 0 ms }}\n\
          temporal InitialPhase using tt over (c: M::Call) clock \"model-time\" on origin {{ always holds(c.phase = 1) }}\n",
         DENSE,
     );

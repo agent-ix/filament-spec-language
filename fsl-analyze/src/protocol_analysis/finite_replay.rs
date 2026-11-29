@@ -21,6 +21,7 @@ use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
+use ix_trace_rs::implements;
 use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay::{
     evaluate_protocol_trace, settle_protocol_check, undefined_finding, CounterexampleKind,
@@ -335,6 +336,7 @@ impl ReplayFault {
     /// The fault of an `over` instancing that was not simulated: the refusals
     /// FR-125-AC-13 names keep their own codes, as `instance_stop` maps them
     /// for every other route; a stopped classification is a broken invariant.
+    #[implements("FR-125-AC-13")]
     fn instancing(error: fsl_eval::simulation::NotSimulated) -> Self {
         use fsl_eval::simulation::NotSimulated;
         match error {

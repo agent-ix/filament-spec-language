@@ -111,6 +111,11 @@ mod tests {
     /// `formula` over `c: Config::ConfigVersion`, `mod_defined` checked under
     /// `Kernel`.
     fn world(formula: &str, versions: (i64, i64)) -> World {
+        world_in_order(formula, versions, false)
+    }
+
+    /// [`world`] whose universe lists `b` before `a` when `reversed`.
+    fn world_in_order(formula: &str, versions: (i64, i64), reversed: bool) -> World {
         let domain = Domain::config_version().with_versions_up_to(2);
         let formula = formula.replace(
             "6 mod (2 - c.versionNumber) >= 0",
@@ -120,15 +125,12 @@ mod tests {
         let function =
             "function mod_defined using v(n: Int[0, 2]): Boolean pure { 6 mod (2 - n) >= 0 }\n";
         let text = unit(&domain, "Config", &format!("{CYCLES}{function}{clause}"));
-        World::new_with_mode(
-            domain,
-            &text,
-            &[
-                ("a", config_object(versions.0)),
-                ("b", config_object(versions.1)),
-            ],
-            CheckMode::Kernel,
-        )
+        let (a, b) = (
+            ("a", config_object(versions.0)),
+            ("b", config_object(versions.1)),
+        );
+        let objects = if reversed { [b, a] } else { [a, b] };
+        World::new_with_mode(domain, &text, &objects, CheckMode::Kernel)
     }
 
     /// The versions of `a` and `b` at a state, read without the world.
@@ -154,6 +156,8 @@ mod tests {
     struct Letters<'w> {
         world: &'w World,
         atom: FormulaNodeId,
+        /// Cancelled when binding `b` is first read (FR-126-AC-31).
+        cancel_at_b: Option<Cancel>,
     }
 
     impl<'w> Letters<'w> {
@@ -168,6 +172,7 @@ mod tests {
             Self {
                 world,
                 atom: *atom,
+                cancel_at_b: None,
             }
         }
     }
@@ -187,6 +192,11 @@ mod tests {
             _meter: &mut Meter,
         ) -> Result<AtomReading, AtomStop> {
             assert_eq!(atom, self.atom);
+            if instance.key == "b" {
+                if let Some(cancel) = &self.cancel_at_b {
+                    cancel.cancel(filament_exact::CancelCause::Requested);
+                }
+            }
             let version = self.world.integer(state, &instance.key, "versionNumber");
             Ok(if version == 2 {
                 AtomReading::Undefined(UndefinedCause::Kernel(
@@ -203,7 +213,22 @@ mod tests {
         max_depth: Option<usize>,
         limits: ModelCheckLimits,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-        let letters = Letters::new(world);
+        run(
+            world,
+            max_depth,
+            limits,
+            Letters::new(world),
+            &Cancel::new(),
+        )
+    }
+
+    fn run(
+        world: &World,
+        max_depth: Option<usize>,
+        limits: ModelCheckLimits,
+        letters: Letters<'_>,
+        cancel: &Cancel,
+    ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         check_model(
             ModelCheckRequest {
                 workers: 1,
@@ -219,7 +244,7 @@ mod tests {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            cancel,
         )
     }
 
@@ -243,14 +268,29 @@ mod tests {
         assert_eq!(receivers.len(), 1);
         assert!(receivers[0].contains("\"identity\":\"b\""), "{receivers:?}");
         let CounterexampleKind::UndefinedEvaluation(found) = &counterexample.kind else {
-            panic!("expected an undefined evaluation: {:?}", counterexample.kind);
+            panic!(
+                "expected an undefined evaluation: {:?}",
+                counterexample.kind
+            );
         };
         assert_eq!(found.site.position, 1);
-        assert!(matches!(found.site.locus, UndefinedLocus::Atom(_)), "{found:?}");
+        assert!(
+            matches!(found.site.locus, UndefinedLocus::Atom(_)),
+            "{found:?}"
+        );
+        assert!(
+            matches!(
+                found.cause,
+                UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+            ),
+            "{found:?}"
+        );
     }
 
     /// One transition of the world, to name in a scripted finding.
-    fn some_transition(world: &World) -> filament_semantic_value::model_transition::ModelTransition {
+    fn some_transition(
+        world: &World,
+    ) -> filament_semantic_value::model_transition::ModelTransition {
         let system = ModelSystem::new(world.subject(UNLIMITED).simulation.clone())
             .expect("the world admits");
         let initial = system.try_initial().expect("an initial state");
@@ -303,5 +343,57 @@ mod tests {
         });
         let outcome = check(&world, None, ModelCheckLimits::default());
         is_the_finding_for_b(violated(&outcome));
+    }
+
+    /// FR-126-AC-30 (TC-1085), the universe list `[b, a]`: the same expansion
+    /// ending on `max_candidates` at `(1,1)` gives the same violation, bound
+    /// to `b`, which is now decided first; `a` is not decided.
+    #[trace("TC-1085", "FR-126-AC-30")]
+    #[test]
+    fn a_tp4_binding_that_ends_on_max_candidates_does_not_end_the_item_in_either_order() {
+        let world = world_in_order(LIVE, (0, 1), true);
+        let versions = versions_of(&world);
+        let _script = Scripted::install(move |state| {
+            (versions(state) == (1, 1)).then(|| {
+                Script::Stop(ExpansionStop {
+                    cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
+                    limit: Some(ExpansionLimit::MaxCandidates),
+                })
+            })
+        });
+        let outcome = check(&world, None, ModelCheckLimits::default());
+        is_the_finding_for_b(violated(&outcome));
+    }
+
+    /// FR-126-AC-31 (TC-1085): `always eventually
+    /// holds(mod_defined(c.versionNumber))` with no fairness constraint and
+    /// `max_depth` 1 over `[a, b]` ends binding `a` at `BoundReached{depth: 1}`;
+    /// the run cancelled when binding `b` is first read returns
+    /// `Stopped{Cancelled, limit: None}`, not `a`'s outcome.
+    #[trace("TC-1085", "FR-126-AC-31")]
+    #[test]
+    fn a_cancellation_when_binding_b_is_read_overrides_binding_a() {
+        let world = world(LIVE, (0, 1));
+        let cancel = Cancel::new();
+        let mut letters = Letters::new(&world);
+        letters.cancel_at_b = Some(cancel.clone());
+        let outcome = run(
+            &world,
+            Some(1),
+            ModelCheckLimits::default(),
+            letters,
+            &cancel,
+        );
+        assert!(
+            matches!(
+                outcome,
+                Ok(ModelCheckOutcome::Stopped {
+                    cause: fsl_replay::IncompleteCause::Cancelled { .. },
+                    limit: None,
+                    ..
+                })
+            ),
+            "{outcome:?}"
+        );
     }
 }

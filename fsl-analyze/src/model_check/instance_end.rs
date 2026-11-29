@@ -3,6 +3,7 @@
 //! (FR-126 "TP-4 items"; arch rulings Q1 to Q3 on QSL-3601).
 
 use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use ix_trace_rs::implements;
 
 /// What a stop ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,6 +23,7 @@ pub(crate) enum End {
 /// cancellation (Q1, Q2); `max_clocks` is a property of the subject, the same
 /// for every instance, so it ends the run too. Every other stop, including an
 /// expansion stop that names no limit, ends its instance only (Q3).
+#[implements("FR-126-AC-30", "FR-126-AC-31")]
 pub(crate) fn instance_end(cause: &IncompleteCause, limit: Option<&ReachedLimit>) -> End {
     if matches!(cause, IncompleteCause::Cancelled { .. }) {
         return End::Run { cancel: true };
@@ -40,8 +42,6 @@ pub(crate) fn instance_end(cause: &IncompleteCause, limit: Option<&ReachedLimit>
 
 #[cfg(test)]
 mod tests {
-    use ix_trace_rs::trace;
-
     use super::*;
 
     fn reached(limit: ModelCheckLimit) -> ReachedLimit {
@@ -52,9 +52,9 @@ mod tests {
         instance_end(&IncompleteCause::ResourceExhausted, Some(&reached(limit)))
     }
 
-    /// FR-126-AC-15: `max_states` stops the run; the closed run-level list of
+    /// The classifier alone (the engine-level assertions are in `scripted.rs`):
+    /// `max_states` stops the run; the closed run-level list of
     /// FR-126 "TP-4 items" is the only list that does.
-    #[trace("FR-126-AC-15", "FR-126-AC-30")]
     #[test]
     fn only_the_listed_limits_end_the_run() {
         for run in [
@@ -75,8 +75,7 @@ mod tests {
         }
     }
 
-    /// FR-126-AC-31: a cancellation ends the run and overrides.
-    #[trace("FR-126-AC-31")]
+    /// The classifier alone: a cancellation ends the run and overrides.
     #[test]
     fn a_cancellation_ends_the_run_and_overrides() {
         let cancelled = IncompleteCause::Cancelled {
@@ -86,7 +85,6 @@ mod tests {
     }
 
     /// Arch Q3: an expansion stop with no named limit ends its instance.
-    #[trace("FR-126-AC-30")]
     #[test]
     fn a_stop_with_no_named_limit_ends_the_instance_only() {
         assert_eq!(

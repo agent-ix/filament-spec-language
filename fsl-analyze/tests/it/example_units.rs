@@ -864,7 +864,11 @@ fn a_safety_binding_that_reaches_the_horizon_does_not_hide_a_later_refutation() 
     let counterexample = violated(&outcome);
     assert_eq!(bound(counterexample), "b", "{outcome:?}");
     assert_eq!(
-        counterexample.prefix.iter().map(receiver).collect::<Vec<_>>(),
+        counterexample
+            .prefix
+            .iter()
+            .map(receiver)
+            .collect::<Vec<_>>(),
         ['b']
     );
     assert_eq!(undefined_at(counterexample).0, 1);
@@ -873,7 +877,11 @@ fn a_safety_binding_that_reaches_the_horizon_does_not_hide_a_later_refutation() 
     let counterexample = violated(&outcome);
     assert_eq!(bound(counterexample), "a", "{outcome:?}");
     assert_eq!(
-        counterexample.prefix.iter().map(receiver).collect::<Vec<_>>(),
+        counterexample
+            .prefix
+            .iter()
+            .map(receiver)
+            .collect::<Vec<_>>(),
         ['a', 'a']
     );
     assert_eq!(undefined_at(counterexample).0, 2);
@@ -892,7 +900,11 @@ fn a_run_limit_does_not_discard_a_safety_refutation_the_run_found() {
     let counterexample = violated(&outcome);
     assert_eq!(bound(counterexample), "b", "{outcome:?}");
     assert_eq!(
-        counterexample.prefix.iter().map(receiver).collect::<Vec<_>>(),
+        counterexample
+            .prefix
+            .iter()
+            .map(receiver)
+            .collect::<Vec<_>>(),
         ['b']
     );
     assert_eq!(undefined_at(counterexample).0, 1);

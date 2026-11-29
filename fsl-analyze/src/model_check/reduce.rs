@@ -404,7 +404,7 @@ pub fn instance_groups(
         // The orbit's first member in the canonical instance order: the
         // first refuted instance of the item is then the one that is bound
         // (FSpec FR-361 "Instancing").
-        let least = binding.key.clone();
+        let first = binding.key.clone();
         for key in &orbit {
             if let Some(member) = bindings
                 .iter()
@@ -414,10 +414,10 @@ pub fn instance_groups(
             }
         }
         groups.push(InstanceGroup {
-            group: group.stabiliser(&binding.population, &least),
+            group: group.stabiliser(&binding.population, &first),
             representative: Some(ModelInstance {
                 population: binding.population.clone(),
-                key: least,
+                key: first,
             }),
             orbit,
         });

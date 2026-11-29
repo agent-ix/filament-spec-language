@@ -1185,7 +1185,13 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     /// is classified first, once, by the timed outcome layer: a subject with
     /// no admitted behaviour has no counterexample either, so no claim
     /// product is built over it.
-    #[implements("FR-125-AC-7", "FR-232-AC-3", "FR-240-AC-4", "FR-243-AC-8")]
+    #[implements(
+        "FR-125-AC-7",
+        "FR-232-AC-3",
+        "FR-240-AC-4",
+        "FR-243-AC-8",
+        "FR-243-AC-10"
+    )]
     fn decide(&mut self, automaton: &mut PositionAutomaton) -> Result<ModelCheckOutcome, Halt> {
         let system = self.timed().system();
         let initial_states = self.timed().initial().len();
@@ -1235,20 +1241,21 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
 
     /// One instance's verdict (FR-126 "TP-4 items"): a refutation, a proof,
     /// a stop that ends only this instance, or a run-level end.
+    #[implements("FR-243-AC-10")]
     fn decide_instance(
         &mut self,
         instance: &ModelInstance,
     ) -> Result<InstanceVerdict<ModelCheckOutcome>, Halt> {
         // The claim automaton is this instance's own, so a state limit is
         // counted over what this instance's walk touches (arch ruling Q6).
-        let mut automaton =
-            position_automaton(self.request.clause, self.request.limits.max_automaton_states)
-                .map_err(|error| match error {
-                    AutomatonError::StateLimit { .. } => {
-                        DigitalRefusal::Fault("automaton-initial")
-                    }
-                    _ => DigitalRefusal::UnsupportedForm,
-                })?;
+        let mut automaton = position_automaton(
+            self.request.clause,
+            self.request.limits.max_automaton_states,
+        )
+        .map_err(|error| match error {
+            AutomatonError::StateLimit { .. } => DigitalRefusal::Fault("automaton-initial"),
+            _ => DigitalRefusal::UnsupportedForm,
+        })?;
         let automaton = &mut automaton;
         if let Some(counterexample) = self.initial_bad_prefix(automaton, instance)? {
             return Ok(InstanceVerdict::Refuted(self.violated(counterexample)));
@@ -1286,6 +1293,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
 
     /// The verdict of an instance that ended in a stop: a run-level end
     /// ends the run, any other stop only the instance (arch rulings Q1-Q3).
+    #[implements("FR-243-AC-10")]
     fn halt_verdict(outcome: ModelCheckOutcome) -> InstanceVerdict<ModelCheckOutcome> {
         let end = match &outcome {
             ModelCheckOutcome::Stopped { cause, limit, .. } => instance_end(cause, limit.as_ref()),

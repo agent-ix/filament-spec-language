@@ -5,20 +5,20 @@
 //! the orbits, and an undecided node does not end a search that a later
 //! violation can still refute.
 
+use crate::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
-use crate::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use fsl_replay::TemporalCounterexample;
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
 
+use crate::model_check::scripted::{Script, Scripted};
 use crate::timed_world::{ident, symmetric_document, world_armed_with_mode, World, DENSE, PACKAGE};
 use crate::zone_search::{claim_with, violated, Outcome, INFINITE};
-use crate::model_check::scripted::{Script, Scripted};
+use filament_exact::Value;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding, ModelSimState};
 use fsl_eval::simulation::TransitionSystem;
-use filament_exact::Value;
 use std::ops::Deref;
 
 /// How far the fixture goes past the initial state `R`, where only `t3` is

@@ -470,8 +470,9 @@ outcomes, which precede every product, are the item's.
   (ADR-025 MB-4 within a binding), and another binding's refutation SHALL be
   reported past them.
 - The run-level ends are exactly `max_states`, `max_transitions`, the
-  evaluation meter, `analysis.retained_bytes` (FR-255) and cancellation. When
-  one stops a binding, the engine SHALL decide no later binding. After an
+  evaluation meter, `analysis.retained_bytes` (FR-255) and cancellation; the
+  digital-clock route (FR-243) adds its subject-level `model_check.max_clocks`.
+  When one stops a binding, the engine SHALL decide no later binding. After an
   earlier binding that is not proved, a run-level end other than cancellation
   gives the outcome of the first such binding, and gives the stopped
   binding's own outcome only when no earlier binding is not proved.

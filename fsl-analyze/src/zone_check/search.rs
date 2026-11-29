@@ -769,7 +769,13 @@ impl From<DbmError> for Halt {
 /// [`ZoneCheckRefusal`] when the clause is of no form EN-6 decides, its
 /// automaton does not build, its instances are not finite, an atom gives
 /// no reading, or the engine breaks an invariant.
-#[implements("FR-239-AC-1", "FR-125-AC-7")]
+#[implements(
+    "FR-239-AC-1",
+    "FR-125-AC-7",
+    "FR-239-AC-13",
+    "FR-239-AC-14",
+    "FR-239-AC-15"
+)]
 pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
     cancel: &Cancel,
@@ -842,7 +848,7 @@ pub fn check_timed_model<S: Clone>(
         return Ok(reduced(ZoneReduction::SymmetryBroken { population, cause }));
     }
     // FR-151 "Instances": under symmetry, one run per orbit of the `over`
-    // binding, bound to its least key, under its stabiliser; otherwise one
+    // binding, bound to its first key in canonical instance order, under its stabiliser; otherwise one
     // run over every instance.
     let plans = match request.item {
         ZoneCheckItem::Clause { clause, .. } => {
@@ -1004,6 +1010,7 @@ enum PlanEnd {
 /// FR-239 "Instances and orbits": which stop ends the run and which only its
 /// orbit. `max_clocks` is a property of the subject, the same for every
 /// orbit; `max_automaton_states` counts one orbit's automaton.
+#[implements("FR-239-AC-14")]
 fn zone_end(cause: &ZoneStop) -> End {
     match cause {
         ZoneStop::Cancelled => End::Run { cancel: true },
@@ -1018,6 +1025,7 @@ fn zone_end(cause: &ZoneStop) -> End {
 }
 
 /// The item's outcome over its plans' ends, with the run's counts.
+#[implements("FR-239-AC-13")]
 fn settle_plans<S>(
     combined: Combined<PlanEnd>,
     stats: ZoneStats,
@@ -2009,6 +2017,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
 
     /// Charge one stored symbolic state of `bytes` zone bytes against
     /// `max_symbolic_states` and `max_zone_bytes`.
+    #[implements("FR-239-AC-14")]
     pub(super) fn charge_vertex(&mut self, bytes: u64) -> Result<(), Halt> {
         let states = widen(self.nodes.len())
             .saturating_add(self.escape_states)
@@ -2024,6 +2033,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     }
 
     /// Charge `bytes` of stored zones against `max_zone_bytes`.
+    #[implements("FR-239-AC-14")]
     pub(super) fn charge_bytes(&mut self, bytes: u64) -> Result<(), Halt> {
         let held = self.zone_bytes.saturating_add(self.carried.bytes);
         if held.saturating_add(bytes) > self.limits.max_zone_bytes {
@@ -2039,6 +2049,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
 
     /// Charge one symbolic transition against `max_symbolic_transitions`,
     /// the search's and every divergence check's together.
+    #[implements("FR-239-AC-14")]
     pub(super) fn charge_edge(&mut self) -> Result<(), Halt> {
         let edges = widen(self.edges.len())
             .saturating_add(self.escape_edges)
@@ -2387,6 +2398,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
 
     /// [`Self::judge`], where a node that ends undecided stays unexpanded and
     /// the search goes on (FR-239 "Undecided nodes in one search").
+    #[implements("FR-239-AC-15")]
     fn judged(&mut self, node: usize) -> Result<bool, Halt> {
         match self.judge(node) {
             Ok(delayed) => Ok(delayed),
@@ -2401,6 +2413,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// Keep the first cause of an undecided node of a search that judges
     /// each node alone, and let the search go on. Any other halt, and every
     /// halt of a search that reads its whole graph, ends the search.
+    #[implements("FR-239-AC-15")]
     fn keep_undecided(&mut self, halt: Halt) -> Result<(), Halt> {
         if !matches!(self.judged, Judged::Claim(_) | Judged::DeadlockFreedom) {
             return Err(halt);
