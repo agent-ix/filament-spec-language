@@ -329,7 +329,7 @@ pub(super) fn protocol_clause_item<'a>(
                     memory: run_subject.memory.clone(),
                     max_store_buffer: form.max_store_buffer,
                     max_messages: form.max_messages,
-                    max_live_instances: None,
+                    max_live_instances: form.max_live_instances,
                 };
                 let inputs = ReplayInputs {
                     backend: en1::BACKEND_ID,
@@ -355,7 +355,7 @@ pub(super) fn protocol_clause_item<'a>(
                             max_store_buffer: form.max_store_buffer,
                             max_messages: form.max_messages,
                             ignore_memory_constraints: false,
-                            max_live_instances: None,
+                            max_live_instances: form.max_live_instances,
                             limits: form.limits,
                         },
                         certificate: ProtocolCertificateRequest {
@@ -364,7 +364,7 @@ pub(super) fn protocol_clause_item<'a>(
                             item: item(),
                             max_store_buffer: form.max_store_buffer,
                             max_messages: form.max_messages,
-                            max_live_instances: None,
+                            max_live_instances: form.max_live_instances,
                         },
                         engines: limits.engines,
                         replay: Box::new(replay),
