@@ -117,6 +117,14 @@ value, ADR-038 RL-7):
    rejects the document;
 8. FR-201's targets, decided states, `Prob0`, `Prob1` and tight actions.
 
+For an elapsed-quantile objective, the checker SHALL accept a value-free
+`conditional` document with `conditional: {"mode": "vacuous"}` only after
+its independent product enumeration finds no reachable activated state. It
+SHALL reject a numeric document when activation is unreachable and reject a
+`vacuous` document when activation is reachable, both as `InequalityFails` at
+the initial product key. A partial or limit-stopped enumeration SHALL NOT
+establish vacuity.
+
 ### Infinite expected time
 
 For an `expected-elapsed` document the checker SHALL compute, on its own
@@ -182,6 +190,7 @@ threshold; the first failure or instancing outcome is the result.
 | FR-921-AC-13 | FR-204-AC-30's (`r = 1`) `<= 0.78` refutation whose witness picks `reply` first at the tie decision state, inducing the value `3/4`, which is not past `0.78`, and FR-204-AC-34's (with `retry`) `>= 0.5` refutation whose witness takes `retry` at a member of the self-loop, inducing a chain that is not absorbing, each settle `inconclusive`, `replay-parity`; the honest `<= 0.78` subsystem certificate stated `upper` is rejected `Malformed` at `kind`. | Test (TC-2490) |
 | FR-921-AC-14 | Item 5's stopping check on hand-built products: a chain and a leaky self-loop pass it; a state whose only choice, or one of whose choices, is a positive-time self-loop is named outside it (the state item 5 refuses as unsupported); a zero-delay end component with an exit passes once taken as one state whose choices are its exits, and is named outside it on the raw graph; a component with no exit is named outside it. | Test (TC-2490) |
 | FR-921-AC-15 | Item 5's best-exit value on a hand-built component `{0}` with an internal loop, the exits to a target (value 1) and a non-target (value 0), and the leaky exit `{0: 1/2, target: 1/2}` (exit value `(1/2 · 1)/(1 - 1/2) = 1`) is 1 for the maximum and 0 for the minimum, and a member choice of mass `1/2` rejects `InequalityFails` at that member. | Test (TC-2490) |
+| FR-921-AC-16 | FR-877-AC-6's no-activation elapsed quantile accepts only the value-free `conditional` `vacuous` certificate with empty `targets`, `values`, and `ranking` after independent enumeration. An all-zero numeric certificate and a `vacuous` certificate for the reachable-activation variant are each rejected `InequalityFails` at the initial product key; an incomplete enumeration produces no acceptance. | Test |
 
 ## Dependencies
 
