@@ -143,7 +143,6 @@ fn statistical_verdict_schema() -> Result<jsonschema::JSONSchema, StatisticalVer
 
 /// The published `StatisticalVerdict` schema, compiled for one read: the
 /// reader keeps no process-wide cache (FR-284-AC-4).
-#[implements("FR-192-AC-9")]
 fn compile_statistical_verdict_schema() -> Result<jsonschema::JSONSchema, String> {
     let bytes = filament_specification::published_file("proposals/backend-provider-v1/schema.json")
         .ok_or_else(|| "the pinned backend-provider schema is not published".to_owned())?;

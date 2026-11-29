@@ -3127,7 +3127,6 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
 
 /// The published outcome schema, compiled for one read: the reader keeps no
 /// process-wide cache (FR-284-AC-4).
-#[implements("FR-267-AC-33")]
 fn outcome_schema() -> Result<jsonschema::JSONSchema, String> {
     let schema: serde_json::Value =
         serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;

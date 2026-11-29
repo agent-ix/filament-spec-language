@@ -812,6 +812,7 @@ pub fn decide_fair_expected_reward(
     let target = evaluation
         .extend(target)
         .ok_or(FairProductError::InvalidForm)?;
+    let mut meter = default_refinement_meter(cancel);
     let mut result = fair_expected_reward(
         &evaluation.product,
         &target,
@@ -819,6 +820,7 @@ pub fn decide_fair_expected_reward(
         objective,
         limits,
         cancel,
+        &mut meter,
     )?;
     result.values = evaluation.restrict(result.values);
     Ok(result)
@@ -831,6 +833,7 @@ fn fair_expected_reward(
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    refinement_meter: &mut filament_exact::Meter,
 ) -> Result<FairExpectedRewardResult, FairProductError> {
     if product.kind != ProductKind::Mdp || target.len() != product.states.len() {
         return Err(FairProductError::InvalidForm);
@@ -848,13 +851,14 @@ fn fair_expected_reward(
     }
 
     let graph = Graph::new(product)?;
-    let fair_reach = decide_fair_reachability(
+    let fair_reach = decide_fair_reachability_with_meter(
         product,
         None,
         target,
         UnboundedObjective::Min,
         limits,
         cancel,
+        refinement_meter,
     )?;
     // Reward accumulates only before the target, so the end components that
     // can hold a run in it, or collapse, are those of the non-target states.
@@ -930,11 +934,10 @@ fn fair_expected_reward(
     }
     let mut base_policy =
         expand_collapsed_policy(&graph, &finite.policy, &collapse_map, &collapsed_mecs)?;
-    let mut refinement_meter = default_refinement_meter(cancel);
     let fair_components = maximal_fair_end_components_with_meter(
         product,
         &product.fairness,
-        &mut refinement_meter,
+        refinement_meter,
         cancel,
     )?;
     // In positive-reward fair MECs the unbounded value is realized by taking
