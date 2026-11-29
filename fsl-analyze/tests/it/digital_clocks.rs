@@ -1769,9 +1769,8 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
     assert!(member.formulas.is_empty());
 }
 
-/// FR-204-AC-21 and FR-498-AC-3: nested bounded forms outside the currently
-/// implemented dual-punctual shape remain a typed refusal at their formula
-/// member path, rather than losing the location or becoming an internal error.
+/// Nested bounded forms outside the implemented dual-punctual shape retain a
+/// typed refusal at the selected claim and formula-member path.
 #[trace("FR-498-AC-3")]
 #[test]
 fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
@@ -1809,14 +1808,48 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
     let world = retx(GUARD, true, "", &claims);
 
     for (name, _, expected_formula_nodes) in cases {
+        let selected_claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .unwrap_or_else(|| panic!("{name} is a checked claim"));
         let (claim, member) = timed_form_shape(&world, name);
-        assert!(claim.is_some(), "{name} retains its claim identity");
+        assert_eq!(
+            claim,
+            selected_claim.occurrence().cloned(),
+            "{name} refusal retains the selected claim identity"
+        );
         let member = member.unwrap_or_else(|| panic!("{name} has a formula member path"));
         assert_eq!(member.body, ["form", "event", "formula"], "{name}");
+
+        let ProbForm::Probability {
+            event: Event::Formula { formula, .. },
+            ..
+        } = &selected_claim.form
+        else {
+            panic!("{name} is a bounded formula claim");
+        };
+        let checked_formula = formula.formula();
+        let nodes = checked_formula.nodes();
+        let mut chain = vec![checked_formula.root().index()];
+        while chain.len() < expected_formula_nodes {
+            let current = *chain.last().expect("the formula path starts at its root");
+            let next = match nodes.get(current) {
+                Some(fsl_semantics::check::FormulaNode::Unary { operand, .. }) => {
+                    operand.index()
+                }
+                Some(fsl_semantics::check::FormulaNode::Binary { left, .. }) => left.index(),
+                other => panic!("{name} has a temporal node along its expected path: {other:?}"),
+            };
+            chain.push(next);
+        }
+        let expected_member = selected_claim
+            .formula_member_path(&chain)
+            .unwrap_or_else(|| panic!("{name} has keyed nodes along the expected formula path"));
         assert_eq!(
-            member.formulas.len(),
-            expected_formula_nodes,
-            "{name} points through the rejected nested formula nodes"
+            member.formulas, expected_member.formulas,
+            "{name} reports the exact outer-to-rejected formula node keys"
         );
     }
 }
