@@ -178,9 +178,9 @@ fn real_format(parsed: &ParsedSource) -> Option<String> {
     fsl_cst::format::format(parsed).ok()
 }
 
-/// A formatter that drops the first `;`.
+/// A formatter that drops the always-present `language` keyword.
 fn dropping_format(parsed: &ParsedSource) -> Option<String> {
-    real_format(parsed).map(|formatted| formatted.replacen(';', "", 1))
+    real_format(parsed).map(|formatted| formatted.replacen("language", "", 1))
 }
 
 enum Verdict {
@@ -312,24 +312,28 @@ fn run_law(suite: &'static str, law: Law) {
 
 /// Provenance: QSL-2058 P1(a).
 #[test]
+#[trace("FR-003-AC-14")]
 fn format_is_idempotent_on_generated_units() {
     run_law("format_is_idempotent_on_generated_units", Law::Idempotent);
 }
 
 /// Provenance: QSL-2058 P1(b).
 #[test]
+#[trace("FR-003-AC-14")]
 fn format_keeps_the_significant_token_stream() {
     run_law("format_keeps_the_significant_token_stream", Law::Tokens);
 }
 
 /// Provenance: QSL-2058 P1(c).
 #[test]
+#[trace("FR-003-AC-14")]
 fn format_keeps_comments_in_order() {
     run_law("format_keeps_comments_in_order", Law::Comments);
 }
 
 /// Provenance: QSL-2058 P1(d).
 #[test]
+#[trace("FR-003-AC-14")]
 fn reparse_of_formatted_unit_has_the_same_production_tree() {
     run_law(
         "reparse_of_formatted_unit_has_the_same_production_tree",
@@ -414,6 +418,7 @@ fn generated_units_reach_every_production_family() {
 /// Provenance: QSL-2058 negative. A formatter that drops one token fails the
 /// token property, and the failure shrinks to the plain layout of one derivation.
 #[test]
+#[trace("FR-003-AC-14")]
 fn dropped_token_is_caught() {
     let derivations = covering_derivations();
     let mut config = prop::config(256);
