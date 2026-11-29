@@ -72,7 +72,10 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
     and read the bound each resolved item that reads it carries; run the
     `model_check.max_states` 1 request through `analyze`; and repeat with an
     item that states the same bound, once over an untimed and once over a
-    timed model.
+    timed model, from a source program and from a package selection; set each
+    `hybrid.*` bound to 0, 9007199254740991 and 9007199254740992; and find and
+    replay a conformance counterexample under `model_check.max_live_instances`
+    5.
 
 Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 13 is tagged `#[trace("TC-721", "FR-255-AC-49")]`.
 

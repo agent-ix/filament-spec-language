@@ -23,7 +23,9 @@ use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{analyze, label, package_selection, request_over, Workspace};
+use crate::analyze_cli_support::{
+    analyze, analyze_under, label, package_selection, request_over, Workspace,
+};
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit, rpc_unit_with};
 use crate::zone_replay::{replay, reproduced};
 use crate::zone_search::{assert_edges_cover, claim, operations, proved, violated};
@@ -2690,4 +2692,46 @@ fn an_initial_position_violation_is_refuted_on_both_timed_routes() {
     assert_eq!(items[0]["record"]["backend"], "en-6", "{items:#?}");
     assert_eq!(items[1]["record"]["backend"], "en-1", "{items:#?}");
     assert_eq!(run.exit, 10, "route records: {items:#?}");
+}
+
+/// FR-255-AC-49 (TC-721): over a timed model `temporal.limits.max_states`
+/// states `zone_check.max_symbolic_states`, and the package route refuses it
+/// beside the caller's bound as the source route does.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_timed_item_stating_a_caller_zone_bound_is_refused_on_both_routes() {
+    let ws = Workspace::new("caller-zone-twice");
+    let source_path = request_over(
+        &ws,
+        &direct_package_milliseconds(rpc_unit(
+            4,
+            "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+        )),
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Reaches", "temporal": {"limits": {"max_states": 100}}}]}),
+    );
+    let source: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source["request"]);
+    let package_path = ws.write(
+        "package-analyze.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    for path in [source_path, package_path] {
+        let run = analyze_under(
+            &path,
+            &[(fsl_foundation::Setting::ZoneCheckMaxSymbolicStates, 5)],
+        );
+        assert_eq!(run.exit, 20, "{}", run.document());
+        let document = run.document().to_string();
+        assert!(document.contains("items[0]"), "{document}");
+        assert!(
+            document.contains("zone_check.max_symbolic_states"),
+            "{document}"
+        );
+    }
 }

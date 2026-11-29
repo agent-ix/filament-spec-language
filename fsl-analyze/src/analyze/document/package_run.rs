@@ -893,6 +893,15 @@ fn settle_package_run_inner(
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
     let model_input = input.as_ref().map(PackageModelInput::input);
+    // As the source route, before any item runs; the package route's one
+    // model input says whether its claims read a timed model.
+    let timed = model_input
+        .as_ref()
+        .is_some_and(|model| !model.time_sources.is_empty());
+    limits
+        .engines
+        .admit_items(items, &resolved, |_| timed)
+        .map_err(AnalyzeDocumentError::Refused)?;
     let admit = |item: &mut ClaimItem| match &model_input {
         Some(model) => super::admit_reductions(model, &binding, &limits, item),
         None => Ok(()),

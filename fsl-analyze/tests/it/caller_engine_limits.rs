@@ -12,7 +12,8 @@ use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::analyze_cli_support::{
-    analyze_under, bounded, counter_request, label, Fr290, Workspace,
+    analyze_under, bounded, counter_request, label, litmus_request, order_protocol,
+    package_selection, Fr290, Workspace,
 };
 
 /// [`Fr290`] that keeps the form of each item it negotiates.
@@ -97,7 +98,12 @@ fn a_caller_model_check_state_bound_stops_the_item() {
     let item = run.item(0);
     assert_eq!(label(&item), "incomplete", "{item}");
     let record = item["record"].to_string();
-    assert!(record.contains("max_states"), "{record}");
+    assert!(
+        record.contains(r#""limit":"max_states""#)
+            && record.contains(r#""value":1"#)
+            && record.contains(r#""setting":"model_check.max_states""#),
+        "{record}"
+    );
     assert_eq!(run.exit, 22, "{}", run.document());
 }
 
@@ -181,4 +187,135 @@ fn caller_hybrid_bounds_reach_the_hybrid_item() {
     let document = run.document().to_string();
     assert!(document.contains("items[0]"), "{document}");
     assert!(document.contains("hybrid.max_solver_steps"), "{document}");
+}
+
+/// FR-255-AC-49 (TC-721): each of the six `smt_encoding.*` bounds the caller
+/// sets is the item's SMT encoding bound.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn caller_smt_encoding_bounds_reach_the_temporal_item() {
+    let ws = Workspace::new("caller-smt-encoding-bounds");
+    let request = counter_request(&ws, &bounded(), json!([{"claim": "Bounded"}]));
+    let forms = negotiated_forms(
+        &request,
+        &[
+            (Setting::SmtEncodingMaxConstants, 201),
+            (Setting::SmtEncodingMaxApplications, 202),
+            (Setting::SmtEncodingMaxMonitorAtoms, 203),
+            (Setting::SmtEncodingMaxMonitorStates, 204),
+            (Setting::SmtEncodingMaxCandidates, 205),
+            (Setting::SmtEncodingMaxScriptBytes, 206),
+        ],
+    );
+    let [Some(ItemForm::Temporal(form))] = forms.as_slice() else {
+        panic!("one temporal item");
+    };
+    assert_eq!(
+        form.smt_encoding,
+        Some(fsl_replay::SmtEncodingLimits {
+            max_constants: 201,
+            max_applications: 202,
+            max_monitor_atoms: 203,
+            max_monitor_states: 204,
+            max_candidates: 205,
+            max_script_bytes: 206,
+        })
+    );
+}
+
+/// FR-255-AC-49 (TC-721): an `smt_encoding` bound the item and the caller
+/// both state refuses the request, naming the item and the setting.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn an_smt_encoding_bound_stated_twice_is_refused() {
+    let ws = Workspace::new("caller-smt-encoding-twice");
+    let request = counter_request(
+        &ws,
+        &bounded(),
+        json!([{"claim": "Bounded", "temporal": {"smt_encoding": {"max_constants": 7}}}]),
+    );
+    let run = analyze_under(&request, &[(Setting::SmtEncodingMaxConstants, 8)]);
+    assert_eq!(run.exit, 20, "{}", run.document());
+    let document = run.document().to_string();
+    assert!(document.contains("items[0]"), "{document}");
+    assert!(
+        document.contains("smt_encoding.max_constants"),
+        "{document}"
+    );
+}
+
+/// FR-255-AC-49 (TC-721): over a package selection, as over source, a bound
+/// the item and the caller both state refuses the request.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_package_item_stating_a_caller_bound_is_refused() {
+    let ws = Workspace::new("caller-model-check-package-twice");
+    let items = json!([{"claim": "Bounded", "temporal": {"limits": {"max_states": 100}}}]);
+    let source = counter_request(&ws, &bounded(), items);
+    let source: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(source).expect("the request"))
+            .expect("the request is JSON");
+    let (members, _) = package_selection(&ws, &source["request"]);
+    let request = ws.write(
+        "package-analyze.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let run = analyze_under(&request, &[(Setting::ModelCheckMaxStates, 5)]);
+    assert_eq!(run.exit, 20, "{}", run.document());
+    let document = run.document().to_string();
+    assert!(document.contains("items[0]"), "{document}");
+    assert!(document.contains("model_check.max_states"), "{document}");
+}
+
+/// FR-255-AC-49, FR-255-AC-26 (TC-721): a `hybrid.*` bound of 0 or above the
+/// largest count a budget holds is refused naming the setting, never changed;
+/// the largest count is accepted.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_hybrid_bound_no_budget_holds_is_refused() {
+    const LARGEST: u64 = (1 << 53) - 1;
+    let unit = crate::hybrid_requests::braking(&crate::hybrid_requests::claim(
+        "Bounded",
+        "always holds(h.v < 30)",
+    ));
+    let ws = Workspace::new("caller-hybrid-domain");
+    let request = crate::hybrid_requests::request(
+        &ws,
+        &unit,
+        json!([{"claim": "Bounded", "backend": "hybrid-fixture"}]),
+        json!({}),
+    );
+    for setting in [Setting::HybridMaxSolverSteps, Setting::HybridMaxSolverTime] {
+        for bound in [0, LARGEST + 1] {
+            let run = analyze_under(&request, &[(setting, bound)]);
+            assert_eq!(run.exit, 20, "{bound}: {}", run.document());
+            let document = run.document().to_string();
+            assert!(document.contains(&setting.to_string()), "{document}");
+        }
+        let forms = negotiated_forms(&request, &[(setting, LARGEST)]);
+        assert!(matches!(forms.as_slice(), [Some(ItemForm::Hybrid(_))]));
+    }
+}
+
+/// FR-255-AC-49 (TC-721): a conformance counterexample states the caller's
+/// `model_check.max_live_instances`, the budget its run used.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_conformance_counterexample_states_the_caller_live_instance_bound() {
+    let ws = Workspace::new("caller-conformance-live-instances");
+    let unit = order_protocol(false).replace("on origin", "on each (t: M::Cell) when (true)");
+    let request = litmus_request(
+        &ws,
+        &unit,
+        json!({"items": [{"claim": "Flow", "kind": "global-conformance"}]}),
+    );
+    let item = analyze_under(&request, &[(Setting::ModelCheckMaxLiveInstances, 5)]).item(0);
+    assert_eq!(label(&item), "refuted", "{item}");
+    let counterexample = item["counterexample"].to_string();
+    assert!(
+        counterexample.contains(r#""max_live_instances":5"#),
+        "{item}"
+    );
 }

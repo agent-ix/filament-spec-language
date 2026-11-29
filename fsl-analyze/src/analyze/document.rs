@@ -4261,15 +4261,10 @@ pub fn settle_run_with_temporal_smt_outcomes(
         certification,
         selections,
     } = run;
-    if let Some((position, setting)) = limits.engines.conflict(selections).or_else(|| {
-        limits
-            .engines
-            .timed_conflict(package, &binding, selections, &items)
-    }) {
-        return Err(AnalyzeDocumentError::Refused(
-            super::AnalyzeRefusal::EngineConflict { position, setting },
-        ));
-    }
+    limits
+        .engines
+        .admit_source_items(package, &binding, selections, &items)
+        .map_err(AnalyzeDocumentError::Refused)?;
     let source_input = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let Negotiation {
         components,
@@ -4934,7 +4929,10 @@ fn negotiate_items(
             settled.insert(item.request_index, (None, *record));
             continue;
         }
-        reads.engines.apply_to(&mut item);
+        reads
+            .engines
+            .apply_to(&mut item)
+            .map_err(AnalyzeDocumentError::Refused)?;
         if let Err(refused) = admitted {
             let record = match refused {
                 super::reduction_item::ReductionIssue::UnknownConstraint(name) => {

@@ -741,11 +741,11 @@ mod tests {
     }
 
     /// FR-255-AC-49: `analyze` and `monitor` list `expansion.max_candidates`,
-    /// take every engine bound an item reads and refuse `smt_encoding.*`.
+    /// and take every engine bound an item reads.
     #[trace("TC-721", "FR-255-AC-49")]
     #[test]
     fn analyze_lists_every_engine_setting_it_accepts() {
-        for mut limits in [CommandLimits::analyze(), monitor()] {
+        for limits in [CommandLimits::analyze(), monitor()] {
             let listed = names(&limits);
             for name in [
                 "expansion.max_candidates",
@@ -764,14 +764,14 @@ mod tests {
                 "certificate_check.max_certificate_edges",
                 "certificate_check.max_certificate_bytes",
                 "certificate_check.max_working_bytes",
+                "smt_encoding.max_constants",
+                "smt_encoding.max_applications",
+                "smt_encoding.max_monitor_atoms",
+                "smt_encoding.max_monitor_states",
+                "smt_encoding.max_candidates",
+                "smt_encoding.max_script_bytes",
             ] {
                 assert!(listed.contains(&name), "{name}");
-            }
-            for setting in [
-                Setting::SmtEncodingMaxConstants,
-                Setting::SmtEncodingMaxCandidates,
-            ] {
-                assert!(limits.set(SettingName::Stage(setting), 1).is_err());
             }
         }
     }

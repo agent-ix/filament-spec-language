@@ -695,7 +695,7 @@ impl SubjectBinding<'_> {
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 41] = [
+pub const ENGINE_SETTINGS: [Setting; 47] = [
     Setting::ExpansionMaxCandidates,
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
@@ -712,6 +712,12 @@ pub const ENGINE_SETTINGS: [Setting; 41] = [
     Setting::CertificateCheckMaxCertificateEdges,
     Setting::CertificateCheckMaxCertificateBytes,
     Setting::CertificateCheckMaxWorkingBytes,
+    Setting::SmtEncodingMaxConstants,
+    Setting::SmtEncodingMaxApplications,
+    Setting::SmtEncodingMaxMonitorAtoms,
+    Setting::SmtEncodingMaxMonitorStates,
+    Setting::SmtEncodingMaxCandidates,
+    Setting::SmtEncodingMaxScriptBytes,
     Setting::ZoneCheckMaxSymbolicStates,
     Setting::ZoneCheckMaxSymbolicTransitions,
     Setting::ZoneCheckMaxAutomatonStates,
@@ -798,19 +804,90 @@ impl EngineBounds {
         })
     }
 
-    /// [`EngineBounds::conflict`] for the `temporal` members, judged over the
-    /// resolved items: on an item that reads a timed model `temporal.limits`
-    /// states `zone_check.*` settings (FR-239 "Budget sources"), and on any
-    /// other item `temporal.limits` and `temporal.witness_samples` state
-    /// `model_check.*` settings. `selections` are the items the caller stated.
-    #[must_use]
-    #[implements("FR-255-AC-25")]
-    pub fn timed_conflict(
+    /// FR-255 "Caller limits and item limits" over a run's resolved items,
+    /// shared by the source and package routes: an item that states a bound
+    /// the caller also set, in any of its members, and a caller bound no
+    /// hybrid budget can carry, each refuse the run. `timed` is whether the
+    /// item over a claim reads a timed model.
+    ///
+    /// # Errors
+    ///
+    /// [`AnalyzeRefusal::EngineConflict`] or [`AnalyzeRefusal::CallerBound`].
+    #[implements("FR-255-AC-25", "FR-255-AC-49")]
+    pub fn admit_items(
+        &self,
+        selections: &[document::ItemSelection],
+        resolved: &[document::ResolvedItem],
+        timed: impl Fn(&OccurrenceKey) -> bool,
+    ) -> Result<(), AnalyzeRefusal> {
+        self.admit_bounds()?;
+        match self
+            .conflict(selections)
+            .or_else(|| self.resolved_conflict(selections, resolved, timed))
+        {
+            Some((position, setting)) => Err(AnalyzeRefusal::EngineConflict { position, setting }),
+            None => Ok(()),
+        }
+    }
+
+    /// [`EngineBounds::admit_items`] over a source package, whose models say
+    /// which claim is timed.
+    ///
+    /// # Errors
+    ///
+    /// As [`EngineBounds::admit_items`].
+    pub fn admit_source_items(
         &self,
         package: &CheckedPackage,
         binding: &SubjectBinding<'_>,
         selections: &[document::ItemSelection],
         resolved: &[document::ResolvedItem],
+    ) -> Result<(), AnalyzeRefusal> {
+        self.admit_items(selections, resolved, |claim| {
+            document::claim_timed(package, claim, binding)
+        })
+    }
+
+    /// Refuse a caller bound no hybrid budget can carry: 0, or above the
+    /// `PositiveCount` maximum.
+    ///
+    /// # Errors
+    ///
+    /// [`AnalyzeRefusal::CallerBound`] naming the setting.
+    #[implements("FR-255-AC-49")]
+    pub fn admit_bounds(&self) -> Result<(), AnalyzeRefusal> {
+        self.hybrid_budget(fsl_replay::SolverBudget::default())
+            .map(drop)
+    }
+
+    /// `budget` under the caller's `hybrid.*` bounds.
+    fn hybrid_budget(
+        &self,
+        budget: fsl_replay::SolverBudget,
+    ) -> Result<fsl_replay::SolverBudget, AnalyzeRefusal> {
+        let time = self.get(Setting::HybridMaxSolverTime);
+        let steps = self.get(Setting::HybridMaxSolverSteps);
+        budget.under_caller(time, steps).map_err(|refusal| {
+            // The time bound is admitted first.
+            let setting = match fsl_replay::SolverBudget::default().under_caller(time, None) {
+                Err(_) => Setting::HybridMaxSolverTime,
+                Ok(_) => Setting::HybridMaxSolverSteps,
+            };
+            AnalyzeRefusal::CallerBound { setting, refusal }
+        })
+    }
+
+    /// [`EngineBounds::conflict`] for the `temporal` members, judged over the
+    /// resolved items: on an item that reads a timed model `temporal.limits`
+    /// states `zone_check.*` settings (FR-239 "Budget sources"), and on any
+    /// other item `temporal.limits` and `temporal.witness_samples` state
+    /// `model_check.*` settings. `selections` are the items the caller stated.
+    #[implements("FR-255-AC-25")]
+    fn resolved_conflict(
+        &self,
+        selections: &[document::ItemSelection],
+        resolved: &[document::ResolvedItem],
+        timed: impl Fn(&OccurrenceKey) -> bool,
     ) -> Option<(usize, Setting)> {
         resolved.iter().find_map(|item| {
             let document::ResolvedItem::Claim(claim) = item else {
@@ -819,7 +896,7 @@ impl EngineBounds {
             let item = &claim.item;
             let position = item.request_index.get();
             let selection = selections.get(position)?;
-            if !document::claim_timed(package, &item.claim, binding) {
+            if !timed(&item.claim) {
                 return self
                     .explicit_state_stated(selection)
                     .map(|setting| (position, setting));
@@ -884,6 +961,24 @@ impl EngineBounds {
     fn stated(&self, item: &document::ItemSelection) -> Vec<Setting> {
         use Setting as S;
         let mut stated = Vec::new();
+        if let Some(encoding) = item
+            .temporal
+            .as_ref()
+            .and_then(|temporal| temporal.smt_encoding.as_ref())
+        {
+            for (member, setting) in [
+                ("max_constants", S::SmtEncodingMaxConstants),
+                ("max_applications", S::SmtEncodingMaxApplications),
+                ("max_monitor_atoms", S::SmtEncodingMaxMonitorAtoms),
+                ("max_monitor_states", S::SmtEncodingMaxMonitorStates),
+                ("max_candidates", S::SmtEncodingMaxCandidates),
+                ("max_script_bytes", S::SmtEncodingMaxScriptBytes),
+            ] {
+                if encoding.get(member).is_some() {
+                    stated.push(setting);
+                }
+            }
+        }
         if let Some(limits) = item.hybrid.as_ref().and_then(|member| member.get("limits")) {
             for (member, setting) in [
                 ("max_solver_steps", S::HybridMaxSolverSteps),
@@ -943,20 +1038,44 @@ impl EngineBounds {
     /// Put each bound the caller set on the item that reads it. An item that
     /// states the same bound itself has already refused the request.
     #[implements("FR-255-AC-49")]
-    pub(crate) fn apply_to(&self, item: &mut ClaimItem) {
+    pub(crate) fn apply_to(&self, item: &mut ClaimItem) -> Result<(), AnalyzeRefusal> {
         match &mut item.form {
             Some(ItemForm::Temporal(form)) => self.apply_to_temporal(form),
             Some(ItemForm::Hybrid(form)) => {
-                form.limits = form.limits.under_caller(
-                    self.get(Setting::HybridMaxSolverTime),
-                    self.get(Setting::HybridMaxSolverSteps),
-                );
+                form.limits = self.hybrid_budget(form.limits)?;
             }
             Some(
                 ItemForm::FiniteHyper(_) | ItemForm::Probabilistic(_) | ItemForm::Composition(_),
             )
             | None => {}
         }
+        Ok(())
+    }
+
+    /// The `smt_encoding.*` bounds the caller set, over the published
+    /// defaults; `None` when it set none.
+    #[implements("FR-255-AC-49")]
+    fn smt_encoding(&self) -> Option<fsl_replay::SmtEncodingLimits> {
+        use Setting as S;
+        let mut limits = fsl_replay::SmtEncodingLimits::default();
+        let mut set = false;
+        for (setting, slot) in [
+            (S::SmtEncodingMaxConstants, &mut limits.max_constants),
+            (S::SmtEncodingMaxApplications, &mut limits.max_applications),
+            (S::SmtEncodingMaxMonitorAtoms, &mut limits.max_monitor_atoms),
+            (
+                S::SmtEncodingMaxMonitorStates,
+                &mut limits.max_monitor_states,
+            ),
+            (S::SmtEncodingMaxCandidates, &mut limits.max_candidates),
+            (S::SmtEncodingMaxScriptBytes, &mut limits.max_script_bytes),
+        ] {
+            if let Some(bound) = self.get(setting) {
+                *slot = bound;
+                set = true;
+            }
+        }
+        set.then_some(limits)
     }
 
     /// The temporal settings of an item that wrote none, under the caller's
@@ -1014,6 +1133,7 @@ impl EngineBounds {
         form.max_messages = form
             .max_messages
             .or_else(|| self.get(S::ModelCheckMaxMessages));
+        form.smt_encoding = form.smt_encoding.or_else(|| self.smt_encoding());
     }
 
     /// One analysis item's allowance: every setting at the caller's bound,
@@ -1485,6 +1605,15 @@ pub enum AnalyzeRefusal {
         /// The setting both the item and the caller state.
         setting: Setting,
     },
+    /// FR-255-AC-49: the caller's bound is one no item budget can carry; the
+    /// run ends before any item runs.
+    #[error("`--limit {}` must be from 1 to 9007199254740991", .setting.name())]
+    CallerBound {
+        /// The setting the caller set.
+        setting: Setting,
+        /// Why no budget carries it.
+        refusal: fsl_replay::BudgetRefusal,
+    },
 }
 
 /// The deadline stated by the frontend, which owns its timer.
@@ -1696,7 +1825,7 @@ impl AnalyzeRefusal {
                     )],
                 )
             }
-            Self::EngineConflict { .. } => OutcomeDocument::new(
+            Self::EngineConflict { .. } | Self::CallerBound { .. } => OutcomeDocument::new(
                 Operation::Analyze,
                 None,
                 fsl_foundation::Code::InvalidRequest.category(),
