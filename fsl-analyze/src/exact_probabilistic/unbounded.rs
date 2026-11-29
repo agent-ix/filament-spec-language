@@ -3121,9 +3121,9 @@ mod tests {
         let product = graph(ProductKind::Mdp, vec![edge(0, 0, ratio(1, 1))]);
         let graph = Graph::new(&product).expect("valid one-state graph");
         let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(ScalarLimits {
+        let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
             work_units: 0,
-            ..ScalarLimits::default()
+            ..filament_exact::ScalarLimits::default()
         })
         .with_cancel(cancel);
 
@@ -3160,9 +3160,9 @@ mod tests {
             }
         });
         slot.set(cancel.clone()).expect("initialize once");
-        let mut meter = filament_exact::Meter::new(ScalarLimits {
+        let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
             work_units: u64::MAX,
-            ..ScalarLimits::default()
+            ..filament_exact::ScalarLimits::default()
         })
         .with_cancel(cancel.clone());
 
