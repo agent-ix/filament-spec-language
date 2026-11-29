@@ -40,9 +40,68 @@ fn refinement_request_with_items(
     Vec<u8>,
     refinement_fixture::World,
 ) {
+    refinement_request_with_model_edit(ws, refinement, items, false)
+}
+
+fn refinement_request_with_hidden_abstract_field(
+    ws: &Workspace,
+    refinement: &str,
+) -> (
+    crate::analyze_cli_support::Run,
+    Value,
+    Vec<u8>,
+    refinement_fixture::World,
+) {
+    refinement_request_with_model_edit(
+        ws,
+        refinement,
+        json!([{
+            "claim": "CasRefinesCounter",
+            "kind": "operation-contract"
+        }]),
+        true,
+    )
+}
+
+fn refinement_request_with_model_edit(
+    ws: &Workspace,
+    refinement: &str,
+    items: Value,
+    hidden_abstract_field: bool,
+) -> (
+    crate::analyze_cli_support::Run,
+    Value,
+    Vec<u8>,
+    refinement_fixture::World,
+) {
     let variant = refinement_fixture::Variant::CAS;
     let world = refinement_fixture::World::with(variant, refinement);
-    let domain_documents = refinement_fixture::documents(variant);
+    let mut domain_documents = refinement_fixture::documents(variant);
+    if hidden_abstract_field {
+        let mut spec: Value =
+            serde_json::from_slice(&domain_documents[0]).expect("Spec model document");
+        let counter = spec["types"]
+            .as_array_mut()
+            .expect("model types")
+            .iter_mut()
+            .find(|ty| ty["identity"] == "ix://example/counter-spec/Counter")
+            .expect("Spec::Counter model type");
+        counter["fields"]
+            .as_array_mut()
+            .expect("Spec::Counter fields")
+            .push(json!({
+                "identity": "ix://example/counter-spec/Counter/side",
+                "name": "side",
+                "typeRef": "ix://filament/native/Boolean",
+                "presence": "required",
+                "nullable": false,
+                "defaultKind": "none",
+                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+                "origin": {"generated": {"generatorIdentity": "ix://example/counter-spec/Counter/side",
+                    "generatorVersion": "1.0.0", "inputIdentities": ["ix://example/counter-spec/Counter/side"]}}
+            }));
+        domain_documents[0] = serde_json::to_vec(&spec).expect("updated Spec model JSON");
+    }
     let model_files: Vec<Value> = domain_documents
         .iter()
         .enumerate()
@@ -64,7 +123,18 @@ fn refinement_request_with_items(
         .enumerate()
         .map(|(index, bytes)| {
             let file = format!("snapshot-{index}.json");
-            ws.write(&file, bytes);
+            let mut snapshot: Value = serde_json::from_slice(bytes).expect("snapshot JSON");
+            if hidden_abstract_field
+                && snapshot["model"]["identity"] == refinement_fixture::SPEC
+            {
+                for object in snapshot["populations"][0]["objects"]
+                    .as_array_mut()
+                    .expect("snapshot population objects")
+                {
+                    object["fields"]["side"] = json!({"boolean": false});
+                }
+            }
+            ws.write(&file, snapshot.to_string().as_bytes());
             json!({"file": file})
         })
         .collect();
@@ -249,11 +319,7 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
 #[test]
 fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
     let base = refinement_fixture::cas_refines_counter();
-    let hidden = base.replace(
-        "object Spec::Counter from Impl::Counter { value = self.value; }",
-        "object Spec::Counter from Impl::Counter { }",
-    );
-    assert_ne!(hidden, base, "the hidden-field fixture changes the row");
+    let hidden = base.clone();
     let mut history = base.clone();
     let close = history
         .rfind('}')
@@ -270,7 +336,11 @@ fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
 
     for (case, refinement) in [("hidden", hidden), ("history", history), ("any", any)] {
         let ws = Workspace::new(&format!("refinement-{case}-operation-contract-package"));
-        let (source, members, bytes, world) = refinement_request(&ws, &refinement);
+        let (source, members, bytes, world) = if case == "hidden" {
+            refinement_request_with_hidden_abstract_field(&ws, &refinement)
+        } else {
+            refinement_request(&ws, &refinement)
+        };
         let refinement_node = world
             .refinement()
             .v2_emission()
