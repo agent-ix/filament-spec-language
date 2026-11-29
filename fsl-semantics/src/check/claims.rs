@@ -965,7 +965,7 @@ impl<'n> filament_walk::Walk for ClaimsWalk<'n, '_> {
                 },
             ),
         };
-        let kids = node.children();
+        let kids = node.children_iter();
         self.frames.push(Frame {
             node,
             guard,
@@ -978,7 +978,7 @@ impl<'n> filament_walk::Walk for ClaimsWalk<'n, '_> {
             first_objects: BTreeSet::new(),
             binding,
         });
-        for (index, child) in kids.into_iter().enumerate() {
+        for (index, child) in kids.enumerate() {
             children.push(ClaimNode::Before(index));
             children.push(ClaimNode::Visit(child));
         }
