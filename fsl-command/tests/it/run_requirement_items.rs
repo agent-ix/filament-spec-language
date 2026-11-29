@@ -1524,7 +1524,11 @@ fn run_prepares_the_request_before_registering_providers() {
 
     let result = run_with_providers(&request, Scenario::RepeatedProvider)
         .expect("the run-side entry returns a refusal envelope");
-    assert_eq!(result.document["code"], "invalid-request", "{}", result.document);
+    assert_eq!(
+        result.document["code"], "invalid-request",
+        "{}",
+        result.document
+    );
     assert_eq!(result.document["stage"], "request", "{}", result.document);
     assert_eq!(
         result.document["details"]["missing"],
