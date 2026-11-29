@@ -234,6 +234,36 @@ fn qualify_refuses_a_schema_invalid_corpus_before_execution() {
 }
 
 #[test]
+#[trace("TC-881", "FR-353-AC-5")]
+fn qualify_empty_default_scope_refusal_names_cause_and_resolved_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let corpus = copy_fixture(&temp);
+    let corpus_file = corpus.join("complete-v1.json");
+    let mut value: Value = serde_json::from_slice(&fs::read(&corpus_file).unwrap()).unwrap();
+    value["coverage"]["primary"][0]["capability_id"] = Value::String("CAP-F".into());
+    value["coverage"]["primary"][0]["applicability"]["consumer_types"] =
+        serde_json::json!(["monitor"]);
+    value["vectors"][0]["capability_id"] = Value::String("CAP-F".into());
+    value["vectors"][0]["subject"]["consumer_type"] = Value::String("monitor".into());
+    value["vectors"][0]["applicability"]["consumer_types"] =
+        serde_json::json!(["monitor"]);
+    write_canonical(&corpus_file, &value);
+
+    for text_mode in [false, true] {
+        let mut arguments = vec!["qualify", "--corpus", corpus.to_str().unwrap()];
+        if text_mode {
+            arguments.push("--text");
+        }
+        let output = run(&arguments);
+
+        assert_eq!(output.status.code(), Some(2), "{}", utf8(&output.stderr));
+        assert!(output.stdout.is_empty(), "a refusal has no verdict or report");
+        assert!(utf8(&output.stderr).contains("empty-scope"));
+        assert!(utf8(&output.stderr).contains("resolved-scope"));
+    }
+}
+
+#[test]
 #[trace("TC-876", "FR-350-AC-4", "FR-353-AC-2")]
 fn missing_vector_input_is_reported_as_tool_failure_and_exit_one() {
     let temp = tempfile::tempdir().unwrap();
