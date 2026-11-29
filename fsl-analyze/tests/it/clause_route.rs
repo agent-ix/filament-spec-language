@@ -234,7 +234,16 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
         .expect("the Counter declaration is present");
     object["fields"][0]["typeRef"] = json!("ix://filament/native/Integer");
     domain.document = document.to_string().into_bytes();
-    let world = world(domain);
+    let world = World::new(
+        domain,
+        CONTRACT,
+        INFINITE,
+        &[Clause {
+            activation: "on each (q: M::Counter)",
+            formula: "always holds(c.value <= 3)",
+        }],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
 
     let subject = world.subject(&["c"], UNLIMITED);
     let system = ModelSystem::new(subject.simulation).expect("the model subject admits");
@@ -246,7 +255,7 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
     let proof_bound = ProofBound::new(
         DomainKey::Node { node, path },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(1_i64))
+        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(3_i64))
             .expect("the proof range is nonempty"),
     )
     .expect("integer fields take integer-range proof bounds");
@@ -259,25 +268,108 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
         panic!("the clause has a temporal item form");
     };
     temporal.proof_bounds.push(proof_bound);
-    let proved = through_analyze(&world, bounded);
+
+    let mut direct_subject = world.subject(&["c"], UNLIMITED);
+    direct_subject.proof_bounds = temporal.proof_bounds.clone();
+    let direct_system = ModelSystem::new(direct_subject.simulation.clone())
+        .expect("the bounded model subject admits")
+        .with_proof_bounds(&direct_subject.proof_bounds);
+    let direct_clause = &world.package.graph().temporal_clauses()[0];
+    let direct_letters = direct_system
+        .clause_letters(direct_clause)
+        .expect("the bounded subject reads the clause");
+    let direct = fsl_analyze::model_check::check_model(
+        fsl_analyze::model_check::ModelCheckRequest {
+            subject: direct_subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: fsl_replay::ModelCheckItem::Clause {
+                clause: direct_clause.clause(),
+                letters: &direct_letters,
+            },
+            max_depth: None,
+            limits: fsl_replay::ModelCheckLimits::default(),
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(direct, Ok(fsl_replay::ModelCheckOutcome::Holds { .. })),
+        "the bounded EN-1 model check should hold: {direct:?}"
+    );
+    let proved = through_analyze(&world, bounded.clone());
     assert!(
         matches!(proved.value(), TerminalValue::Proved { .. }),
-        "the bounded EN-1 search must settle a verdict: {:?}",
-        proved.value()
+        "the bounded analyze EN-1 search must settle a verdict: {:?}, diagnostic: {:?}",
+        proved.value(),
+        proved.diagnostic()
     );
     assert_eq!(proved.backend().map(BackendId::as_str), Some("en-1"));
+    let provider_result = through_run(&world, bounded);
+    assert!(
+        matches!(provider_result.value(), TerminalValue::Proved { .. }),
+        "the bounded provider EN-1 search must settle a verdict: {:?}",
+        provider_result.value()
+    );
 
     let mut unbounded = work(&world, "en-1", ClauseLimits::default());
     unbounded.item.extent = fsl_route::request::ExtentClassification::Unbounded {
         finite_bound_available: true,
     };
-    let unsupported = through_analyze(&world, unbounded);
+    let unsupported = through_analyze(&world, unbounded.clone());
     assert_eq!(
         unsupported.value(),
         &TerminalValue::Unsupported(UnavailabilityCause::Disposition)
     );
     assert_eq!(
         unsupported.diagnostic(),
+        Some(CatalogCode::new(
+            "unsupported_projection",
+            "unbounded-extent"
+        ))
+    );
+    let unbounded_subject = world.subject(&["c"], UNLIMITED);
+    let unbounded_system = ModelSystem::new(unbounded_subject.simulation.clone())
+        .expect("the unbounded model subject admits");
+    let unbounded_letters = unbounded_system
+        .clause_letters(direct_clause)
+        .expect("the unbounded subject reads the clause");
+    let refusal = fsl_analyze::model_check::check_model(
+        fsl_analyze::model_check::ModelCheckRequest {
+            subject: unbounded_subject,
+            workers: 1,
+            temporal_clock_selections: &[],
+            item: fsl_replay::ModelCheckItem::Clause {
+                clause: direct_clause.clause(),
+                letters: &unbounded_letters,
+            },
+            max_depth: None,
+            limits: fsl_replay::ModelCheckLimits::default(),
+            reductions: Default::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+        },
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            refusal,
+            Err(fsl_analyze::model_check::ModelCheckRefusal::RequiresBound(
+                _
+            ))
+        ),
+        "the unbounded EN-1 subject must be refused before search: {refusal:?}"
+    );
+
+    let unsupported_provider = through_run(&world, unbounded);
+    assert_eq!(
+        unsupported_provider.value(),
+        &TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+    );
+    assert_eq!(
+        unsupported_provider.diagnostic(),
         Some(CatalogCode::new(
             "unsupported_projection",
             "unbounded-extent"
