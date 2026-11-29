@@ -8,9 +8,7 @@ use fsl_semantics::check::{
     AbstractionRefusal, CheckCause, PackageDeclarations, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{
-    admit_unit, package_input_from_sources,
-};
+use fsl_semantics::model::intake::{admit_unit, package_input_from_sources};
 use ix_trace_rs::trace;
 
 const SHOP: &str = r#"language "ix:native" edition "1-draft";

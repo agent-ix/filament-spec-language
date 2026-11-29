@@ -119,7 +119,10 @@ mod tests {
         assert!(path_defect("a\\b").is_some());
         assert!(path_defect("").is_some());
         assert_eq!(identifier_defect("r#type"), None);
-        assert_eq!(identifier_defect("type").map(|d| d.segment), Some("type".into()));
+        assert_eq!(
+            identifier_defect("type").map(|d| d.segment),
+            Some("type".into())
+        );
         assert_eq!(field_defect("0"), None);
         assert_eq!(field_defect("12"), None);
         assert_eq!(field_defect("01").map(|d| d.segment), Some("01".into()));

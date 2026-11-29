@@ -659,19 +659,18 @@ impl CheckedGraph {
                 })
             })
         };
-        let invalid_rust_spelling = |key: AbstractionKey,
-                                     spelling: &fsl_forms::RustSpelling,
-                                     defect: super::PathDefect| {
-            let start = spelling.span.start + 1 + defect.offset;
-            Box::new(AbstractionRefusal::InvalidRustSpelling {
-                key,
-                segment: defect.segment.clone(),
-                span: Span {
-                    start,
-                    end: start + defect.segment.len(),
-                },
-            })
-        };
+        let invalid_rust_spelling =
+            |key: AbstractionKey, spelling: &fsl_forms::RustSpelling, defect: super::PathDefect| {
+                let start = spelling.span.start + 1 + defect.offset;
+                Box::new(AbstractionRefusal::InvalidRustSpelling {
+                    key,
+                    segment: defect.segment.clone(),
+                    span: Span {
+                        start,
+                        end: start + defect.segment.len(),
+                    },
+                })
+            };
         match binding {
             AbstractionBindingForm::Object(form) => {
                 let key = name_parts(&form.model_type, 2)
