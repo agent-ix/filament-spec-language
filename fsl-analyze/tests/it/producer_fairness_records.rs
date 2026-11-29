@@ -200,6 +200,7 @@ fn elapsed_document(
             unit: timed.source().unit_node.clone(),
             scale: 1,
             form,
+            chain: None,
         }),
         values: Vec::new(),
         ranking: Vec::new(),

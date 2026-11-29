@@ -116,7 +116,7 @@ pub use build::build_product;
 pub(crate) use build::BudgetedProductError;
 pub(crate) use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
-    build_retaining_monitor_with_budget_in_scope,
+    build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
 };
 #[cfg(feature = "test-support")]
 pub use build::{
@@ -142,7 +142,7 @@ pub use finite_horizon::{
 pub(crate) use finite_horizon::{decide_measure_exact, QualifiedFhError};
 pub use fsl_replay::FreeDelayRow;
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
-pub(crate) use route::{timed_route, TimedRoute};
+pub(crate) use route::{region_product, timed_route, TimedRoute};
 pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]
@@ -174,8 +174,9 @@ pub(crate) fn timed_certificate_scale(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
+    region: bool,
 ) -> Result<u64, ProductRefusal> {
-    digital::certificate_scale(system, timed, claim)
+    digital::certificate_scale(system, timed, claim, region)
 }
 
 use filament_exact::{CancelCause, Rational, Value};

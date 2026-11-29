@@ -379,11 +379,12 @@ pub(super) fn run(
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
     };
-    if crate::exact_probabilistic::timed_region_route(&timed, claim) != at_least {
+    let strict = crate::exact_probabilistic::timed_region_route(&timed, claim);
+    if strict != at_least {
         return not_yet();
     }
     let certificate_scale =
-        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim) {
+        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, strict) {
             Ok(scale) => scale,
             Err(refusal) => return build_refusal(refusal, subject),
         };
@@ -498,6 +499,7 @@ pub(super) fn run(
             unit: timed.source().unit_node.clone(),
             scale: certificate_scale,
             form: TimedProbabilityForm::ElapsedQuantile,
+            chain: None,
         }),
         values: certificate.values.clone(),
         ranking: Vec::new(),
