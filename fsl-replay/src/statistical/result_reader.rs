@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked-claim validation for the FR-410 statistical result bound.
 
-use std::sync::OnceLock;
-
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -139,11 +137,14 @@ fn read_decision(value: &Value) -> Option<Decision> {
 
 #[implements("FR-192-AC-9")]
 #[implements("FSpec-FR-410-AC-12")]
-fn statistical_verdict_schema(
-) -> Result<&'static jsonschema::JSONSchema, StatisticalVerdictReadError> {
-    static SCHEMA: OnceLock<Result<jsonschema::JSONSchema, String>> = OnceLock::new();
-    SCHEMA
-        .get_or_init(|| {
+fn statistical_verdict_schema() -> Result<jsonschema::JSONSchema, StatisticalVerdictReadError> {
+    compile_statistical_verdict_schema().map_err(StatisticalVerdictReadError::SchemaDefinition)
+}
+
+/// The published `StatisticalVerdict` schema, compiled for one read: the
+/// reader keeps no process-wide cache (FR-284-AC-4).
+#[implements("FR-192-AC-9")]
+fn compile_statistical_verdict_schema() -> Result<jsonschema::JSONSchema, String> {
             let bytes =
                 filament_specification::published_file("proposals/backend-provider-v1/schema.json")
                     .ok_or_else(|| {
@@ -180,9 +181,6 @@ fn statistical_verdict_schema(
                     "$ref": "urn:filament:backend-provider:v1#/$defs/StatisticalVerdict"
                 }))
                 .map_err(|error| format!("the StatisticalVerdict schema cannot compile: {error}"))
-        })
-        .as_ref()
-        .map_err(|error| StatisticalVerdictReadError::SchemaDefinition(error.clone()))
 }
 
 /// Verify a serialized FR-410 statistical result's `bound` against the

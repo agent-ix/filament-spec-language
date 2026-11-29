@@ -53,7 +53,6 @@ use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::settle::ResultLabel;
@@ -3108,18 +3107,7 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
             source,
         })?;
 
-    static SCHEMA: OnceLock<Result<jsonschema::JSONSchema, String>> = OnceLock::new();
-    let schema = SCHEMA.get_or_init(|| {
-        let schema: serde_json::Value =
-            serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;
-        jsonschema::JSONSchema::options()
-            .with_draft(jsonschema::Draft::Draft202012)
-            .compile(&schema)
-            .map_err(|error| error.to_string())
-    });
-    let schema = schema
-        .as_ref()
-        .map_err(|error| OutcomeReadError::SchemaDefinition(error.clone()))?;
+    let schema = outcome_schema().map_err(OutcomeReadError::SchemaDefinition)?;
     if let Err(errors) = schema.validate(&wire) {
         let error = errors
             .into_iter()
@@ -3135,6 +3123,18 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
         path: error.path().to_string(),
         source: error.into_inner(),
     })
+}
+
+/// The published outcome schema, compiled for one read: the reader keeps no
+/// process-wide cache (FR-284-AC-4).
+#[implements("FR-267-AC-33")]
+fn outcome_schema() -> Result<jsonschema::JSONSchema, String> {
+    let schema: serde_json::Value =
+        serde_json::from_str(OUTCOME_SCHEMA_1).map_err(|error| error.to_string())?;
+    jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .map_err(|error| error.to_string())
 }
 
 /// The settled requirement items of an `execute` call (FR-963): one FR-621
