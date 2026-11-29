@@ -283,7 +283,6 @@ pub(super) fn untimed(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClai
 /// The scheduler objective the claim fixes (FR-198): a workload has one
 /// distribution; every scheduler takes the minimum for `>=` and the maximum
 /// for `<=`.
-#[implements("FR-201-AC-1")]
 pub(super) fn claim_optimization(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjective {
     match (scheduler, bound) {
         (ProbScheduler::Workload(_), _) => ProbabilityObjective::Workload,
@@ -561,7 +560,6 @@ pub(super) fn rank_limit(actual: u64) -> ProbabilityDocumentError {
 
 /// Each state's height: 0 at a decided state, else one more than its
 /// highest positive successor.
-#[implements("FR-201-AC-1")]
 fn heights(
     graph: &Graph,
     cx: &mut Cx<'_>,
@@ -600,7 +598,6 @@ fn heights(
 /// The claim's own quantity for a violated quantity `v`: `1 - v` for a
 /// `>= θ` claim and `v` for a `<= θ` one, over exactly the graph's rows
 /// (FR-201 "cyclic until and always").
-#[implements("FR-201-AC-15", "FR-201-AC-16")]
 pub(super) fn violated_values(
     graph: &Graph,
     certificate: &ExactProbabilityCertificate,
@@ -835,7 +832,6 @@ pub(super) fn stop_at_targets(
 
 /// A state's first-state outcome under an `until` or `always` target, and
 /// whether it is an explicit failure (FR-201 "state-predicate events").
-#[implements("FR-201-AC-15", "FR-201-AC-16")]
 pub(super) fn outcome(
     system: &ModelSystem<'_>,
     target: &ReachTarget,
@@ -976,7 +972,6 @@ pub(super) struct StateClasses {
 /// states that violate the claim and, where an undecided component violates
 /// it, that component's states. The chain profile (`mdp` false) is ranked
 /// by reverse distance to the union.
-#[implements("FR-201-AC-15", "FR-201-AC-16")]
 pub(super) fn state_classes(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

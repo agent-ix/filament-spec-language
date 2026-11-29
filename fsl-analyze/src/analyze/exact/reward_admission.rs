@@ -343,7 +343,6 @@ pub(super) struct RewardSubject {
 ///
 /// # Errors
 /// As [`admit_expected_reward_subject`].
-#[implements("FR-201-AC-31")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reward_subject(
     system: &ModelSystem<'_>,
