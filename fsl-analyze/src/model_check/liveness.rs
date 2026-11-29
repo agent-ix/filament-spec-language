@@ -110,7 +110,8 @@ use fsl_eval::fairness::{
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
-    check_model_bounds, EmptyClaim, ModelFinding, ModelSimState, ModelSystem,
+    check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelFinding, ModelSimState,
+    ModelSystem,
 };
 use fsl_eval::simulation::protocol::{
     protocol_constraints, FairnessOrigin, MemoryModel, ProtocolFairness, ProtocolSystem,
@@ -2945,15 +2946,29 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 let Finding::Contract(contract) = finding else {
                     continue;
                 };
-                if let Some((locus, guard, cause)) =
-                    undefined_finding(std::slice::from_ref(contract))
-                {
-                    let site = self.site(&state.state, locus, guard)?;
-                    return violated(CounterexampleKind::UndefinedEvaluation(
-                        UndefinedEvaluation { site, cause },
-                    ));
+                match guard_stop(std::slice::from_ref(contract)) {
+                    Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
+                        let site = self.site(
+                            &state.state,
+                            UndefinedLocus::Contract(contract.clause),
+                            contract.guard_of,
+                        )?;
+                        return violated(CounterexampleKind::UndefinedEvaluation(
+                            UndefinedEvaluation {
+                                site,
+                                cause: contract.cause,
+                            },
+                        ));
+                    }
+                    Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
+                        let site = self.site(&state.state, UndefinedLocus::Protocol(node), None)?;
+                        return violated(CounterexampleKind::UndefinedEvaluation(
+                            UndefinedEvaluation { site, cause },
+                        ));
+                    }
+                    Some(GuardStop::Refused) => refused = true,
+                    None => {}
                 }
-                refused |= contract.is_refused_contract();
             }
             if refused {
                 return Ok(Some((state.state.depth, FirstHit::Undecided)));
@@ -3174,12 +3189,23 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     .borrow_mut()
                     .insert(self.state_key(&model)?);
             }
+            let finding_stop = guard_stop(&expansion.findings);
             let kind = if let Reading::Undefined { locus, cause } = reading {
                 Some((locus, None, cause))
             } else if let Some((name, cause)) = constraint_undefined {
                 Some((UndefinedLocus::Constraint(name.to_owned()), None, cause))
             } else {
-                undefined_finding(&expansion.findings)
+                match finding_stop.as_ref() {
+                    Some(GuardStop::Undefined(GuardSite::Contract(contract))) => Some((
+                        UndefinedLocus::Contract(contract.clause.clone()),
+                        contract.guard_of.clone(),
+                        contract.cause.clone(),
+                    )),
+                    Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
+                        Some((UndefinedLocus::Protocol(node.clone()), None, cause.clone()))
+                    }
+                    Some(GuardStop::Refused) | None => None,
+                }
             };
             if let Some(found) = kind {
                 let (locus, transition, cause) = found;
@@ -3207,11 +3233,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 phase.hit = Some((depth, FirstHit::from(counterexample)));
                 return Ok(phase);
             }
-            if expansion
-                .findings
-                .iter()
-                .any(ModelFinding::is_refused_contract)
-            {
+            if matches!(finding_stop, Some(GuardStop::Refused)) {
                 phase.hit = Some((depth, FirstHit::Undecided));
                 return Ok(phase);
             }
