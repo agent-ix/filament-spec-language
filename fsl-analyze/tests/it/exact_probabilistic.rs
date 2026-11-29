@@ -5028,8 +5028,10 @@ fn fair_maximum_checker_accepts_a_positive_value_on_a_fair_end_component() {
     let upper = fsl_replay::write_value_bounds_proof_document(
         &proof,
         SubsystemBoundKind::Upper,
+        fsl_analyze::analyze::proof_members(&proof, SubsystemBoundKind::Upper).unwrap(),
         limits,
         &Cancel::new(),
+        None,
     )
     .expect("canonical upper document");
     let checked = [
@@ -5547,8 +5549,10 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
             let lower = fsl_replay::write_value_bounds_proof_document(
                 &proof,
                 SubsystemBoundKind::Lower,
+                fsl_analyze::analyze::proof_members(&proof, SubsystemBoundKind::Lower).unwrap(),
                 limits,
                 &Cancel::new(),
+                None,
             )
             .expect("canonical lower document");
             [

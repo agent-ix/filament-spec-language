@@ -21,30 +21,36 @@ const CALLS: &str = "reward calls on Service::call = 1;\n";
 // Hand-counted from the deterministic expected-reward subsystem charge path.
 // The first witness-production charge follows the 110,432-unit product prefix
 // (70,989 plus the 39,443 read beyond decided control, ADR-018 UE-6);
-// production admits 168,995 units and independent replay admits 165,143.
-// Production is 189 units below its earlier 169,184 since QSL-3611 (#4109)
-// reduced the exact certificate candidate work; FR-203-AC-31/32 pin the
+// production admits 4,827 units and independent replay admits 165,143.
+// Production was 168,995 until QSL-3501 moved the certificate's base
+// objective to the producer's own product (the writer no longer rebuilds
+// the checker's graph); the new count is measured. FR-203-AC-31/32 pin the
 // shared count, not its value.
 #[cfg(feature = "test-support")]
 const SUBSYSTEM_PREFIX_WORK: u64 = 110_432;
 #[cfg(feature = "test-support")]
-const SUBSYSTEM_PRODUCTION_WORK: u64 = 168_995;
+const SUBSYSTEM_PRODUCTION_WORK: u64 = 4_827;
 #[cfg(feature = "test-support")]
 const SUBSYSTEM_REPLAY_WORK: u64 = 165_143;
-#[cfg(feature = "test-support")]
-const SUBSYSTEM_CERTIFICATE_WRITER_WORK: u64 = 165_103;
 #[cfg(feature = "test-support")]
 const SUBSYSTEM_PRODUCTION_END: u64 = SUBSYSTEM_PREFIX_WORK + SUBSYSTEM_PRODUCTION_WORK;
 #[cfg(feature = "test-support")]
 const SUBSYSTEM_TOTAL_WORK: u64 = SUBSYSTEM_PRODUCTION_END + SUBSYSTEM_REPLAY_WORK;
+// The item's work ceiling this fixture needs, measured: the expected-reward
+// subject admission runs before the product on its own meter under the
+// same ceiling, so the ceiling exceeds the shared scope's total.
+#[cfg(feature = "test-support")]
+const SUBSYSTEM_ITEM_WORK: u64 = 303_761;
 
 // Fixed charge totals for the package-supported event-avoidance fixture.
 // These are counted from its product, witness-production, and replay charge
 // paths; checkpoints below verify the independently counted phase boundaries.
+// Production was 45,897 until QSL-3501 moved the certificate's base
+// objective to the producer's own product; 4,629 is measured.
 #[cfg(feature = "test-support")]
 const EVENT_SUBSYSTEM_PREFIX_WORK: u64 = 165_671;
 #[cfg(feature = "test-support")]
-const EVENT_SUBSYSTEM_PRODUCTION_WORK: u64 = 45_897;
+const EVENT_SUBSYSTEM_PRODUCTION_WORK: u64 = 4_629;
 #[cfg(feature = "test-support")]
 const EVENT_SUBSYSTEM_REPLAY_WORK: u64 = 75_603;
 #[cfg(feature = "test-support")]
@@ -453,16 +459,47 @@ fn subsystem_certificate_production_uses_the_shared_work_scope() {
     shared_accounting.work_units = 0;
     let work = filament_exact::WorkScope::new(shared_accounting);
     let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let result = fsl_replay::ProbabilitySubsystemCertificate::value_bound_with_work_scope(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &item,
+    // A base written by hand from the claim: no target, no reward member
+    // read, the workload objective.
+    let base = fsl_replay::ProbabilityCertificateDocument {
+        cyclic_dtmc: true,
+        identity: item,
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: fsl_replay::ProbabilityObjective::Workload,
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    // One value row, whose exact value the writer charges to the scope.
+    let binding = claim_binding(&system, world.claim("Fails")).unwrap();
+    let raw = system
+        .state_key(
+            &system.initial()[0],
+            fsl_foundation::IdentityLimits::default(),
+        )
+        .unwrap()
+        .0;
+    let initial = ProbabilityProductKey::for_model_state(
+        binding.as_ref().map(|bound| &bound.reference),
+        &raw,
+    )
+    .unwrap();
+    let values = [fsl_replay::ExactProbabilityValue {
+        state: initial,
+        value: Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
+    }];
+    let result = fsl_replay::ProbabilitySubsystemCertificate::from_value_bound(
+        &base,
         fsl_replay::SubsystemBoundKind::Lower,
-        &[],
+        &values,
         None,
         fsl_replay::ProbabilityDocumentLimits::for_exact(&exact, local_accounting),
         &cancel,
-        &work,
+        Some(&work),
     );
     assert!(matches!(
         result,
@@ -488,7 +525,7 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
         ),
     ));
     let (source_record, source_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "Fails", SUBSYSTEM_TOTAL_WORK);
+        settle_with_work_and_checkpoints(&world, "Fails", SUBSYSTEM_ITEM_WORK);
     assert_eq!(
         source_record.terminal().unwrap().value(),
         &TerminalValue::Refuted
@@ -589,74 +626,9 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
         EVENT_SUBSYSTEM_PRODUCTION_END,
     );
 
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = claim_identity(world.claim("Fails")).unwrap();
-    let certificate: Value = serde_json::from_slice(
-        source_witness
-            .evidence()
-            .subsystem
-            .as_ref()
-            .expect("the subsystem witness carries its source certificate")
-            .as_bytes(),
-    )
-    .expect("the generated certificate is JSON");
-    let values = certificate["values"]
-        .as_array()
-        .expect("the source certificate has value rows")
-        .iter()
-        .map(|row| {
-            let state = URL_SAFE_NO_PAD
-                .decode(row["state"].as_str().expect("state is encoded text"))
-                .expect("state key encoding is valid");
-            let numerator = row["value"]["numerator"]
-                .as_str()
-                .expect("numerator is text")
-                .parse::<Integer>()
-                .expect("numerator is an integer");
-            let denominator = row["value"]["denominator"]
-                .as_str()
-                .expect("denominator is text")
-                .parse::<Integer>()
-                .expect("denominator is an integer");
-            fsl_replay::ExactProbabilityValue {
-                state: ProbabilityProductKey::from_canonical_bytes(state),
-                value: Rational::new(numerator, denominator).expect("rational is canonical"),
-            }
-        })
-        .collect::<Vec<_>>();
-    let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let mut local_accounting = system.meter_limits();
-    local_accounting.work_units = 1 << 30;
-    let document_limits =
-        fsl_replay::ProbabilityDocumentLimits::for_exact(&exact, local_accounting);
-    let producer_at = |bound| {
-        let mut accounting = prob_world::UNLIMITED;
-        accounting.work_units = bound;
-        let work = filament_exact::WorkScope::new(accounting);
-        let result = fsl_replay::ProbabilitySubsystemCertificate::value_bound_with_work_scope(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &item,
-            fsl_replay::SubsystemBoundKind::Lower,
-            &values,
-            None,
-            document_limits,
-            &Cancel::new(),
-            &work,
-        );
-        (result, work.consumed_work())
-    };
-    let (producer_short, producer_short_work) = producer_at(SUBSYSTEM_CERTIFICATE_WRITER_WORK - 1);
-    assert!(matches!(
-        producer_short,
-        Err(fsl_replay::ProbabilityDocumentError::Accounting(incomplete))
-            if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits
-                && incomplete.limit == SUBSYSTEM_CERTIFICATE_WRITER_WORK - 1
-    ));
-    assert_eq!(producer_short_work, SUBSYSTEM_CERTIFICATE_WRITER_WORK - 1);
-    let (producer_complete, producer_work) = producer_at(SUBSYSTEM_CERTIFICATE_WRITER_WORK);
-    assert!(producer_complete.is_ok());
-    assert_eq!(producer_work, SUBSYSTEM_CERTIFICATE_WRITER_WORK);
+    // The writer is a builder over the producer's own base objective; its
+    // work is inside the witness-production phase pinned above.
+    assert!(source_witness.evidence().subsystem.is_some());
 
     use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
     use fsl_package::{BarePackage, BareSupply};
@@ -1486,15 +1458,12 @@ fn reidentified(
             })
             .collect::<Vec<_>>()
     });
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = claim_identity(world.claim(name)).unwrap();
+    let base = reidentified_base(&doc, world.claim(name));
     let mut offered = found.clone();
-    offered.item = item.clone();
+    offered.item = base.identity.clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::value_bound(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &item,
+        fsl_replay::ProbabilitySubsystemCertificate::from_value_bound(
+            &base,
             if doc["kind"] == "upper" {
                 fsl_replay::SubsystemBoundKind::Upper
             } else {
@@ -1504,6 +1473,7 @@ fn reidentified(
             ranking.as_deref(),
             limits(),
             &Cancel::new(),
+            None,
         )
         .unwrap(),
     ));

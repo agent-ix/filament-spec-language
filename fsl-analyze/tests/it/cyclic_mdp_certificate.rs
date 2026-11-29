@@ -307,13 +307,11 @@ fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),
             "{result:?}"
         );
-        let result = fsl_replay::admit_cyclic_eventual_certificate_subject_with_identity(
+        let result = fsl_analyze::analyze::admit_cyclic_eventual_subject(
             &system,
-            claims,
-            &item,
+            fixture.claim("Likely"),
             limits(),
             &Cancel::new(),
-            fsl_foundation::IdentityLimits::default(),
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),

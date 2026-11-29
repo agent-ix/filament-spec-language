@@ -321,10 +321,25 @@ pub(super) fn refute(
         Err(error) => return graph_failure(error, limits, subject),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let subsystem = match ProbabilitySubsystemCertificate::value_bound_with_work_scope(
+    let base = match subsystem_base(
         system,
-        system.input().probabilistic.claims(),
+        claim,
+        product,
         &item,
+        start,
+        &stop,
+        &label,
+        &stutters,
+        document_limits,
+        budget,
+        &mut |budget, state| key(budget, state),
+    ) {
+        Ok(base) => base,
+        Err(error) => return document_failure(error, subject),
+    };
+    let work = budget.work_scope().clone();
+    let subsystem = match ProbabilitySubsystemCertificate::from_value_bound(
+        &base,
         if matches!(role, Role::RewardUpper) {
             SubsystemBoundKind::Upper
         } else {
@@ -334,7 +349,7 @@ pub(super) fn refute(
         ranking.as_deref(),
         document_limits,
         cancel,
-        budget.work_scope(),
+        Some(&work),
     ) {
         Ok(subsystem) => subsystem,
         Err(error) => return document_failure(error, subject),
@@ -400,6 +415,129 @@ impl From<ProbabilityDocumentError> for Stop {
 }
 
 /// Poll cancellation and charge one graph step to the candidate meter.
+/// The scheduler objective the claim fixes (FR-198): a workload has one
+/// distribution; every scheduler takes the minimum for `>=` and the maximum
+/// for `<=`.
+#[implements("FR-203-AC-31")]
+fn claim_objective(scheduler: &ProbScheduler, bound: &Bound) -> ProbabilityObjective {
+    match (scheduler, bound) {
+        (ProbScheduler::Workload(_), _) => ProbabilityObjective::Workload,
+        (ProbScheduler::Every, Bound::AtLeast(_)) => ProbabilityObjective::Minimum,
+        (ProbScheduler::Every, Bound::AtMost(_)) => ProbabilityObjective::Maximum,
+    }
+}
+
+/// The base objective of FR-203's counterexample-role certificate, from the
+/// producer's own product: the stopped graph is every state reached from
+/// `start` by a positive edge without leaving a `stop` state, its targets
+/// the accepting stopped states, and for an `until` or `always` event its
+/// failures; an expected reward names its declared reward and unit. The
+/// checker derives the same base from its own graph and compares them.
+#[implements("FR-203-AC-31", "FR-203-AC-32")]
+#[allow(clippy::too_many_arguments)]
+fn subsystem_base(
+    system: &ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    product: &ProbProduct,
+    item: &fsl_package::ObligationIdentity,
+    start: ProbStateId,
+    stop: &[bool],
+    label: &dyn Fn(usize, usize) -> bool,
+    stutters: &dyn Fn(ProbStateId) -> bool,
+    limits: ProbabilityDocumentLimits,
+    budget: &mut CandidateBudget<'_>,
+    key: &mut dyn FnMut(
+        &mut CandidateBudget<'_>,
+        usize,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
+    let reached = reached(product, start, stop, budget)?;
+    let (bound, event) = match &claim.form {
+        ProbForm::Reach {
+            bound,
+            target: ReachTarget::Until(..),
+        } => (bound, Some(fsl_replay::ProbabilityStateEvent::Until)),
+        ProbForm::Reach {
+            bound,
+            target: ReachTarget::Always(_),
+        } => (bound, Some(fsl_replay::ProbabilityStateEvent::Always)),
+        ProbForm::Reach { bound, .. }
+        | ProbForm::Probability { bound, .. }
+        | ProbForm::ExpectedReward { bound, .. } => (bound, None),
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    // `until`'s target is its second label; every other form's is its first.
+    let success = |id: ProbStateId| match event {
+        Some(fsl_replay::ProbabilityStateEvent::Until) => label(id.index(), 1),
+        Some(fsl_replay::ProbabilityStateEvent::Always) => label(id.index(), 0) && stutters(id),
+        None => label(id.index(), 0),
+    };
+    let failure = |state: usize| match event {
+        Some(fsl_replay::ProbabilityStateEvent::Until) => !label(state, 1) && !label(state, 0),
+        Some(fsl_replay::ProbabilityStateEvent::Always) => !label(state, 0),
+        None => false,
+    };
+    let mut targets = Vec::new();
+    let mut failures = Vec::new();
+    for state in product.ids() {
+        step(budget)?;
+        let index = state.index();
+        if !reached[index] {
+            continue;
+        }
+        if success(state) {
+            targets.push(key(budget, index)?);
+        } else if failure(index) {
+            failures.push(key(budget, index)?);
+        }
+    }
+    sort(&mut targets, |key| key, &mut budget.meter, budget.cancel)?;
+    targets.dedup();
+    sort(&mut failures, |key| key, &mut budget.meter, budget.cancel)?;
+    failures.dedup();
+    let reward = match &claim.form {
+        ProbForm::ExpectedReward { reward, .. } => {
+            let mut storage = 0;
+            let unit = super::reward_admission::reward_unit(
+                system,
+                claim,
+                reward,
+                limits,
+                budget.cancel,
+                &mut storage,
+            )?;
+            let model = system
+                .source_package()
+                .ok_or(ProbabilityDocumentError::Unsupported)?
+                .graph()
+                .model_roots()
+                .find(|(selection, _)| **selection == claim.subject.package)
+                .map(|(_, node)| node)
+                .ok_or(ProbabilityDocumentError::Unsupported)?;
+            Some(fsl_replay::ProbabilityRewardObjective {
+                model,
+                name: reward.clone(),
+                unit,
+            })
+        }
+        _ => None,
+    };
+    let workload = matches!(claim.scheduler, ProbScheduler::Workload(_));
+    Ok(ProbabilityCertificateDocument {
+        cyclic_dtmc: workload && event.is_none(),
+        identity: item.clone(),
+        targets,
+        event,
+        failures,
+        reward,
+        optimization: claim_objective(&claim.scheduler, bound),
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    })
+}
+
 fn step(budget: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
     if let Some(cause) = budget.cancel.tripped() {
         return Err(ProbabilityDocumentError::Cancelled(cause));

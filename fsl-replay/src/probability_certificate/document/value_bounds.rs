@@ -267,11 +267,24 @@ pub(super) fn unwrap(
     }))
 }
 
-/// The proof-role spelling of the base's exact `document` bytes for `side`.
-#[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
-pub(super) fn wrap(
+/// The optional members a bound document carries, as its writer chose them
+/// from FR-1042's "Conditions" table. The writers below state the side and
+/// write exactly these members; they choose none of them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BoundMembers {
+    /// The document keeps the base's `ranking` member.
+    pub ranking: bool,
+    /// The document keeps the base's `policy` member, where the base wrote one.
+    pub policy: bool,
+}
+
+/// The proof-role spelling of the base's exact `document` bytes for `side`,
+/// keeping the optional members `members` names.
+#[implements("FR-1042-AC-19")]
+fn encode(
     exact: &[u8],
     side: SubsystemBoundKind,
+    members: BoundMembers,
     limits: ProbabilityDocumentLimits,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let mut document: Value =
@@ -291,36 +304,91 @@ pub(super) fn wrap(
         .and_then(|objective| objective.get("profile"))
         .and_then(Value::as_str)
         == Some(TIMED_PROFILE);
-    let reward = root
-        .get("objective")
-        .and_then(|objective| objective.get("profile"))
-        .and_then(Value::as_str)
-        .is_some_and(is_reward_base);
     if !timed {
         let base = root
             .remove("objective")
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let fair = base
-            .get("profile")
-            .and_then(Value::as_str)
-            .is_some_and(is_fair_base);
-        let existential = fair
-            .then(|| fair_existential_side(&base, side))
-            .transpose()?;
         root.insert(
             "objective".into(),
             json!({"profile": measure::bounds::PROFILE, "base": base}),
         );
-        if fair {
-            if !existential.expect("fair objective has a role") {
-                root.remove("ranking");
-                root.remove("policy");
-            }
-        } else if (side == SubsystemBoundKind::Upper && !reward)
-            || (side == SubsystemBoundKind::Lower && reward)
-        {
-            root.remove("ranking");
-        }
+    }
+    if !members.ranking {
+        root.remove("ranking");
+    }
+    if !members.policy {
+        root.remove("policy");
     }
     canonical(&document, limits.bytes)
+}
+
+/// FR-1042: write `document`, whose values are one end of an interval, as
+/// the proof-role document of `side` with the optional `members` its writer
+/// chose: the base profile's strict canonical form with the side stated.
+/// Writing never produces an acceptance token.
+///
+/// # Errors
+/// The base profile's write refusal, the byte ceiling or cancellation.
+pub fn write_value_bounds_certificate(
+    document: &ProbabilityCertificateDocument,
+    side: SubsystemBoundKind,
+    members: BoundMembers,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let exact = writer::write(document, limits, cancel)?;
+    encode(&exact, side, members, limits)
+}
+
+/// FR-1042: write an untimed proof document whose values are one end of an
+/// interval as the proof-role document of `side`, with the optional
+/// `members` its writer chose, validating the base under the caller's item
+/// work scope when one is given.
+///
+/// # Errors
+/// As [`write_value_bounds_certificate`], and the work scope's refusal.
+#[implements("FR-203-AC-29")]
+pub fn write_value_bounds_proof_document(
+    document: &ProbabilityProofDocument,
+    side: SubsystemBoundKind,
+    members: BoundMembers,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let exact = match work {
+        Some(work) => {
+            write_probability_proof_document_with_work_scope(document, limits, cancel, work)?
+        }
+        None => write_probability_proof_document(document, limits, cancel)?,
+    };
+    encode(&exact, side, members, limits)
+}
+
+/// FR-1042: write a finite-horizon measure document as one side of a
+/// value-bounds proof with the optional `members` its writer chose.
+///
+/// Interval endpoints may round just outside a shifted payoff's exact range
+/// (for example, below -2/5). Their Bellman inequalities establish the
+/// outward bound, so the canonical base shape is validated without the
+/// exact-document range check.
+///
+/// # Errors
+/// As [`write_value_bounds_certificate`].
+pub fn write_value_bounds_measure_certificate(
+    document: &MeasureProbabilityDocument,
+    side: SubsystemBoundKind,
+    members: BoundMembers,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let exact = measure::encode(document, limits, cancel)?;
+    measure::decode_measure_probability_certificate(
+        &exact,
+        limits,
+        cancel,
+        &mut filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone()),
+        &mut 0,
+    )?;
+    encode(&exact, side, members, limits)
 }

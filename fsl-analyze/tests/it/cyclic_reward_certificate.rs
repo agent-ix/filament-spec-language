@@ -379,18 +379,14 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
 fn fallback_retains_the_same_cumulative_storage_quota() {
     let world = World::new(&model("1", 0, "x.phase = 1", "<= 2", true));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = claim_identity(world.claim("Cost")).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
     let direct = |bytes| {
         let mut cap = limits();
         cap.storage_bytes = bytes;
-        fsl_replay::admit_cyclic_eventual_certificate_subject_with_identity(
+        fsl_analyze::analyze::admit_cyclic_eventual_subject(
             &system,
-            claims,
-            &item,
+            world.claim("Cost"),
             cap,
             &Cancel::new(),
-            fsl_foundation::IdentityLimits::default(),
         )
     };
     let (mut low, mut high) = (0, limits().storage_bytes);

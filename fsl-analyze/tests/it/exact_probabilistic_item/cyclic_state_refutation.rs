@@ -207,8 +207,8 @@ fn offered_for(
         .collect::<Vec<_>>();
     edit(&mut named);
     named.sort_by(|a, b| a.0.cmp(&b.0));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = claim_identity(world.claim(name)).unwrap();
+    let base = reidentified_base(&document(found), world.claim(name));
+    let item = base.identity.clone();
     let values = named
         .iter()
         .map(|(state, value, _)| fsl_replay::ExactProbabilityValue {
@@ -223,15 +223,14 @@ fn offered_for(
     let mut offered = found.clone();
     offered.item = item.clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::value_bound(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &item,
+        fsl_replay::ProbabilitySubsystemCertificate::from_value_bound(
+            &base,
             fsl_replay::SubsystemBoundKind::Lower,
             &values,
             Some(&ranking),
             limits(),
             &Cancel::new(),
+            None,
         )
         .unwrap(),
     ));

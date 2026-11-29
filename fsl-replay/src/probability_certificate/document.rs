@@ -37,7 +37,6 @@ pub use mdp::{
     cyclic_mdp_reward_probability_certificate_document_with_work_scope, probability_proof_document,
     probability_proof_document_with_work_scope, read_probability_proof_document,
     write_probability_proof_document, write_probability_proof_document_with_work_scope,
-    write_value_bounds_proof_document, write_value_bounds_proof_document_with_work_scope,
     ProbabilityProofDocument,
 };
 pub(super) mod long_run;
@@ -67,6 +66,10 @@ pub use timed::{digital_key_clocks, timed_certificate_route};
 pub(super) use timed::{is_timed_witness_claim, replay_timed_witness};
 mod unit;
 mod value_bounds;
+pub use value_bounds::{
+    write_value_bounds_certificate, write_value_bounds_measure_certificate,
+    write_value_bounds_proof_document, BoundMembers,
+};
 mod writer;
 pub(crate) use key::is_model_state_key;
 pub(super) use key::{
@@ -1445,54 +1448,6 @@ fn read_document_profile(
     })
 }
 
-/// FR-1042: write `document`, whose values are one end of an interval, as the
-/// proof-role document of `side`: the base profile's strict canonical form with
-/// the side stated. Writing never produces an acceptance token.
-pub fn write_value_bounds_certificate(
-    document: &ProbabilityCertificateDocument,
-    side: SubsystemBoundKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let exact = writer::write(document, limits, cancel)?;
-    value_bounds::wrap(&exact, side, limits)
-}
-
-/// FR-1042: write a finite-horizon measure document as one side of a
-/// value-bounds proof. A lower partial document may list only its explored
-/// product states; its ranking is restricted to those same keys.
-pub fn write_value_bounds_measure_certificate(
-    document: &MeasureProbabilityDocument,
-    side: SubsystemBoundKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let mut document = document.clone();
-    if side == SubsystemBoundKind::Lower {
-        let states = document
-            .values
-            .iter()
-            .map(|row| row.state.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        document.ranking.retain(|(state, _)| states.contains(state));
-    } else {
-        document.ranking.clear();
-    }
-    // Interval endpoints may round just outside a shifted payoff's exact range
-    // (for example, below -2/5). Their Bellman inequalities establish the
-    // outward bound, so validate the canonical base shape without applying the
-    // exact-document range check here.
-    let exact = measure::encode(&document, limits, cancel)?;
-    measure::decode_measure_probability_certificate(
-        &exact,
-        limits,
-        cancel,
-        &mut filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone()),
-        &mut 0,
-    )?;
-    value_bounds::wrap(&exact, side, limits)
-}
-
 /// Write the single RFC 8785 representation admitted by the profile reader.
 pub fn write_probability_certificate(
     document: &ProbabilityCertificateDocument,
@@ -1855,35 +1810,6 @@ fn legacy_reward_may_retry(error: &ProbabilityDocumentError) -> bool {
             | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle)
     ) || matches!(error, ProbabilityDocumentError::Build(issue)
             if matches!(issue.as_ref(), crate::ExactProbBuildIssue::Predicate(_)))
-}
-
-#[allow(clippy::too_many_arguments)]
-/// Qualify cyclic eventual admission with the real owner identity ceiling.
-#[cfg(feature = "test-support")]
-pub fn admit_cyclic_eventual_certificate_subject_with_identity(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
-) -> Result<(), ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    subject_graph_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        identity,
-        true,
-        false,
-        None,
-        &mut meter,
-        &mut 0,
-        &super::reward::RewardControl::new(cancel),
-    )?;
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -414,9 +414,14 @@ pub(super) fn run(
                 cancel,
                 &work,
             )?;
+            let (document, members) = super::bound_members::measure_side(
+                &document,
+                fsl_replay::SubsystemBoundKind::Lower,
+            );
             let bytes = fsl_replay::write_value_bounds_measure_certificate(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
+                members,
                 document_limits,
                 cancel,
             )?;
@@ -683,9 +688,11 @@ fn finish_measure_interval(
             cancel,
             work,
         )?;
+        let (document, members) = super::bound_members::measure_side(&document, side);
         let bytes = fsl_replay::write_value_bounds_measure_certificate(
             &document,
             side,
+            members,
             interval_limits,
             cancel,
         )?;

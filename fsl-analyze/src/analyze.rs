@@ -103,9 +103,10 @@ pub(crate) use derived_item::{derived_target, NoLetters};
 pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
 #[cfg(feature = "test-support")]
 pub use exact::{
-    acyclic_model_graph, acyclic_model_graph_with_identity, admit_expected_reward_subject,
+    acyclic_model_graph, acyclic_model_graph_with_identity, admit_cyclic_eventual_subject,
+    admit_cyclic_eventual_subject_with_identity, admit_expected_reward_subject,
     admit_expected_reward_subject_with_identity, exact_probabilistic_item_tampered,
-    admit_fair_profile, fairness_records, long_run_document, long_run_subject, LongRunSubject, exact_probabilistic_item_witness_tampered,
+    admit_fair_profile, fairness_records, long_run_document, long_run_subject, proof_members, LongRunSubject, exact_probabilistic_item_witness_tampered,
     weighted_long_run_document, write_timed_fair_document,
     exact_work_checkpoints, reset_exact_work_checkpoints, settle_exact_engine_report,
     ExactWorkCheckpoint, ExactWorkPhase,

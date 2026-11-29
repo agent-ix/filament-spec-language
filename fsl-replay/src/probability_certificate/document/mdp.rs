@@ -160,31 +160,6 @@ fn write_probability_proof_document_in_scope(
     Ok(bytes)
 }
 
-/// FR-1042: write an untimed proof document whose values are one end of an
-/// interval as the proof-role document of `side`.
-pub fn write_value_bounds_proof_document(
-    document: &ProbabilityProofDocument,
-    side: SubsystemBoundKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let exact = write_probability_proof_document(document, limits, cancel)?;
-    value_bounds::wrap(&exact, side, limits)
-}
-
-/// Write an interval-bound proof document using the caller's item work scope.
-#[implements("FR-203-AC-29")]
-pub fn write_value_bounds_proof_document_with_work_scope(
-    document: &ProbabilityProofDocument,
-    side: SubsystemBoundKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: &filament_exact::WorkScope,
-) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let exact = write_probability_proof_document_with_work_scope(document, limits, cancel, work)?;
-    value_bounds::wrap(&exact, side, limits)
-}
-
 /// Prefer existing eligible profiles before constructing cyclic MDP evidence.
 /// All admission attempts share the same arithmetic and retained-storage scope.
 pub fn probability_proof_document(

@@ -108,66 +108,20 @@ impl ProbabilitySubsystemCertificate {
                 .into_boxed_slice(),
         })
     }
-    /// Encode a `lower` or `upper` certificate for an unwindowed `eventually`
-    /// or expected-reward claim. The base objective is derived from the
-    /// checked subject; the values and ranks are unchecked evidence.
+    /// Assemble a `lower` or `upper` certificate for an unwindowed
+    /// `eventually`, `until`, `always` or expected-reward claim from the base
+    /// objective `base` its caller derived (its identity, targets, event,
+    /// failures, reward and optimization) and unchecked values and ranks,
+    /// charging the item's shared work allowance when one is given. The base
+    /// is not derived here; the checker compares it with its own.
     ///
     /// # Errors
-    /// Subject admission, caller limits or cancellation.
-    #[allow(clippy::too_many_arguments)]
-    pub fn value_bound(
-        system: &ModelSystem<'_>,
-        claims: &[CheckedProbabilisticClaim],
-        item: &ObligationIdentity,
-        kind: SubsystemBoundKind,
-        values: &[ExactProbabilityValue],
-        ranking: Option<&[(ProbabilityProductKey, u64)]>,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        Self::value_bound_in_scope(
-            system, claims, item, kind, values, ranking, limits, cancel, None,
-        )
-    }
-
-    /// Encode a `lower` or `upper` certificate under the item's shared work
-    /// allowance. The base objective is derived from the checked subject; the
-    /// values and ranks are unchecked evidence.
-    ///
-    /// # Errors
-    /// Subject admission, caller limits, cancellation or the shared allowance.
+    /// Strict certificate admission, caller limits, cancellation or the
+    /// shared allowance.
     #[implements("FR-203-AC-29")]
     #[allow(clippy::too_many_arguments)]
-    pub fn value_bound_with_work_scope(
-        system: &ModelSystem<'_>,
-        claims: &[CheckedProbabilisticClaim],
-        item: &ObligationIdentity,
-        kind: SubsystemBoundKind,
-        values: &[ExactProbabilityValue],
-        ranking: Option<&[(ProbabilityProductKey, u64)]>,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-        work: &filament_exact::WorkScope,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        Self::value_bound_in_scope(
-            system,
-            claims,
-            item,
-            kind,
-            values,
-            ranking,
-            limits,
-            cancel,
-            Some(work),
-        )
-    }
-
-    #[implements("FR-203-AC-29")]
-    #[allow(clippy::too_many_arguments)]
-    fn value_bound_in_scope(
-        system: &ModelSystem<'_>,
-        claims: &[CheckedProbabilisticClaim],
-        item: &ObligationIdentity,
+    pub fn from_value_bound(
+        base: &ProbabilityCertificateDocument,
         kind: SubsystemBoundKind,
         values: &[ExactProbabilityValue],
         ranking: Option<&[(ProbabilityProductKey, u64)]>,
@@ -177,7 +131,7 @@ impl ProbabilitySubsystemCertificate {
     ) -> Result<Self, ProbabilityDocumentError> {
         Ok(Self {
             bytes: super::document::refutation::write(
-                system, claims, item, kind, values, ranking, limits, cancel, work,
+                base, kind, values, ranking, limits, cancel, work,
             )?
             .into_boxed_slice(),
         })

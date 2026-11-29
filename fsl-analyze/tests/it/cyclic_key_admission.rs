@@ -2,7 +2,8 @@
 //! Cyclic and native admission exercise the actual bounded owner route.
 
 use fsl_analyze::analyze::{
-    acyclic_model_graph, acyclic_model_graph_with_identity, claim_binding, claim_identity,
+    acyclic_model_graph, acyclic_model_graph_with_identity, admit_cyclic_eventual_subject_with_identity,
+    claim_binding,
 };
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause};
@@ -43,10 +44,9 @@ fn admit(
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    fsl_replay::admit_cyclic_eventual_certificate_subject_with_identity(
+    admit_cyclic_eventual_subject_with_identity(
         system,
-        world.package.graph().probabilistic_model().claims(),
-        &claim_identity(world.claim("Growth")).unwrap(),
+        world.claim("Growth"),
         limits,
         cancel,
         identity,

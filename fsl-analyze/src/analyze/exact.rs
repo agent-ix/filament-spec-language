@@ -9,7 +9,9 @@
 //! native path set or subsystem certificate; a solved value alone never does.
 
 mod candidate;
+mod bound_members;
 mod claim_subject;
+mod cyclic_admission;
 mod elapsed;
 mod fairness_records;
 mod instances;
@@ -59,6 +61,12 @@ use num_bigint::BigInt;
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) use claim_subject::{claim_binding, claim_identity};
+#[cfg(feature = "test-support")]
+pub use bound_members::proof_members;
+#[cfg(feature = "test-support")]
+pub use cyclic_admission::{
+    admit_cyclic_eventual_subject, admit_cyclic_eventual_subject_with_identity,
+};
 #[cfg(feature = "test-support")]
 pub use claim_subject::{claim_binding, claim_identity, monitor_context};
 #[cfg(feature = "test-support")]
@@ -924,7 +932,21 @@ fn run_timed(
             checked = (|| {
                 let bytes = match side {
                     Some(side) => {
-                        fsl_replay::write_value_bounds_certificate(&document, side, limits, cancel)?
+                        fsl_replay::write_value_bounds_certificate(
+                            &document,
+                            side,
+                            bound_members::members(
+                                bound_members::Base {
+                                    timed: true,
+                                    fair: false,
+                                    reward: false,
+                                    optimization,
+                                },
+                                side,
+                            )?,
+                            limits,
+                            cancel,
+                        )?
                     }
                     None => write_probability_certificate(&document, limits, cancel)?,
                 };
@@ -2252,12 +2274,13 @@ fn run(
                     cancel,
                     &work,
                 )?;
-                let bytes = fsl_replay::write_value_bounds_proof_document_with_work_scope(
+                let bytes = fsl_replay::write_value_bounds_proof_document(
                     &document,
                     side,
+                    bound_members::proof_members(&document, side)?,
                     document_limits,
                     cancel,
-                    &work,
+                    Some(&work),
                 )?;
                 let check = checker.check_document_as_with_work_scope(
                     probabilistic.claims(),
@@ -2355,12 +2378,13 @@ fn run(
                 &work,
             )?;
             certificate.values = document.document().values.clone();
-            let bytes = fsl_replay::write_value_bounds_proof_document_with_work_scope(
+            let bytes = fsl_replay::write_value_bounds_proof_document(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
+                bound_members::proof_members(&document, fsl_replay::SubsystemBoundKind::Lower)?,
                 document_limits,
                 cancel,
-                &work,
+                Some(&work),
             )?;
             let check = checker.check_document_as_with_work_scope(
                 probabilistic.claims(),
@@ -3005,12 +3029,13 @@ fn settle_interval(
                 subject_of.work,
             )?;
             certificate.values = document.document().values.clone();
-            let bytes = fsl_replay::write_value_bounds_proof_document_with_work_scope(
+            let bytes = fsl_replay::write_value_bounds_proof_document(
                 &document,
                 side,
+                bound_members::proof_members(&document, side)?,
                 limits,
                 cancel,
-                subject_of.work,
+                Some(subject_of.work),
             )?;
             let check = subject_of.checker.check_document_as_with_work_scope(
                 subject_of.claims,

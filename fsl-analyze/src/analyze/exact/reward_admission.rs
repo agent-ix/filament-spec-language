@@ -110,6 +110,36 @@ pub fn admit_expected_reward_subject_with_identity(
     }
 }
 
+/// The cyclic-DTMC reward reading of `claim` alone, with no profile tried
+/// before it (FR-201 "cyclic DTMC" first-hit expected reward).
+///
+/// # Errors
+/// As [`admit_expected_reward_subject`], with `Unsupported` for a claim
+/// that is not an expected reward or a subject that is not a chain.
+pub(super) fn admit_cyclic_dtmc_reward_subject(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    identity: IdentityLimits,
+    scope: &mut Scope<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    poll(cancel)?;
+    let ProbForm::ExpectedReward { reward, until, .. } = &claim.form else {
+        return Err(ProbabilityDocumentError::Unsupported);
+    };
+    Subject {
+        system,
+        claim,
+        reward,
+        until,
+        limits,
+        identity,
+        cancel,
+    }
+    .markov(Profile::CyclicDtmc, scope)
+}
+
 /// Whether the next profile is tried after `error`.
 fn may_retry(error: &ProbabilityDocumentError) -> bool {
     matches!(
@@ -639,7 +669,7 @@ fn rank_limit() -> ProbabilityDocumentError {
 
 /// The cyclic-DTMC progress witness: the reverse distance of every state
 /// from the targets, under the rank ceiling.
-fn progress_ranks(
+pub(super) fn progress_ranks(
     graph: &Graph,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,

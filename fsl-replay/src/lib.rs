@@ -497,7 +497,6 @@ pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInp
 pub use probability_certificate::PhaseProbe;
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    admit_cyclic_eventual_certificate_subject_with_identity,
     BoundedFairProbabilityPhase,
     CyclicMdpProbabilityPhase, RewardProbabilityPhase,
 };
@@ -517,7 +516,7 @@ pub use probability_certificate::{
     write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_fair_probability_certificate,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
-    write_value_bounds_proof_document, write_value_bounds_proof_document_with_work_scope,
+    write_value_bounds_proof_document,
     write_weighted_long_run_probability_certificate, ActivationPhase, CertificateRole,
     ClaimBinding, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
     ExactProbabilityAcceptance, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
@@ -534,7 +533,8 @@ pub use probability_certificate::{
     ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance,
     ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay,
     ProbabilityWitnessStep, RegionClockKey, RegionDeadlineKey, RegionKeyKind,
-    RegionProductKeyInput, ReproducedProbabilityWitness, SubsystemBoundKind, TimedProbabilityForm,
+    BoundMembers, RegionProductKeyInput, ReproducedProbabilityWitness, SubsystemBoundKind,
+    TimedProbabilityForm,
     TimedProbabilityObjective, TimedProbabilityRoute, WeightedLongRunProbabilityDocument,
     WorkloadFreeDelayRefusal,
 };

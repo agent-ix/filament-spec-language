@@ -53,6 +53,66 @@ const WORK_PROOF: &str = "probabilistic WorkProof using ev on M over (c: M::Coin
 const WORK_REFUTATION: &str = "probabilistic WorkRefutation using ev on M over (c: M::Coin) \
     under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 1) ] }";
 
+/// The base objective of a counterexample-role certificate `doc` rewritten
+/// for the claim `claim` of the same model: its targets, event and
+/// failures as `doc` states them, the claim's identity and the objective
+/// FR-198 fixes for it (a workload has one; every scheduler takes the
+/// minimum for `>=` and the maximum for `<=`). Reward bases are not read.
+fn reidentified_base(
+    doc: &serde_json::Value,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+) -> ProbabilityCertificateDocument {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use fsl_semantics::check::{Bound, ProbForm, ProbScheduler};
+    let base = &doc["objective"]["base"];
+    assert!(
+        base.get("reward").is_none(),
+        "a reward base is not rewritten"
+    );
+    let keys = |member: &str| {
+        base.get(member)
+            .and_then(serde_json::Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| {
+                        fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+                            URL_SAFE_NO_PAD.decode(row.as_str().unwrap()).unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let bound = match &claim.form {
+        ProbForm::Reach { bound, .. }
+        | ProbForm::Probability { bound, .. }
+        | ProbForm::ExpectedReward { bound, .. } => bound,
+        _ => panic!("no subsystem base for this form"),
+    };
+    let optimization = match (&claim.scheduler, bound) {
+        (ProbScheduler::Workload(_), _) => fsl_replay::ProbabilityObjective::Workload,
+        (ProbScheduler::Every, Bound::AtLeast(_)) => fsl_replay::ProbabilityObjective::Minimum,
+        (ProbScheduler::Every, Bound::AtMost(_)) => fsl_replay::ProbabilityObjective::Maximum,
+    };
+    ProbabilityCertificateDocument {
+        cyclic_dtmc: base["profile"] == "filament.probability-objective/cyclic-dtmc-eventual/v1",
+        identity: claim_identity(claim).unwrap(),
+        targets: keys("targets"),
+        event: match base.get("event").and_then(serde_json::Value::as_str) {
+            Some("until") => Some(fsl_replay::ProbabilityStateEvent::Until),
+            Some("always") => Some(fsl_replay::ProbabilityStateEvent::Always),
+            _ => None,
+        },
+        failures: keys("failures"),
+        reward: None,
+        optimization,
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    }
+}
+
 fn ratio(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
 }
