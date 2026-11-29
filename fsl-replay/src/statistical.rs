@@ -15,6 +15,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{Draw, ExpansionStop, RequiresBound, SampleEnd, SampledStep};
 use fsl_foundation::selection::DefinitionRef;
 use fsl_semantics::model::observation::AdmissionFailure;
+use ix_trace_rs::implements;
 
 use crate::proof_result::SymmetryRefusal;
 use crate::{ProbabilityDocumentError, UndefinedEvaluation};
