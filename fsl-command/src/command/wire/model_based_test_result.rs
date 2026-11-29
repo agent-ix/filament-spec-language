@@ -488,10 +488,14 @@ impl<'de> Deserialize<'de> for TraceCounterexample {
     {
         let document = serde_json::Value::deserialize(deserializer)?;
         // The model-trace reader reads no `over` binding, which a state
-        // clause's test trace names by its typed reference.
+        // clause's test trace names by its typed reference: that is read
+        // here by the shared binding reader.
         let mut unbound = document.clone();
         if let Some(over) = unbound.get_mut("over_binding") {
-            if over.get("type").and_then(serde_json::Value::as_str) == Some("reference") {
+            if !over.is_null() {
+                fsl_replay::spine::ModelBindingRead::deserialize(&*over).map_err(|error| {
+                    serde::de::Error::custom(format!("counterexample over_binding: {error}"))
+                })?;
                 *over = serde_json::Value::Null;
             }
         }

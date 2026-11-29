@@ -508,6 +508,14 @@ fn the_strict_reader_refuses_a_number_length_and_a_foreign_counterexample_form()
     refused(&trace, "counterexample", &|r| {
         r["counterexample"]["over_binding"] = json!("c1")
     });
+    // A `reference` tag alone, or beside a member the reference does not
+    // have, is no typed reference.
+    refused(&trace, "counterexample", &|r| {
+        r["counterexample"]["over_binding"] = json!({"type": "reference"})
+    });
+    refused(&trace, "counterexample", &|r| {
+        r["counterexample"]["over_binding"]["extra"] = json!(1)
+    });
     let foreign_trace = trace["model_based_test"]["counterexample"].clone();
     refused(&assignments, "counterexample", &|r| {
         r["counterexample"] = foreign_trace.clone()
