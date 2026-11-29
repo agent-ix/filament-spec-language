@@ -341,11 +341,21 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
 #[test]
 fn tc235_m06_run7_postcondition_is_bound_to_place() {
     let document = mutate_k2(|document| {
-        type_named_mut(document, "OrderLifecycle")["clauses"] = json!([{
-            "identity": id("OrderLifecycle/Placed"),
+        type_named_mut(document, "OrderLifecycle")["clauses"] = json!([
+            clause("OrderLifecycle", "NotYetPlaced", "not self.placed"),
+            {
+            "identity": id("OrderLifecycle/PlacedPostcondition"),
             "language": "quire",
-            "clauseId": "Placed",
+            "clauseId": "PlacedPostcondition",
             "text": "self.placed",
+            "sourceSpan": {
+                "sourceIdentity": "ix://test/orders/source",
+                "path": "orders.quire",
+                "startLine": 7,
+                "startColumn": 3,
+                "endLine": 7,
+                "endColumn": 20,
+            },
             "origin": {"source": {
                 "sourceIdentity": "ix://test/orders/source",
                 "path": "orders.quire",
@@ -353,7 +363,8 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
                 "startColumn": 3,
             }},
         }]);
-        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] = json!(["Placed"]);
+        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] =
+            json!(["PlacedPostcondition"]);
     });
     let package = read_k2(&document).expect("operation postcondition is valid");
     let place = package
@@ -390,6 +401,7 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
 fn operation_pre_is_kept_as_requires_in_order() {
     let document = mutate_k2(|document| {
         type_named_mut(document, "OrderLifecycle")["clauses"] = json!([
+            clause("OrderLifecycle", "NotYetPlaced", "not self.placed"),
             clause("OrderLifecycle", "BeforePlace", "not self.placed"),
             clause("OrderLifecycle", "AfterPlace", "self.placed"),
         ]);
@@ -451,6 +463,12 @@ fn operation_clause_language_is_copied_from_declared_clause() {
     let document = mutate_k2(|document| {
         let declared = clause("OrderLifecycle", "External", "ocl expression");
         type_named_mut(document, "OrderLifecycle")["clauses"] = json!([{
+            "identity": id("OrderLifecycle/NotYetPlaced"),
+            "language": "quire",
+            "clauseId": "NotYetPlaced",
+            "text": "not self.placed",
+            "origin": origin("OrderLifecycle/NotYetPlaced"),
+        }, {
             "identity": declared["identity"],
             "language": "ocl",
             "clauseId": "External",
