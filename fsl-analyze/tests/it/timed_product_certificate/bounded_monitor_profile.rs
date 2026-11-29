@@ -432,7 +432,7 @@ fn nested_eventually_inside_always_checks_every_target_time() {
     let claims = "\
         probabilistic FirstTarget using ev on M over (c: M::Call) under every scheduler on origin { probability >= 0.99 [ always[0 ms, 0 ms] eventually[1 ms, 1 ms] holds(c.late) ] }\n\
         probabilistic SecondTarget using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 1 ms] eventually[1 ms, 1 ms] holds(c.late) ] }\n";
-    let world = rise_and_fall(1, claims);
+    let world = rise_and_fall(1, 0, CLOCK_WINDOW, claims);
     for (claim, value) in [("FirstTarget", ratio(1, 1)), ("SecondTarget", ratio(0, 1))] {
         let record = settle(&world, claim);
         assert_eq!(proved_value(&record), value, "{record:#?}");
@@ -448,14 +448,18 @@ fn nested_eventually_inside_always_checks_every_target_time() {
 fn nested_zero_offset_eventually_is_decided_by_the_last_same_time_hop() {
     let claims = "\
         probabilistic LastHop using ev on M over (c: M::Call) under every scheduler on origin { probability <= 0.01 [ always[0 ms, 0 ms] eventually[0 ms, 0 ms] holds(c.late) ] }\n";
-    let world = rise_and_fall(0, claims);
+    let world = rise_and_fall(0, 0, CLOCK_WINDOW, claims);
     let record = settle(&world, "LastHop");
     assert_eq!(proved_value(&record), ratio(0, 1), "{record:#?}");
     assert!(accepted(&world, "LastHop", &document(&record)));
 }
 
-/// `late` is false, rises after `rise_ms` and falls again at that timestamp.
-fn rise_and_fall(rise_ms: u64, claims: &str) -> World {
+/// The time invariant of [`rise_and_fall`]'s same-time fall.
+const CLOCK_WINDOW: &str = "time invariant ClockWindow when { true } { self.x <= 4 ms }\n";
+
+/// `late` is false, rises after `rise_ms` and falls again `fall_ms` after
+/// that, under the time invariants `invariants`.
+fn rise_and_fall(rise_ms: u64, fall_ms: u64, invariants: &str, claims: &str) -> World {
     let package_document = timed_world::document(
         &["x"],
         &[
@@ -470,8 +474,8 @@ fn rise_and_fall(rise_ms: u64, claims: &str) -> World {
          pre Fall using v on M::Call::fall {{ self.phase = 1 }}\n\
          post Fallen using v on M::Call::fall {{ self.phase = 2 and self.late = false and self.x = 0 ms }}\n\
          delay M::Call::rise ~ discrete {{ {rise_ms} ms: 1 }};\n\
-         delay M::Call::fall ~ discrete {{ 0 ms: 1 }};\n\
-         time invariant ClockWindow when {{ true }} {{ self.x <= 4 ms }}\n\
+         delay M::Call::fall ~ discrete {{ {fall_ms} ms: 1 }};\n\
+         {invariants}\
          {claims}",
         timed_world::DENSE,
     );
@@ -933,13 +937,13 @@ fn assert_proved_values(world: &World, claims: &[(&str, Rational)]) {
     }
 }
 
-/// The lower and upper bound claims `Low` (`>= 0.99`) and `High`
-/// (`<= high`) of `formula` over every scheduler.
-fn low_and_high(prefix: &str, high: &str, formula: &str) -> String {
+/// The claims `Low` (`>= low`) and `High` (`<= high`) of `formula` over
+/// every scheduler.
+fn low_and_high(prefix: &str, low: &str, high: &str, formula: &str) -> String {
     claim_under(
         &format!("{prefix}Low"),
         "under every scheduler",
-        ">= 0.99",
+        &format!(">= {low}"),
         formula,
     ) + &claim_under(
         &format!("{prefix}High"),
@@ -964,14 +968,16 @@ fn low_and_high(prefix: &str, high: &str, formula: &str) -> String {
 /// 9999/10000`.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495 step 6.4/6.5: a window form that is not a deadline event reads clock regions; incomplete until the region process is built (QSL-3130 un-ignore)"]
+#[ignore = "QSL-3324: a single window above 0 waits on the FR-196 window monitor (B7); incomplete until then"]
 fn lower_bound_eventually_and_until_are_met_by_a_delivery_by_four_ms() {
     let claims = low_and_high(
         "LowerEventually",
+        "0.99",
         "0.9999",
         "eventually[1 ms, 4 ms] holds(c.late)",
     ) + &low_and_high(
         "LowerUntil",
+        "0.99",
         "0.9999",
         "holds(not c.late) until[1 ms, 4 ms] holds(c.late)",
     );
@@ -1005,10 +1011,11 @@ fn lower_bound_eventually_and_until_are_met_by_a_delivery_by_four_ms() {
 /// `1 - (1/10)^5 = 99999/100000`.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495 step 6.4/6.5: a window form that is not a deadline event reads clock regions; incomplete until the region process is built (QSL-3130 un-ignore)"]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn non_punctual_nested_always_reads_the_next_attempt_in_its_window() {
     let claims = low_and_high(
         "NestedWindow",
+        "0.99",
         "0.99999",
         "eventually[0 ms, 4 ms] always[1 ms, 2 ms] holds(c.late)",
     );
@@ -1022,39 +1029,98 @@ fn non_punctual_nested_always_reads_the_next_attempt_in_its_window() {
     );
 }
 
-/// `Retx` as above; `eventually[1 ms, 4 ms] D and eventually[0 ms, 4 ms] D`
-/// is read at position 0. The left conjunct holds exactly when `T <= 4`
-/// (item 1). The right one too: position 0 has `D` false and every position
-/// with `D` is the delivery or a stutter after it, so one at most 4 ms needs
-/// `T <= 4`. The conjunction holds exactly when `T <= 4`: minimum `99/100`,
-/// maximum `9999/10000`.
+/// `Retx` as above; `eventually[1 ms, 4 ms] D and always[0 ms, 1 ms] not D`
+/// is read at position 0.
+///
+/// - The left conjunct holds exactly when `T <= 4` (item 1).
+/// - The right one reads the positions stamped in `[0, 1]`: position 0
+///   (`D` false) and an attempt at exactly 1 ms, if there is one; stutters
+///   come after `T`, so one in `[0, 1]` needs `T < 1`, which no behaviour has.
+///   It fails exactly when the attempt at 1 ms is the delivery: it holds
+///   exactly when `T > 1`.
+///
+/// The conjunction holds exactly when `1 < T <= 4`; neither conjunct implies
+/// the other (alone, the left has minimum `99/100` and the right maximum
+/// `1`). Attempts in `(1, 4]` are at most 3, since gaps are at least 1 ms.
+///
+/// - Minimum `9/100`: attempt at 1 ms, delivered with `9/10` (the right
+///   conjunct fails); after a loss attempt at 3 ms, then at 5 ms. Only the
+///   attempt at 3 is in `(1, 4]`: `1/10 * 9/10`. A first attempt after 1 ms
+///   is itself in `(1, 4]` with a second one by 4 ms, `99/100`; so no
+///   scheduler does lower.
+/// - Maximum `999/1000`: attempts at 2, 3 and 4 ms, three in `(1, 4]`:
+///   `1 - (1/10)^3`. An attempt at 1 ms leaves at most three more by 4 ms
+///   after a loss, `1/10 * 999/1000`, which is lower.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495 step 6.4/6.5: a window form that is not a deadline event reads clock regions; incomplete until the region process is built (QSL-3130 un-ignore)"]
-fn a_conjunction_of_windows_holds_on_a_delivery_by_four_ms() {
+#[ignore = "QSL-3693: Boolean combinations of windows are not admitted on the region route (route.rs OtherFormula); incomplete until then"]
+fn a_conjunction_of_windows_needs_a_delivery_after_one_and_by_four_ms() {
     let claims = low_and_high(
         "Conjunction",
-        "0.9999",
-        "eventually[1 ms, 4 ms] holds(c.late) and eventually[0 ms, 4 ms] holds(c.late)",
+        "0.05",
+        "0.999",
+        "eventually[1 ms, 4 ms] holds(c.late) and always[0 ms, 1 ms] holds(not c.late)",
     );
     let world = retx(GUARD, true, "", &claims);
     assert_proved_values(
         &world,
         &[
-            ("ConjunctionLow", ratio(99, 100)),
-            ("ConjunctionHigh", ratio(9999, 10000)),
+            ("ConjunctionLow", ratio(9, 100)),
+            ("ConjunctionHigh", ratio(999, 1000)),
         ],
     );
 }
 
-/// FR-186-AC-3's nested `eventually[0, 100] always[0, 10]` with its horizon
-/// 110, under the timed profile. `Retx` would give `1 - (1/10)^50` (at least
-/// 50 attempts by 100 ms), so a deterministic model keeps the value exact and
-/// small: `rise` fires at exactly 100 ms (drawn, under the invariant
-/// `x <= 100 ms` while `phase = 0`) and sets `late`; `fall` fires `fall_ms`
-/// after it (drawn, under `x <= fall_ms` while `phase = 1`) and clears it.
-/// Phases 0 and 1 have an invariant, so no behaviour ends there (R2); phase 2
-/// is quiescent and its stutters, after `100 + fall_ms`, have `late` false.
+/// The nested window of FR-186-AC-3 under the timed profile.
+const HORIZON_110: &str = "eventually[0 ms, 100 ms] always[0 ms, 10 ms] holds(c.late)";
+
+/// [`rise_and_fall`] with `late` rising at exactly 100 ms and falling
+/// `fall_ms` later, each step held to its drawn time by an invariant on its
+/// phase; phase 2 is quiescent. The claims `Holds` (`>= 0.99`) and `Fails`
+/// (`<= 0.01`) read [`HORIZON_110`].
+fn horizon_110_world(fall_ms: u64) -> World {
+    let claims = claim_under("Holds", "under every scheduler", ">= 0.99", HORIZON_110)
+        + &claim_under("Fails", "under every scheduler", "<= 0.01", HORIZON_110);
+    let invariants = format!(
+        "time invariant WaitRise when {{ self.phase = 0 }} {{ self.x <= 100 ms }}\n\
+         time invariant WaitFall when {{ self.phase = 1 }} {{ self.x <= {fall_ms} ms }}\n"
+    );
+    rise_and_fall(100, fall_ms, &invariants, &claims)
+}
+
+/// FR-186-AC-3: the nested `eventually[0, 100] always[0, 10]` checks with
+/// time horizon 110 (ms), the sum of its upper bounds.
+#[trace("FR-186-AC-3")]
+#[test]
+fn nested_timed_window_checks_with_horizon_110() {
+    let world = horizon_110_world(11);
+    let checked = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Holds")
+        .expect("the nested claim checks");
+    assert!(
+        matches!(
+            &checked.form,
+            fsl_semantics::check::ProbForm::Probability {
+                event: fsl_semantics::check::Event::Formula {
+                    timed_horizon: Some(horizon),
+                    ..
+                },
+                ..
+            } if *horizon == ratio(110, 1)
+        ),
+        "the nested claim's time horizon is 110 ms: {:#?}",
+        checked.form
+    );
+}
+
+/// [`HORIZON_110`] over [`horizon_110_world`]. `Retx` would give
+/// `1 - (1/10)^50` (at least 50 attempts by 100 ms), so this deterministic
+/// model keeps the value exact and small. Phases 0 and 1 have an invariant,
+/// so no behaviour ends there (R2); phase 2's stutters, after
+/// `100 + fall_ms`, have `late` false.
 ///
 /// Positions with time stamp at most 100: position 0 (`late` false) and
 /// `rise` at 100 (`late` true); stutters come only after `fall`. Position 0
@@ -1062,35 +1128,12 @@ fn a_conjunction_of_windows_holds_on_a_delivery_by_four_ms() {
 /// `rise` and, exactly when `100 + fall_ms <= 110`, `fall` with `late` false.
 /// So the value is `1` on every behaviour at `fall_ms = 11` and `0` at
 /// `fall_ms = 10`, the closed end 110 being read.
-#[trace("FR-186-AC-3", "FR-204-AC-21")]
+#[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495 step 6.4/6.5: a window form that is not a deadline event reads clock regions; incomplete until the region process is built (QSL-3130 un-ignore)"]
+#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn nested_window_with_horizon_110_reads_its_closed_end() {
-    let formula = "eventually[0 ms, 100 ms] always[0 ms, 10 ms] holds(c.late)";
-    let claims = claim_under("Holds", "under every scheduler", ">= 0.99", formula)
-        + &claim_under("Fails", "under every scheduler", "<= 0.01", formula);
     for (fall_ms, holds) in [(11, true), (10, false)] {
-        let world = rise_then_fall(fall_ms, &claims);
-        let checked = world
-            .package
-            .graph()
-            .probabilistic_model()
-            .claim("Holds")
-            .expect("the nested claim checks");
-        assert!(
-            matches!(
-                &checked.form,
-                fsl_semantics::check::ProbForm::Probability {
-                    event: fsl_semantics::check::Event::Formula {
-                        timed_horizon: Some(horizon),
-                        ..
-                    },
-                    ..
-                } if *horizon == ratio(110, 1)
-            ),
-            "the nested claim's time horizon is 110 ms: {:#?}",
-            checked.form
-        );
+        let world = horizon_110_world(fall_ms);
         let (proved, refuted) = if holds {
             ("Holds", "Fails")
         } else {
@@ -1100,30 +1143,4 @@ fn nested_window_with_horizon_110_reads_its_closed_end() {
         let record = settle(&world, refuted);
         assert!(is_refuted(&record), "{fall_ms} ms {refuted}: {record:#?}");
     }
-}
-
-/// `late` rises at exactly 100 ms and falls `fall_ms` later; see
-/// [`nested_window_with_horizon_110_reads_its_closed_end`].
-fn rise_then_fall(fall_ms: u64, claims: &str) -> World {
-    let package_document = timed_world::document(
-        &["x"],
-        &[
-            ("rise", &["phase", "late", "x"]),
-            ("fall", &["phase", "late", "x"]),
-        ],
-    );
-    let body = format!(
-        "{}\
-         pre Rise using v on M::Call::rise {{ self.phase = 0 }}\n\
-         post Risen using v on M::Call::rise {{ self.phase = 1 and self.late = true and self.x = 0 ms }}\n\
-         pre Fall using v on M::Call::fall {{ self.phase = 1 }}\n\
-         post Fallen using v on M::Call::fall {{ self.phase = 2 and self.late = false and self.x = 0 ms }}\n\
-         delay M::Call::rise ~ discrete {{ 100 ms: 1 }};\n\
-         delay M::Call::fall ~ discrete {{ {fall_ms} ms: 1 }};\n\
-         time invariant WaitRise when {{ self.phase = 0 }} {{ self.x <= 100 ms }}\n\
-         time invariant WaitFall when {{ self.phase = 1 }} {{ self.x <= {fall_ms} ms }}\n\
-         {claims}",
-        timed_world::DENSE,
-    );
-    timed_world::world(&package_document, super::PROFILES, &body)
 }
