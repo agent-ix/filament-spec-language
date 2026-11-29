@@ -4,9 +4,9 @@
 //! product of domains one element at a time.
 
 use filament_exact::{
-    ClockPlaceReference, CollectionKind, CollectionType, EnumMember, FieldValue, Integer, NodeKey,
-    ObjectId, ObjectReference, OptionValue, Presence, TextType, UnionMember, UnionValue, Value,
-    ValueType, from_admitted, from_admitted_slots,
+    from_admitted, from_admitted_slots, ClockPlaceReference, CollectionKind, CollectionType,
+    EnumMember, FieldValue, Integer, NodeKey, ObjectId, ObjectReference, OptionValue, Presence,
+    TextType, UnionMember, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, TypeEnvironment, UnionMemberDeclaration,
@@ -1617,7 +1617,7 @@ fn composed_suffix_counts(
 }
 
 pub(super) fn admitted_text_value(text_type: &TextType, text: &str) -> Option<Value> {
-    use filament_exact::{Meter, Outcome, TextPayload, admit_text};
+    use filament_exact::{admit_text, Meter, Outcome, TextPayload};
     let payload = TextPayload::from_utf8(text.as_bytes()).ok()?;
     let unlimited = filament_exact::ScalarLimits {
         integer_bits: u64::MAX,
@@ -1692,23 +1692,47 @@ fn entries_size(keys: u128, values: u128, min: u64, max: u64) -> u128 {
 /// The number of `length`-element sequences of distinct values drawn from
 /// `base` values, P(`base`, `length`), saturating at `u128::MAX`; 0 when
 /// `length` exceeds `base`.
+#[implements("FR-120-AC-28")]
+#[inline(always)]
 fn arrangements(base: u128, length: u128) -> u128 {
     if length > base {
         return 0;
     }
-    (0..length)
-        .try_fold(1u128, |total, step| total.checked_mul(base - step))
-        .unwrap_or(u128::MAX)
+    let mut total = 1_u128;
+    let mut step = 0_u128;
+    let mut remaining = length;
+    while remaining != 0 {
+        let factor = base - step;
+        let Some(product) = total.checked_mul(factor) else {
+            return u128::MAX;
+        };
+        total = product;
+        step += 1;
+        remaining -= 1;
+    }
+    total
 }
 
 /// The number of `count`-element subsets of `base` values, or of
 /// `count`-element multisets when `repeat`, saturating at `u128::MAX`.
+#[implements("FR-120-AC-26", "FR-120-AC-28")]
+#[inline(always)]
 fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
     let pool = if repeat {
-        match (base + count).checked_sub(1) {
-            Some(pool) => pool,
-            None => return u128::from(count == 0),
+        if base == 0 {
+            return u128::from(count == 0);
         }
+        if base == 1 {
+            return 1;
+        }
+        if base > u128::MAX - count {
+            return u128::MAX;
+        }
+        let total = base + count;
+        if total == 0 {
+            return u128::from(count == 0);
+        }
+        total - 1
     } else {
         base
     };
@@ -1716,17 +1740,99 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
         return 0;
     }
     let count = count.min(pool - count);
+    if count <= 3 {
+        return small_binomial(pool, count);
+    }
     let mut total = 1u128;
-    for step in 0..count {
-        // Exact at every step: the product of `step + 1` consecutive
-        // integers is divisible by `(step + 1)!`.
-        total = match total.checked_mul(pool - step) {
-            Some(product) => product / (step + 1),
+    let mut step = 0_u128;
+    let mut remaining = count;
+    #[cfg_attr(kani, kani::loop_invariant(step <= count))]
+    #[cfg_attr(
+        kani,
+        kani::loop_invariant(remaining == count - step)
+    )]
+    #[cfg_attr(kani, kani::loop_decreases(remaining))]
+    while remaining != 0 {
+        let mut numerator = pool - step;
+        let mut denominator = step + 1;
+        let common = greatest_common_divisor(numerator, denominator);
+        if common == 0 {
+            return u128::MAX;
+        }
+        numerator /= common;
+        denominator /= common;
+
+        let common = greatest_common_divisor(total, denominator);
+        if common == 0 {
+            return u128::MAX;
+        }
+        total /= common;
+        denominator /= common;
+        if denominator != 1 {
+            return u128::MAX;
+        }
+        total = match total.checked_mul(numerator) {
+            Some(product) => product,
             None => return u128::MAX,
         };
+        step += 1;
+        remaining -= 1;
     }
     total
 }
+
+#[inline(always)]
+#[implements("FR-120-AC-26", "FR-120-AC-28")]
+fn small_binomial(pool: u128, count: u128) -> u128 {
+    if count > pool {
+        return 0;
+    }
+    match count {
+        0 => 1,
+        1 => pool,
+        2 => {
+            let predecessor = pool - 1;
+            if pool % 2 == 0 {
+                (pool / 2).saturating_mul(predecessor)
+            } else {
+                pool.saturating_mul(predecessor / 2)
+            }
+        }
+        3 => {
+            let factors = [pool, pool - 1, pool - 2];
+            let (a, b, c) = if factors[0] % 2 == 0 {
+                (factors[0] / 2, factors[1], factors[2])
+            } else if factors[1] % 2 == 0 {
+                (factors[0], factors[1] / 2, factors[2])
+            } else {
+                (factors[0], factors[1], factors[2] / 2)
+            };
+            let (a, b, c) = if a % 3 == 0 {
+                (a / 3, b, c)
+            } else if b % 3 == 0 {
+                (a, b / 3, c)
+            } else {
+                (a, b, c / 3)
+            };
+            a.saturating_mul(b).saturating_mul(c)
+        }
+        _ => u128::MAX,
+    }
+}
+
+#[inline(always)]
+#[implements("FR-120-AC-26", "FR-120-AC-28")]
+fn greatest_common_divisor(mut left: u128, mut right: u128) -> u128 {
+    #[cfg_attr(kani, kani::loop_invariant(left > 0 || right > 0))]
+    #[cfg_attr(kani, kani::loop_decreases(right))]
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    left
+}
+
+#[cfg(kani)]
+mod proofs;
 
 /// Every combination of digits `0..radix` for a list of radices, the last
 /// digit moving fastest, produced one at a time. No radices is one empty
@@ -1789,7 +1895,7 @@ mod tests {
     use ix_trace_rs::trace;
     use unicode_normalization::UnicodeNormalization;
 
-    use super::super::encode::{Enc, Typing, value_enc};
+    use super::super::encode::{value_enc, Enc, Typing};
     use super::*;
 
     fn types() -> TypeEnvironment {
@@ -2115,9 +2221,7 @@ mod tests {
             .collect();
         assert_eq!(
             values,
-            [
-                "0", "-1", "1", "-3", "-2", "2", "3", "-7", "-6", "-5", "-4", "4", "5", "6", "7"
-            ]
+            ["0", "-1", "1", "-3", "-2", "2", "3", "-7", "-6", "-5", "-4", "4", "5", "6", "7"]
         );
         assert_eq!(domain.len(), 15);
         assert!(domain.nth(15).is_none());
@@ -2539,6 +2643,34 @@ mod tests {
         assert_eq!(exact.len(), 16);
     }
 
+    /// FR-120-AC-26 / TC-1270: a multiset count whose pool addition exceeds
+    /// `u128` saturates instead of panicking in a debug build.
+    #[trace("TC-1270", "FR-120-AC-26")]
+    #[test]
+    fn a_multiset_count_near_the_type_limit_saturates() {
+        assert_eq!(combinations(u128::MAX, 2, true), u128::MAX);
+    }
+
+    /// FR-120-AC-26 / TC-1270: a one-value domain has exactly one multiset at
+    /// every cardinality, including when forming the stars-and-bars pool
+    /// would overflow `u128`.
+    #[trace("TC-1270", "FR-120-AC-26")]
+    #[test]
+    fn a_single_value_multiset_count_does_not_overflow() {
+        assert_eq!(combinations(1, u128::MAX, true), 1);
+    }
+
+    /// FR-120-AC-26 / TC-1270: division before multiplication avoids
+    /// saturating an exact binomial coefficient whose unreduced product is too
+    /// large for `u128`.
+    #[trace("TC-1270", "FR-120-AC-26")]
+    #[test]
+    fn a_binomial_coefficient_can_fit_after_reducing_its_factors() {
+        let base = (1_u128 << 64) + 1;
+        let expected = (1_u128 << 127) + (1_u128 << 63);
+        assert_eq!(combinations(base, 2, false), expected);
+    }
+
     /// FR-120-AC-28: a `Map<K, V>[min, max]` holds the sum over entry counts
     /// `k` of C(`|K|`, `k`) * `|V|`^`k` values, counted without enumeration
     /// and saturating rather than wrapping.
@@ -2683,7 +2815,7 @@ mod tests {
 
 #[cfg(test)]
 mod clock_reference_tests {
-    use super::{Domain, RecordOrders, clock_reference_paths, enumerable};
+    use super::{clock_reference_paths, enumerable, Domain, RecordOrders};
     use filament_exact::{Value, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;

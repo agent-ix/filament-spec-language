@@ -48,6 +48,12 @@ pub trait ReadNode<'a>: Copy + 'a {
     /// of `graph` for a checked body, out of the projection for a package
     /// node, which ignores `graph`.
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Self>;
+
+    /// The possible function bodies and precondition clauses for this
+    /// dispatched call, or `None` when this node source has no linked table.
+    fn dispatch_functions(self, _graph: Option<&'a CheckedGraph>) -> Option<Vec<usize>> {
+        None
+    }
 }
 
 impl<'a> ReadNode<'a> for CheckedNode<'a> {
@@ -76,6 +82,20 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
 
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Self> {
         graph?.function_state(function).map(|state| state.body)
+    }
+
+    fn dispatch_functions(self, graph: Option<&'a CheckedGraph>) -> Option<Vec<usize>> {
+        let graph = graph?;
+        let application = graph.node_key(self)?.clone();
+        let decision = graph
+            .dispatch_producer_decisions()
+            .get(&(application, self.location().clone()))?;
+        let mut functions = BTreeSet::new();
+        for (_, candidate) in decision.table.entries() {
+            functions.insert(candidate.body);
+            functions.extend(candidate.precondition_clauses.iter().copied());
+        }
+        Some(functions.into_iter().collect())
     }
 }
 

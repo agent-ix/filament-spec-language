@@ -108,7 +108,7 @@ pub use guarantee::{
     MeasureValue, MemberValues, ProgressMeasure, ProgressMember, ReadEnvironment, ReadGuarantee,
     ReadProgress, RustMember, SlotBacking, SlotKey, SlotRole, SubjectOperation, Supplies,
 };
-pub use rust_syntax::{path_defect, PathDefect};
+pub use rust_syntax::{field_defect, identifier_defect, path_defect, PathDefect};
 mod facts;
 mod family;
 // The scalar limits of a caller that bounds nothing itself, for the model
@@ -194,7 +194,7 @@ mod settings;
 mod source_model;
 pub use source_model::{
     object_types_of_source_rows, package_of_source_rows, source_identity, source_type_node_key,
-    SourceRowObject, SourceRowOperation, SourceRowParameter,
+    SourceRowField, SourceRowObject, SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
 mod plan_value;
@@ -218,10 +218,10 @@ pub use probabilistic::{
     CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimMemberPath,
     ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault, Delay,
     DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler,
-    ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation,
-    QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
-    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
+    ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
+    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
+    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
 };
 pub use probabilistic::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
@@ -264,7 +264,8 @@ use crate::model::domain_package::DomainPackageRef;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub use check::FormedUnits;
-use check::{bind_parameters, reserved_slot_refusal, NamedScope, Typer};
+use check::{bind_parameters, reserved_slot_refusal, Typer};
+pub(crate) use check::NamedScope;
 // `Signature` is public only under `test-support`: the layer-5 evaluator's
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.
@@ -288,7 +289,8 @@ use std::fmt;
 
 pub use check::Scope;
 pub use claims::{
-    ClaimSite, PathGuard, RequirementMap, RequirementRecord, ResultBound, SiteGuard, ValueClaim,
+    ClaimSite, PathConditionView, PathGuard, RequirementMap, RequirementRecord, ResultBound,
+    SiteGuard, SitePathConditionView, ValueClaim,
 };
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
 pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
@@ -5376,6 +5378,7 @@ impl PackageDeclarations {
             signatures: &signatures,
             dispatch_tables: &dispatch_tables,
             models: &models,
+            clock_reading: &self.clock_reading,
             model_objects: &model_objects,
             object_types: &object_types,
             time_sources: &self.time_sources,

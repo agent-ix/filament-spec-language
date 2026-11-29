@@ -55,7 +55,8 @@ type Refused = (Code, &'static str);
 fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1408"),
         "unit.native",
         text.as_bytes(),
@@ -399,7 +400,8 @@ fn assemble_model_text(
     package: DomainPackage,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1408-d"),
         "unit.native",
         text.as_bytes(),
@@ -1627,7 +1629,8 @@ fn assemble_two_units(
         .iter()
         .map(|(identity, text)| {
             let source = format!("{HEADER}{text}\n");
-            let parsed = fsl_cst::parse(&qsl3309_parser_context,
+            let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 fsl_foundation::SourceIdentity::new("test", *identity),
                 "unit.native",
                 source.as_bytes(),

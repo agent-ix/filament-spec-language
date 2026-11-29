@@ -24,16 +24,16 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::probabilistic::TimedOperatorState;
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::model::{
-    Action, ClockValuation, GuardedStep, LOCKED_RUN_TERMINAL, ModelSimState, ModelSystem,
-    NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
-    UndecidedSuccessor, same_rewards,
+    same_rewards, Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, NotMarkov,
+    PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
+    UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
+use fsl_eval::simulation::StateKey;
 use fsl_replay::{
-    ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
-    DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
-    RegionKey, digital_probability_product_key,
+    digital_probability_product_key, ClaimClock, ClockPlace, Corner, DigitalClockKey,
+    DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
+    ProbabilityProductKey, RegionClock, RegionKey,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
@@ -44,10 +44,10 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive, Zero};
-use serde_json::{Value as JsonValue, json};
+use serde_json::{json, Value as JsonValue};
 
 use super::region::Region;
-use super::unbounded::{Choice, Graph, maximal_end_components_from, same_action};
+use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
 use super::{
     DeadlineKind, DeadlinePhase, ExactProbLimits, FreeDelayRow, MeasurePhase, MonitorState,
     MonitorVerdict, PathStep, Pending, ProbBuild, ProbEdge, ProbKey, ProbProduct, ProbStateId,
@@ -72,6 +72,7 @@ pub(super) fn build<'s, 'a>(
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    decided: Option<bool>,
 ) -> Result<ProbBuild, ProductRefusal> {
     let probabilistic = system.input().probabilistic;
     let workload = match &claim.scheduler {
@@ -84,7 +85,11 @@ pub(super) fn build<'s, 'a>(
     };
     let form = Form::of(claim)?;
     admit(system, claim)?;
-    let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form)?;
+    // The route the caller read once, with its one time-lock search (a stop of
+    // which is the caller's stop); a build with no such reading takes the
+    // strict reading and runs no search.
+    let region = decided.unwrap_or_else(|| region_route(&timed, claim));
+    let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
@@ -98,9 +103,13 @@ pub(super) fn build<'s, 'a>(
             let ValueType::Reference(object) = &over.value_type else {
                 return Err(fault("over-is-an-object-type"));
             };
+            // FR-125-AC-13: the empty claim (no initial state, no instance)
+            // is settled by the caller before this build reads a product,
+            // so only the instances of a non-empty claim are read here.
             system
-                .instances(&over.value_type)
+                .claim_bindings(&over.value_type)
                 .map_err(ProductRefusal::NotSimulated)?
+                .into_instances()
                 .into_iter()
                 .map(|instance| {
                     let reference = system
@@ -222,6 +231,7 @@ enum Form<'c> {
 
 impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
+    #[implements("FR-498-AC-3")]
     fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.span,
@@ -278,10 +288,8 @@ impl<'c> Form<'c> {
                             Some(FormulaNode::Holds { .. }) => (
                                 kind,
                                 interval,
-                                vec![
-                                    holds(*operand)
-                                        .ok_or_else(|| shape_at(&[root_at, operand.index()]))?,
-                                ],
+                                vec![holds(*operand)
+                                    .ok_or_else(|| shape_at(&[root_at, operand.index()]))?],
                             ),
                             Some(FormulaNode::Unary {
                                 operator: inner_operator,
@@ -298,13 +306,14 @@ impl<'c> Form<'c> {
                                 let Some(inner_upper) = inner.upper() else {
                                     return Err(shape_at(&[root_at, operand.index()]));
                                 };
+                                if !interval.lower_closed() || !interval.upper_closed() {
+                                    return Err(shape_at(&[root_at]));
+                                }
                                 if inner.lower() != inner_upper
-                                    || !interval.lower_closed()
-                                    || !interval.upper_closed()
                                     || !inner.lower_closed()
                                     || !inner.upper_closed()
                                 {
-                                    return Err(shape_at(&[root_at]));
+                                    return Err(shape_at(&[root_at, operand.index()]));
                                 }
                                 return Ok(Self::NestedDeadline(Box::new(NestedDeadline {
                                     outer_kind: kind,
@@ -551,8 +560,8 @@ fn region_preflight(
 fn scale_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
     form: &Form<'_>,
+    region: bool,
 ) -> Result<(u64, u64), ProductRefusal> {
     let mut denominators: Vec<BigInt> = Vec::new();
     let mut note = |value: &Rational| denominators.push(value.denominator().as_big().clone());
@@ -598,7 +607,7 @@ fn scale_of(
         .to_u64()
         .filter(|scale| *scale > 0)
         .ok_or_else(|| fault("digital-scale-fits-u64"))?;
-    if region_route(timed, claim) {
+    if region {
         // For n model clocks plus the optional deadline clock, the standard
         // region partition has at most n+1 distinct fractional ranks. This
         // refinement gives each rank a representative on the integer grid,
@@ -656,9 +665,10 @@ pub(super) fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
+    region: bool,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
-    let (base, subdivisions) = scale_of(system, timed, claim, &form)?;
+    let (base, subdivisions) = scale_of(system, timed, &form, region)?;
     // A plain deadline form states the plain LCD (FR-920 "Keys"); the grid the
     // walk of the other forms refines is the producer's own representative.
     if plain_form(&form) {

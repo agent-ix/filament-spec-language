@@ -18,7 +18,8 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[test]
 fn a_model_based_test_plan_preserves_step_clause_domain_and_case_bound() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         UNIT.as_bytes(),

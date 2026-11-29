@@ -197,6 +197,52 @@ fn a_type_level_clause_is_an_invariant_a_guard_or_unevaluated() {
     );
 }
 
+/// TC-1050 step 11: a clause an operation names in `pre` or `post` is that
+/// operation's contract, never an invariant.
+#[trace("TC-1050", "FR-366-AC-11")]
+#[test]
+fn a_clause_an_operation_names_is_a_contract_not_an_invariant() {
+    let document = mutate_k2(|document| {
+        let owner = type_named_mut(document, "OrderLifecycle");
+        let clauses = owner["clauses"]
+            .as_array_mut()
+            .expect("K2 OrderLifecycle clauses");
+        for (name, text) in [
+            ("CanPlace", "not self.placed"),
+            ("NowPlaced", "self.placed and not pre(self.placed)"),
+        ] {
+            clauses.push(clause("OrderLifecycle", name, text));
+        }
+        let place = owner["operations"]
+            .as_array_mut()
+            .expect("K2 OrderLifecycle operations")
+            .iter_mut()
+            .find(|operation| operation["name"] == "place")
+            .expect("K2 declares place");
+        place["pre"] = json!(["CanPlace"]);
+        place["post"] = json!(["NowPlaced"]);
+    });
+    let roles = view_of(&document).type_clause_roles();
+    for name in ["CanPlace", "NowPlaced"] {
+        assert_eq!(
+            roles.role(&key(&format!("OrderLifecycle/{name}"))),
+            Some(ClauseRole::Contract),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        roles.role(&key("OrderLifecycle/NotYetPlaced")),
+        Some(ClauseRole::Guard)
+    );
+    assert!(roles
+        .effective_invariants(&key("OrderLifecycle"))
+        .is_empty());
+    assert!(
+        matches!(compile(&document), Compiled::Checked(_)),
+        "the contract clauses compile"
+    );
+}
+
 /// What compiling a K2-derived document through the driver's steps gives.
 enum Compiled {
     Checked(Box<CheckedGraph>),
@@ -228,7 +274,8 @@ fn compile_unit(document: &Value, body: &str) -> (Compiled, Packages) {
 
 fn compile_parsed(unit: &str, packages: &Packages) -> Compiled {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc1050"),
         "tc1050.native",
         unit.as_bytes(),

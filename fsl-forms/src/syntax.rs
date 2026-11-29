@@ -123,6 +123,10 @@ pub struct TypeForm {
     /// Declared bound or extent literals, spelled exactly as written, in
     /// source order.
     pub bounds: Vec<String>,
+    /// Inclusive quantity bounds written as `Quantity<u>[min, max]`.
+    /// These remain source forms until S3 resolves their units and exact
+    /// magnitudes.
+    pub quantity_bounds: Option<Box<(QuantityForm, QuantityForm)>>,
     /// The source span.
     pub span: Span,
 }
@@ -165,6 +169,7 @@ impl<'t> filament_walk::Walk for CloneTypes<'t> {
             head: node.head.clone(),
             arguments,
             bounds: node.bounds.clone(),
+            quantity_bounds: node.quantity_bounds.clone(),
             span: node.span,
         });
         ControlFlow::Continue(())
@@ -207,6 +212,7 @@ impl<'t> filament_walk::Walk for CompareTypes<'t> {
     ) -> ControlFlow<()> {
         if left.head != right.head
             || left.bounds != right.bounds
+            || left.quantity_bounds != right.quantity_bounds
             || left.span != right.span
             || left.arguments.len() != right.arguments.len()
         {
@@ -286,8 +292,8 @@ impl<'t> filament_walk::Walk for FormatTypes<'_, '_, 't> {
         self.gauge.exit();
         match write!(
             self.out,
-            "], bounds: {:?}, span: {:?} }}",
-            node.bounds, node.span
+            "], bounds: {:?}, quantity_bounds: {:?}, span: {:?} }}",
+            node.bounds, node.quantity_bounds, node.span
         ) {
             Ok(()) => ControlFlow::Continue(()),
             Err(error) => ControlFlow::Break(error),
@@ -330,6 +336,7 @@ impl TypeForm {
             head,
             arguments: Vec::new(),
             bounds: Vec::new(),
+            quantity_bounds: None,
             span,
         }
     }
@@ -363,6 +370,13 @@ impl TypeForm {
     #[must_use]
     pub fn with_bounds(mut self, bounds: Vec<String>) -> Self {
         self.bounds = bounds;
+        self
+    }
+
+    /// The two authored bounds of `Quantity<u>[min, max]`, in source order.
+    #[must_use]
+    pub fn with_quantity_bounds(mut self, bounds: (QuantityForm, QuantityForm)) -> Self {
+        self.quantity_bounds = Some(Box::new(bounds));
         self
     }
 }

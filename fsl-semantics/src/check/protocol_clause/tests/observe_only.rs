@@ -96,7 +96,8 @@ fn an_observe_only_step_checks() {
         "observe observe sequence Review { check Gate using v { true }; }",
     );
     let source = format!("{}{}", super::HEADER, source);
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("observe-only", "unit.native"),
         "unit.native",
         source.as_bytes(),

@@ -4566,18 +4566,26 @@ fn widget_with_touch(
         "identity": identity,
         "name": "touch",
         "params": [],
-        "pre": clauses
-            .iter()
-            .map(|(language, text)| serde_json::json!({
-                "language": language,
-                "text": text,
-                "origin": generated(identity),
-            }))
+        "pre": (0..clauses.len())
+            .map(|position| format!("pre{position}"))
             .collect::<Vec<_>>(),
         "post": [],
         "origin": generated(identity),
         "frame": {"modifies": [], "creates": [], "deletes": []},
     }]);
+    widget["clauses"] = clauses
+        .iter()
+        .enumerate()
+        .map(|(position, (language, text))| {
+            serde_json::json!({
+                "identity": format!("ix://acme/orders/Widget/pre{position}"),
+                "clauseId": format!("pre{position}"),
+                "language": language,
+                "text": text,
+                "origin": generated(identity),
+            })
+        })
+        .collect();
     offered_model(&document)
 }
 

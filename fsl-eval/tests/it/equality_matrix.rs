@@ -4557,6 +4557,7 @@ mod table_properties {
     /// Provenance: QSL-2057 negative. `Int[0, 300]` to `Int[0, 255]` as a table row fails
     /// P2 with the lost member named, and a random wrong row shrinks to a small `Int` pair.
     #[test]
+    #[trace("FSpec-FR-149-AC-10")]
     fn wrong_row_is_caught() {
         let units = units();
         let wrong = wrong_table(&units);
@@ -4566,10 +4567,29 @@ mod table_properties {
             named.contains("Int(0, 300)") && named.contains("is lost"),
             "{named}"
         );
-        // P1 sees it too, through the real checker.
-        assert!(
-            conversion_loses_nothing(&units, &wrong, &Ty::Int(0, 300), &Ty::Int(0, 255)).is_err()
-        );
+        // P1 sees it too, through the real checker. Generate a wider source range while keeping
+        // the target fixed so shrinking retains a lossy row and reaches the ticket's exact pair.
+        let mut p1_config = config();
+        p1_config.failure_persistence = None;
+        let p1 = (0i64..=300).prop_map(|extra| (Ty::Int(0, 300 + extra), Ty::Int(0, 255)));
+        let outcome =
+            fsl_proptest_policy::run("wrong_row_p1_is_caught", p1_config, &p1, |(s, t)| {
+                conversion_loses_nothing(&units, &wrong, &s, &t).map_err(TestCaseError::fail)
+            });
+        match outcome {
+            Err(proptest::test_runner::TestError::Fail(
+                reason,
+                (Ty::Int(0, 300), Ty::Int(0, 255)),
+            )) => {
+                assert!(
+                    reason
+                        .to_string()
+                        .contains("Int(0, 300) -> Int(0, 255) admitted but the checker refuses"),
+                    "unexpected minimized P1 failure: {reason}"
+                );
+            }
+            other => panic!("the wrong row did not make P1 fail at the ticket pair: {other:?}"),
+        }
 
         let mut config = config();
         config.failure_persistence = None;

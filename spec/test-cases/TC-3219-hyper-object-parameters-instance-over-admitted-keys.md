@@ -47,7 +47,8 @@ implementation.
    `check_hyper`, and FR-176-AC-8's two requests.
 4. Check and run FR-172-AC-10, FR-172-AC-11, FR-125-AC-19, FR-125-AC-20 and
    FR-125-AC-22.
-5. Run each FR-125-AC-21 variant and FR-181-AC-11 to FR-181-AC-14.
+5. Run each FR-125-AC-21 variant and FR-181-AC-11 to FR-181-AC-14, including
+   FR-181-AC-12's source-route two-parameter counterexample.
 6. Replay FR-183-AC-13's witness and counterexample, and build FR-315-AC-59's
    identities.
 7. Run FR-176-AC-7 over source and package, FR-128-AC-17's two envelopes,
@@ -70,7 +71,12 @@ asserts.
 - Step 4: the instances, excluded keys, outcomes and verdicts each criterion
   states.
 - Step 5: the outcomes of FR-125-AC-21 in its order, none a fault, and the
-  records and refusals FR-181-AC-11 to FR-181-AC-14 state.
+  records and refusals FR-181-AC-11 to FR-181-AC-14 state. For FR-181-AC-12,
+  the source item is `refuted`, exit 10, and its FR-393 counterexample
+  `instance` is `[ {"parameter":"v","key":<typed reference l>},
+  {"parameter":"w","key":<typed reference k>} ]` in declaration order;
+  the all-true source item is `proved`, exit 0, and its `record.evidence` array
+  has one two-binding witness arm for each canonical tuple.
 - Step 6: the unadmitted key is refused and the admitted one is not.
 - Step 7: the records, refusal, instance and binding each criterion states.
 - Step 8: `refuted` from the confirmed instance, and `replay-parity` only when

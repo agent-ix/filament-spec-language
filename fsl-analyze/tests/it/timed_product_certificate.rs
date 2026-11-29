@@ -2332,6 +2332,35 @@ fn reset_loop_is_nonprogressive_without_a_deadline_clock() {
     assert!(proved_value_of(&tampered).is_none());
 }
 
+/// FR-922-AC-6: the same loop never resets `x`, so every pass reaches a new
+/// exact valuation and the chain search's grid has no end. A bound the value
+/// route fails (the least time is 10/9, under 2) is searched, and the search
+/// stops at `exact_prob.max_iterations`, settling `incomplete` naming it.
+#[trace("TC-2491", "FR-922-AC-6")]
+#[test]
+fn a_chain_search_over_an_endless_grid_stops_at_the_iteration_limit() {
+    let world = retx_over(
+        &["x", "y"],
+        &[("send", &["late", "x"]), ("again", &["y"])],
+        GUARD,
+        true,
+        "pre Again using v on M::Call::again { not self.late and self.y < 1 ms }\n\
+         post Reset using v on M::Call::again { self.y = 0 ms }\n",
+        "probabilistic MeanHigh using inf on M over (c: M::Call) under every scheduler on origin \
+         { expected elapsed until holds(c.late) >= 2 ms }\n",
+    );
+    let record = settle_limited(&world, "MeanHigh", |limits| limits.max_iterations = 10_000);
+    assert_eq!(
+        record.terminal().expect("a terminal record").value(),
+        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxIterations,
+            value: 10_000,
+            required: None,
+        }),
+        "{record:#?}"
+    );
+}
+
 /// FR-923: a workload resolves a state by its weights, so an operation it
 /// weighs at zero cannot be dropped from the checker's product. The engine
 /// faults on a zero-weight race and retains no document for it, so the
@@ -3130,6 +3159,44 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
         .expect("the refutation carries its replayed witness");
     assert_eq!(counterexample.mass(), &ratio(1, 4));
     assert_eq!(counterexample.evidence().paths.len(), 1);
+}
+
+/// FR-204-AC-29's refuting path is two lone `retry` wins. A race's one choice
+/// is named by a representative identity (`reply`), so each witness step must
+/// name the operation its edge ran: `send` at 2 ms, `retry` at 4 ms, and then
+/// only the delay that leaves the 5 ms window, which runs nothing and records
+/// no operation.
+#[trace("TC-639", "FR-204-AC-29")]
+#[test]
+fn a_race_witness_names_the_winner_and_a_delay_edge_records_no_operation() {
+    let world = race_world(&race_claim("RaceHigh", ">= 0.8"));
+    let refuted = settle(&world, "RaceHigh");
+    assert!(is_refuted(&refuted), "{refuted:#?}");
+    let counterexample = refuted
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the refutation carries its replayed witness");
+    let [path] = counterexample.evidence().paths.as_slice() else {
+        panic!("one path");
+    };
+    let steps: Vec<(Option<&str>, bool)> = path
+        .steps
+        .iter()
+        .map(|step| {
+            let operation = step.action.as_ref().map(|action| {
+                let name = action.operation.as_str();
+                ["send", "reply", "retry"]
+                    .into_iter()
+                    .find(|known| name.contains(&format!("Call/{known}")))
+                    .expect("an operation of the race world")
+            });
+            (operation, step.transition.is_some())
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [(Some("send"), true), (Some("retry"), true), (None, false)]
+    );
 }
 
 // --- FR-204 "Ties under every scheduler" (TC-639) ---------------------------

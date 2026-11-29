@@ -65,7 +65,9 @@ pub(super) struct Diagnostic<'a> {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Details<'a> {
-    None,
+    Empty {},
+    /// FR-267: `null`, for the one row the `/2` reader allows it.
+    Null,
     /// FR-960: the claim of a `call.requirements` entry naming no item of
     /// the call.
     Claim {

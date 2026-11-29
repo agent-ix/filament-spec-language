@@ -14,7 +14,8 @@ use ix_trace_rs::trace;
 fn package(source: &str, mode: CheckMode) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{source}");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "narrowing"),
         "narrowing.native",
         text.as_bytes(),

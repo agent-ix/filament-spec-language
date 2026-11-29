@@ -282,7 +282,7 @@ fn the_source_item_binds_only_an_admitted_key() {
         assert_eq!(label(&item), "proved", "{}", run.document());
         assert_eq!(run.exit, 0, "{}", run.document());
         assert_eq!(
-            item["record"]["evidence"]["instance"],
+            item["record"]["evidence"][0]["instance"],
             bound_v(thing_reference("l", "Lamp")),
             "{}",
             run.document()
@@ -429,6 +429,105 @@ fn every_overlapping_population_gives_instances() {
         false,
     );
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
+}
+
+/// The key identity each `witness` arm of a proved item's `evidence` array
+/// binds `v` to, in array order.
+fn witnessed_keys(item: &Json) -> Vec<String> {
+    item["record"]["evidence"]
+        .as_array()
+        .unwrap_or_else(|| panic!("an evidence array: {item}"))
+        .iter()
+        .map(|arm| {
+            assert_eq!(arm["arm"], "witness", "{item}");
+            assert_eq!(arm["instance"]["type"], "instance", "{item}");
+            assert_eq!(arm["instance"]["parameter"], "v", "{item}");
+            assert!(
+                arm["paths"]
+                    .as_array()
+                    .is_some_and(|paths| !paths.is_empty()),
+                "{item}"
+            );
+            arm["instance"]["key"]["identity"]
+                .as_str()
+                .expect("a key identity")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The run of `exists trace a of M { always holds(v.value @ a <= 3) }` over
+/// the counters `held`, universe `listed`.
+fn exists_up_to_three(name: &str, held: &[(&str, i64)], listed: &[&str]) -> Run {
+    counter_analyze(
+        name,
+        &counter_exists(3),
+        held,
+        listed,
+        json!({"claim": "H", "temporal": {"witness_samples": 0}}),
+    )
+}
+
+/// FSpec TC-342 HF-24: `p` at 0 and `q` at 1 both stay at or below 3, so the
+/// one item is `proved` and its `evidence` is one `witness` arm per instance,
+/// `p`'s then `q`'s.
+#[trace("TC-3219", "FSpec-TC-342", "FSpec-FR-396-AC-12")]
+#[test]
+fn a_proved_single_existential_item_writes_one_witness_arm_per_instance() {
+    let run = exists_up_to_three("hyper-item-evidence", &[("p", 0), ("q", 1)], &["p", "q"]);
+    let item = run.item(0);
+    assert_eq!(label(&item), "proved", "{}", run.document());
+    assert_eq!(run.exit, 0, "{}", run.document());
+    assert_eq!(witnessed_keys(&item), ["p", "q"], "{}", run.document());
+    assert!(item["counterexample"].is_null(), "{}", run.document());
+}
+
+/// FSpec TC-342 HF-25: a value of 4 is a trap. The item is `refuted` with
+/// exactly one `counterexample`, that of the first refuted instance, and no
+/// `evidence` array.
+#[trace("TC-3219", "FSpec-TC-342", "FSpec-FR-396-AC-13")]
+#[test]
+fn a_refuted_single_existential_item_writes_one_counterexample_and_no_evidence() {
+    for (name, held, refuted) in [
+        ("later", [("p", 0), ("q", 4)], "q"),
+        ("both", [("p", 4), ("q", 4)], "p"),
+    ] {
+        let run = exists_up_to_three(
+            &format!("hyper-item-evidence-refuted-{name}"),
+            &held,
+            &["p", "q"],
+        );
+        let item = run.item(0);
+        assert_eq!(label(&item), "refuted", "{}", run.document());
+        assert_eq!(run.exit, 10, "{}", run.document());
+        assert_eq!(item["counterexample"]["arm"], "trap", "{item}");
+        assert_eq!(
+            item["counterexample"]["instance"]["parameter"], "v",
+            "{item}"
+        );
+        assert_eq!(
+            item["counterexample"]["instance"]["key"]["identity"], refuted,
+            "{item}"
+        );
+        assert!(item["record"]["evidence"].is_null(), "{item}");
+    }
+}
+
+/// FSpec TC-342 HF-26: a clause with no instance is `inconclusive`,
+/// `no-instance`, with no `evidence` array.
+#[trace("TC-3219", "FSpec-TC-342", "FSpec-FR-396-AC-14")]
+#[test]
+fn a_single_existential_item_with_no_instance_writes_no_evidence() {
+    let run = exists_up_to_three("hyper-item-evidence-no-instance", &[], &["r"]);
+    let item = run.item(0);
+    assert_eq!(label(&item), "inconclusive", "{}", run.document());
+    assert_eq!(
+        item["record"]["cause"]["kind"],
+        "no-instance",
+        "{}",
+        run.document()
+    );
+    assert!(item["record"]["evidence"].is_null(), "{}", run.document());
 }
 
 /// FR-172-AC-11 and FR-176-AC-7: an object type no population overlaps checks
@@ -1069,12 +1168,11 @@ fn a_temporal_item_reports_the_first_refuted_instance_in_universe_order() {
     }
 }
 
-/// FR-181-AC-12: the source item of a clause with two object parameters has no
-/// evidence shape, so it is not yet implemented, with no verdict and no
-/// instance.
+/// FR-181-AC-12: a source counterexample for two object parameters carries
+/// both bindings in FR-393's declaration-ordered instance list.
 #[trace("TC-3219", "FR-181-AC-12")]
 #[test]
-fn a_two_parameter_hp5_item_is_not_implemented() {
+fn a_two_parameter_hp5_item_reports_its_refuting_tuple() {
     let pair = Pets {
         populations: &[("pets", &["Thing"])],
         held: &[("pets", &[("l", "Lamp"), ("k", "Lamp")])],
@@ -1084,13 +1182,49 @@ fn a_two_parameter_hp5_item_is_not_implemented() {
         exists trace a of M { always holds((v = w) @ a) }\n";
     let run = pair.analyze("hyper-two-parameters-exists", declaration, claim(), false);
     let text = run.document().to_string();
-    assert_eq!(run.exit, 21, "{text}");
-    assert!(text.contains("unsupported_construct"), "{text}");
-    assert!(text.contains("not-yet-implemented"), "{text}");
+    assert_eq!(run.exit, 10, "{text}");
     let item = run.item(0);
-    assert_eq!(item["record"]["result"], "unsupported", "{text}");
-    assert!(item["axes"]["truth"].is_null(), "{text}");
-    assert!(!text.contains("\"instance\""), "{text}");
+    assert_eq!(label(&item), "refuted", "{text}");
+    assert_eq!(item["record"]["result"], "refuted", "{text}");
+    assert_eq!(
+        item["counterexample"]["instance"],
+        json!([
+            {"parameter": "v", "key": thing_reference("l", "Lamp")},
+            {"parameter": "w", "key": thing_reference("k", "Lamp")},
+        ]),
+        "{text}"
+    );
+
+    let proved_declaration = "hyper H using t0 over behaviours (v: M::Thing, w: M::Thing) \
+        exists trace a of M { always holds((v = v) @ a) }\n";
+    let proved = pair.analyze(
+        "hyper-two-parameters-proved",
+        proved_declaration,
+        claim(),
+        false,
+    );
+    let proved_text = proved.document().to_string();
+    assert_eq!(proved.exit, 0, "{proved_text}");
+    let proved_item = proved.item(0);
+    assert_eq!(label(&proved_item), "proved", "{proved_text}");
+    let evidence = proved_item["record"]["evidence"]
+        .as_array()
+        .unwrap_or_else(|| panic!("an evidence array: {proved_text}"));
+    assert_eq!(evidence.len(), 4, "{proved_text}");
+    for (witness, (v, w)) in evidence
+        .iter()
+        .zip([("l", "l"), ("l", "k"), ("k", "l"), ("k", "k")])
+    {
+        assert_eq!(witness["arm"], "witness", "{proved_text}");
+        assert_eq!(
+            witness["instance"],
+            json!([
+                {"parameter": "v", "key": thing_reference(v, "Lamp")},
+                {"parameter": "w", "key": thing_reference(w, "Lamp")},
+            ]),
+            "{proved_text}"
+        );
+    }
 }
 
 /// The `Counter` of FR-176-AC-8 from `p` at 0 and `q` at 2, with `idle`

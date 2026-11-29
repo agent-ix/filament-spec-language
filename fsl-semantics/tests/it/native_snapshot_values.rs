@@ -166,7 +166,8 @@ fn replay_with(document: Value, base: Vec<(String, Value)>, declarations: &str) 
          function keep using v(): Boolean pure {{ true }}\n",
         package = fixture::PACKAGE,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "native-values"),
         "native-values.native",
         source.as_bytes(),

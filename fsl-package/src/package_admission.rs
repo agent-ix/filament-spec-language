@@ -207,16 +207,16 @@ pub(crate) fn admit_checked_package_with_evidence(
     }
 }
 
-/// Strict admission against invocation-owned evidence and an extension
-/// catalog, charging the catalog fallback to the caller-owned budget.
+/// The strict read bound to an extension catalog, charging the catalog
+/// fallback to the caller-owned budget, with Contract IR's typed outcome.
 #[implements("FR-110-AC-16")]
-pub fn admit_checked_package_with_catalog(
+pub fn read_checked_package_with_extensions(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
     extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+) -> filament_contract_model::CheckedPackageBudgetedDispatchResult {
     use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
     let catalog = checked_package_definition_catalog(extensions);
     match filament_contract_model::read_checked_package_with_catalog_and_budget(
@@ -227,15 +227,40 @@ pub fn admit_checked_package_with_catalog(
         budget,
     ) {
         Read::AdmittedV2(package) => {
-            if let Some(refusal) = crate::bare_synthesis::plan_candidate_refusal(&package) {
-                return Err(of_reader_refusal(&refusal));
+            match crate::bare_synthesis::plan_candidate_refusal(&package) {
+                Some(refusal) => Read::Refused(refusal),
+                None => Read::AdmittedV2(package),
             }
-            Ok(*package)
         }
         Read::Refused(mut refusal) => {
             crate::bare_synthesis::locate_plan_candidate_refusal(bytes, &mut refusal);
-            Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
+            Read::Refused(refusal)
         }
+        outcome @ (Read::BudgetIncomplete(_)
+        | Read::Exhausted(_)
+        | Read::Incomplete(_)
+        | Read::CatalogUnavailable(_)
+        | Read::HostAllocationFailed(_)) => outcome,
+    }
+}
+
+/// Strict admission against invocation-owned evidence and an extension
+/// catalog ([`read_checked_package_with_extensions`]).
+///
+/// # Errors
+/// Preserves strict-reader refusals and cumulative typed budget denials.
+#[implements("FR-110-AC-16")]
+pub fn admit_checked_package_with_catalog(
+    bytes: &[u8],
+    evidence: &CheckedPackageEvidence,
+    extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
+    limits: V2ReadLimits,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
+    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+    match read_checked_package_with_extensions(bytes, evidence, extensions, limits, budget) {
+        Read::AdmittedV2(package) => Ok(*package),
+        Read::Refused(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
         Read::BudgetIncomplete(incomplete) => Err(budget_incomplete_refusal(incomplete)),
         Read::Exhausted(exhausted) => {
             Err(budget_exhausted_refusal(exhausted, budget.consumed().work))

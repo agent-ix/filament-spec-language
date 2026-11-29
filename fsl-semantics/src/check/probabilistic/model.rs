@@ -25,21 +25,21 @@ use fsl_forms::{
     ClauseKind, DelayDistributionForm, DelayForm, ExpressionForm, NameForm, QuantityForm,
     RandomForm, RewardForm, WorkloadForm,
 };
-use fsl_foundation::Span;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::super::AdmittedModel;
-use super::super::check::{Scope, Signatures, Typer, bind_parameters};
+use super::super::check::{bind_parameters, Scope, Signatures, Typer};
 use super::super::facts::Definedness;
 use super::super::ir::{CheckedBody, CheckedNode, DispatchTable};
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::super::state_clause::ClauseOperation;
 use super::super::temporal_clause::{ModelTimeSource, TimeSourceKind};
 use super::super::time_units::TimeUnits;
+use super::super::AdmittedModel;
 use super::claim::CheckedProbabilisticClaim;
 use super::{
-    DelayFault, ProbabilisticCause, ProbabilisticDeclaration, WeightOwner, exact, refusal,
+    exact, refusal, DelayFault, ProbabilisticCause, ProbabilisticDeclaration, WeightOwner,
 };
 use crate::family::CheckContext;
 use crate::model::operation::{OperationDeclaration, OperationLookup};
@@ -740,6 +740,8 @@ pub(crate) struct ProbabilisticInput<'a> {
     pub(crate) signatures: &'a Signatures,
     pub(crate) dispatch_tables: &'a [DispatchTable],
     pub(crate) models: &'a [AdmittedModel],
+    /// The unit's clock-reading declarations, whose calls read clocks.
+    pub(crate) clock_reading: &'a [super::super::assemble::ClockReadingDeclaration],
     /// Each `model` alias's object types, by artifact id.
     pub(crate) model_objects: &'a BTreeMap<String, BTreeMap<Identifier, DeclarationKey>>,
     /// Each object type's effective identity, by its declaration key.
@@ -1031,6 +1033,13 @@ impl<'a> ProbabilisticInput<'a> {
         )
         .with_cancel(Some(self.cancel))
         .with_context(cx.reborrow(self.scope))
+    }
+}
+
+impl<'a> Seen<'a> {
+    /// The source unit in which this probabilistic declaration was written.
+    pub(crate) fn source(self) -> Option<&'a fsl_foundation::source::provenance::RawSourceRef> {
+        self.0
     }
 }
 

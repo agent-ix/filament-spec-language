@@ -5,10 +5,10 @@
 //! wrappers expose only the source, token and diagnostic facts model intake
 //! needs; no layer-1 CST type appears in this module's public API.
 
+use fsl_cst::ParserContext;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::{Code, Phase, Source, SourceIdentity, SourceLabel, Span};
-use fsl_cst::ParserContext;
 use ix_trace_rs::implements;
 use std::fmt;
 

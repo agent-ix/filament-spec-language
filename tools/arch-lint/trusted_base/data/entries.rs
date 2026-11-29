@@ -348,6 +348,8 @@ pub(super) const ENTRIES: &[Entry] = &[
     object("O-1", "fsl_replay::probability_certificate::document::check_probability_certificate_document_as", "ModelSystem", 1),
     object("O-1", "fsl_replay::probability_certificate::document::check_probability_certificate_document_as_with_work_scope", "ModelSystem", 1),
     object("O-1", "fsl_replay::probability_certificate::document::check_probability_certificate_document", "ModelSystem", 1),
+    object("O-1", "fsl_replay::probability_certificate::document::check_timed_chain_refutation", "ModelSystem", 1),
+    object("O-1", "fsl_replay::probability_certificate::document::reproduce_timed_chain_refutation", "ModelSystem", 1),
     object("O-1", "fsl_replay::probability_certificate::document::instances::replay_on_each_witness", "ModelSystem", 1),
     object("O-1", "fsl_replay::probability_certificate::document::instances::replay_on_each_witness_with_work_scope", "ModelSystem", 1),
     object("O-1", "fsl_replay::probability_certificate::document::long_run::check_long_run_probability_certificate_observing", "ModelSystem", 1),

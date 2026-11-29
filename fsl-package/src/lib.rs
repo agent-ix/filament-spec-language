@@ -39,6 +39,8 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 
 #[cfg(feature = "std")]
+mod abstraction_bindings;
+#[cfg(feature = "std")]
 mod analysis_view;
 #[cfg(feature = "std")]
 mod composition_context;
@@ -61,6 +63,8 @@ pub use refinement_view::{
 mod model_relation_form;
 #[cfg(feature = "std")]
 pub mod occurrence_source;
+#[cfg(feature = "std")]
+pub use abstraction_bindings::{AbstractionBindingRefusal, PackageAbstractionBindings};
 #[cfg(feature = "std")]
 pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure};
 #[cfg(feature = "std")]
@@ -90,6 +94,7 @@ mod bare_term;
 mod bare_terminal;
 #[cfg(feature = "std")]
 mod bare_timed;
+#[cfg(feature = "std")]
 pub use bare_timed::BareTimedModelFailure;
 #[cfg(feature = "std")]
 mod bare_units;
@@ -225,7 +230,7 @@ pub use filament_contract_model::{
 };
 #[cfg(feature = "std")]
 pub use native_row::{NativeRowError, NativeRowErrorCode};
-pub use obligation_identity::{ModelIdentity, ObligationIdentity};
+pub use obligation_identity::{ModelIdentity, ObligationIdentity, ObligationIdentityError};
 #[cfg(feature = "std")]
 pub use protocol_occurrence::{
     protocol_occurrence_schemas_from_read, CompensationEntry, ControlEntry, ControlOperator,
@@ -519,8 +524,8 @@ mod package_admission;
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
-    admit_checked_package_with_catalog, checked_package_evidence, PackageAdmissionReaderFailure,
-    PackageAdmissionRefusal,
+    admit_checked_package_with_catalog, checked_package_evidence,
+    read_checked_package_with_extensions, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]
 mod package_admission_test_api {

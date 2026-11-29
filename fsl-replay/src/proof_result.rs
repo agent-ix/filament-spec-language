@@ -47,7 +47,7 @@ mod plugin_replay;
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    RecordedWarning,
+    RecordedWarning, SmtCrossCheckTool,
 };
 pub use plugin::{read_plugin_cause_kind, FslOnlyCause, PluginResultRefusal, ValueFault};
 pub(crate) use plugin_read::{child, first_undefined, name_order};
@@ -537,7 +537,7 @@ impl SettlementBasis {
     }
 }
 
-/// FR-331's `incomplete` cause: which charge point the run failed to complete.
+/// FR-331's reason a run has no completed result.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum IncompleteCause {
     /// The run exceeded its configured time budget.
@@ -565,15 +565,17 @@ pub enum IncompleteCause {
     /// cannot resolve (continuous demand or jitter, or a full job queue).
     /// Wire cause `bounded-search-incomplete` with reason
     /// `unresolved-dynamics`; a task search carries `task_search` evidence.
-    /// Two timed routes settle it with no evidence: an unbuilt clock-region
-    /// process (QSL-3495) and a digital state graph that stops at a protocol
-    /// expression with no value.
+    /// A digital state graph that stops at a protocol expression with no
+    /// value also settles it without frontier evidence.
     UnresolvedDynamics,
     /// FSpec FR-331: an exhaustive result closed without an accepted core
     /// certificate, including an HP-1 relation or an FR-418 task product.
     /// Wire cause `bounded-search-incomplete` with reason
     /// `certificate-unchecked`; it carries no frontier evidence.
     CertificateUnchecked,
+    /// FSpec FR-331: the required exact region MDP route cannot be built.
+    /// Wire cause `route-unavailable` with reason `region-mdp`.
+    RouteUnavailableRegionMdp,
     /// FR-203: dyadic refinement exhausted its precision while the initial
     /// value still straddled the claim threshold.
     PrecisionBudget {
@@ -589,6 +591,7 @@ pub enum IncompleteCause {
 
 impl IncompleteCause {
     /// The cause's FR-331 wire spelling.
+    #[implements("FSpec-FR-331-AC-74")]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::TimedOut => "timed-out",
@@ -596,6 +599,7 @@ impl IncompleteCause {
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
             Self::IdleTailUndecided(_) => crate::statistical::IdleTailUndecided::CAUSE,
+            Self::RouteUnavailableRegionMdp => "route-unavailable",
             Self::UnresolvedDynamics | Self::CertificateUnchecked => "bounded-search-incomplete",
         }
     }
@@ -2132,6 +2136,18 @@ impl TerminalRecord {
         reproduced: &crate::ReproducedProbabilityWitness,
     ) -> Option<Self> {
         (item == &reproduced.evidence().item)
+            .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
+    }
+
+    /// FR-922-AC-6: settle an expected-elapsed refutation only from the
+    /// checker's own acceptance of the refuting chain.
+    pub fn refuted_by_timed_chain(
+        request_index: RequestIndex,
+        backend: BackendId,
+        item: &crate::ObligationIdentity,
+        reproduced: &crate::ReproducedTimedChain,
+    ) -> Option<Self> {
+        (item == reproduced.item())
             .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
     }
 

@@ -10,8 +10,8 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AuthoredBinding, FrameBinding, ObjectBinding, OperationKey,
-    PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
+    AuthoredBinding, FrameBinding, ObjectBinding, OperationKey, PopulationBinding, RustField,
+    RustParameter, RustPath, RustReceiver,
 };
 
 use super::*;
@@ -348,23 +348,30 @@ fn a_rebinding_changes_the_relation_body() {
     );
 }
 
-/// A Rust path with an empty segment has no array of segments, so the
-/// emission refuses with the path rather than writing a node IR's reader
-/// refuses.
+/// FR-304 AC-6 refuses an empty Rust path segment while binding, before
+/// emission can attempt to encode it.
 #[test]
-fn a_rust_path_with_an_empty_segment_refuses_the_emission() {
+#[trace("FR-304-AC-6", "TC-801")]
+fn a_rust_path_with_an_empty_segment_refuses_binding() {
     let (_, mut package) = linked();
     let mut bindings = three_bindings("version");
     bindings[2] = attempt_update("update::");
-    package
+    let refusals = package
         .bind_abstraction(&bindings)
-        .expect("the relation checks");
+        .expect_err("the empty path segment refuses at binding");
+    assert!(matches!(
+        refusals.as_slice(),
+        [fsl_semantics::check::AbstractionRefusal::InvalidRustSpelling {
+            segment,
+            span: None,
+            ..
+        }] if segment.is_empty()
+    ));
     assert_eq!(
-        emit_checked(&package).expect_err("the emission refuses"),
-        EmitRefusal::Abstraction(AbstractionNodeRefusal::EmptyRustSegment {
-            spelling: "update::".to_owned(),
-        })
+        refusals[0].code(),
+        fsl_foundation::Code::InvalidModelBinding
     );
+    assert_eq!(refusals[0].cause(), "malformed-declaration");
 }
 
 /// The `occurrences` of each relation node of `emission`.

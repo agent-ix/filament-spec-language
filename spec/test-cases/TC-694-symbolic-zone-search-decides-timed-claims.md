@@ -12,7 +12,7 @@ relationships:
 
 Verify EN-6's symbolic search on proofs and refutations, the dense-only refutation, finiteness of the aLU abstraction with large constants, budgets and determinism.
 
-Scope: FR-239-AC-1 to FR-239-AC-4.
+Scope: FR-239-AC-1 to FR-239-AC-4, FR-239-AC-13 to FR-239-AC-15.
 
 ## Test Procedure
 

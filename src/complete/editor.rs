@@ -227,7 +227,8 @@ pub fn format_document(
     }
     let formatted = fsl_cst::format::format_with_limit(parsed, limits.source_bytes)
         .map_err(fsl_cst::format::FormatRefusal::into_diagnostic)?;
-    let candidate = super::parse_with_catalog(parser,
+    let candidate = super::parse_with_catalog(
+        parser,
         binding.source.clone(),
         parsed.source().path(),
         formatted.as_bytes(),

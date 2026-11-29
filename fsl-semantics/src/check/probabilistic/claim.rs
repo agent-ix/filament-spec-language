@@ -38,7 +38,7 @@ use filament_semantic_value::fairness::{
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::quantity::{
-    ConvertedValue, QuantityTarget, QuantityUnit, UnitQuantity, convert_quantity,
+    convert_quantity, ConvertedValue, QuantityTarget, QuantityUnit, UnitQuantity,
 };
 use fsl_forms::{
     ActivationForm, BoundOp, ClauseKind, EventForm, ExactValueForm, ExactValueKind,
@@ -47,27 +47,27 @@ use fsl_forms::{
     TemporalFormulaForm, TemporalNodeForm, TemporalNodeId, TemporalOperator, TemporalOperatorForm,
     WeightingForm,
 };
-use fsl_foundation::Span;
 use fsl_foundation::bound::{DomainKey, DomainKind};
 use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use super::super::capability::Capability;
-use super::super::check::{Scope, StateContext, Typer, bind_parameters};
+use super::super::check::{bind_parameters, NamedScope, Scope, StateContext, Typer};
 use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
 use super::super::ir::{CheckedBody, CheckedNode};
 use super::super::observation::Observations;
-use super::super::profile::{CLAUSE_PROFILE_AUTHORITY, TemporalProfile};
+use super::super::profile::{TemporalProfile, CLAUSE_PROFILE_AUTHORITY};
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
 use super::super::state_graph_claim::StatePredicate;
 use super::super::temporal_clause::{
-    CheckedFormula, CheckedInterval, FormulaNode, HorizonFault, IntervalReading, build_formula,
-    checked_constraint, checked_operators, horizon,
+    build_formula, checked_constraint, checked_operators, horizon, CheckedFormula, CheckedInterval,
+    FormulaNode, HorizonFault, IntervalReading,
 };
-use super::model::{Pass, Site, literal, site_location};
-use super::{ProbabilisticCause, TimeTypeMismatchReason, exact, exact_refusal, refusal};
+use super::model::{literal, site_location, Pass, Site};
+use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
 use crate::family::CheckContext;
 use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
 use crate::model::clause_observation::Observation;
@@ -885,6 +885,22 @@ pub(super) fn claim_expressions(form: &ProbabilisticForm) -> Vec<&ExpressionForm
     expressions
 }
 
+/// The threshold expressions of a claim's measures: a bound the measure is
+/// compared with, never a predicate or guard.
+fn claim_thresholds(form: &ProbabilisticForm) -> Vec<&ExpressionForm> {
+    match &form.body {
+        ProbabilisticBody::Probability {
+            event: EventForm::Compare { threshold, .. },
+            ..
+        }
+        | ProbabilisticBody::Quantile { threshold, .. }
+        | ProbabilisticBody::ExpectedUntil { threshold, .. } => vec![threshold],
+        ProbabilisticBody::Probability { .. }
+        | ProbabilisticBody::MeanOfFraction { .. }
+        | ProbabilisticBody::LongRunFraction { .. } => Vec::new(),
+    }
+}
+
 /// Every exact value a claim states -- its threshold or level, then each
 /// confidence item -- in the order a site names them.
 pub(super) fn claim_exact_values(form: &ProbabilisticForm) -> Vec<&ExactValueForm> {
@@ -1145,6 +1161,10 @@ impl Pass<'_, '_> {
             expressions: claim_expressions(form),
             exact_values: claim_exact_values(form),
         };
+        if let Some(refused) = self.clock_reading_predicate(&claim) {
+            refusals.push(refused);
+            return None;
+        }
         let activation = keep(
             refusals,
             self.activation(&claim, &form.activation, cx, nodes),
@@ -1193,6 +1213,85 @@ impl Pass<'_, '_> {
             time_unit,
             statement: None,
         })
+    }
+
+    /// FSpec FR-420 "Windows on an idle tail": a claim predicate, `when`
+    /// guard or measure `A` that reads a clock can start its window at an
+    /// idle-tail stutter position, which no checked route reads yet, so the
+    /// claim is refused `unsupported_construct`/`not-yet-implemented` at the
+    /// first such read. The sampler reads the discrete state only and would
+    /// otherwise end a run that starts no window `complete`.
+    fn clock_reading_predicate(&self, claim: &ClaimCx<'_>) -> Option<SemanticCheckRefusal> {
+        let subject = claim.subject;
+        let model = self.input.models.iter().find(|model| {
+            model.alias() == Some(subject.alias.as_str())
+                && model.selection().identity == subject.package.identity
+        })?;
+        let object_of = |value_type: &ValueType| match value_type {
+            ValueType::Reference(object) => Some(object.clone()),
+            _ => None,
+        };
+        let binders: Vec<(String, EffectiveId)> = claim
+            .over
+            .and_then(|over| Some((over.name.clone(), object_of(&over.value_type)?)))
+            .into_iter()
+            .collect();
+        // The `on each` binder is read by the guard alone.
+        let mut guard_binder = None;
+        let mut guard = None;
+        if let ActivationForm::Each { parameter, when } = &claim.form.activation {
+            guard = when.as_ref();
+            guard_binder = super::super::type_form::resolve_form(
+                &self.input.scope.for_declaration(claim.claim()),
+                &parameter.value_type,
+            )
+            .ok()
+            .and_then(|value_type| Some((parameter.name.name.clone(), object_of(&value_type)?)));
+        }
+        // Without an `over` binder a claim reads objects only through a
+        // population binder (`exists d in M::calls: d.x >= 2 ms`), which the
+        // detector reads against any object type of the model.
+        let population = model
+            .named_populations()
+            .find_map(|population| population.members.first().cloned());
+        let thresholds = claim_thresholds(claim.form);
+        claim
+            .expressions
+            .iter()
+            .filter(|expression| {
+                !thresholds
+                    .iter()
+                    .any(|threshold| std::ptr::eq(*threshold, **expression))
+            })
+            .find_map(|expression| {
+                let own = guard
+                    .is_some_and(|guard| std::ptr::eq(guard, *expression))
+                    .then_some(guard_binder.as_ref())
+                    .flatten();
+                let read = |binder: Option<&str>, object: &EffectiveId| {
+                    let span = super::super::timed_model::first_clock_read_of_binder(
+                        expression,
+                        binder,
+                        model,
+                        self.input.models,
+                        self.input.clock_reading,
+                        self.input.scope,
+                        object,
+                    )?;
+                    Some(SemanticCheckRefusal {
+                        location: claim.location(expression).ok()?,
+                        cause: Box::new(CheckCause::TimedNotChecked {
+                            construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
+                            span,
+                        }),
+                    })
+                };
+                binders
+                    .iter()
+                    .chain(own)
+                    .find_map(|(binder, object)| read(Some(binder), object))
+                    .or_else(|| read(None, population.as_ref()?))
+            })
     }
 
     /// Resolve and type an `on each` trigger and its optional Boolean guard.
@@ -2297,6 +2396,7 @@ impl Pass<'_, '_> {
 
     /// A state predicate, `holds(P)`'s `P`: a Boolean clause over the claim's
     /// `over` parameter, typed as an invariant body is, reading no `self`.
+    #[implements("FR-204-AC-19")]
     fn predicate(
         &mut self,
         claim: &ClaimCx<'_>,
@@ -2318,6 +2418,12 @@ impl Pass<'_, '_> {
             bound.push((binder.clone(), (**value_type).clone()));
         }
         let input = self.input;
+        let named = NamedScope::of(
+            input.models,
+            input.scope,
+            input.seen_by(claim.index).source(),
+        )
+        .of_alias(&claim.subject.alias);
         let mut typer = Typer::new(
             input.scope,
             input.signatures,
@@ -2326,7 +2432,8 @@ impl Pass<'_, '_> {
             ClauseKind::Invariant,
         )
         .with_cancel(Some(input.cancel))
-        .with_context(cx.reborrow(input.scope));
+        .with_context(cx.reborrow(input.scope))
+        .with_named_populations(named);
         bind_parameters(&mut typer, &bound, &location)?;
         typer.enter_state_clause(StateContext {
             parent_projections: BTreeMap::new(),

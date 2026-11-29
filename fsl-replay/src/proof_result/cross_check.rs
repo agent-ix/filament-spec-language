@@ -23,6 +23,29 @@ pub enum CrossCheckVerdict {
     Inconclusive,
 }
 
+/// The independent SMT cross-check tool FR-290's SMT row settles beside.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SmtCrossCheckTool {
+    /// The Z3 solver.
+    Z3,
+}
+
+impl SmtCrossCheckTool {
+    /// The tool's name in a cross-check report.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Z3 => "z3",
+        }
+    }
+
+    /// The tool a reported `name` names; `None` for any other tool.
+    #[implements("FR-290-AC-16")]
+    #[ix_trace_rs::string_edge]
+    pub fn from_name(name: &str) -> Option<Self> {
+        (name == Self::Z3.name()).then_some(Self::Z3)
+    }
+}
+
 /// The independent solver's run on the same query: FSpec FR-331's
 /// `cross_check` member of a `proved` result.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -204,6 +227,15 @@ impl TerminalRecord {
                 return Ok(self);
             }
         };
+        if matches!(
+            &self.value,
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+        ) {
+            if check.verdict != CrossCheckVerdict::Proved {
+                self.cross_check = Some(CrossCheckRun::Ran(check));
+            }
+            return Ok(self);
+        }
         let primary = match &self.value {
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. },

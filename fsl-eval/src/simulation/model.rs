@@ -25,6 +25,8 @@ mod contracts;
 mod domain;
 pub(crate) mod encode;
 mod footprints;
+mod guard;
+pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod input;
 mod relation_input;
@@ -91,6 +93,7 @@ use filament_exact::{
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::IdentityLimits;
@@ -239,8 +242,9 @@ pub use task_product::{
 };
 pub use terminal::{TerminalClass, TerminalModel};
 pub use timed::admission::{
-    en5_admission, workload_mean_time, Admission, AdmissionRow, ClaimForm, DelayClass, FreeSubject,
-    ReadFrom, RegionCause, RouteConditions, SearchItem, EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
+    en5_admission, en5_route, region_built, workload_mean_time, Admission, AdmissionRow, ClaimForm,
+    DelayClass, FreeSubject, ReadFrom, RegionCause, RouteChoice, RouteConditions, SearchItem,
+    EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards,
@@ -271,6 +275,55 @@ impl ClaimInstances {
     /// All instances in canonical order.
     pub fn as_slice(&self) -> &[ModelInstance] {
         &self.0
+    }
+}
+
+/// FR-125 "Instancing": why a claim over a simulable subject has no instance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EmptyClaim {
+    /// The subject has no initial state.
+    NoInitialState,
+    /// No initial record admits a key in the overlapping populations.
+    NoInstance,
+}
+
+/// The `over` instances of a claim for a route that settles the empty case
+/// itself, at the point its own order of outcomes puts it (FR-125-AC-13).
+///
+/// The empty case is a typed [`EmptyClaim`], not an empty list: a route that
+/// reads [`Self::instances`] still sees the empty slice, and one that settles
+/// reads [`Self::empty`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClaimBindings {
+    /// At least one instance, in the canonical order.
+    Instances(ClaimInstances),
+    /// No instance, and why.
+    Empty(EmptyClaim),
+}
+
+impl ClaimBindings {
+    /// The instances in canonical order; none for an empty claim.
+    pub fn instances(&self) -> &[ModelInstance] {
+        match self {
+            Self::Instances(instances) => instances.as_slice(),
+            Self::Empty(_) => &[],
+        }
+    }
+
+    /// The instances in canonical order; none for an empty claim.
+    pub fn into_instances(self) -> Vec<ModelInstance> {
+        match self {
+            Self::Instances(instances) => instances.0,
+            Self::Empty(_) => Vec::new(),
+        }
+    }
+
+    /// Why the claim has no instance, or `None` when it has one.
+    pub fn empty(&self) -> Option<EmptyClaim> {
+        match self {
+            Self::Instances(_) => None,
+            Self::Empty(empty) => Some(*empty),
+        }
     }
 }
 
@@ -907,6 +960,9 @@ pub struct ModelSystem<'a> {
     /// The active FR-190 size bound, zero when no size-bounded roots are
     /// admitted for this system call.
     max_value_bits: std::sync::atomic::AtomicU8,
+    /// EN-1's explicit integer-range proof bounds, keyed by the same root
+    /// identity FR-331 uses for the subject's unbounded extent.
+    proof_integer_ranges: BTreeMap<DomainKey, IntegerInterval>,
     /// FR-752: value-bound cuts observed while building this run's successors.
     value_bound_cuts: std::sync::Mutex<Vec<ModelBasedValueBoundCut>>,
     /// The canonical writer of this system's keys, with the identities it
@@ -1207,6 +1263,32 @@ impl<'a> ModelSystem<'a> {
         &self.model
     }
 
+    /// Apply integer-range proof bounds to matching unbounded state-field
+    /// roots in an EN-1 model check. The ordinary FR-120 simulation API
+    /// remains unbounded unless a caller explicitly opts into this behavior.
+    #[implements("FR-281-AC-22")]
+    pub fn with_proof_bounds(mut self, proof_bounds: &[ProofBound]) -> Self {
+        self.proof_integer_ranges = proof_bounds
+            .iter()
+            .filter_map(|proof| {
+                if proof.kind() != Some(DomainKind::Integer) {
+                    return None;
+                }
+                let DomainKey::Node { path, .. } = proof.domain() else {
+                    return None;
+                };
+                if path.len() != 2 || path.first() != Some(&0) {
+                    return None;
+                }
+                let FiniteBound::IntegerRange(range) = proof.bound() else {
+                    return None;
+                };
+                Some((proof.domain().clone(), range.clone()))
+            })
+            .collect();
+        self
+    }
+
     /// What this system reads of its package (FR-531, FR-940).
     pub fn input(&self) -> &ModelCheckInput<'a> {
         &self.input
@@ -1284,6 +1366,7 @@ impl<'a> ModelSystem<'a> {
         self.field_domain_with_clock_selectors(type_key, field, references, None)
     }
 
+    #[implements("FR-281-AC-22")]
     fn field_domain_with_clock_selectors(
         &self,
         type_key: &DeclarationKey,
@@ -1296,6 +1379,41 @@ impl<'a> ModelSystem<'a> {
         });
         if infeasible {
             return Some(domain::Domain::Listed(Vec::new()));
+        }
+        if !field.optional && matches!(&field.value_type, ValueType::Integer) {
+            let effective_type = self
+                .types
+                .object_types()
+                .map(|declaration| declaration.key())
+                .find(|owner| self.model.type_key(owner.clone()) == Some(type_key))?;
+            let attributes = self.types.attributes(effective_type)?;
+            let attribute = attributes
+                .into_iter()
+                .find(|attribute| attribute.field().name() == field.name)?;
+            let owner = attribute.owner();
+            let original = owner.original();
+            let node = fsl_semantics::model::key::model_node_key(
+                original.package(),
+                "model",
+                "object_type",
+                original.node(),
+            )
+            .ok()?;
+            let ordinal = self
+                .evaluator()
+                .own_field_ordinal(&owner, &field.name)
+                .and_then(|ordinal| u32::try_from(ordinal).ok())?;
+            let key = DomainKey::Node {
+                node,
+                path: vec![0, ordinal],
+            };
+            if let Some(range) = self.proof_integer_ranges.get(&key) {
+                return self.value_domain_with_clock_selectors(
+                    &ValueType::Int(range.clone()),
+                    references,
+                    selectors,
+                );
+            }
         }
         self.value_domain_with_clock_selectors(&field.value_type, references, selectors)
     }
@@ -1928,6 +2046,7 @@ impl<'a> ModelSystem<'a> {
             applied: application::AppliedMemo::default(),
             key_names: encode::KeyNames::default(),
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
+            proof_integer_ranges: BTreeMap::new(),
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
             canonical: encode::Canonicalizer::default(),
             probabilistic,
@@ -2446,6 +2565,7 @@ impl<'a> ModelSystem<'a> {
         self.member_domains(true)
     }
 
+    #[implements("FR-281-AC-22")]
     fn member_domains(&self, preserve_types: bool) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
         let mut roots = Vec::new();
         let mut root = |node: Option<NodeKey>, base: Vec<u32>, value_type: &ValueType| {
@@ -2456,7 +2576,18 @@ impl<'a> ModelSystem<'a> {
                 roots.push((node, base, value_type.clone()));
                 return;
             }
-            let value_type = root_classification_type(value_type);
+            let value_type = match value_type {
+                ValueType::Integer => self
+                    .proof_integer_ranges
+                    .get(&DomainKey::Node {
+                        node: node.clone(),
+                        path: base.clone(),
+                    })
+                    .map(|range| ValueType::Int(range.clone()))
+                    .unwrap_or_else(|| value_type.clone()),
+                _ => value_type.clone(),
+            };
+            let value_type = root_classification_type(&value_type);
             let size_bits = self
                 .max_value_bits
                 .load(std::sync::atomic::Ordering::Relaxed);
@@ -2765,6 +2896,26 @@ impl<'a> ModelSystem<'a> {
             return Err(NoClaimInstances::NoInstance);
         }
         Ok(ClaimInstances(instances))
+    }
+
+    /// The `over` instances of a claim, from [`Self::claim_instances`], for a
+    /// caller that settles the two instancing outcomes itself: a subject with
+    /// no initial state or no instance is the typed [`ClaimBindings::Empty`],
+    /// never an empty list.
+    ///
+    /// # Errors
+    ///
+    /// The [`NotSimulated`] of [`Self::claim_instances`].
+    #[implements("FR-125-AC-13")]
+    pub fn claim_bindings(&self, over: &ValueType) -> Result<ClaimBindings, NotSimulated> {
+        match self.claim_instances(over) {
+            Ok(instances) => Ok(ClaimBindings::Instances(instances)),
+            Err(NoClaimInstances::NotSimulated(error)) => Err(error),
+            Err(NoClaimInstances::NoInitialState) => {
+                Ok(ClaimBindings::Empty(EmptyClaim::NoInitialState))
+            }
+            Err(NoClaimInstances::NoInstance) => Ok(ClaimBindings::Empty(EmptyClaim::NoInstance)),
+        }
     }
 
     /// The first of FR-125's outcomes a parameter of object type `object`

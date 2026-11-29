@@ -336,7 +336,8 @@ pub enum Decision {
 }
 
 /// Why a completed test is undecided (FR-189).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
 pub enum UndecidedCause {
     /// The interval straddles the threshold: the true value lies within the
     /// indifference region.
@@ -344,6 +345,16 @@ pub enum UndecidedCause {
     /// A contract conjunction evaluated undecided during a sampled step
     /// (ADR-024 ST-10).
     UndecidedSuccessor,
+}
+
+impl UndecidedCause {
+    /// The cause's wire name, the `type` of its serialized form.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::IndifferenceRegion => "indifference-region",
+            Self::UndecidedSuccessor => "undecided-successor",
+        }
+    }
 }
 
 /// The sample on which a claim evaluated undefined (ADR-024 SV-11): the
@@ -728,6 +739,9 @@ pub enum StatisticalOutcome {
 /// found when statistical evidence was requested. No sample is drawn.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OnEachRead {
+    /// The subject has no initial state: the item settles `no-initial-state`,
+    /// before `no-instance` (FR-125 "Instancing").
+    NoInitialState,
     /// The instance set is empty: the item settles `no-instance`.
     NoInstance,
     /// The set is not empty. FR-875 admits only exact evidence, so the item is

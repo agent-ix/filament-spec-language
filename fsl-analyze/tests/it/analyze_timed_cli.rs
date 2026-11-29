@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, Meter, Undefined};
+use filament_exact::{Cancel, Integer, Meter, Rational, Undefined};
 use fsl_analyze::model_check::digital::{
-    DigitalLimits, DigitalRefusal, DigitalRequest, check_digital,
+    check_digital, DigitalLimits, DigitalRefusal, DigitalRequest,
 };
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -21,9 +21,9 @@ use fsl_replay::ZoneCertificateRefusal;
 use fsl_replay::{CounterexampleKind, ModelCheckOutcome};
 use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{Workspace, analyze, label, package_selection, request_over};
+use crate::analyze_cli_support::{analyze, label, package_selection, request_over, Workspace};
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit, rpc_unit_with};
 use crate::zone_replay::{replay, reproduced};
 use crate::zone_search::{assert_edges_cover, claim, operations, proved, violated};
@@ -359,10 +359,10 @@ fn a_timed_state_graph_claim_is_decided_from_a_package_selection() {
     let items = json!([{"claim": "Reaches"}]);
     let source_path = request_over(
         &ws,
-        &rpc_unit(
+        &direct_package_milliseconds(rpc_unit(
             4,
             "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
-        ),
+        )),
         &crate::zone_search::rpc_document(),
         &[rpc_snapshot()],
         json!({"items": items.clone()}),
@@ -445,8 +445,11 @@ fn package_retx_elapsed_quantile_matches_source_route() {
 }
 
 /// FR-940-AC-39, TC-633: fair timed Retx keeps package/source parity at the
-/// current typed-incomplete boundary. QSL-3496 adds region fairness support
-/// that will replace this current-parity expectation with the exact verdict.
+/// current typed-incomplete boundary: the required region MDP is not built,
+/// so both routes settle `incomplete` with FSpec FR-331's
+/// `route-unavailable{reason: region-mdp}` (FSpec FR-331-AC-74). QSL-3496
+/// adds region fairness support that will replace this current-parity
+/// expectation with the exact verdict.
 #[trace("FR-940-AC-39", "TC-633")]
 #[test]
 fn package_retx_fair_mean_time_matches_source_route() {
@@ -535,13 +538,13 @@ fn package_retx_claim_matches_source_route(
     if expected_label == "incomplete" {
         assert_eq!(
             source_item["record"]["cause"]["kind"],
-            "bounded-search-incomplete",
+            "route-unavailable",
             "{}",
             source.document()
         );
         assert_eq!(
             source_item["record"]["cause"]["reason"],
-            "unresolved-dynamics",
+            "region-mdp",
             "{}",
             source.document()
         );
@@ -560,17 +563,22 @@ fn package_retx_claim_matches_source_route(
     let package = analyze(&package_path);
     let package_item = package.item(0);
     assert_eq!(package.exit, expected_exit, "{}", package.document());
-    assert_eq!(label(&package_item), expected_label, "{}", package.document());
+    assert_eq!(
+        label(&package_item),
+        expected_label,
+        "{}",
+        package.document()
+    );
     if expected_label == "incomplete" {
         assert_eq!(
             package_item["record"]["cause"]["kind"],
-            "bounded-search-incomplete",
+            "route-unavailable",
             "{}",
             package.document()
         );
         assert_eq!(
             package_item["record"]["cause"]["reason"],
-            "unresolved-dynamics",
+            "region-mdp",
             "{}",
             package.document()
         );
@@ -1121,6 +1129,91 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
     );
 }
 
+/// The T5 world of QSL-3601 (derivation: Linear comment 33f09d4a): `a` is
+/// armed and can go to phase 1 (an undefined reading in a time lock) or to
+/// phase 2 (the claim false, a quiescent idle tail); `z` never moves.
+fn undefined_beside_a_refuted_branch(keys: &[&str]) -> crate::timed_world::World {
+    let body = format!(
+        "{}\
+         function q using v(x: Integer): Integer pure {{ 6 mod x }}\n\
+         pre Send using v on M::Call::send {{ self.phase = 0 and self.inflight }}\n\
+         post SendDone using v on M::Call::send {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre NoReply using v on M::Call::reply {{ self.phase = 0 and self.phase = 1 }}\n\
+         pre NoReset using v on M::Call::reset {{ self.phase = 0 and self.phase = 1 }}\n\
+         pre Timeout using v on M::Call::timeout {{ self.phase = 0 and self.inflight }}\n\
+         post TimeoutDone using v on M::Call::timeout {{ self.phase = 2 }}\n\
+         time invariant Lock when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
+         temporal Safe using tt over (c: M::Call) on origin \
+         {{ always holds(c.phase != 2 and q(c.phase - 1) >= 0) }}\n",
+        crate::timed_world::DENSE,
+    );
+    crate::timed_world::world_armed_with_mode(
+        &crate::timed_world::scoped_document(
+            &["x"],
+            &[
+                ("send", &["phase", "inflight", "late", "x"]),
+                ("reply", &["phase", "inflight", "late"]),
+                ("timeout", &["phase"]),
+                ("reset", &["phase"]),
+            ],
+        ),
+        &format!(
+            "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
+            crate::zone_search::TIMED
+        ),
+        &body,
+        keys,
+        &["a"],
+        filament_semantic_value::checking::CheckMode::Kernel,
+    )
+}
+
+/// FR-126 "TP-4 items" on the digital route (QSL-3601 FND-007): an undefined
+/// position whose state has no time-divergent continuation is pruned, not
+/// the end of its instance, so the refuting cycle on another branch of the
+/// same instance is found, whichever order the instances are decided in.
+#[trace("TC-2290", "FR-243-AC-10")]
+#[test]
+fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
+    for keys in [["a", "z"], ["z", "a"]] {
+        let world = undefined_beside_a_refuted_branch(&keys);
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("timed model");
+        let node = &world.package.graph().temporal_clauses()[0];
+        let letters = system.clause_letters(node).expect("clause letters");
+        let request = DigitalRequest {
+            subject: &timed,
+            clause: node.clause(),
+            letters: &letters,
+            limits: DigitalLimits {
+                max_states: u64::MAX,
+                max_transitions: u64::MAX,
+                max_automaton_states: u64::MAX,
+            },
+        };
+        let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
+            panic!("{keys:?}: the cycle at phase 2 refutes instance a: {outcome:?}");
+        };
+        assert_eq!(
+            counterexample.over_binding.as_ref().map(|b| b.key.as_str()),
+            Some("a"),
+            "{keys:?}"
+        );
+        assert!(
+            matches!(counterexample.kind, CounterexampleKind::Formula),
+            "{keys:?}: {counterexample:?}"
+        );
+        assert!(counterexample.lasso.is_some(), "{keys:?}");
+        assert_eq!(counterexample.prefix.len(), 1, "{keys:?}: Timeout(a)");
+        assert_eq!(
+            counterexample.prefix[0].delay,
+            Some(Rational::from_integer(Integer::from(0_u64))),
+            "{keys:?}"
+        );
+    }
+}
+
 /// QSL-2129: an item naming `options.method` `zones` negotiates to EN-6 and
 /// one naming a value no backend publishes has no candidate.
 #[trace("TC-2290", "FR-243-AC-4")]
@@ -1325,7 +1418,7 @@ fn stalling(name: &str, resets: bool) -> Vec<(String, String, String)> {
 }
 
 fn stalling_items(name: &str, resets: bool) -> Vec<Value> {
-    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
+    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
     let (post, writes): (&str, &[&str]) = if resets {
         (
             "post Pinged using v on M::Call::ping { self.x = 0 ms }\n",
@@ -1465,7 +1558,7 @@ fn items_on_both_routes(
     snapshots: &[Vec<u8>],
     subject: Option<Value>,
 ) -> Vec<Value> {
-    use crate::timed_world::{DENSE, PACKAGE, unit_text};
+    use crate::timed_world::{unit_text, DENSE, PACKAGE};
     let temporal: String = claims
         .iter()
         .map(|(claim, formula)| {
@@ -2166,7 +2259,7 @@ fn no_fair_behaviour_comes_before_an_undefined_refutation() {
 /// `model` with `body`, no initial state and a universe snapshot listing no
 /// population: each item's result, diagnostic code and cause.
 fn over_no_universe(name: &str, model: &[u8], body: &str) -> Vec<(String, String, String)> {
-    use crate::timed_world::{DENSE, PACKAGE, unit_text};
+    use crate::timed_world::{unit_text, DENSE, PACKAGE};
     let unit = unit_text(
         PACKAGE,
         crate::zone_search::TIMED,
@@ -2307,12 +2400,10 @@ fn an_undefined_reading_only_at_a_time_lock_is_certified_without_fairness() {
     let world = locked_undefined_world("always eventually holds(mod_defined(c.phase))");
     let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
     assert_edges_cover(&world, &certificate);
-    assert!(
-        certificate
-            .nodes
-            .iter()
-            .any(|node| node.automaton_state == fsl_replay::UNDEFINED_POSITION_STATE)
-    );
+    assert!(certificate
+        .nodes
+        .iter()
+        .any(|node| node.automaton_state == fsl_replay::UNDEFINED_POSITION_STATE));
 }
 
 /// A node past an undefined reading is the checker's own reading: relabelling
@@ -2444,7 +2535,7 @@ fn zones_certify_a_safety_claim_under_a_resetting_deadline() {
 #[trace("FR-240-AC-4")]
 #[test]
 fn digital_invariant_stall_does_not_create_a_divergent_tail() {
-    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
+    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
 
     let unit = unit_text(
         PACKAGE,
@@ -2479,7 +2570,7 @@ fn digital_invariant_stall_does_not_create_a_divergent_tail() {
 #[trace("FR-243-AC-5")]
 #[test]
 fn digital_clocks_prove_a_true_always_inside_eventually() {
-    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
+    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
 
     let body = format!(
         "{DENSE}\
@@ -2518,7 +2609,7 @@ fn digital_clocks_prove_a_true_always_inside_eventually() {
 #[trace("FR-239-AC-10", "FR-243-AC-8")]
 #[test]
 fn an_initial_position_violation_is_refuted_on_both_timed_routes() {
-    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
+    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
 
     let body = format!(
         "{}\
