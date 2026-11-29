@@ -73,12 +73,16 @@ fn field(owner: &str, name: &str) -> serde_json::Value {
     })
 }
 
-/// `name(amount: Int[0, 100])` on `owner`, modifying `Account/balance`.
+/// The clause id of `Account`'s kept `requires`, which `withdraw` names.
+const KEPT_REQUIRES: &str = "keptCanAfford";
+
+/// `name(amount: Int[0, 100])` on `owner`, modifying `Account/balance`; with
+/// `requires`, its `pre` names [`KEPT_REQUIRES`].
 fn operation_of(
     owner: &str,
     name: &str,
     redefines: Option<&str>,
-    requires: Option<&str>,
+    requires: bool,
     returns: bool,
 ) -> serde_json::Value {
     let identity = id(&format!("{owner}/{name}"));
@@ -114,12 +118,8 @@ fn operation_of(
             "nullable": false,
         });
     }
-    if let Some(requires) = requires {
-        operation["pre"] = json!([{
-            "language": "quire",
-            "text": requires,
-            "origin": origin,
-        }]);
+    if requires {
+        operation["pre"] = json!([KEPT_REQUIRES]);
     }
     if let Some(parent) = redefines {
         operation["redefines"] = json!(id(&format!("{parent}/{name}")));
@@ -164,16 +164,15 @@ impl Bank {
                 "origin": generated(&amount),
             })
         };
-        let requires = self.requires.then_some("amount <= self.balance");
         let mut account_operations = vec![operation_of(
             "Account",
             "withdraw",
             None,
-            requires,
+            self.requires,
             self.result,
         )];
         if self.deposit {
-            account_operations.push(operation_of("Account", "deposit", None, None, false));
+            account_operations.push(operation_of("Account", "deposit", None, false, false));
         }
         let mut types = vec![
             json!({
@@ -194,6 +193,16 @@ impl Bank {
                 account_operations,
             ),
         ];
+        if self.requires {
+            let identity = id(&format!("Account/{KEPT_REQUIRES}"));
+            types[1]["clauses"] = json!([{
+                "identity": identity,
+                "clauseId": KEPT_REQUIRES,
+                "language": "quire",
+                "text": "amount <= self.balance",
+                "origin": generated(&identity),
+            }]);
+        }
         match self.premium {
             Premium::Absent => {}
             Premium::Inherits => types.push(object_type("Premium", &["Account"], vec![], vec![])),
@@ -205,7 +214,7 @@ impl Bank {
                     "Premium",
                     "withdraw",
                     Some("Account"),
-                    None,
+                    false,
                     false,
                 )],
             )),
