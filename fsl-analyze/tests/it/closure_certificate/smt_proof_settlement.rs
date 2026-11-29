@@ -716,6 +716,75 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         }
     }
 
+    // FR-290-AC-16: reaching the memory ceiling is an FSL-owned
+    // SolverInconclusive primary, so the same Z3 table applies.
+    for verdict in [
+        fsl_replay::CrossCheckVerdict::Proved,
+        fsl_replay::CrossCheckVerdict::Refuted,
+        fsl_replay::CrossCheckVerdict::Inconclusive,
+    ] {
+        let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+            &bound_request,
+            Err(fsl_replay::SolverStatus::StoppedAtMemoryLimit),
+            vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict,
+            })],
+            &CertificateCheckLimits::default(),
+            &cancel,
+        );
+        let settled = settle_run_with_temporal_smt_outcomes(
+            make_run(),
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            &[evidence],
+        )
+        .expect("StoppedAtMemoryLimit maps to SolverInconclusive at the FR-621 writer");
+        assert_item_round_trip(&settled, 0);
+        if verdict == fsl_replay::CrossCheckVerdict::Inconclusive {
+            assert!(matches!(
+                settled.records[0].value(),
+                TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::SolverInconclusive { .. }
+                )
+            ));
+            assert!(settled.items[0]["record"].get("cross_check").is_none());
+            assert_eq!(
+                settled.items[0]["record"]["cause"]["kind"],
+                "solver-inconclusive"
+            );
+        } else {
+            assert!(matches!(
+                settled.records[0].value(),
+                TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CrossCheckDisagreement {
+                        primary: fsl_replay::CrossCheckVerdict::Inconclusive,
+                        ..
+                    }
+                )
+            ));
+            assert_eq!(
+                settled.items[0]["record"]["cause"]["kind"],
+                "cross-check-disagreement"
+            );
+            assert_eq!(
+                settled.items[0]["record"]["cause"]["primary"],
+                "inconclusive"
+            );
+            let expected_cross_check = match verdict {
+                fsl_replay::CrossCheckVerdict::Proved => "proved",
+                fsl_replay::CrossCheckVerdict::Refuted => "refuted",
+                fsl_replay::CrossCheckVerdict::Inconclusive => {
+                    unreachable!("the disagreement branch excludes inconclusive Z3")
+                }
+            };
+            assert_eq!(
+                settled.items[0]["record"]["cause"]["cross_check"],
+                expected_cross_check
+            );
+        }
+    }
+
     let inconclusive_absent = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &bound_request,
         Err(fsl_analyze::model_check::smt::SolverStatus::Unknown),

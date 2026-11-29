@@ -3,6 +3,7 @@
 
 use filament_exact::Cancel;
 use fsl_foundation::{BackendId, RequestIndex, source::provenance::OccurrenceKey};
+pub use fsl_replay::SolverStatus;
 use fsl_replay::{
     CertificateCheckLimits, CertificateRequest, CrossCheckRun, ModelCheckItem, SmtProofOutcome,
     SmtProofSettlement, SubjectIdentity,
@@ -14,39 +15,9 @@ use crate::analyze::ClaimItem;
 use crate::analyze::ItemForm;
 use fsl_route::request::ItemKind;
 
-/// Raw terminal status of a temporal SMT solver invocation.
-///
-/// This FSL-owned type carries Codegen's observed status across the handoff;
-/// it does not itself assert a terminal result. FSL maps `Unknown` to
-/// `SolverInconclusive`, and requires a matching replayed AnalyzeRun record
-/// before accepting `Sat` as a refutation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SolverStatus {
-    /// The solver answered `sat`; FSL must reproduce a refutation.
-    Sat,
-    /// The solver answered `unsat` for one query.
-    Unsat,
-    /// The solver could not decide the query.
-    Unknown,
-    /// The selected solver executable was unavailable.
-    MissingTool,
-    /// The generated SMT-LIB input exceeded its byte limit.
-    StoppedAtInputLimit,
-    /// The solver exceeded its wall-clock limit.
-    StoppedAtWallClockLimit,
-    /// Captured solver output exceeded its byte limit.
-    StoppedAtOutputLimit,
-    /// The process output did not contain one well-formed result.
-    MalformedResponse,
-    /// The process failed independently of a reached resource limit.
-    ProcessFailed,
-    /// Caller cancellation stopped the query before a complete response.
-    Cancelled,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum TemporalSmtEvidenceValue {
-    Proof(SmtProofSettlement),
+    Proof(Box<SmtProofSettlement>),
     NonProof(SolverStatus),
 }
 
@@ -166,7 +137,7 @@ impl TemporalSmtOutcomeEvidence {
 
     pub(crate) fn settlement(&self) -> Option<&SmtProofSettlement> {
         match &self.value {
-            TemporalSmtEvidenceValue::Proof(settlement) => Some(settlement),
+            TemporalSmtEvidenceValue::Proof(settlement) => Some(&**settlement),
             TemporalSmtEvidenceValue::NonProof(_) => None,
         }
     }
@@ -186,9 +157,10 @@ impl TemporalSmtOutcomeEvidence {
 /// Bind one cvc5 temporal SMT outcome to its negotiated request.
 ///
 /// `outcome` is the raw cvc5 proof outcome or its observed non-proof status.
-/// FSL checks and settles proof outcomes; it maps `Unknown` to
-/// `SolverInconclusive`, and leaves other non-proof results to the matching
-/// AnalyzeRun record. `cross_check_runs` contains zero or one Z3 run for this request.
+/// FSL checks and settles proof outcomes; it maps `Unknown` and
+/// `StoppedAtMemoryLimit` to `SolverInconclusive`, and leaves other non-proof
+/// results to the matching AnalyzeRun record. `cross_check_runs` contains
+/// zero or one Z3 run for this request.
 /// The FR-621 writer interprets no run as `cross-check-absent{z3}` and applies
 /// FR-290-AC-16 once to the request's terminal record.
 ///
@@ -203,13 +175,15 @@ pub fn temporal_smt_outcome_evidence(
     cancel: &Cancel,
 ) -> TemporalSmtOutcomeEvidence {
     let value = match outcome {
-        Ok(outcome) => TemporalSmtEvidenceValue::Proof(fsl_replay::settle_smt_proof_with_evidence(
-            &request.certificate_request,
-            outcome,
-            None,
-            limits,
-            cancel,
-        )),
+        Ok(outcome) => {
+            TemporalSmtEvidenceValue::Proof(Box::new(fsl_replay::settle_smt_proof_with_evidence(
+                &request.certificate_request,
+                outcome,
+                None,
+                limits,
+                cancel,
+            )))
+        }
         Err(status) => TemporalSmtEvidenceValue::NonProof(status),
     };
     TemporalSmtOutcomeEvidence {
