@@ -7,13 +7,15 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::check::{DelayDistribution, Workload};
 use ix_trace_rs::implements;
 
-use super::{GuardedStep, TimedState, TimedStop, TimedSystem};
+use super::{GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint};
 use crate::simulation::model::TransitionId;
 use crate::simulation::sampled::{
     draw_timed_delay, take_enabled_step, TimedDelayDraw, TimedDelayRefusal,
 };
-use crate::simulation::sampled::{SampleStop, SampledBehaviour, SampledStep, StepAt};
+use crate::simulation::sampled::{
+    Draw, DrawValue, SampleEnd, SampleStop, SampledBehaviour, SampledStep, StepAt,
+};
 use crate::simulation::StateKey;
 use crate::temporal::{TemporalRefusal, TimedTrace};
 
@@ -29,8 +31,13 @@ pub struct TimedRaceStep {
     pub state: TimedState,
     /// This ordered race outcome's probability factor.
     pub probability: Rational,
-    /// The choice indices used to select its delay and tie position.
-    pub choices: Vec<u32>,
+    /// The draws the step consumed, in consumption order. Every draw of a
+    /// race is a choice of its one step (FSpec FR-420 "The race"): the first
+    /// step the race takes carries every racing identity's delay draw, the
+    /// losers included, then every tie-break draw; a later tied step none.
+    pub draws: Vec<Draw>,
+    /// The enabled step taken, the one the reached position records.
+    pub(crate) guarded: GuardedStep,
 }
 
 /// One stochastic race result at a timed state.
@@ -121,44 +128,18 @@ pub struct TimedSample {
     pub trace: u64,
     /// The canonical key of the initial timed state.
     pub start: StateKey,
-    /// The sampled steps, including each exact delay.
-    pub steps: Vec<SampledStep>,
-    /// Timed positions, initial position first, aligned with `stamps`: the
+    /// The run's positions (ADR-038 RL-1), initial position first: the
     /// post-state of each step, then a tick source's stutter positions
     /// stamped within the window. A delay is not a position.
-    pub states: Vec<TimedState>,
-    /// Exact absolute time stamp of each state.
-    pub stamps: Vec<Rational>,
-    /// The last position's timed state.
-    pub state: TimedState,
-    /// The last position's time stamp.
-    pub stamp: Rational,
+    pub run: TimedBehaviour,
+    /// The sampled steps, including each exact delay; step `i` reaches
+    /// position `i + 1`.
+    pub steps: Vec<SampledStep>,
     /// The last time stamp the window admits, or `None` where no position
     /// started it.
     pub window_end: Option<Rational>,
     /// How the run ends after its last position.
-    pub end: TimedSampleEnd,
-}
-
-/// How a sampled timed run ends after its last position (FSpec FR-420
-/// "Sampling timed runs").
-#[derive(Clone, Debug, PartialEq)]
-pub enum TimedSampleEnd {
-    /// The step that leaves the last position and lands after the window. It
-    /// is drawn for its rewards and adds no position.
-    Crossing(Box<SampledStep>),
-    /// A dense idle tail enters the window before its end: any number
-    /// `m >= 0` of stutter positions of the last position follow it.
-    DenseIdleTail,
-    /// No further position lies in the window, which is read in full.
-    Complete,
-    /// The run reached a time-lock before the window's end. It ends there
-    /// with the positions it has (FSpec FR-416 "How claims read a
-    /// time-lock").
-    TimeLock {
-        /// The key of the time-locked timed state.
-        state: StateKey,
-    },
+    pub end: SampleEnd,
 }
 
 /// A timed sampling request refused before a sample can be completed.
@@ -180,18 +161,6 @@ pub enum TimedSampleStop {
         /// The key of the time-locked state.
         state: StateKey,
     },
-}
-
-/// A sampled timed witness disagrees with deterministic recomputation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum TimedSampleDisagreement {
-    /// The recorded step differs from the seed-derived step.
-    Step {
-        /// The first differing step index.
-        step: u64,
-    },
-    /// All recorded steps agree but the final time or end does not.
-    EndPosition,
 }
 
 /// Sample one timed run whose window `[0, horizon]` starts at its first
@@ -260,8 +229,7 @@ pub fn sample_timed_from(
     let mut state = initial.clone();
     let mut stamp = zero();
     let mut steps = Vec::new();
-    let mut states = vec![state.clone()];
-    let mut stamps = vec![stamp.clone()];
+    let mut run = TimedBehaviour::new(state.clone());
     let mut window_end = starts(&state).then(|| within.clone());
     let ticking = system.tick_period();
     let positions = |steps: &Vec<SampledStep>| u64::try_from(steps.len()).unwrap_or(u64::MAX);
@@ -274,24 +242,27 @@ pub fn sample_timed_from(
             };
             // A tick subject admits no delay of its own: its terminal states
             // stutter (FSpec FR-420 "Tick subjects") and are no time-lock.
-            let Some((step, next, advance)) = tick_step(system, &state, workload, step_at)? else {
+            let Some((step, guarded, next, advance)) =
+                tick_step(system, &state, workload, step_at)?
+            else {
                 if let (Some(period), Some(end)) = (ticking, &window_end) {
                     let mut stutter = stamp.add(period);
                     while stutter <= *end {
-                        if u64::try_from(states.len()).unwrap_or(u64::MAX) > max_sample_steps {
+                        if u64::try_from(run.positions().len()).unwrap_or(u64::MAX)
+                            > max_sample_steps
+                        {
                             return Err(TimedSampleStop::MaxSampleSteps);
                         }
-                        states.push(state.clone());
-                        stamps.push(stutter.clone());
-                        stamp = stutter.clone();
-                        stutter = stutter.add(period);
+                        let next = stutter.add(period);
+                        run.push(state.clone(), stutter, None);
+                        stutter = next;
                     }
                 }
-                break TimedSampleEnd::Complete;
+                break SampleEnd::Complete;
             };
             let next_stamp = stamp.add(&advance);
             if window_end.as_ref().is_some_and(|end| next_stamp > *end) {
-                break TimedSampleEnd::Crossing(Box::new(step));
+                break SampleEnd::Crossing(Box::new(step));
             }
             if positions(&steps) >= max_sample_steps {
                 return Err(TimedSampleStop::MaxSampleSteps);
@@ -299,8 +270,7 @@ pub fn sample_timed_from(
             steps.push(step);
             state = next;
             stamp = next_stamp;
-            states.push(state.clone());
-            stamps.push(stamp.clone());
+            run.push(state.clone(), stamp.clone(), Some(guarded));
             if window_end.is_none() && starts(&state) {
                 window_end = Some(stamp.add(within));
             }
@@ -330,19 +300,18 @@ pub fn sample_timed_from(
                 transition: TransitionId::Operation(race_step.transition),
                 delay: Some(race_step.delay.clone()),
                 post_state,
-                choices: race_step.choices,
+                draws: race_step.draws,
                 random: Vec::new(),
                 probability: race_step.probability,
                 rewards,
             };
             if passes {
-                break 'run TimedSampleEnd::Crossing(Box::new(step));
+                break 'run SampleEnd::Crossing(Box::new(step));
             }
             steps.push(step);
             state = race_step.state;
             stamp = next_stamp;
-            states.push(state.clone());
-            stamps.push(stamp.clone());
+            run.push(state.clone(), stamp.clone(), Some(race_step.guarded));
             if window_end.is_none() && starts(&state) {
                 window_end = Some(stamp.add(within));
             }
@@ -350,11 +319,12 @@ pub fn sample_timed_from(
         }
         if !advanced {
             let remaining = window_end.as_ref().map(|end| end.sub(&stamp));
-            if let Some(locked) = time_locked(system, &state, remaining.as_ref())? {
-                break TimedSampleEnd::TimeLock {
+            if let Some((locked, delay)) = time_locked(system, &state, remaining.as_ref())? {
+                break SampleEnd::TimeLock {
                     state: system
                         .state_key(&locked)
                         .map_err(|_| TimedRaceStop::StateKey)?,
+                    stamp: stamp.add(&delay),
                 };
             }
             let open = window_end.as_ref().is_some_and(|end| stamp < *end);
@@ -363,19 +333,16 @@ pub fn sample_timed_from(
                     .is_quiescent(state.discrete())
                     .map_err(TimedRaceStop::Timed)?
             {
-                break TimedSampleEnd::DenseIdleTail;
+                break SampleEnd::DenseIdleTail;
             }
-            break TimedSampleEnd::Complete;
+            break SampleEnd::Complete;
         }
     };
     Ok(TimedSample {
         trace: at.trace,
         start,
+        run,
         steps,
-        states,
-        stamps,
-        state,
-        stamp,
         window_end,
         end,
     })
@@ -398,17 +365,18 @@ fn free_delay(choice: &TimedSchedulerChoice) -> Result<TimedRaceStop, TimedRaceS
 
 /// The time-locked state a run reaches from `state`, where no identity races:
 /// delay is bounded, whether every window is empty or a non-empty one holds
-/// no mass (FSpec FR-420 "The race"). The state is the one after the greatest
-/// delay, or `state` itself where the bound is excluded. `None` where delay is
+/// no mass (FSpec FR-420 "The race"), with the delay that reaches it. The
+/// state is the one after the greatest delay, or `state` itself, after no
+/// delay, where the bound is excluded. `None` where delay is
 /// unbounded, or the bound is not before the window's end, `remaining` time
 /// from here (`None`: the walk has no window).
 #[implements("FSpec-FR-420-AC-4")]
 #[implements("FSpec-FR-420-AC-7")]
-fn time_locked(
+pub(crate) fn time_locked(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
     remaining: Option<&Rational>,
-) -> Result<Option<TimedState>, TimedRaceStop> {
+) -> Result<Option<(TimedState, Rational)>, TimedRaceStop> {
     let delays = system
         .admissible_delays(state)
         .map_err(TimedRaceStop::Timed)?;
@@ -419,13 +387,13 @@ fn time_locked(
         return Ok(None);
     }
     if !closed {
-        return Ok(Some(state.clone()));
+        return Ok(Some((state.clone(), zero())));
     }
     system
         .delay(state, upper)
         .map_err(TimedRaceStop::Timed)?
         .ok_or(TimedRaceStop::StateKey)
-        .map(Some)
+        .map(|locked| Some((locked, upper.clone())))
 }
 
 /// What one more race of an unbounded timed walk yields (FR-420 "Delay-weighted
@@ -463,7 +431,7 @@ pub fn advance_timed(
         return Ok(TimedAdvance::Race(race.steps));
     }
     match time_locked(system, state, None)? {
-        Some(locked) => Err(TimedSampleStop::TimeLockedSample {
+        Some((locked, _)) => Err(TimedSampleStop::TimeLockedSample {
             state: system
                 .state_key(&locked)
                 .map_err(|_| TimedRaceStop::StateKey)?,
@@ -481,9 +449,28 @@ impl TimedSample {
     ///
     /// As [`TimedTrace::through`], for a run whose stamps are not a trace.
     pub fn timed_trace(&self) -> Result<TimedTrace, TemporalRefusal> {
+        self.completion(&[])
+    }
+
+    /// The run's positions followed by stutter positions of its last state at
+    /// `stutters`, in ascending order: one completion of a dense idle tail
+    /// (FSpec FR-420 "Windows on an idle tail"), complete through the
+    /// window's end. With no stutters it is [`Self::timed_trace`].
+    ///
+    /// # Errors
+    ///
+    /// As [`TimedTrace::through`], for stamps that are not a trace.
+    pub fn completion(&self, stutters: &[&Rational]) -> Result<TimedTrace, TemporalRefusal> {
+        let stamps: Vec<Rational> = self
+            .run
+            .positions()
+            .iter()
+            .map(|position| position.stamp().clone())
+            .chain(stutters.iter().map(|stamp| (*stamp).clone()))
+            .collect();
         match &self.window_end {
-            Some(end) => TimedTrace::through(self.stamps.clone(), end.clone()),
-            None => TimedTrace::new(self.stamps.clone()),
+            Some(end) => TimedTrace::through(stamps, end.clone()),
+            None => TimedTrace::new(stamps),
         }
     }
 
@@ -517,20 +504,17 @@ pub fn step_rewards(
         .iter()
         .flat_map(|action| &action.draws)
         .find(|draw| draw.successors.iter().any(|(taken, _)| taken == transition))
-        .map(|draw| draw.rewards.clone())
+        .map(|draw| model.declared_rewards_of(transition.operation(), &draw.rewards))
         .ok_or_else(|| TimedRaceStop::StateKey.into())
 }
 
-/// One step of a tick subject from `state`: FR-408's scheduler draw and
-/// random parameters over the identities the clocks enable, the reached
-/// timed state and the time it advances. `None` at an idle tail.
-#[implements("FR-254-AC-6")]
-fn tick_step(
+/// The enabled actions of a tick subject at `state`, restricted to the
+/// identities its clocks enable (FSpec FR-420 "Tick subjects"), with the
+/// timed steps they take; `None` at an idle tail.
+pub(crate) fn tick_actions(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
-    workload: &Workload,
-    at: StepAt,
-) -> Result<Option<(SampledStep, TimedState, Rational)>, TimedSampleStop> {
+) -> Result<Option<TickActions>, TimedSampleStop> {
     let successors = system.steps(state).map_err(TimedRaceStop::Timed)?;
     let model = system.model_system();
     let mut actions = model
@@ -547,9 +531,31 @@ fn tick_step(
         }
     }
     actions.retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
-    if actions.is_empty() {
+    Ok((!actions.is_empty()).then_some((actions, successors)))
+}
+
+/// A tick subject's enabled actions at a state and the timed steps its
+/// clocks admit there.
+pub(crate) type TickActions = (
+    Vec<crate::simulation::model::Action>,
+    Vec<(GuardedStep, TimedState)>,
+);
+
+/// One step of a tick subject from `state`: FR-408's scheduler draw and
+/// random parameters over the identities the clocks enable, the enabled step
+/// taken, the reached timed state and the time it advances. `None` at an
+/// idle tail.
+#[implements("FR-254-AC-6")]
+fn tick_step(
+    system: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    workload: &Workload,
+    at: StepAt,
+) -> Result<Option<(SampledStep, GuardedStep, TimedState, Rational)>, TimedSampleStop> {
+    let Some((actions, successors)) = tick_actions(system, state)? else {
         return Ok(None);
-    }
+    };
+    let model = system.model_system();
     let key = system
         .state_key(state)
         .map_err(|_| TimedRaceStop::StateKey)?;
@@ -570,19 +576,22 @@ fn tick_step(
         transition: taken.transition,
         delay: Some(zero()),
         post_state,
-        choices: taken.choices,
+        draws: taken.draws,
         random: taken.random,
         probability: taken.probability,
         rewards: taken.rewards,
     };
-    Ok(Some((sampled, next, advance)))
+    Ok(Some((sampled, step, next, advance)))
 }
 
 struct Candidate {
     step: GuardedStep,
     delay: Rational,
     delay_probability: Rational,
-    choices: Vec<u32>,
+    /// The delay draw's choice index, or `None` where it drew nothing.
+    choice: Option<u32>,
+    /// The tie-break draws that placed it, filled in tie order.
+    ties: Vec<Draw>,
 }
 
 /// Sample and take the race at `state` (FR-253 SD-3, FR-254 SS-2).
@@ -590,6 +599,7 @@ struct Candidate {
 /// Delays draw independently at consecutive choice indices. The workload
 /// orders ties by weighted operation, then uniformly among that operation's
 /// identities, without replacement.
+#[implements("FR-254-AC-10")]
 pub fn sample_timed_race(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
@@ -645,13 +655,14 @@ pub fn sample_timed_race(
                 });
             }
         };
-        let choices = if drawn.consumed_choice {
+        let drew = if drawn.consumed_choice {
             let selected = choice;
             choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
-            vec![selected]
+            Some(selected)
         } else {
-            Vec::new()
+            None
         };
+        let choices = drew.into_iter().collect();
         let TimedDelayDraw {
             delay, probability, ..
         } = drawn;
@@ -659,7 +670,8 @@ pub fn sample_timed_race(
             step: window.transition,
             delay: delay.clone(),
             delay_probability: probability.clone(),
-            choices: choices.clone(),
+            choice: drew,
+            ties: Vec::new(),
         };
         stochastic_draws.push(TimedRaceDraw {
             transition: candidate.step.transition().clone(),
@@ -696,6 +708,18 @@ pub fn sample_timed_race(
         });
     }
     let delay_mass = candidates_probability(&candidates);
+    // Every racer's delay draw, in the order the draws were made: the race's
+    // first step consumed them all, the losers' included (FSpec FR-410).
+    let mut pending: Vec<Draw> = candidates
+        .iter()
+        .map(|candidate| Draw {
+            choice: candidate.choice,
+            value: DrawValue::Delay {
+                identity: candidate.step.transition().clone(),
+                delay: candidate.delay.clone(),
+            },
+        })
+        .collect();
     let least = candidates
         .iter()
         .map(|candidate| &candidate.delay)
@@ -756,15 +780,30 @@ pub fn sample_timed_race(
         );
         let mut candidate = tied.remove(index);
         if selected.consumed {
-            candidate.choices.push(choice);
+            candidate.ties.push(Draw {
+                choice: Some(choice),
+                value: DrawValue::Item {
+                    selected: u32::try_from(selected.index)
+                        .map_err(|_| TimedRaceStop::DrawRange)?,
+                },
+            });
             choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
         }
         if identities.len() > 1 {
-            candidate.choices.push(choice);
+            candidate.ties.push(Draw {
+                choice: Some(choice),
+                value: DrawValue::Item {
+                    selected: u32::try_from(identity_index)
+                        .map_err(|_| TimedRaceStop::DrawRange)?,
+                },
+            });
             choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
         }
         let _ = operation;
         ordered.push(candidate);
+    }
+    for candidate in &mut ordered {
+        pending.append(&mut candidate.ties);
     }
     let mut current = state.clone();
     let mut steps = Vec::new();
@@ -800,7 +839,9 @@ pub fn sample_timed_race(
             delay: if index == 0 { delay.clone() } else { zero() },
             state: reached.clone(),
             probability: factor,
-            choices: candidate.choices,
+            // The race's draws go on the first step it takes.
+            draws: std::mem::take(&mut pending),
+            guarded: candidate.step,
         });
         current = reached;
     }
@@ -835,7 +876,7 @@ fn choose(weights: &[Rational], at: ChoicePoint) -> Result<Chosen, TimedRaceStop
     })
 }
 
-fn workload_weight(
+pub(crate) fn workload_weight(
     system: &TimedSystem<'_, '_>,
     workload: &Workload,
     operation: &str,

@@ -41,7 +41,9 @@ pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
+mod region_key;
 mod timed_axes;
+pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
 
 /// A complete canonical product-state key, encoded by the checker.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -200,6 +202,9 @@ pub enum DigitalTail {
     IdleReady,
     /// A selected idle tail after a positive delay.
     IdleDelayed,
+    /// A tail-entry state of a region product (FR-196 "Idle tail"): decided,
+    /// valued from its key alone, with no successor.
+    IdleEntry,
 }
 
 impl DigitalTail {
@@ -208,6 +213,7 @@ impl DigitalTail {
             Self::Running => "running",
             Self::IdleReady => "idle-ready",
             Self::IdleDelayed => "idle-delayed",
+            Self::IdleEntry => "idle-entry",
         }
     }
 }
@@ -230,69 +236,6 @@ pub struct DigitalDeadlineKey {
     pub limit: u64,
     /// The current non-resetting deadline clock value.
     pub elapsed: u64,
-}
-
-/// One timed clock in a region or boundary-region product key.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RegionClockKey {
-    /// The checked declaring type, field and receiver tuple.
-    pub identity: Value,
-    /// The clock value in refined integer units.
-    pub value: u64,
-    /// The checker-derived saturation cap in refined integer units.
-    pub cap: u64,
-}
-
-/// The deadline clock in a region or boundary-region product key.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RegionDeadlineKey {
-    /// The deadline bound in refined integer units.
-    pub limit: u64,
-    /// The elapsed deadline value in refined integer units.
-    pub elapsed: u64,
-}
-
-/// Whether a region key names an interior valuation or its boundary corner.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RegionKeyKind {
-    /// The state is a canonical clock region.
-    Region,
-    /// The state is a corner of the region closure for elapsed-time evidence.
-    BoundaryRegion,
-}
-
-/// The checked semantic components used to encode one region ProductKey.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RegionProductKeyInput {
-    /// The checked claim's `over` binding, or `None` when there is no binding.
-    pub binding: Option<Value>,
-    /// The complete non-clock simulation-state form.
-    pub discrete: Value,
-    /// FR-196's closed time-unit form.
-    pub unit: Value,
-    /// The unrefined canonical time scale.
-    pub scale: u64,
-    /// The region representative's subdivision count.
-    pub subdivisions: u64,
-    /// Every admitted clock with its checked identity and refined value/cap.
-    pub clocks: Vec<RegionClockKey>,
-    /// The timed deadline clock, when the checked claim has a deadline.
-    pub deadline: Option<RegionDeadlineKey>,
-    /// TS-5 tail control for the state.
-    pub tail: DigitalTail,
-    /// The checked claim's monitor state, or `None` when it has no monitor.
-    pub monitor: Option<Value>,
-    /// The checked claim's exact measure accumulator, if present.
-    pub accumulator: Option<Value>,
-    /// The actual pending draw control, if present.
-    pub pending: Option<Value>,
-    /// An elapsed-time measure clock: its window and its value, `None` before
-    /// activation (FR-920). Exclusive with `deadline`.
-    pub elapsed: Option<(u64, Option<u64>)>,
-    /// Region encoding kind.
-    pub kind: RegionKeyKind,
-    /// The corner coordinates in clock-entry order, including the deadline.
-    pub corner: Option<Vec<String>>,
 }
 
 /// The checked semantic components used to encode one digital ProductKey.
@@ -416,195 +359,6 @@ pub fn digital_probability_product_key(
             tail.tag()
         ]
     ]);
-    let product = json!([
-        "filament.probability-product-key/v1",
-        binding,
-        null,
-        null,
-        model,
-        monitor,
-        accumulator,
-        pending
-    ]);
-    canonical_json(&product).map(ProbabilityProductKey)
-}
-
-/// Encode the FR-920 canonical ProductKey for a region or boundary-region state.
-pub fn region_probability_product_key(
-    input: RegionProductKeyInput,
-) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
-    let RegionProductKeyInput {
-        binding,
-        discrete,
-        unit,
-        scale,
-        subdivisions,
-        clocks,
-        deadline,
-        tail,
-        monitor,
-        accumulator,
-        pending,
-        elapsed,
-        kind,
-        corner,
-    } = input;
-    if scale == 0
-        || subdivisions < 2
-        || (deadline.is_some() && elapsed.is_some())
-        || (elapsed.is_some() && kind != RegionKeyKind::Region)
-    {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-    }
-    let mut keyed_clocks = clocks
-        .into_iter()
-        .map(|clock| {
-            if clock
-                .identity
-                .as_array()
-                .is_none_or(|parts| parts.len() != 3)
-                || clock.value > clock.cap
-            {
-                return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-            }
-            let identity_bytes = canonical_json(&clock.identity)?;
-            Ok((identity_bytes, clock.identity, clock.value, clock.cap))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    keyed_clocks.sort_by(|left, right| left.0.cmp(&right.0));
-    if keyed_clocks.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-    }
-    let clock_count = keyed_clocks.len();
-    let deadline_values = match deadline {
-        Some(deadline)
-            if deadline
-                .limit
-                .checked_add(subdivisions)
-                .is_some_and(|cap| deadline.elapsed <= cap) =>
-        {
-            Some((deadline.limit, deadline.elapsed))
-        }
-        Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
-        None => None,
-    };
-    // FR-920: an elapsed measure clock, `null` before activation.
-    let measure_values = match elapsed {
-        Some((limit, value))
-            if value.is_none_or(|value| {
-                limit
-                    .checked_add(subdivisions)
-                    .is_some_and(|cap| value <= cap)
-            }) =>
-        {
-            Some((limit, value))
-        }
-        Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
-        None => None,
-    };
-    let mut fractions = keyed_clocks
-        .iter()
-        .filter_map(|(_, _, value, cap)| {
-            (*value < *cap)
-                .then_some(*value % subdivisions)
-                .filter(|fraction| *fraction > 0)
-        })
-        .collect::<BTreeSet<_>>();
-    if let Some((limit, elapsed)) = deadline_values {
-        if elapsed < limit.saturating_add(subdivisions) {
-            let fraction = elapsed % subdivisions;
-            if fraction > 0 {
-                fractions.insert(fraction);
-            }
-        }
-    }
-    if let Some((limit, Some(elapsed))) = measure_values {
-        if elapsed < limit.saturating_add(subdivisions) {
-            let fraction = elapsed % subdivisions;
-            if fraction > 0 {
-                fractions.insert(fraction);
-            }
-        }
-    }
-    let fraction_rank = |value: u64, cap: u64| -> String {
-        if value >= cap {
-            return "0".to_owned();
-        }
-        let fraction = value % subdivisions;
-        if fraction == 0 {
-            return "0".to_owned();
-        }
-        fractions
-            .iter()
-            .position(|candidate| *candidate == fraction)
-            .and_then(|position| u64::try_from(position + 1).ok())
-            .map(|rank| rank.to_string())
-            .unwrap_or_else(|| "0".to_owned())
-    };
-    let clocks = keyed_clocks
-        .into_iter()
-        .map(|(_, identity, value, cap)| {
-            json!([
-                identity,
-                if value >= cap {
-                    value.div_ceil(subdivisions)
-                } else {
-                    value / subdivisions
-                }
-                .to_string(),
-                cap.div_ceil(subdivisions).to_string(),
-                fraction_rank(value, cap)
-            ])
-        })
-        .collect::<Vec<_>>();
-    let deadline = match deadline_values {
-        Some((limit, elapsed)) => json!([
-            "deadline",
-            (limit / subdivisions).to_string(),
-            (elapsed / subdivisions).to_string(),
-            fraction_rank(elapsed, limit.saturating_add(subdivisions))
-        ]),
-        None => match measure_values {
-            Some((limit, value)) => json!([
-                "elapsed",
-                (limit / subdivisions).to_string(),
-                value.map(|value| (value / subdivisions).to_string()),
-                value.map_or_else(
-                    || "0".to_owned(),
-                    |value| fraction_rank(value, limit.saturating_add(subdivisions))
-                )
-            ]),
-            None => Value::Null,
-        },
-    };
-    let tag = match kind {
-        RegionKeyKind::Region => "region",
-        RegionKeyKind::BoundaryRegion => "boundary-region",
-    };
-    let mut model = vec![
-        Value::String("filament.simulation.state-key/v1".to_owned()),
-        json!([
-            tag,
-            discrete,
-            unit,
-            scale.to_string(),
-            clocks,
-            deadline,
-            tail.tag()
-        ]),
-    ];
-    if kind == RegionKeyKind::BoundaryRegion {
-        let corner = corner.ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
-        if corner.len() != clock_count + usize::from(deadline_values.is_some()) {
-            return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-        }
-        model[1]
-            .as_array_mut()
-            .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?
-            .push(json!(corner));
-    } else if corner.is_some() {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-    }
     let product = json!([
         "filament.probability-product-key/v1",
         binding,
@@ -2022,6 +1776,193 @@ fn misplaced_kind() -> ExactProbabilityCertificateCheck {
     })
 }
 
+/// FR-204 "Zero-delay cycles": the value of the end component `members`
+/// with an exit, its best exit for `objective` over the certified `values`.
+/// Each member choice leaving the component is one exit, valued
+/// `outside / (1 - internal)`: the mass it puts on the component's states is
+/// re-drawn until it leaves. A component with no exit values 0. `Err(key)` is
+/// the member at which a choice is not a distribution over valued states, an
+/// `InequalityFails` locus. This is the one checker function for the rule.
+fn component_exit_value(
+    graph: &CheckerGraph,
+    members: &[ProbabilityProductKey],
+    values: &BTreeMap<ProbabilityProductKey, Rational>,
+    objective: ProbabilityObjective,
+    cancel: &Cancel,
+) -> Result<Result<Rational, ProbabilityProductKey>, ExactProbabilityGraphError> {
+    poll_cancel(cancel)?;
+    let zero = rational(0);
+    let one = rational(1);
+    let member_set = members.iter().collect::<BTreeSet<_>>();
+    let mut exit_values = Vec::new();
+    for key in members {
+        let Some(state) = graph.states.get(key) else {
+            return Ok(Err(key.clone()));
+        };
+        for choice in &state.choices {
+            poll_cancel(cancel)?;
+            let mut mass = zero.clone();
+            let mut internal = zero.clone();
+            let mut outside = zero.clone();
+            for edge in choice {
+                poll_cancel(cancel)?;
+                if edge.probability < zero {
+                    return Ok(Err(key.clone()));
+                }
+                if edge.probability == zero {
+                    continue;
+                }
+                let Some(successor) = values.get(&edge.target) else {
+                    return Ok(Err(key.clone()));
+                };
+                mass = mass.add(&edge.probability);
+                if member_set.contains(&edge.target) {
+                    internal = internal.add(&edge.probability);
+                } else {
+                    outside = outside.add(&edge.probability.mul(successor));
+                }
+            }
+            if mass != one {
+                return Ok(Err(key.clone()));
+            }
+            let denominator = one.sub(&internal);
+            if !denominator.is_zero() {
+                if let Some(value) = outside.div(&denominator) {
+                    exit_values.push(value);
+                }
+            }
+        }
+    }
+    let best = match objective {
+        ProbabilityObjective::Minimum => exit_values.into_iter().min(),
+        ProbabilityObjective::Maximum => exit_values.into_iter().max(),
+        ProbabilityObjective::Workload
+        | ProbabilityObjective::WorkloadMinimum
+        | ProbabilityObjective::WorkloadMaximum => {
+            return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
+        }
+    };
+    Ok(Ok(best.unwrap_or(zero)))
+}
+
+/// FR-921 item 5's stopping check: whether every scheduler reaches a
+/// terminal state with probability 1 once each end component in
+/// `components` is taken as one state whose choices are its members' exits.
+/// It computes the least set `F` that holds every terminal state and every
+/// state each of whose choices has an edge of positive probability into `F`,
+/// with one counter per state and one flag per choice, and returns the first
+/// state in key order outside `F`, or `None` when `F` is every state. With
+/// `F` every state, from any state some path of at most one step per state
+/// reaches a terminal state under any choices, so a terminal state is reached
+/// almost surely and Bellman optimality has one fixed point. A member choice
+/// whose positive edges all stay in its component is no exit and is dropped;
+/// a component without an exit, and a non-terminal state without a choice,
+/// stays outside `F`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "its caller, the every-scheduler window check, is not built yet"
+    )
+)]
+fn stops_for_every_scheduler(
+    graph: &CheckerGraph,
+    components: &[Vec<ProbabilityProductKey>],
+    cancel: &Cancel,
+) -> Result<Option<ProbabilityProductKey>, ExactProbabilityGraphError> {
+    let zero = rational(0);
+    let keys: Vec<&ProbabilityProductKey> = graph.states.keys().collect();
+    let index: BTreeMap<&ProbabilityProductKey, usize> = keys
+        .iter()
+        .enumerate()
+        .map(|(at, key)| (*key, at))
+        .collect();
+    // Each state's node: its component's, or its own.
+    let mut node = (0..keys.len()).collect::<Vec<_>>();
+    for members in components {
+        let Some(first) = members.first().and_then(|key| index.get(key)) else {
+            continue;
+        };
+        for key in members {
+            let at = *index
+                .get(key)
+                .ok_or(ExactProbabilityGraphError::MissingSuccessor)?;
+            node[at] = *first;
+        }
+    }
+    let mut in_component = vec![false; keys.len()];
+    for members in components {
+        for key in members {
+            if let Some(at) = index.get(key) {
+                in_component[*at] = true;
+            }
+        }
+    }
+    // The quotient's choices: (node, the targets' nodes it reaches).
+    let mut choice_node = Vec::new();
+    let mut open = vec![0_usize; keys.len()];
+    let mut entering: Vec<Vec<usize>> = vec![Vec::new(); keys.len()];
+    let mut in_f = vec![false; keys.len()];
+    let mut ready = Vec::new();
+    for (at, key) in keys.iter().enumerate() {
+        poll_cancel(cancel)?;
+        let state = &graph.states[*key];
+        let from = node[at];
+        if state.terminal.is_some() {
+            if !in_f[from] {
+                in_f[from] = true;
+                ready.push(from);
+            }
+            continue;
+        }
+        for choice in &state.choices {
+            let mut targets = Vec::new();
+            for edge in choice {
+                poll_cancel(cancel)?;
+                if edge.probability <= zero {
+                    continue;
+                }
+                let target = node[*index
+                    .get(&edge.target)
+                    .ok_or(ExactProbabilityGraphError::MissingSuccessor)?];
+                if !(in_component[at] && target == from) {
+                    targets.push(target);
+                }
+            }
+            if in_component[at] && targets.is_empty() {
+                continue;
+            }
+            let id = choice_node.len();
+            choice_node.push(from);
+            open[from] += 1;
+            for target in targets {
+                entering[target].push(id);
+            }
+        }
+    }
+    let mut hit = vec![false; choice_node.len()];
+    while let Some(reached) = ready.pop() {
+        poll_cancel(cancel)?;
+        for &id in &entering[reached] {
+            if hit[id] {
+                continue;
+            }
+            hit[id] = true;
+            let from = choice_node[id];
+            open[from] -= 1;
+            if open[from] == 0 && !in_f[from] {
+                in_f[from] = true;
+                ready.push(from);
+            }
+        }
+    }
+    Ok(keys
+        .iter()
+        .enumerate()
+        .find(|(at, _)| !in_f[node[*at]])
+        .map(|(_, key)| (*key).clone()))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_reachability_values(
     graph: &CheckerGraph,
@@ -2061,69 +2002,12 @@ fn check_reachability_values(
         }
     }
     for members in &components {
-        poll_cancel(cancel)?;
-        let member_set = members.iter().cloned().collect::<BTreeSet<_>>();
-        let mut exit_values = Vec::new();
-        for key in members {
-            let Some(state) = graph.states.get(key) else {
-                return Ok(rejected(
-                    ProbabilityCertificateRule::InequalityFails,
-                    key.clone(),
-                ));
-            };
-            for choice in &state.choices {
-                poll_cancel(cancel)?;
-                let mut mass = zero.clone();
-                let mut internal = zero.clone();
-                let mut outside = zero.clone();
-                for edge in choice {
-                    poll_cancel(cancel)?;
-                    if edge.probability < zero {
-                        return Ok(rejected(
-                            ProbabilityCertificateRule::InequalityFails,
-                            key.clone(),
-                        ));
-                    }
-                    if edge.probability == zero {
-                        continue;
-                    }
-                    let Some(successor) = values.get(&edge.target) else {
-                        return Ok(rejected(
-                            ProbabilityCertificateRule::InequalityFails,
-                            key.clone(),
-                        ));
-                    };
-                    mass = mass.add(&edge.probability);
-                    if member_set.contains(&edge.target) {
-                        internal = internal.add(&edge.probability);
-                    } else {
-                        outside = outside.add(&edge.probability.mul(successor));
-                    }
-                }
-                if mass != one {
-                    return Ok(rejected(
-                        ProbabilityCertificateRule::InequalityFails,
-                        key.clone(),
-                    ));
-                }
-                let denominator = one.sub(&internal);
-                if !denominator.is_zero() {
-                    if let Some(value) = outside.div(&denominator) {
-                        exit_values.push(value);
-                    }
-                }
+        let actual = match component_exit_value(graph, members, &values, objective, cancel)? {
+            Ok(actual) => actual,
+            Err(key) => {
+                return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
             }
-        }
-        let actual = match objective {
-            ProbabilityObjective::Minimum => exit_values.into_iter().min(),
-            ProbabilityObjective::Maximum => exit_values.into_iter().max(),
-            ProbabilityObjective::Workload
-            | ProbabilityObjective::WorkloadMinimum
-            | ProbabilityObjective::WorkloadMaximum => {
-                return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
-            }
-        }
-        .unwrap_or_else(|| zero.clone());
+        };
         for key in members {
             if !values
                 .get(key)
@@ -3120,6 +3004,40 @@ mod tests {
         ));
     }
 
+    /// FR-920 "Keys" by hand: a digital key outside a tie decision state is
+    /// FR-196's eight-member key with `pending` `null`, byte for byte; the
+    /// tie decision state's `pending` alternative leaves it unchanged.
+    #[trace("FR-196-AC-6")]
+    #[test]
+    fn a_digital_key_without_a_tie_keeps_its_bytes() {
+        let key = digital_probability_product_key(DigitalProductKeyInput {
+            binding: None,
+            discrete: json!([]),
+            unit: json!("second"),
+            scale: 1,
+            clocks: Vec::new(),
+            deadline: Some(DigitalDeadlineKey {
+                limit: 2,
+                elapsed: 0,
+            }),
+            tail: DigitalTail::Running,
+            monitor: Some(json!(["deadline", "eventually", "pending"])),
+            accumulator: None,
+            pending: None,
+            elapsed: None,
+        })
+        .expect("a valid digital key");
+        assert_eq!(
+            std::str::from_utf8(key.as_bytes()).expect("JCS text"),
+            concat!(
+                r#"["filament.probability-product-key/v1",null,null,null,"#,
+                r#"["filament.simulation.state-key/v1",["digital",[],"second","1",[],"#,
+                r#"["deadline","2","0"],"running"]],"#,
+                r#"["deadline","eventually","pending"],null,null]"#
+            )
+        );
+    }
+
     #[test]
     fn checker_mec_progress_uses_the_checked_deadline_clock() {
         let key = |elapsed| {
@@ -3222,55 +3140,6 @@ mod tests {
                 },
             ],
         }
-    }
-
-    #[trace("FSpec-FR-752-AC-1")]
-    #[test]
-    fn region_key_separates_largest_constant_from_saturated_clock() {
-        let key_at_constant = region_probability_product_key(RegionProductKeyInput {
-            binding: None,
-            discrete: json!("model"),
-            unit: json!("unit"),
-            scale: 1,
-            subdivisions: 3,
-            clocks: vec![RegionClockKey {
-                identity: json!(["type", "clock", "receiver"]),
-                value: 6,
-                cap: 7,
-            }],
-            deadline: None,
-            tail: DigitalTail::Running,
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            elapsed: None,
-            kind: RegionKeyKind::Region,
-            corner: None,
-        })
-        .expect("the exact largest constant encodes");
-        let key_saturated = region_probability_product_key(RegionProductKeyInput {
-            binding: None,
-            discrete: json!("model"),
-            unit: json!("unit"),
-            scale: 1,
-            subdivisions: 3,
-            clocks: vec![RegionClockKey {
-                identity: json!(["type", "clock", "receiver"]),
-                value: 7,
-                cap: 7,
-            }],
-            deadline: None,
-            tail: DigitalTail::Running,
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            elapsed: None,
-            kind: RegionKeyKind::Region,
-            corner: None,
-        })
-        .expect("the saturated clock encodes");
-
-        assert_ne!(key_at_constant, key_saturated);
     }
 
     #[trace("TC-636")]
@@ -3705,52 +3574,6 @@ mod tests {
         }
     }
 
-    #[trace("FR-920-AC-1")]
-    #[test]
-    fn region_elapsed_key_encodes_the_measure_clock_with_its_fraction() {
-        let key = |elapsed, kind| {
-            region_probability_product_key(RegionProductKeyInput {
-                binding: None,
-                discrete: json!([]),
-                unit: json!(["unit", "second"]),
-                scale: 1,
-                subdivisions: 3,
-                clocks: Vec::new(),
-                deadline: None,
-                tail: DigitalTail::Running,
-                monitor: Some(json!(["measure", null, "active"])),
-                accumulator: None,
-                pending: None,
-                elapsed,
-                kind,
-                corner: None,
-            })
-        };
-        let text = |key: Result<ProbabilityProductKey, _>| {
-            String::from_utf8_lossy(key.expect("encodes").as_bytes()).into_owned()
-        };
-        // W = 2 units of 3 subdivisions; a clock at 4/3 has unit part 1 and a
-        // first fraction rank, the inactive clock is null with rank 0.
-        assert!(text(key(Some((6, Some(4))), RegionKeyKind::Region))
-            .contains(r#"["elapsed","2","1","1"]"#));
-        assert!(text(key(Some((6, None)), RegionKeyKind::Region))
-            .contains(r#"["elapsed","2",null,"0"]"#));
-        assert_ne!(
-            text(key(Some((6, Some(3))), RegionKeyKind::Region)),
-            text(key(Some((6, Some(4))), RegionKeyKind::Region)),
-            "a whole clock differs from a fractional one"
-        );
-        assert_eq!(
-            key(Some((6, Some(10))), RegionKeyKind::Region),
-            Err(ExactProbabilityGraphError::InvalidDigitalKey),
-            "the clock is capped at W + 1"
-        );
-        assert_eq!(
-            key(Some((6, Some(0))), RegionKeyKind::BoundaryRegion),
-            Err(ExactProbabilityGraphError::InvalidDigitalKey)
-        );
-    }
-
     #[trace("FR-196-AC-6")]
     #[test]
     fn digital_product_key_rejects_invalid_scale_clock_and_deadline_values() {
@@ -3803,6 +3626,182 @@ mod tests {
                 })
             ),
             Err(ExactProbabilityGraphError::InvalidDigitalKey)
+        );
+    }
+
+    /// A hand-built graph over the states `0..` with the given choices; a
+    /// state with no choice listed is terminal (`1` accepts, others reject).
+    fn hand_graph(choices: &[(u8, Vec<Vec<ProbabilityEdge>>)], terminals: &[u8]) -> CheckerGraph {
+        let mut states = BTreeMap::new();
+        for (state, state_choices) in choices {
+            states.insert(
+                key(*state),
+                CheckerState {
+                    terminal: None,
+                    choices: state_choices.clone(),
+                },
+            );
+        }
+        for state in terminals {
+            states.insert(
+                key(*state),
+                CheckerState {
+                    terminal: Some(*state == 1),
+                    choices: Vec::new(),
+                },
+            );
+        }
+        CheckerGraph {
+            initial: key(0),
+            states,
+            scheduler_actions: Default::default(),
+            actions_by_state: None,
+        }
+    }
+
+    /// FR-921 item 5 by hand: `0 -> 1` with probability 1 reaches the
+    /// terminal `1` under every choice; a leaky self-loop `0 -> {0: 1/2,
+    /// 1: 1/2}` reaches it with probability `sum (1/2)^k = 1` too.
+    #[trace("TC-2490", "FR-921-AC-14")]
+    #[test]
+    fn a_chain_and_a_leaky_loop_stop_for_every_scheduler() {
+        let chain = hand_graph(&[(0, vec![vec![edge(1, 1, 1)]])], &[1]);
+        assert_eq!(
+            stops_for_every_scheduler(&chain, &[], &Cancel::new()),
+            Ok(None)
+        );
+        let leaky = hand_graph(&[(0, vec![vec![edge(0, 1, 2), edge(1, 1, 2)]])], &[1]);
+        assert_eq!(
+            stops_for_every_scheduler(&leaky, &[], &Cancel::new()),
+            Ok(None)
+        );
+    }
+
+    /// FR-921-AC-10 by hand: state 0 offers `0 -> 1` and a self-loop that
+    /// takes time (no component holds it). A scheduler that always loops
+    /// never stops, so 0 lies outside `F` and the check names it; its only
+    /// choice being the loop names it too.
+    #[trace("TC-2490", "FR-921-AC-14")]
+    #[test]
+    fn a_positive_time_self_loop_does_not_stop() {
+        let choosing = hand_graph(&[(0, vec![vec![edge(1, 1, 1)], vec![edge(0, 1, 1)]])], &[1]);
+        assert_eq!(
+            stops_for_every_scheduler(&choosing, &[], &Cancel::new()),
+            Ok(Some(key(0)))
+        );
+        let only = hand_graph(
+            &[
+                (0, vec![vec![edge(0, 1, 1)]]),
+                (3, vec![vec![edge(1, 1, 1)]]),
+            ],
+            &[1],
+        );
+        assert_eq!(
+            stops_for_every_scheduler(&only, &[], &Cancel::new()),
+            Ok(Some(key(0)))
+        );
+    }
+
+    /// FR-921-AC-10 by hand: the zero-time component `{0, 2}` (`0 -> 2`,
+    /// `2 -> 0`, and the exit `2 -> {0: 1/2, 1: 1/2}`) stops once taken as
+    /// one state whose one choice is that exit, which reaches the terminal
+    /// `1` with positive probability; on the raw graph the internal choices
+    /// leave 0 and 2 outside `F`. A component whose members have no exit
+    /// stays outside `F`.
+    #[trace("TC-2490", "FR-921-AC-14")]
+    #[test]
+    fn a_zero_time_component_with_an_exit_stops_only_collapsed() {
+        let graph = hand_graph(
+            &[
+                (0, vec![vec![edge(2, 1, 1)]]),
+                (
+                    2,
+                    vec![vec![edge(0, 1, 1)], vec![edge(0, 1, 2), edge(1, 1, 2)]],
+                ),
+            ],
+            &[1],
+        );
+        let component = vec![vec![key(0), key(2)]];
+        assert_eq!(
+            stops_for_every_scheduler(&graph, &component, &Cancel::new()),
+            Ok(None)
+        );
+        assert_eq!(
+            stops_for_every_scheduler(&graph, &[], &Cancel::new()),
+            Ok(Some(key(0)))
+        );
+        let closed = hand_graph(
+            &[
+                (0, vec![vec![edge(2, 1, 1)]]),
+                (2, vec![vec![edge(0, 1, 1)]]),
+            ],
+            &[1],
+        );
+        assert_eq!(
+            stops_for_every_scheduler(&closed, &component, &Cancel::new()),
+            Ok(Some(key(0)))
+        );
+    }
+
+    /// FR-204 "Zero-delay cycles" by hand: the component `{0}` with the
+    /// internal loop `0 -> 0`, the exits `0 -> 1` (value 1) and `0 -> 2`
+    /// (value 0), and the leaky exit `0 -> {0: 1/2, 1: 1/2}`, whose exit
+    /// value is `(1/2 * 1) / (1 - 1/2) = 1`. The best exit is 1 for the
+    /// maximum and 0 for the minimum; a choice of mass `1/2` is rejected at
+    /// its member.
+    #[trace("TC-2490", "FR-921-AC-15")]
+    #[test]
+    fn a_component_is_valued_at_its_best_exit() {
+        let graph = hand_graph(
+            &[(
+                0,
+                vec![
+                    vec![edge(0, 1, 1)],
+                    vec![edge(1, 1, 1)],
+                    vec![edge(2, 1, 1)],
+                    vec![edge(0, 1, 2), edge(1, 1, 2)],
+                ],
+            )],
+            &[1, 2],
+        );
+        let values: BTreeMap<_, _> = [
+            (key(0), rational(0)),
+            (key(1), rational(1)),
+            (key(2), rational(0)),
+        ]
+        .into_iter()
+        .collect();
+        let members = [key(0)];
+        assert_eq!(
+            component_exit_value(
+                &graph,
+                &members,
+                &values,
+                ProbabilityObjective::Maximum,
+                &Cancel::new()
+            ),
+            Ok(Ok(rational(1)))
+        );
+        assert_eq!(
+            component_exit_value(
+                &graph,
+                &members,
+                &values,
+                ProbabilityObjective::Minimum,
+                &Cancel::new()
+            ),
+            Ok(Ok(rational(0)))
+        );
+        let short = hand_graph(&[(0, vec![vec![edge(1, 1, 2)]])], &[1]);
+        assert_eq!(
+            component_exit_value(
+                &short,
+                &members,
+                &values,
+                ProbabilityObjective::Maximum,
+                &Cancel::new()
+            ),
+            Ok(Err(key(0)))
         );
     }
 }

@@ -9,6 +9,10 @@ use std::path::Path;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+#[path = "../../../tests/support/catalog_bound_mutations.rs"]
+mod catalog_bound_mutations;
+use catalog_bound_mutations::catalog_refusal_cases;
+
 const FLOOR_HALF: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
      profile d = \"filament.value.integer-division.floor/v1\";\n\
@@ -123,6 +127,177 @@ fn a_package_only_call_runs_under_the_recorded_law_without_source() {
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["stage"], "request", "{value}");
     names(&value, "program");
+}
+
+/// FR-110-AC-16: analyze package admission uses the request catalog when it
+/// validates the handoff package's lock selections.
+#[test]
+#[trace("FR-110-AC-16", "TC-3217")]
+fn package_analyze_rejects_an_unknown_law_at_its_lock_row() {
+    let directory = tempfile::tempdir().unwrap();
+    compile(directory.path(), FLOOR_HALF);
+    let path = directory.path().join("handoff/checked-package.json");
+    let mut package: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let original = package.clone();
+    let selections = package["lock"]["definition_selections"]
+        .as_array_mut()
+        .expect("definition selections");
+    let (index, row) = selections
+        .iter_mut()
+        .enumerate()
+        .find(|(_, row)| {
+            row["identity"] == fsl_replay::DefinitionRole::IntegerDivisionFloor.identity()
+        })
+        .expect("floor law row");
+    row["identity"] = "filament.value.integer-division.ceiling/v1".into();
+    std::fs::write(&path, serde_json::to_vec(&package).unwrap()).unwrap();
+    let request_path = directory.path().join("analyze.json");
+    std::fs::write(
+        &request_path,
+        serde_json::to_vec(&json!({"format": "native-analyze/1", "request": {
+            "models": [], "documents": [], "package": {"directory": "handoff"},
+            "items": []
+        }}))
+        .unwrap(),
+    )
+    .unwrap();
+
+    std::fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
+    fsl_command::command::analyze(
+        &request_path,
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("unchanged floor package admits on the analyze route");
+    std::fs::write(&path, serde_json::to_vec(&package).unwrap()).unwrap();
+
+    let error = fsl_command::command::analyze(
+        &request_path,
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("unknown package law must be refused before item settlement");
+    assert_eq!(error.category().exit_code(), 20);
+    let refusal = error.value().expect("a refusal document");
+    assert_eq!(refusal["code"], "unknown_profile", "{refusal}");
+    assert_eq!(refusal["cause"], "unsupported-selection", "{refusal}");
+    assert_eq!(
+        refusal["details"]["path"],
+        format!("/lock/definition_selections/{index}"),
+        "{refusal}"
+    );
+    for case in catalog_refusal_cases(&original, index) {
+        std::fs::write(&path, serde_json::to_vec(&case.package).unwrap()).unwrap();
+        let error = fsl_command::command::analyze(
+            &request_path,
+            &crate::negotiation::Fr290,
+            &filament_exact::Cancel::new(),
+        )
+        .expect_err("mutated law row must be refused before item settlement");
+        assert_eq!(error.category().exit_code(), 20);
+        let refusal = error.value().expect("a refusal document");
+        assert_eq!(refusal["code"], case.code, "{refusal}");
+        assert_eq!(refusal["cause"], case.cause, "{refusal}");
+        let path = refusal["details"]["path"].as_str().expect("refusal path");
+        assert!(
+            path.ends_with(&case.path),
+            "expected {} in {path}",
+            case.path
+        );
+    }
+}
+
+/// FR-110-AC-16: file and handoff package execution use the supplied
+/// definition catalog when validating the lock, preserving the offending row.
+#[test]
+#[trace("FR-110-AC-16", "TC-3217")]
+fn package_run_rejects_an_unknown_law_at_its_lock_row() {
+    let directory = tempfile::tempdir().unwrap();
+    compile(directory.path(), FLOOR_HALF);
+    let path = directory.path().join("package.json");
+    let mut package: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let original = package.clone();
+    for package in [
+        json!({"file": "package.json"}),
+        json!({"directory": "handoff"}),
+    ] {
+        let (exit, value) = run(
+            directory.path(),
+            json!({"models": [], "package": package,
+                "call": {"function": "half", "arguments": []}}),
+        );
+        assert_eq!(exit, 0, "unchanged floor package must admit: {value}");
+    }
+    let selections = package["lock"]["definition_selections"]
+        .as_array_mut()
+        .expect("definition selections");
+    let (index, row) = selections
+        .iter_mut()
+        .enumerate()
+        .find(|(_, row)| {
+            row["identity"] == fsl_replay::DefinitionRole::IntegerDivisionFloor.identity()
+        })
+        .expect("floor law row");
+    row["identity"] = "filament.value.integer-division.ceiling/v1".into();
+    let mutated = serde_json::to_vec(&package).unwrap();
+    std::fs::write(&path, &mutated).unwrap();
+    std::fs::write(
+        directory.path().join("handoff/checked-package.json"),
+        &mutated,
+    )
+    .unwrap();
+
+    for (package, path_prefix) in [
+        (json!({"file": "package.json"}), "/request/package"),
+        (json!({"directory": "handoff"}), ""),
+    ] {
+        let (exit, refusal) = run(
+            directory.path(),
+            json!({"models": [], "package": package,
+                "call": {"function": "half", "arguments": []}}),
+        );
+        assert_eq!(exit, 20, "{refusal}");
+        assert_eq!(refusal["code"], "unknown_profile", "{refusal}");
+        assert_eq!(refusal["cause"], "unsupported-selection", "{refusal}");
+        assert_eq!(
+            refusal["details"]["path"],
+            format!("{path_prefix}/lock/definition_selections/{index}"),
+            "{refusal}"
+        );
+    }
+
+    for case in catalog_refusal_cases(&original, index) {
+        let bytes = serde_json::to_vec(&case.package).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::write(
+            directory.path().join("handoff/checked-package.json"),
+            &bytes,
+        )
+        .unwrap();
+        for (package, path_prefix) in [
+            (json!({"file": "package.json"}), "/request/package"),
+            (json!({"directory": "handoff"}), ""),
+        ] {
+            let (exit, refusal) = run(
+                directory.path(),
+                json!({"models": [], "package": package,
+                    "call": {"function": "half", "arguments": []}}),
+            );
+            assert_eq!(exit, 20, "{refusal}");
+            assert_eq!(refusal["code"], case.code, "{refusal}");
+            assert_eq!(refusal["cause"], case.cause, "{refusal}");
+            let expected_path = if case.path == "/operation/laws/0/definition" {
+                case.path.as_str().to_owned()
+            } else {
+                format!("{path_prefix}{}", case.path)
+            };
+            let path = refusal["details"]["path"].as_str().expect("refusal path");
+            assert!(
+                path.ends_with(&expected_path),
+                "expected {expected_path} in {path}"
+            );
+        }
+    }
 }
 
 /// FR-1039: native-run's multi-selection wrapper executes each package call

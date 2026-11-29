@@ -12,6 +12,7 @@ use fsl_analyze::analyze::document::{
     resolve_items, ItemSelection, ResolvedItem, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, SubjectBinding};
+use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::{self, CheckedUnit, DependencyInput, ParseRequest};
 use fsl_replay::value_check::{ValueTarget, Verdict};
@@ -82,7 +83,7 @@ impl Driver {
                 "driver emitted an invalid outcome document: {reason}"
             )));
         }
-        if document.get("format").and_then(Value::as_str) != Some("filament-outcome/1")
+        if document.get("format").and_then(Value::as_str) != Some(WireFormat::Outcome.as_str())
             || document.get("operation").and_then(Value::as_str) != Some("analyze")
         {
             return Err(refusal("driver emitted an unrelated outcome document"));
@@ -522,7 +523,7 @@ fn compile(
     );
     let (claims, unresolved) = retain_resolution(vector, resolved);
     let models = inputs.iter().filter(|(input,_,_)| input.kind == InputKind::Model).map(|(input,path,_)| json!({"format":"semantic-ir/2.0.0","source":{"file":path,"authority":"agent-ix","identity":input.path,"document":input.path,"formal_revision":1}})).collect::<Vec<_>>();
-    let request = json!({"format":"native-analyze/1","request":{
+    let request = json!({"format":WireFormat::AnalyzeRequest.as_str(),"request":{
         "program":{"source":{"file":source.1,"authority":"agent-ix","identity":source.0.path,"document":source.0.path,"formal_revision":1}},"models":models,
     }});
     Ok(CompiledVector {

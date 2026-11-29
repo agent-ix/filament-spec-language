@@ -32,10 +32,12 @@ mod fair_interval;
 mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
+mod region;
 mod reward_interval;
 mod route;
 mod rows;
 mod settle;
+mod tail;
 mod unbounded;
 mod witness;
 
@@ -118,7 +120,8 @@ pub(crate) use build::{
 };
 #[cfg(feature = "test-support")]
 pub use build::{
-    build_product_with_key_budget, build_product_with_work_scope, BudgetedProductError,
+    build_product_with_key_budget, build_product_with_region_route, build_product_with_work_scope,
+    BudgetedProductError,
 };
 pub(crate) use digital::model_constraints;
 pub(crate) use digital::ELAPSED_REWARD;
@@ -486,6 +489,9 @@ pub enum ProductAction {
     /// A positive delay committing a quiescent running state to TS-5's idle
     /// tail (FR-196 `EnterIdleDelay`).
     EnterIdleDelay,
+    /// A region product's quiescent state entering its decided tail-entry
+    /// state (FR-196 `EnterIdleTail`).
+    EnterIdleTail,
     /// A positive delay already in the idle tail (FR-196 `IdleDelay`).
     IdleDelay,
     /// The idle tail's clock-valued observation, which advances no clock
@@ -765,6 +771,14 @@ pub enum ProductRefusal {
     #[error("not stochastic at a digital timed state")]
     NotStochastic {
         /// The product key of the state.
+        state: Box<ProbKey>,
+    },
+    /// A tie at a race's least delay under every scheduler on the region
+    /// route, whose tie decision states (FR-204 "Ties under every scheduler")
+    /// the region product does not build yet.
+    #[error("an every-scheduler tie on the region route is not built")]
+    RegionTie {
+        /// The product key of the racing state.
         state: Box<ProbKey>,
     },
     /// A workload state where FR-204's `WorkloadResolve` reading and ADR-026

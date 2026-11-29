@@ -92,12 +92,16 @@ would have refused the certificate before reading a value.
 - A region key SHALL use the model member
   `["region",discrete,unit,scale,clocks,deadline,tail]` whose `clocks`
   entries are `[clock_identity,integer,cap,fraction]`: `integer` is the
-  clock's integer part in scaled units, at most `cap`; `fraction` is `"0"`
-  when the fractional part is zero or the clock is at its cap, and otherwise
+  clock's integer part in scaled units, at most `cap`; a clock above its
+  largest compared constant `c` (`cap` is `c + 1`) is saturated, whatever its
+  fractional part, and is written with `integer` equal to `cap`; `fraction`
+  is `"0"` when the fractional part is zero or the clock is saturated, and
+  otherwise
   the canonical decimal position, from `"1"`, of its fractional part in the
   increasing order of the state's nonzero fractional parts, equal fractions
-  sharing a position. `deadline` is `["deadline",D,t,fraction]` with the same
-  reading. Clock identity, order and caps are FR-196's.
+  sharing a position; only clocks at most their constant have a fractional
+  part that counts. `deadline` is `["deadline",D,t,fraction]` with the same
+  reading, saturated above `D` (`t` is then `D + 1`). Clock identity, order and caps are FR-196's.
 - For `bounded-window`, whose route is always `"region"` (FR-204 Admission
   "Route"), the key SHALL be the region key with the monitor member FR-196's
   `["window",residual]`. Each obligation's `[kind,o,integer,fraction]` reads
@@ -117,6 +121,13 @@ would have refused the certificate before reading a value.
   `policy` names a state's move to its tail-entry state by the action body
   `["enter-idle-tail"]` (FR-196 `ProductAction::EnterIdleTail`), never a
   stutter time.
+- For a `deadline` form on the region route, the `scale` of the model
+  member SHALL be FR-204's plain least common denominator of the model's and
+  the claim's constants, with no further subdivision, and the key SHALL
+  carry its tail-entry rows as a bounded-window document does: the region
+  key with `tail` `"idle-entry"`, valued from the key alone by FR-196's
+  plain-deadline tail rule, and the `["enter-idle-tail"]` action body. The
+  checker computes the tail value itself.
 - For `expected-elapsed` on the region route, the key SHALL be the region key
   with the model member's tag `"boundary-region"` and a trailing `corner`, one
   canonical integer string per clock entry in entry order, then the deadline
@@ -130,6 +141,22 @@ would have refused the certificate before reading a value.
   capped at `W + 1`. The monitor member SHALL be FR-196's
   `["measure",remaining,phase]` with `remaining` `null`, because the measure's
   window is the clock, not a count of positions.
+- Over every scheduler, a tie decision state (FR-204 "Ties under every
+  scheduler") SHALL be keyed by the complete key of the state it is, with
+  FR-196's `pending` member `["tied",remaining]`: `remaining` is the
+  non-empty array of the tied identities not yet applied that are still
+  enabled at that state, each written as FR-196's `schedule`
+  `[operation,receiver,arguments]`, in FR-187's canonical order. The drawn
+  delay is not a member, because the clocks and the deadline, elapsed or
+  window clock of the key already include it. `["tied",remaining]` is the
+  third alternative of the `pending` member, beside `null` and FR-196's
+  `["drawn",schedule,random]` (an identity with its random vector); a key
+  outside a tie decision state keeps its `pending` member byte for byte as
+  FR-196 states it, so no existing key moves. A key whose `remaining` is
+  empty, out of canonical order or names an identity that race did not tie
+  or that is not enabled there names a state the checker does not rebuild,
+  and a `pending` member that mixes the alternatives (a `"tied"` tag with a
+  `random` vector, or a `remaining` array in the drawn form) is malformed.
 - Two keys differing in any member are different states; replacing any key
   with its model state key alone, or a region key with the digital key of the
   same integer parts, fails comparison.

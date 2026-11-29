@@ -2,7 +2,6 @@
 //! FR-126 Outputs (ADR-018 LA-3, LA-5): what an EN-1 run returns, which
 //! FR-127's settlement map settles.
 
-use ix_trace_rs::implements;
 use crate::certificate::scc::ProofCertificate;
 use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::limits::ReachedLimit;
@@ -17,6 +16,7 @@ use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::protocol::WeakAccessShape;
 use fsl_eval::simulation::SubjectTransition;
 use fsl_foundation::ReductionKind;
+use ix_trace_rs::implements;
 
 /// The counts of one run, whatever ended it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -89,7 +89,7 @@ const GOLDEN_RATIO: &str = r#"{"conditional":{"denominator":{"identity":{"model"
 /// FR-201-AC-9: writing then strictly reading preserves the document byte for byte.
 #[trace("FR-201-AC-9")]
 #[test]
-fn measure_document_bytes_are_unchanged_and_round_trip() {
+fn measure_probability_certificate_round_trips() {
     let ratio = conditional(Conditional::Ratio(
         Box::new(exact(ProbabilityObjective::Workload)),
         Box::new(exact(ProbabilityObjective::Workload)),
@@ -100,6 +100,7 @@ fn measure_document_bytes_are_unchanged_and_round_trip() {
         (ratio, GOLDEN_RATIO),
     ] {
         let text = write(&document);
+        super::super::tests::assert_backend_provider_schema(text.as_bytes());
         assert_eq!(text, golden);
         let decoded = read(&text).unwrap();
         assert_eq!(write(&decoded), text);
@@ -133,4 +134,76 @@ fn measure_document_reader_refuses_unknown_members_and_wrong_shapes() {
         assert_ne!(case, good);
         assert!(read(&case).is_err(), "{case}");
     }
+}
+
+/// FR-1042: the value-bounds measure wrapper reads back to its typed side and
+/// the independently constructed base document.
+#[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[test]
+fn value_bounds_measure_certificate_round_trips_with_expected_side_policy_and_document() {
+    let original = exact(ProbabilityObjective::Minimum);
+    let limits = limits();
+    let cancel = Cancel::new();
+    let mut expected = original.clone();
+    expected.ranking.clear();
+    let bytes = crate::write_value_bounds_measure_certificate(
+        &original,
+        crate::SubsystemBoundKind::Upper,
+        crate::BoundMembers { ranking: false, policy: true },
+        limits,
+        &cancel,
+    )
+    .unwrap();
+    super::super::tests::assert_backend_provider_schema(&bytes);
+    let decoded = crate::read_value_bounds_measure_certificate(&bytes, limits, &cancel).unwrap();
+    assert_eq!(
+        decoded,
+        crate::ValueBoundsMeasureCertificate {
+            document: expected,
+            side: crate::SubsystemBoundKind::Upper,
+            policy: None,
+        }
+    );
+}
+
+#[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[test]
+fn value_bounds_measure_certificate_reader_refuses_unknown_and_missing_members_at_wire_locus() {
+    let limits = limits();
+    let cancel = Cancel::new();
+    let bytes = crate::write_value_bounds_measure_certificate(
+        &exact(ProbabilityObjective::Minimum),
+        crate::SubsystemBoundKind::Upper,
+        crate::BoundMembers { ranking: false, policy: true },
+        limits,
+        &cancel,
+    )
+    .unwrap();
+    let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    unknown["unexpected"] = serde_json::json!(true);
+    let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
+    assert_eq!(
+        crate::read_value_bounds_measure_certificate(&unknown, limits, &cancel),
+        Err(crate::ProbabilityDocumentError::UnknownMember {
+            locus: crate::ProbabilityDocumentWireLocus {
+                path: vec![crate::ProbabilityDocumentPathSegment::Member(
+                    "unexpected".into(),
+                )],
+            },
+        })
+    );
+
+    let mut missing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    missing.as_object_mut().unwrap().remove("objective");
+    let missing = super::super::canonical(&missing, limits.bytes).unwrap();
+    assert_eq!(
+        crate::read_value_bounds_measure_certificate(&missing, limits, &cancel),
+        Err(crate::ProbabilityDocumentError::MissingMemberAt {
+            locus: crate::ProbabilityDocumentWireLocus {
+                path: vec![crate::ProbabilityDocumentPathSegment::Member(
+                    "objective".into(),
+                )],
+            },
+        })
+    );
 }

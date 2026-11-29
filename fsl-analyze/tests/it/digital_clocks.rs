@@ -33,7 +33,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 
 /// `Retx`: `late` is `delivered`, `send(lost)` needs `x >= guard` and resets
 /// `x`, the invariant `x <= 2 ms` holds until delivery.
-fn retx(guard: &str, reset: bool, declarations: &str, claims: &str) -> World {
+pub(crate) fn retx(guard: &str, reset: bool, declarations: &str, claims: &str) -> World {
     retx_with(
         &[("send", &["late", "x"])],
         guard,
@@ -433,6 +433,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
         retx_with_source_identity("fr-239-second", second),
     ];
     let mut occurrences = Vec::new();
+    let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     for world in &worlds {
         let claims = world.package.graph().probabilistic_model().claims();
         assert_eq!(claims.len(), 1);
@@ -452,7 +453,44 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
             matches!(built, Ok(ProbBuild::Built(_))),
             "the timed form builds a product: {built:?}"
         );
-        occurrences.push(claim.occurrence().cloned().expect("package identity"));
+        let identity = claim.occurrence().cloned().expect("package identity");
+        let item = exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(occurrences.len()),
+            ProductRequest {
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits: ExactProbLimits::default(),
+            },
+        )
+        .at_claim(
+            &world.package,
+            fsl_route::request::ItemKind::Formula,
+            &identity,
+        );
+        let record = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        assert!(
+            matches!(
+                record.terminal().expect("a terminal record").value(),
+                TerminalValue::Proved { .. } | TerminalValue::Refuted
+            ),
+            "the selected timed claim settles exactly: {record:#?}"
+        );
+        assert_eq!(
+            fsl_replay::claim_locus_wire(record.claim.as_ref().expect("result claim"))
+                .expect("result locus"),
+            fsl_replay::claim_locus_wire(&identity).expect("selected claim locus"),
+            "the result locus is the selected claim's identity"
+        );
+        occurrences.push(identity);
     }
     assert_ne!(
         occurrences[0], occurrences[1],
@@ -1732,6 +1770,89 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
     assert!(member.formulas.is_empty());
 }
 
+/// Nested bounded forms outside the implemented dual-punctual shape retain a
+/// typed refusal at the selected claim and formula-member path.
+#[trace("FR-498-AC-3")]
+#[test]
+fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
+    let cases = [
+        (
+            "SameKind",
+            "eventually[0 ms, 4 ms] eventually[1 ms, 2 ms] holds(c.late)",
+            2,
+        ),
+        (
+            "NonPunctualInner",
+            "eventually[0 ms, 4 ms] always[1 ms, 2 ms] holds(c.late)",
+            2,
+        ),
+        (
+            "ThreeLevels",
+            "eventually[0 ms, 4 ms] always[1 ms, 2 ms] eventually[2 ms, 2 ms] holds(c.late)",
+            3,
+        ),
+        (
+            "TemporalUntilOperand",
+            "eventually[0 ms, 1 ms] holds(c.late) until[0 ms, 4 ms] holds(c.late)",
+            2,
+        ),
+    ];
+    let claims = cases
+        .iter()
+        .map(|(name, formula, _)| {
+            format!(
+                "probabilistic {name} using ev on M over (c: M::Call) under every scheduler \
+                 on origin {{ probability >= 0.5 [ {formula} ] }}\n"
+            )
+        })
+        .collect::<String>();
+    let world = retx(GUARD, true, "", &claims);
+
+    for (name, _, expected_formula_nodes) in cases {
+        let selected_claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .unwrap_or_else(|| panic!("{name} is a checked claim"));
+        let (claim, member) = timed_form_shape(&world, name);
+        assert_eq!(
+            claim,
+            selected_claim.occurrence().cloned(),
+            "{name} refusal retains the selected claim identity"
+        );
+        let member = member.unwrap_or_else(|| panic!("{name} has a formula member path"));
+        assert_eq!(member.body, ["form", "event", "formula"], "{name}");
+
+        let ProbForm::Probability {
+            event: Event::Formula { formula, .. },
+            ..
+        } = &selected_claim.form
+        else {
+            panic!("{name} is a bounded formula claim");
+        };
+        let checked_formula = formula.formula();
+        let nodes = checked_formula.nodes();
+        let mut chain = vec![checked_formula.root().index()];
+        while chain.len() < expected_formula_nodes {
+            let current = *chain.last().expect("the formula path starts at its root");
+            let next = match nodes.get(current) {
+                Some(fsl_semantics::check::FormulaNode::Unary { operand, .. }) => operand.index(),
+                Some(fsl_semantics::check::FormulaNode::Binary { left, .. }) => left.index(),
+                other => panic!("{name} has a temporal node along its expected path: {other:?}"),
+            };
+            chain.push(next);
+        }
+        let expected_member = selected_claim
+            .formula_member_path(&chain)
+            .unwrap_or_else(|| panic!("{name} has keyed nodes along the expected formula path"));
+        assert_eq!(
+            member.formulas, expected_member.formulas,
+            "{name} reports the exact outer-to-rejected formula node keys"
+        );
+    }
+}
+
 /// FR-498-AC-8 (TC-1288 step 3) and FR-204-AC-21: a punctual `eventually`
 /// inside a bounded `always` window settles an exact verdict for the selected
 /// claim, whose wire locus is exactly `{node, occurrence}`. Every scheduler
@@ -2290,4 +2411,178 @@ fn a_cycle_state_identity_names_the_bound_instance_by_key_alone() {
     };
     assert_eq!(identity("first", "m"), identity("second", "m"));
     assert_ne!(identity("first", "m"), identity("first", "n"));
+}
+
+/// A one-clock subject with no time invariant, so every state is quiescent:
+/// `send` needs `x > 1 ms` (a strict guard, so the region route) and sets
+/// `late`.
+fn quiescent_strict_world(claims: &str) -> World {
+    let document = timed_world::document(&["x"], &[("send", &["late", "x"])]);
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ not self.late and self.x > 1 ms }}\n\
+         post Sent using v on M::Call::send {{ self.late = true and self.x = 0 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(&document, PROFILES, &body)
+}
+
+fn tail_claims() -> String {
+    format!(
+        "{}{}",
+        deadline_claim(
+            "Eventually",
+            "under every scheduler",
+            "<= 0.5",
+            "eventually"
+        ),
+        claim_over(
+            "Always",
+            "under every scheduler",
+            ">= 0.5",
+            "always[0 ms, 4 ms] holds(not c.late)"
+        ),
+    )
+}
+
+fn tail_entries(built: &ProbProduct) -> Vec<&fsl_analyze::exact_probabilistic::ProbEdge> {
+    built
+        .edges
+        .iter()
+        .filter(|edge| matches!(edge.choice, ProductAction::EnterIdleTail))
+        .collect()
+}
+
+/// FR-196 item 1 (FR-196-AC-22): a quiescent state of a plain deadline claim
+/// on the region route takes one `EnterIdleTail` move, probability 1 and
+/// elapsed 0, to a decided `idle-entry` state with no successor, and builds
+/// no `idle-ready` or `idle-delayed` state.
+#[trace("TC-631", "FR-196-AC-22")]
+#[test]
+fn a_quiescent_region_state_enters_the_idle_tail_in_one_move() {
+    let world = quiescent_strict_world(&tail_claims());
+    let built = product(&world, "Eventually");
+    let entries = tail_entries(&built);
+    assert!(!entries.is_empty(), "a quiescent state offers the tail");
+    for edge in entries {
+        assert_eq!(edge.probability, ratio(1, 1));
+        assert_eq!(edge.elapsed, ratio(0, 1));
+        assert!(built.outgoing(edge.to).is_empty(), "entry has no successor");
+        assert!(built.decided.iter().any(|(state, _)| *state == edge.to));
+        let key: serde_json::Value =
+            serde_json::from_slice(&built.states[edge.to.index()].model).expect("a key");
+        assert_eq!(key[4][1][0], "region");
+        assert_eq!(key[4][1][6], "idle-entry");
+        let source: serde_json::Value =
+            serde_json::from_slice(&built.states[edge.from.index()].model).expect("a key");
+        assert_eq!(source[4][1][6], "running");
+        // Every other member is the source's, byte for byte.
+        for member in [1, 2, 3, 4, 5] {
+            assert_eq!(key[4][1][member], source[4][1][member]);
+        }
+    }
+    assert!(built.edges.iter().all(|edge| !matches!(
+        edge.choice,
+        ProductAction::EnterIdleDelay | ProductAction::IdleDelay | ProductAction::IdleObserve
+    )));
+    // The tail is offered beside the other moves of the state.
+    let first = tail_entries(&built)[0].from;
+    assert!(built
+        .outgoing(first)
+        .iter()
+        .any(|edge| matches!(edge.choice, ProductAction::UnitDelay)));
+}
+
+/// FR-196-AC-22: at a pending `eventually` state `B` fails at `q` (else the
+/// monitor accepted), so the tail rejects; at a pending `always` state `B`
+/// holds at `q`, so the tail accepts, on either side of the bound.
+#[trace("TC-631", "FR-196-AC-22")]
+#[test]
+fn the_idle_entry_verdict_follows_the_tail_table() {
+    let world = quiescent_strict_world(&tail_claims());
+    for (claim, verdict) in [
+        ("Eventually", MonitorVerdict::Reject),
+        ("Always", MonitorVerdict::Accept),
+    ] {
+        let built = product(&world, claim);
+        let entries = tail_entries(&built);
+        assert!(!entries.is_empty(), "{claim}");
+        for edge in entries {
+            let found = built
+                .decided
+                .iter()
+                .find(|(state, _)| *state == edge.to)
+                .map(|(_, verdict)| *verdict);
+            assert_eq!(found, Some(verdict), "{claim}");
+        }
+    }
+}
+
+/// FR-196-AC-22 through the real key, for every monitor kind and both sides
+/// the claim's bound picks (`<=` maximises, `>=` minimises): the decided
+/// verdict of each tail entry follows the table. At a reachable pending state
+/// `B` is what the monitor just read, so a pending `eventually` or `until`
+/// rejects on either side and a pending `always` accepts on either side; a
+/// flipped `maximise` is caught where the table's two columns differ, in the
+/// 24 hand rows over the pure functions.
+#[trace("TC-631", "FR-196-AC-22")]
+#[test]
+fn every_tail_shape_decides_as_the_table_through_the_real_key() {
+    let claims: [(&str, &str, &str, MonitorVerdict); 6] = [
+        (
+            "EventuallyMax",
+            "<= 0.5",
+            "eventually[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+        (
+            "EventuallyMin",
+            ">= 0.5",
+            "eventually[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+        (
+            "AlwaysMax",
+            "<= 0.5",
+            "always[0 ms, 4 ms] holds(not c.late)",
+            MonitorVerdict::Accept,
+        ),
+        (
+            "AlwaysMin",
+            ">= 0.5",
+            "always[0 ms, 4 ms] holds(not c.late)",
+            MonitorVerdict::Accept,
+        ),
+        (
+            "UntilMax",
+            "<= 0.5",
+            "holds(not c.late) until[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+        (
+            "UntilMin",
+            ">= 0.5",
+            "holds(not c.late) until[0 ms, 4 ms] holds(c.late)",
+            MonitorVerdict::Reject,
+        ),
+    ];
+    let text = claims
+        .iter()
+        .map(|(name, bound, event, _)| claim_over(name, "under every scheduler", bound, event))
+        .collect::<String>();
+    let world = quiescent_strict_world(&text);
+    for (name, _, _, verdict) in claims {
+        let built = product(&world, name);
+        let entries = tail_entries(&built);
+        assert!(!entries.is_empty(), "{name} offers the tail");
+        for edge in entries {
+            let found = built
+                .decided
+                .iter()
+                .find(|(state, _)| *state == edge.to)
+                .map(|(_, verdict)| *verdict);
+            assert_eq!(found, Some(verdict), "{name}");
+        }
+    }
 }

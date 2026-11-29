@@ -392,7 +392,7 @@ fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
     }
     matches!(
         parts[6].node(),
-        Node::String("running" | "idle-ready" | "idle-delayed")
+        Node::String("running" | "idle-ready" | "idle-delayed" | "idle-entry")
     )
 }
 
@@ -590,13 +590,67 @@ pub(super) fn admit_parts(
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     }
-    if parts[6..]
+    if parts[6..7]
+        .iter()
+        .any(|part| !matches!(part.node(), Node::Null))
+    {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    match parts.get(7).map(|part| part.node()) {
+        None | Some(Node::Null) => {}
+        Some(Node::Array(pending)) => match pending_form(pending) {
+            PendingForm::Tied => {}
+            // FR-920: a pending member that mixes its alternatives.
+            PendingForm::Mixed => return Err(ProbabilityDocumentError::Malformed),
+            PendingForm::Other => return Err(ProbabilityDocumentError::Unsupported),
+        },
+        Some(_) => return Err(ProbabilityDocumentError::Unsupported),
+    }
+    if parts[8..]
         .iter()
         .any(|part| !matches!(part.node(), Node::Null))
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     Ok(())
+}
+
+/// The alternative a non-null `pending` member of a document key has.
+enum PendingForm {
+    /// FR-920's `["tied",remaining]`, each entry of `remaining` a three-part
+    /// schedule. Whether the identities are the ones the race tied, still
+    /// enabled and in canonical order is decided by the rebuild, not here.
+    Tied,
+    /// A `"tied"` tag in another shape, or the drawn form with an array of
+    /// schedules in its schedule's place: the alternatives mixed.
+    Mixed,
+    /// Any other member, which this reader does not admit.
+    Other,
+}
+
+fn pending_form(mut pending: quire_canonical::Items<'_>) -> PendingForm {
+    let length = pending.len();
+    let tag = pending.next().map(|part| part.node());
+    let second = pending.next().map(|part| part.node());
+    let schedules = |items: quire_canonical::Items<'_>| {
+        items
+            .map(|schedule| schedule.node())
+            .all(|schedule| matches!(schedule, Node::Array(parts) if parts.len() == 3))
+    };
+    match (tag, second) {
+        (Some(Node::String("tied")), Some(Node::Array(remaining)))
+            if length == 2 && schedules(remaining.clone()) =>
+        {
+            PendingForm::Tied
+        }
+        (Some(Node::String("tied")), _) => PendingForm::Mixed,
+        (Some(Node::String("drawn")), Some(Node::Array(schedule)))
+            if schedule.clone().next().is_some() && schedules(schedule.clone()) =>
+        {
+            PendingForm::Mixed
+        }
+        _ => PendingForm::Other,
+    }
 }
 
 #[cfg(test)]

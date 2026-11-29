@@ -2783,3 +2783,96 @@ fn policy_matches_scheduler(
         })
     })
 }
+
+#[cfg(test)]
+mod wire_round_trip_tests {
+    use super::super::tests::{assert_backend_provider_schema, limits as probability_limits};
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn key() -> ProbabilityProductKey {
+        super::super::tests::fixture_key(0)
+    }
+
+    fn document() -> LongRunProbabilityDocument {
+        let state = key();
+        let value = Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap();
+        LongRunProbabilityDocument {
+            identity: ObligationIdentity::new(
+                crate::fixture_node(1),
+                Some(crate::ModelIdentity::new("model".to_owned())),
+                0,
+            ),
+            optimization: LongRunOptimization::Workload,
+            fairness: Vec::new(),
+            predicate_states: vec![state.clone()],
+            values: vec![ExactProbabilityValue {
+                state: state.clone(),
+                value: value.clone(),
+            }],
+            components: vec![LongRunProbabilityComponent {
+                value: value.clone(),
+                gain: value,
+                bias: vec![ExactProbabilityValue {
+                    state,
+                    value: Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap(),
+                }],
+                policy: None,
+            }],
+        }
+    }
+
+    #[trace("FSpec-FR-412-AC-26")]
+    #[test]
+    fn long_run_probability_certificate_round_trips() {
+        let cancel = Cancel::new();
+        let original = document();
+        let bytes =
+            write_long_run_probability_certificate(&original, probability_limits(), &cancel)
+                .unwrap();
+        assert_backend_provider_schema(&bytes);
+        let decoded =
+            read_long_run_probability_certificate(&bytes, probability_limits(), &cancel).unwrap();
+        assert_eq!(decoded, original);
+        assert_eq!(
+            write_long_run_probability_certificate(&decoded, probability_limits(), &cancel)
+                .unwrap(),
+            bytes
+        );
+    }
+
+    #[trace("FSpec-FR-412-AC-26")]
+    #[test]
+    fn weighted_long_run_probability_certificate_round_trips() {
+        let cancel = Cancel::new();
+        let certificate = document();
+        let original = WeightedLongRunProbabilityDocument {
+            certificate,
+            weight: ProbabilityRewardObjective {
+                model: crate::fixture_node(1),
+                name: filament_exact::Identifier::new("cost").unwrap(),
+                unit: None,
+            },
+        };
+        let bytes = write_weighted_long_run_probability_certificate(
+            &original,
+            probability_limits(),
+            &cancel,
+        )
+        .unwrap();
+        assert_backend_provider_schema(&bytes);
+        let decoded =
+            read_weighted_long_run_probability_certificate(&bytes, probability_limits(), &cancel)
+                .unwrap();
+        assert_eq!(decoded, original);
+        assert_eq!(
+            write_weighted_long_run_probability_certificate(
+                &decoded,
+                probability_limits(),
+                &cancel,
+            )
+            .unwrap(),
+            bytes
+        );
+    }
+}

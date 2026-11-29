@@ -57,8 +57,8 @@ fn assemble_as(
     identity: &str,
     text: &str,
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),
@@ -1221,104 +1221,207 @@ fn no_fsl_cst_type_is_re_exported_to_the_assembler() {
     assert!(found.is_empty(), "fsl_cst is re-exported: {found:?}");
 }
 
+/// The `fsl_cst` paths a test source reaches: the paths TC-402 step 3
+/// refuses, and the number of `fsl_cst` edges seen.
+struct Reach(Vec<String>, usize);
+impl Reach {
+    fn judge(&mut self, names: &[String]) {
+        if names.first().is_some_and(|first| first == "fsl_cst") {
+            self.1 += 1;
+            match names.get(1).map(String::as_str) {
+                Some("parse" | "parse_source" | "Limits") => {}
+                _ => self.0.push(names.join("::")),
+            }
+        }
+    }
+    fn use_tree(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.use_tree(&path.tree, prefix);
+                prefix.pop();
+            }
+            syn::UseTree::Name(name) => {
+                let mut full = prefix.clone();
+                full.push(name.ident.to_string());
+                self.judge(&full);
+            }
+            syn::UseTree::Rename(rename) => {
+                let mut full = prefix.clone();
+                full.push(rename.ident.to_string());
+                self.judge(&full);
+            }
+            syn::UseTree::Glob(_) => self.judge(prefix),
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    self.use_tree(item, prefix);
+                }
+            }
+        }
+    }
+    fn tokens(&mut self, stream: proc_macro2::TokenStream) {
+        use proc_macro2::TokenTree;
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        let mut i = 0;
+        while i < tokens.len() {
+            match &tokens[i] {
+                TokenTree::Group(group) => self.tokens(group.stream()),
+                TokenTree::Ident(root) => {
+                    let mut names = vec![root.to_string()];
+                    let mut j = i + 1;
+                    while let (
+                        Some(TokenTree::Punct(a)),
+                        Some(TokenTree::Punct(b)),
+                        Some(TokenTree::Ident(next)),
+                    ) = (tokens.get(j), tokens.get(j + 1), tokens.get(j + 2))
+                    {
+                        if a.as_char() != ':' || b.as_char() != ':' {
+                            break;
+                        }
+                        names.push(next.to_string());
+                        j += 3;
+                    }
+                    self.judge(&names);
+                    i = j;
+                    continue;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+}
+impl<'ast> syn::visit::Visit<'ast> for Reach {
+    /// An S1 call whose first argument is `&fsl_cst::ParserContext::new()`
+    /// builds its parser-context argument there: that edge is part of the
+    /// call. A `ParserContext` anywhere else is judged like any other path.
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        let context = call
+            .args
+            .first()
+            .filter(|_| is_s1_call(&call.func))
+            .filter(|first| is_new_parser_context(first));
+        if context.is_none() {
+            syn::visit::visit_expr_call(self, call);
+            return;
+        }
+        self.1 += 1;
+        self.visit_expr(&call.func);
+        for argument in call.args.iter().skip(1) {
+            self.visit_expr(argument);
+        }
+    }
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        self.judge(&names);
+        syn::visit::visit_path(self, path);
+    }
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.use_tree(&item.tree, &mut Vec::new());
+    }
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.tokens(mac.tokens.clone());
+        syn::visit::visit_macro(self, mac);
+    }
+}
+
+/// The segment names of `expr` when it is a plain path, with no leading
+/// `::` and no generic arguments.
+fn plain_path(expr: &syn::Expr) -> Option<Vec<String>> {
+    let syn::Expr::Path(path) = expr else {
+        return None;
+    };
+    if path.qself.is_some() || path.path.leading_colon.is_some() {
+        return None;
+    }
+    path.path
+        .segments
+        .iter()
+        .map(|segment| {
+            segment
+                .arguments
+                .is_none()
+                .then(|| segment.ident.to_string())
+        })
+        .collect()
+}
+
+/// Whether `func` names `fsl_cst::parse` or `fsl_cst::parse_source`.
+fn is_s1_call(func: &syn::Expr) -> bool {
+    plain_path(func).is_some_and(|names| {
+        names.len() == 2
+            && names[0] == "fsl_cst"
+            && matches!(names[1].as_str(), "parse" | "parse_source")
+    })
+}
+
+/// Whether `argument` is `&fsl_cst::ParserContext::new()`.
+fn is_new_parser_context(argument: &syn::Expr) -> bool {
+    let syn::Expr::Reference(reference) = argument else {
+        return false;
+    };
+    let syn::Expr::Call(call) = &*reference.expr else {
+        return false;
+    };
+    reference.mutability.is_none()
+        && call.args.is_empty()
+        && plain_path(&call.func).is_some_and(|names| names == ["fsl_cst", "ParserContext", "new"])
+}
+
+/// The TC-402 step-3 scan of `source`: the refused `fsl_cst` paths, and the
+/// number of `fsl_cst` edges seen.
+fn s1_reach(source: &str) -> (Vec<String>, usize) {
+    use syn::visit::Visit as _;
+    let file = syn::parse_file(source).expect("the test source parses");
+    let mut reach = Reach(Vec::new(), 0);
+    reach.visit_file(&file);
+    (reach.0, reach.1)
+}
+
 /// TC-402 step 3: the assembler's test code reaches `fsl_cst` only to run
-/// S1 (`parse`, `parse_source`) and to build the `Limits` argument of that
-/// call.
+/// S1 (`parse`, `parse_source`) and to build that call's `Limits` or
+/// `ParserContext` argument.
 #[trace("FR-091-AC-20", "TC-402")]
 #[test]
 fn the_assembler_tests_reach_fsl_cst_only_to_run_s1() {
-    struct Reach(Vec<String>, usize);
-    impl Reach {
-        fn judge(&mut self, names: &[String]) {
-            if names.first().is_some_and(|first| first == "fsl_cst") {
-                self.1 += 1;
-                match names.get(1).map(String::as_str) {
-                    Some("parse" | "parse_source" | "Limits") => {}
-                    _ => self.0.push(names.join("::")),
-                }
-            }
-        }
-        fn use_tree(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
-            match tree {
-                syn::UseTree::Path(path) => {
-                    prefix.push(path.ident.to_string());
-                    self.use_tree(&path.tree, prefix);
-                    prefix.pop();
-                }
-                syn::UseTree::Name(name) => {
-                    let mut full = prefix.clone();
-                    full.push(name.ident.to_string());
-                    self.judge(&full);
-                }
-                syn::UseTree::Rename(rename) => {
-                    let mut full = prefix.clone();
-                    full.push(rename.ident.to_string());
-                    self.judge(&full);
-                }
-                syn::UseTree::Glob(_) => self.judge(prefix),
-                syn::UseTree::Group(group) => {
-                    for item in &group.items {
-                        self.use_tree(item, prefix);
-                    }
-                }
-            }
-        }
-        fn tokens(&mut self, stream: proc_macro2::TokenStream) {
-            use proc_macro2::TokenTree;
-            let tokens: Vec<TokenTree> = stream.into_iter().collect();
-            let mut i = 0;
-            while i < tokens.len() {
-                match &tokens[i] {
-                    TokenTree::Group(group) => self.tokens(group.stream()),
-                    TokenTree::Ident(root) => {
-                        let mut names = vec![root.to_string()];
-                        let mut j = i + 1;
-                        while let (
-                            Some(TokenTree::Punct(a)),
-                            Some(TokenTree::Punct(b)),
-                            Some(TokenTree::Ident(next)),
-                        ) = (tokens.get(j), tokens.get(j + 1), tokens.get(j + 2))
-                        {
-                            if a.as_char() != ':' || b.as_char() != ':' {
-                                break;
-                            }
-                            names.push(next.to_string());
-                            j += 3;
-                        }
-                        self.judge(&names);
-                        i = j;
-                        continue;
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-        }
-    }
-    impl<'ast> syn::visit::Visit<'ast> for Reach {
-        fn visit_path(&mut self, path: &'ast syn::Path) {
-            let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-            self.judge(&names);
-            syn::visit::visit_path(self, path);
-        }
-        fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-            self.use_tree(&item.tree, &mut Vec::new());
-        }
-        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-            self.tokens(mac.tokens.clone());
-            syn::visit::visit_macro(self, mac);
-        }
-    }
-    use syn::visit::Visit as _;
-    let file = syn::parse_file(include_str!("tests.rs")).expect("tests.rs parses");
-    let mut reach = Reach(Vec::new(), 0);
-    reach.visit_file(&file);
-    assert!(reach.1 > 0, "the scan sees the S1 call");
+    let (refused, seen) = s1_reach(include_str!("tests.rs"));
+    assert!(seen > 0, "the scan sees the S1 call");
     assert!(
-        reach.0.is_empty(),
-        "a test reaches fsl_cst beyond S1: {:?}",
-        reach.0
+        refused.is_empty(),
+        "a test reaches fsl_cst beyond S1: {refused:?}"
     );
+}
+
+/// TC-402 step 3, hand-written sources: a `ParserContext::new()` admits only
+/// as the first argument of an S1 call. Built anywhere else, or reached
+/// through any other `fsl_cst` path, it is refused.
+#[trace("FR-091-AC-20", "TC-402")]
+#[test]
+fn the_s1_scan_refuses_a_parser_context_that_feeds_no_s1_call() {
+    let admitted = "fn s1(t: &[u8]) { let _ = fsl_cst::parse(&fsl_cst::ParserContext::new(), \
+                    id(), \"u\", t, fsl_cst::Limits::default()); \
+                    let _ = fsl_cst::parse_source(&fsl_cst::ParserContext::new(), \
+                    s(), fsl_cst::Limits::default()); }";
+    let (refused, seen) = s1_reach(admitted);
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(seen, 6, "each parse, context and limits edge is seen");
+    for refusal in [
+        "fn f() { let c = fsl_cst::ParserContext::new(); }",
+        "fn f(t: &[u8]) { let c = fsl_cst::ParserContext::new(); \
+         let _ = fsl_cst::parse(&c, id(), \"u\", t, fsl_cst::Limits::default()); }",
+        "fn f() { g(&fsl_cst::ParserContext::new()); }",
+        "fn f() { fsl_cst::parse_with_cancel(&fsl_cst::ParserContext::new(), a, b, c, d, e); }",
+        "fn f() { let _ = fsl_cst::parse(&fsl_cst::ParserContext::default(), a, b, c, d); }",
+        "fn f() { let _ = fsl_cst::parse(&mut fsl_cst::ParserContext::new(), a, b, c, d); }",
+        "fn f() { let _ = fsl_cst::parse(a, &fsl_cst::ParserContext::new(), b, c, d); }",
+        "fn f(c: &fsl_cst::ParserContext) {}",
+        "use fsl_cst::ParserContext;",
+        "fn f() { let _ = fsl_cst::ParsedSource::default(); }",
+        "fn f() { m!(fsl_cst::ParserContext::new()); }",
+    ] {
+        let (refused, _) = s1_reach(refusal);
+        assert!(!refused.is_empty(), "the scan admits {refusal}");
+    }
 }
 
 /// FR-096: a record read from the unit places its `declaration`
@@ -2748,7 +2851,6 @@ fn dimensions_and_units_are_admitted_under_their_declared_names() {
 #[trace("TC-720", "FR-255-AC-1")]
 #[test]
 fn the_decimal_scale_bound_refuses_with_a_work_budget_limit() {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let assemble_with = |scale: u64| {
         let text = text(
             PROFILE_V,
@@ -2757,7 +2859,8 @@ fn the_decimal_scale_bound_refuses_with_a_work_budget_limit() {
                  unit c : Length = decimal(1, {scale}) * m;"
             ),
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -4025,9 +4128,9 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
 #[trace("FR-091-AC-44", "TC-483", "FSpec-TC-187", "FSpec-FR-142-AC-13")]
 #[test]
 fn a_declaration_named_quantity_is_invalid_syntax() {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = text(PROFILE_V, "record Quantity { x: Boolean; }");
-    let admissible = fsl_cst::parse(&qsl3309_parser_context,
+    let admissible = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
@@ -4427,14 +4530,14 @@ fn a_union_refuses_a_repeated_member_and_an_unresolved_payload_type() {
 #[trace("FR-316-AC-4", "TC-818")]
 #[test]
 fn a_union_is_bounded_only_by_the_configured_ceilings() {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let members: Vec<String> = (0..5_000).map(|member| format!("M{member}")).collect();
     let text = text(
         PROFILE_V,
         &format!("union Big {{ {} }}", members.join(", ")),
     );
     let assemble_under = |work_units: u64| {
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),
@@ -4602,8 +4705,8 @@ fn parsed_unit_as(
     identity: &str,
     text: &str,
 ) -> (RawSourceRef, fsl_forms::ParsedUnit) {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
         SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),

@@ -75,6 +75,8 @@ mod limits;
 mod model_check;
 mod replay_model_input;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
+mod solver_status;
+pub use solver_status::SolverStatus;
 mod task_transition;
 pub use model_check::digital_state_graph::{
     explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
@@ -254,6 +256,8 @@ pub use composite::{
 pub use exact_probabilistic::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
 };
+#[cfg(feature = "bench-counters")]
+pub use execute::replay_with_parse_counter;
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
     replay_value_parity, replay_with_cancel, replay_with_cancel_and_temporal_selections,
@@ -263,8 +267,6 @@ pub use execute::{
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayRefusal, ScalarIdentityMismatch,
     ValueParityArgument, ValueParityPreimage, ValueParityReport, ValueParityResult,
 };
-#[cfg(feature = "bench-counters")]
-pub use execute::replay_with_parse_counter;
 pub use hybrid::{
     hybrid_locus_site, hybrid_locus_wire, settle_hybrid_candidates, AdmittedHybridProcessItem,
     AdmittedHybridProcessRequest, BoundDimension, BudgetRefusal, CertificateRecord,
@@ -359,11 +361,12 @@ pub use model_check::item::{
 };
 pub use model_check::limits::{
     meter_bound, ExactProbLimit, ExactProbLimits, ModelCheckLimit, ModelCheckLimits, ReachedLimit,
-    DEFAULT_EXACT_PROB_MAX_ITERATIONS, DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS,
-    DEFAULT_EXACT_PROB_MAX_PRECISION_BITS, DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS,
-    DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS, DEFAULT_EXACT_PROB_PRECISION_BITS,
-    DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WALK_STEPS,
-    DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES, DEFAULT_WITNESS_SEED,
+    DEFAULT_EXACT_PROB_MAX_CLOCKS, DEFAULT_EXACT_PROB_MAX_CLOCK_CAP,
+    DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE, DEFAULT_EXACT_PROB_MAX_ITERATIONS,
+    DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS, DEFAULT_EXACT_PROB_MAX_PRECISION_BITS,
+    DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS, DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS,
+    DEFAULT_EXACT_PROB_PRECISION_BITS, DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES,
+    DEFAULT_MAX_WALK_STEPS, DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES, DEFAULT_WITNESS_SEED,
 };
 pub use model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
@@ -470,7 +473,8 @@ pub use outcome::{
     assignments_wire, assignments_wire_with_enum_members, certificate_identity_wire,
     claim_locus_wire, graph_evidence_wire, hyper_counterexample_wire, omitted_witnesses,
     probabilistic_undefined_wire, probabilistic_wire, protocol_temporal_wire,
-    read_outcome_diagnostics, read_task_temporal_counterexample, read_task_temporal_document,
+    read_outcome_diagnostics, read_outcome_document, read_task_temporal_counterexample,
+    read_task_temporal_document,
     read_temporal_counterexample, replay_model_trace_document, replay_task_product_trace,
     sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
@@ -479,7 +483,8 @@ pub use outcome::{
     ConformancePrefixOutput, ConformanceProjectionOutput, ConformanceRecordingIdentity,
     ConformanceReplayOutput, CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel,
     OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument,
-    OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeStage, OutcomeWriteError, ParityReason,
+    OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeReadError,
+    OutcomeStage, OutcomeWriteError, ParityReason,
     ProbabilisticValueSchema, ProtocolConformanceOutput, ProtocolWire, ReadCounterexample,
     ResultLimit, ResultValue, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessOmission, OUTCOME_FORMAT,
@@ -502,31 +507,33 @@ pub use probability_certificate::{
     digital_probability_product_key,
     read_long_run_probability_certificate, read_measure_probability_certificate,
     read_probability_certificate, read_probability_proof_document,
-    read_weighted_long_run_probability_certificate, region_probability_product_key,
+    read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
+    read_value_bounds_probability_proof_document, read_weighted_long_run_probability_certificate,
     write_long_run_probability_certificate, write_measure_probability_certificate,
     write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_fair_probability_certificate,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document,
     write_weighted_long_run_probability_certificate, ActivationPhase, CertificateRole,
-    ClaimBinding, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
-    ExactProbabilityAcceptance, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, ExactProbabilityValue, LongRunOptimization, LongRunPolicyChoice,
-    LongRunPolicyRow, LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
-    MeasureProbabilityDocument, ProbabilisticCounterexample,
-    ProbabilisticSchedulerChoice, ProbabilityBoundSide, ProbabilityCertificateDocument,
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentIoLimits,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
+    ClaimBinding, ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
+    DigitalProductKeyInput, DigitalTail, ExactProbabilityAcceptance, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ExactProbabilityValue,
+    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
+    LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
+    ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
+    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
+    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityDocumentError,
+    ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
+    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, ProbabilityKeyAdmission,
     ProbabilityObjective, ProbabilityPackageRequest, ProbabilityProductKey,
     ProbabilityProofDocument, ProbabilityRewardObjective, ProbabilitySourceError,
     ProbabilitySourceLimits, ProbabilitySourceRequest, ProbabilityStateEvent,
     ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance,
     ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay,
-    ProbabilityWitnessStep, RegionClockKey, RegionDeadlineKey, RegionKeyKind,
-    BoundMembers, RegionProductKeyInput, ReproducedProbabilityWitness, SubsystemBoundKind,
-    TimedProbabilityForm,
-    TimedProbabilityObjective, TimedProbabilityRoute, WeightedLongRunProbabilityDocument,
+    ProbabilityWitnessStep, BoundMembers, RegionClock, RegionKey, ReproducedProbabilityWitness,
+    SubsystemBoundKind, TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
+    ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
+    ValueBoundsProbabilityProofDocument, WeightedLongRunProbabilityDocument,
     WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
@@ -543,15 +550,15 @@ pub use proof_result::{
     read_plugin_hybrid_counterexample, read_plugin_hybrid_counterexample_over,
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
     BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
-    CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict, DeclineCode, EmptyEnvelopeSet,
-    ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum, FslOnlyCause,
-    IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember,
-    PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
-    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordedWarning,
-    ReportedInconclusiveCause, SettlementBasis, StaleIdentity, StatedInstanceBound,
-    StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal,
-    TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
-    UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
+    DeclineCode, EmptyEnvelopeSet, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
+    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
+    MemoryBoundMember, PluginReplayContext, PluginReplayRefusal, PluginResultRefusal,
+    PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
+    Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis, StaleIdentity,
+    StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
+    SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure,
+    TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

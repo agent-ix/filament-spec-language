@@ -1842,9 +1842,14 @@ mod tests {
     use ix_trace_rs::trace;
     #[trace("TC-1405", "FR-201-AC-45")]
     #[test]
-    fn cyclic_mdp_reward_codec_retains_compound_unit_and_large_finite_values() {
+    fn probability_proof_document_round_trips() {
         let limits = super::super::tests::limits();
         let mut document = super::super::tests::document();
+        document.identity = ObligationIdentity::new(
+            document.identity.node().clone(),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            document.identity.ordinal(),
+        );
         document.optimization = ProbabilityObjective::Minimum;
         document.values[0].value = rational(3);
         document.reward = Some(ProbabilityRewardObjective {
@@ -1863,6 +1868,7 @@ mod tests {
         };
         let cancel = Cancel::new();
         let bytes = write_probability_proof_document(&proof, limits, &cancel).unwrap();
+        super::super::tests::assert_backend_provider_schema(&bytes);
         let read = read_probability_proof_document(&bytes, limits, &cancel).unwrap();
         assert_eq!(read, proof);
         assert!(read.is_cyclic_mdp_reward());
@@ -1873,6 +1879,105 @@ mod tests {
         assert_eq!(
             read_probability_certificate(&bytes, limits, &cancel),
             Err(ProbabilityDocumentError::Unsupported)
+        );
+    }
+
+    #[trace(
+        "TC-1405",
+        "FR-201-AC-45",
+        "FR-1042-AC-19",
+        "FR-1042-AC-25",
+        "FR-1042-AC-26"
+    )]
+    #[test]
+    fn value_bounds_probability_proof_round_trips_with_expected_side_policy_and_document() {
+        let limits = super::super::tests::limits();
+        let mut base = super::super::tests::document();
+        base.identity = crate::ObligationIdentity::new(
+            crate::fixture_node(1),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            0,
+        );
+        let proof = ProbabilityProofDocument {
+            document: base,
+            cyclic_mdp: false,
+            fair_mdp: false,
+            fairness: Vec::new(),
+        };
+        let mut expected = proof.clone();
+        expected.document.ranking.clear();
+        let cancel = Cancel::new();
+        let bytes = write_value_bounds_proof_document(
+            &proof,
+            crate::probability_certificate::SubsystemBoundKind::Upper,
+            crate::BoundMembers { ranking: false, policy: true },
+            limits,
+            &cancel,
+            None,
+        )
+        .unwrap();
+        super::super::tests::assert_backend_provider_schema(&bytes);
+        let decoded =
+            read_value_bounds_probability_proof_document(&bytes, limits, &cancel).unwrap();
+        assert_eq!(
+            decoded,
+            ValueBoundsProbabilityProofDocument {
+                document: expected,
+                side: SubsystemBoundKind::Upper,
+                policy: None,
+            }
+        );
+    }
+
+    #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_probability_proof_reader_refuses_unknown_and_missing_members_at_wire_locus() {
+        let limits = super::super::tests::limits();
+        let cancel = Cancel::new();
+        let mut base = super::super::tests::document();
+        base.identity = crate::ObligationIdentity::new(
+            crate::fixture_node(1),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            0,
+        );
+        let proof = ProbabilityProofDocument {
+            document: base,
+            cyclic_mdp: false,
+            fair_mdp: false,
+            fairness: Vec::new(),
+        };
+        let bytes =
+            write_value_bounds_proof_document(
+                &proof,
+                SubsystemBoundKind::Upper,
+                crate::BoundMembers { ranking: false, policy: true },
+                limits,
+                &cancel,
+                None,
+            )
+                .unwrap();
+        let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        unknown["unexpected"] = serde_json::json!(true);
+        let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
+        assert_eq!(
+            read_value_bounds_probability_proof_document(&unknown, limits, &cancel),
+            Err(ProbabilityDocumentError::UnknownMember {
+                locus: ProbabilityDocumentWireLocus {
+                    path: vec![ProbabilityDocumentPathSegment::Member("unexpected".into())],
+                },
+            })
+        );
+
+        let mut missing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        missing.as_object_mut().unwrap().remove("objective");
+        let missing = super::super::canonical(&missing, limits.bytes).unwrap();
+        assert_eq!(
+            read_value_bounds_probability_proof_document(&missing, limits, &cancel),
+            Err(ProbabilityDocumentError::MissingMemberAt {
+                locus: ProbabilityDocumentWireLocus {
+                    path: vec![ProbabilityDocumentPathSegment::Member("objective".into())],
+                },
+            })
         );
     }
 
