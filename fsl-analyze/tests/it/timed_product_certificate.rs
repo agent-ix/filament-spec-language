@@ -7,6 +7,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalyzeRecord,
     DispositionKind, Engines, Settlement,
@@ -15,10 +16,9 @@ use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_probability_certificate_document, CertificateRule, Certification,
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, ProbabilityCertificateLocus, ProbabilityCertificateRule,
-    ProbabilityDocumentError, ProofBasis, TerminalValue,
+    CertificateRule, Certification, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
+    IncompleteCause, InconclusiveCause, ModelCheckLimit, ProbabilityCertificateLocus,
+    ProbabilityCertificateRule, ProbabilityDocumentError, ProofBasis, TerminalValue,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -273,7 +273,7 @@ pub(crate) fn check(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -282,8 +282,7 @@ pub(crate) fn check(
             .expect("the claim checks"),
     )
     .expect("an identity");
-    check_probability_certificate_document(
-        &world.system(),
+    world.checker().check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &serde_json::to_vec(document).expect("serializes"),
@@ -761,8 +760,7 @@ fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
             .probabilistic_model()
             .claim("MeanTime")
             .expect("target claim");
-        typed.identity =
-            fsl_replay::probabilistic_claim_identity(target_claim).expect("target identity");
+        typed.identity = claim_identity(target_claim).expect("target identity");
         typed.targets.clear();
         let doc: Value = serde_json::from_slice(
             &fsl_replay::write_probability_certificate(&typed, limits(), &Cancel::new())
@@ -1148,7 +1146,6 @@ fn altered_timed_witness_is_not_refuted() {
 #[test]
 fn a_timed_witness_with_another_binding_is_refused() {
     use filament_exact::{ObjectId, ObjectReference};
-    use fsl_eval::simulation::model::ModelSystem;
     use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
 
     // `send` draws nothing. A scheduler may take it by 2 ms, so `late` is
@@ -1185,18 +1182,10 @@ fn a_timed_witness_with_another_binding_is_refused() {
         ObjectId::new("other").expect("an id"),
     ));
 
-    let simulation = world.request();
     let limits = ExactProbLimits::default();
-    let source = ModelSystem::new(simulation.clone()).expect("the source system admits");
+    let source = world.checker();
     let from_source = |witness: &fsl_replay::ProbabilisticCounterexample| {
-        fsl_replay::replay_probabilistic_witness(
-            &world.package,
-            &source,
-            &witness.item,
-            witness,
-            &limits,
-            &Cancel::new(),
-        )
+        source.replay_witness(&witness.item, witness, &limits, &Cancel::new())
     };
     let replayed = from_source(&witness);
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replayed else {
@@ -2489,7 +2478,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
         max_rational_bits: 4,
         ..ExactProbLimits::default()
     };
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -2498,7 +2487,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
             .expect("the claim checks"),
     )
     .expect("an identity");
-    let system = world.system();
+    let subject = world.checker();
     for (bytes, role) in [
         (
             terminal.exact_certificate_document(),
@@ -2509,8 +2498,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
             fsl_replay::CertificateRole::Counterpart,
         ),
     ] {
-        let checked = fsl_replay::check_probability_certificate_document_as(
-            &system,
+        let checked = subject.check_document_as(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             bytes.expect("the record carries the document"),
@@ -2836,7 +2824,7 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
 fn a_given_draw_product_over_the_edge_limit_is_refused() {
     let world = three_given([1, 3, 2], ">= 0.75625");
     let doc = document(&settle(&world, "Late"));
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -2845,8 +2833,7 @@ fn a_given_draw_product_over_the_edge_limit_is_refused() {
             .expect("the claim checks"),
     )
     .expect("an identity");
-    let refused = check_probability_certificate_document(
-        &world.system(),
+    let refused = world.checker().check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &serde_json::to_vec(&doc).expect("serializes"),

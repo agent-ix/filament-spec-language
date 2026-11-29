@@ -15,9 +15,9 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_timed_chain_refutation, write_probability_certificate, ChainRefusal,
-    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityObjective, TimedChain,
-    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
+    write_probability_certificate, ChainRefusal, ProbabilityCertificateDocument,
+    ProbabilityDocumentError, ProbabilityObjective, TimedChain, TimedChainBranch, TimedChainState,
+    TimedProbabilityForm, TimedProbabilityObjective,
 };
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use ix_trace_rs::trace;
@@ -109,15 +109,12 @@ fn verdict_edited(
         .probabilistic_model()
         .claim("Late")
         .expect("the claim checks");
-    let identity = fsl_replay::probabilistic_claim_identity(claim).expect("an identity");
+    let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let route = fsl_replay::probability_certificate::timed_certificate_route(
-        &system,
-        claim,
-        limits(),
-        &Cancel::new(),
-    )
-    .expect("the table admits the claim");
+    let route = world
+        .checker()
+        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .expect("the table admits the claim");
     let mut document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
@@ -142,8 +139,7 @@ fn verdict_edited(
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new())
         .map_err(|error| panic!("the document writes: {error:?}"))
         .expect("written");
-    check_timed_chain_refutation(
-        &system,
+    world.checker().check_timed_chain_refutation(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &bytes,
@@ -379,15 +375,12 @@ fn a_chain_document_is_not_a_value_certificate() {
         .probabilistic_model()
         .claim("Late")
         .expect("the claim checks");
-    let identity = fsl_replay::probabilistic_claim_identity(claim).expect("an identity");
+    let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let route = fsl_replay::probability_certificate::timed_certificate_route(
-        &system,
-        claim,
-        limits(),
-        &Cancel::new(),
-    )
-    .expect("admitted");
+    let route = world
+        .checker()
+        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .expect("admitted");
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
@@ -408,8 +401,7 @@ fn a_chain_document_is_not_a_value_certificate() {
         policy: None,
     };
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).expect("writes");
-    let result = fsl_replay::check_probability_certificate_document(
-        &system,
+    let result = world.checker().check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &bytes,

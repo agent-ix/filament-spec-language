@@ -113,10 +113,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
 ];
 pub mod planner;
-// The module path reaches checker functions, such as
-// `timed_certificate_route`, that are not check entries, for tests only.
-#[doc(hidden)]
-pub mod probability_certificate;
+mod probability_certificate;
 mod product_action;
 mod proof_result;
 pub mod protocol_analysis;
@@ -498,74 +495,40 @@ pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
-pub use probability_certificate::admit_acyclic_probabilistic_refutation_subject;
+pub use probability_certificate::FairnessRecord;
 #[cfg(feature = "test-support")]
+pub use probability_certificate::PhaseProbe;
 pub use probability_certificate::{
-    admit_acyclic_probabilistic_refutation_subject_with_identity,
-    admit_cyclic_eventual_certificate_subject_with_identity,
-    check_bounded_fair_probability_certificate_observing,
-    check_cyclic_mdp_probability_certificate_observing,
-    check_cyclic_mdp_probability_certificate_with_identity,
-    check_cyclic_reward_probability_certificate_observing, BoundedFairProbabilityPhase,
-    CyclicMdpProbabilityPhase, RewardProbabilityPhase,
-};
-pub use probability_certificate::{
-    admit_expected_reward_certificate_subject, check_claim_exact_reachability,
-    check_probability_certificate_document, check_probability_certificate_document_as,
-    check_probability_certificate_document_as_with_work_scope,
+    assemble_measure_probability_document, assemble_probability_proof_document,
     check_probability_certificate_package, check_probability_certificate_source,
-    check_timed_chain_refutation, claim_binding, conditional_measure_probability_certificate,
-    cyclic_mdp_probability_certificate_document,
-    cyclic_mdp_probability_certificate_document_with_work_scope,
-    cyclic_mdp_reward_probability_certificate_document,
-    cyclic_mdp_reward_probability_certificate_document_with_work_scope, digital_key_clocks,
-    digital_probability_product_key, long_run_probability_certificate_document,
-    long_run_probability_certificate_document_with_work_scope,
-    measure_probability_certificate_document,
-    measure_probability_certificate_document_with_work_scope, measure_probability_objective,
-    measure_probability_product_key, on_each_has_instance, on_each_outcome,
-    on_each_outcome_with_work_scope, partial_lower_measure_probability_certificate_document,
-    partial_lower_measure_probability_certificate_document_with_work_scope,
-    partial_lower_probability_proof_document,
-    partial_lower_probability_proof_document_with_work_scope, probabilistic_claim_identity,
-    probabilistic_formula_monitor_context, probability_certificate_document,
-    probability_proof_document, probability_proof_document_with_work_scope,
-    read_long_run_probability_certificate, read_measure_probability_certificate,
-    read_probability_certificate, read_probability_proof_document,
-    read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
-    read_value_bounds_probability_proof_document, read_weighted_long_run_probability_certificate,
-    replay_on_each_witness, replay_on_each_witness_with_work_scope, replay_probabilistic_undefined,
-    replay_probabilistic_undefined_with_work_scope, replay_probabilistic_witness,
-    replay_probabilistic_witness_from_package,
-    replay_probabilistic_witness_from_package_with_work_scope,
-    replay_probabilistic_witness_with_work_scope, reproduce_timed_chain_refutation,
-    vacuous_measure_probability_certificate_document,
-    vacuous_measure_probability_certificate_document_with_work_scope,
-    weighted_long_run_probability_certificate_document,
-    weighted_long_run_probability_certificate_document_with_work_scope,
+    conditional_measure_probability_certificate, digital_key_clocks,
+    digital_probability_product_key, read_long_run_probability_certificate,
+    read_measure_probability_certificate, read_probability_certificate,
+    read_probability_proof_document, read_value_bounds_measure_certificate,
+    read_value_bounds_probability_certificate, read_value_bounds_probability_proof_document,
+    read_weighted_long_run_probability_certificate, write_fair_probability_certificate,
     write_long_run_probability_certificate, write_measure_probability_certificate,
     write_probability_certificate, write_probability_proof_document,
-    write_probability_proof_document_with_work_scope, write_timed_fair_probability_certificate,
-    write_value_bounds_certificate, write_value_bounds_measure_certificate,
-    write_value_bounds_proof_document, write_value_bounds_proof_document_with_work_scope,
-    write_weighted_long_run_probability_certificate, ActivationPhase, CertificateRole,
-    ChainRefusal, ClaimBinding, ClaimClock, ClockPlace, Corner, DigitalClockKey,
+    write_probability_proof_document_with_work_scope, write_value_bounds_certificate,
+    write_value_bounds_measure_certificate, write_value_bounds_proof_document,
+    write_weighted_long_run_probability_certificate, ActivationPhase, BoundMembers,
+    CertificateRole, ChainRefusal, ClaimBinding, ClaimClock, ClockPlace, Corner, DigitalClockKey,
     DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ExactProbabilityAcceptance,
     ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
     ExactProbabilityValue, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
-    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasurePayoffKind,
-    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, ProbabilisticCounterexample,
-    ProbabilisticSchedulerChoice, ProbabilityBoundSide, ProbabilityCertificateDocument,
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentIoLimits,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityDocumentPathSegment,
-    ProbabilityDocumentWireLocus, ProbabilityKeyAdmission, ProbabilityObjective,
-    ProbabilityPackageRequest, ProbabilityProductKey, ProbabilityProofDocument,
-    ProbabilityRewardObjective, ProbabilitySourceError, ProbabilitySourceLimits,
-    ProbabilitySourceRequest, ProbabilityStateEvent, ProbabilitySubsystemCertificate,
-    ProbabilityUndefinedWitness, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
-    ProbabilityWitnessPath, ProbabilityWitnessReplay, ProbabilityWitnessStep, RegionClock,
-    RegionKey, ReproducedProbabilityWitness, ReproducedTimedChain, SubsystemBoundKind, TimedChain,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
+    MeasureProbabilityDocument, ProbabilisticCounterexample, ProbabilisticSchedulerChoice,
+    ProbabilityBoundSide, ProbabilityCertificateDocument, ProbabilityCertificateLocus,
+    ProbabilityCertificatePart, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+    ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
+    ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,
+    ProbabilityKeyAdmission, ProbabilityObjective, ProbabilityPackageRequest,
+    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
+    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
+    ProbabilityStateEvent, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
+    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessPath,
+    ProbabilityWitnessReplay, ProbabilityWitnessStep, ProofProfile, RegionClock, RegionKey,
+    ReproducedProbabilityWitness, ReproducedTimedChain, SubsystemBoundKind, TimedChain,
     TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
     TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
     ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
@@ -573,11 +536,11 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    admit_expected_reward_certificate_subject_with_identity,
-    check_long_run_probability_certificate_observing,
-    check_long_run_probability_certificate_with_identity, replay_probabilistic_witness_observing,
-    LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase,
+    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
 };
+#[cfg(feature = "test-support")]
+pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
+pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub use product_action::{
     FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer, NotMixedRace,
     ProductAction, ProductActionError, ProductActionRefusal, Schedule,

@@ -10,7 +10,6 @@ use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::RegionCause;
 use fsl_foundation::RequestIndex;
-use fsl_replay::probability_certificate::timed_certificate_route;
 use fsl_replay::{
     IncompleteCause, ProbabilityDocumentError, ProbabilityDocumentLimits, TerminalValue,
     TimedProbabilityRoute,
@@ -131,8 +130,7 @@ fn settle(world: &World, claim: &str) -> AnalyzeRecord {
 }
 
 fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
-    timed_certificate_route(
-        &world.system(),
+    world.checker().timed_certificate_route(
         world
             .package
             .graph()
