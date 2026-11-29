@@ -3,12 +3,12 @@
 
 use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    HANDOFF, Workspace, analyze, label, package_selection, request_over,
+    analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
-use crate::graph_world::{CONFIG_CONTRACT, config_version};
+use crate::graph_world::{config_version, CONFIG_CONTRACT};
 
 const BOUND_RELATION: &str = "abstraction A using v {\n\
     type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
@@ -170,9 +170,8 @@ fn generated_relation_operation_contract_is_equal_from_package_forms() {
         .expect("the relation model claim has its source-owned row");
     let relation_claim = &relation_model_row["claim"];
     assert!(
-        rows.iter().all(|row| {
-            row["kind"] != "operation-contract" || row["claim"] != *relation_claim
-        }),
+        rows.iter()
+            .all(|row| { row["kind"] != "operation-contract" || row["claim"] != *relation_claim }),
         "the generated item has no requirement row for its relation owner/occurrence: {rows:?}"
     );
     assert!(
@@ -205,9 +204,8 @@ fn unbound_relation_has_no_generated_operation_contract_item() {
     let ws = Workspace::new("unbound-relation-operation-contract-package");
     let path = relation_request_with_binding(&ws, false);
     let source = analyze(&path);
-    let source_items = source.document()["items"]
-        .as_array()
-        .expect("source items");
+    let source_document = source.document();
+    let source_items = source_document["items"].as_array().expect("source items");
     let source_contract = source_items
         .iter()
         .find(|item| item["request"]["kind"] == "operation-contract")
@@ -245,9 +243,8 @@ fn unbound_relation_has_no_generated_operation_contract_item() {
                 .as_bytes(),
         ),
     );
-    let package_items = package.document()["items"]
-        .as_array()
-        .expect("package items");
+    let package_document = package.document();
+    let package_items = package_document["items"].as_array().expect("package items");
     let package_contract = package_items
         .iter()
         .find(|item| item["request"]["kind"] == "operation-contract")
