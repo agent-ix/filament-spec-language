@@ -106,6 +106,12 @@ the sidecar, otherwise refusal carrying the reader's typed refusal or the
 - `verify` SHALL refuse a file with any changed byte that changes what the reader admits or what the
   sidecar records, with the typed refusal the reader or `Selection::check`
   gives.
+- `verify` SHALL read `checked-package.json` with the strict reader, then run
+  `Selection::check`, and only then compare the file with the bytes the listed
+  sources compile to; the first of the three to fail gives the refusal.
+- If the reader admits `checked-package.json` and `Selection::check` accepts
+  it, but its bytes are not the ones the listed sources compile to, then
+  `verify` SHALL refuse `handoff-read-back-differs`.
 
 ### The locus of an `inspect --handoff` refusal
 
@@ -126,17 +132,18 @@ caller wrote it, and its `member` and `pointer` SHALL be:
 | `selection.json` does not parse as a sidecar (`handoff-sidecar`) | `selection.json` | `null`; `/format` when its `format` is another format's |
 | the strict reader refuses `checked-package.json` (`handoff-reader`) | `checked-package.json` | the reader's pointer; `null` for a defect of the byte stream |
 | the admitted package departs from the sidecar on a `SelectionAxis` (`handoff-read-back-differs`) | `selection.json` | `null` |
-| any other refusal of the read-back (a recompile of the listed sources, a library that cannot be admitted as evidence, the native join budget) | `null` | `null` |
+| any other refusal of the read-back (a recompile of the listed sources, an admitted package that is not the bytes they compile to (`handoff-read-back-differs`), a library that cannot be admitted as evidence, the native join budget) | `null` | `null` |
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-665-AC-1 | `fsl_command::command::compile` over a `native-compile/1` request for `tests/fixtures/spine-compile.native` carrying `handoff` `{"directory": "handoff", "package_name": "spine", "native_join": {"work_units": 1000000, "storage": 1000000}}` exits 0 and writes `handoff/` holding `checked-package.json` equal to the compile's package bytes, `selection.json` whose `format` is `filament.checked-handoff.selection/1`, `identities.json`, `equality.json` and `inventory.json`, and no `mutations/`. | Test (TC-1748) |
-| FR-665-AC-2 | `verify` over AC-1's directory returns category success with operation `inspect`; over a copy whose `selection.json` names one node count more it refuses with the `SelectionRefusal` axis of that count; over a copy whose `checked-package.json` has one changed byte it refuses with the strict reader's typed refusal. | Test (TC-1748) |
+| FR-665-AC-2 | `verify` over AC-1's directory returns category success with operation `inspect`; over a copy whose `selection.json` names one node count more it refuses with the `SelectionRefusal` axis of that count; over a copy whose `checked-package.json` has its first byte changed to `!`, is empty, or is the single byte `0xFF` it refuses with the strict reader's typed refusal, `malformed_wire` with no cause and no pointer (filament-contract-ir FR-038-AC-509), written by `inspect` as `handoff-reader` at `member` `checked-package.json`, `pointer` `null`. | Test (TC-1748) |
 | FR-665-AC-3 | AC-1's request without `native_join`, with `corpus` `"all"`, and with an unknown member `digest` each refuse `invalid-request` at stage `request` naming the member and write no directory; AC-1's request run a second time refuses naming the existing `handoff` path and leaves its files unchanged. | Test (TC-1748) |
 | FR-665-AC-4 | A handoff request over `tests/fixtures/parent.native` with `execution_points` `{"CanAttempt": {"kind": "pre", "operation": "attempt"}}` writes a directory whose `selection.json` records that object, and the same request with `execution_points` absent records `{}`; with `{"CanAttempt": {"kind": "loop", "name": "x"}}` it refuses `invalid-request` at stage `request` at `/handoff/execution_points/CanAttempt`, exit 20; with `{"Missing": {"kind": "pre", "operation": "attempt"}}` it refuses `missing_declaration`/`missing-name` at stage `check` at the unit's source-start region (FR-104-AC-15); neither writes a directory. | Test (TC-2627) |
 | FR-665-AC-5 | `inspect --handoff handoff` over AC-1's directory with `selection.json` removed writes operation `inspect`, category refusal, exit 20, one diagnostic with code `handoff-read` and `locus` exactly `{"kind": "input", "member": "selection.json", "operand": "handoff", "pointer": null}`, never an `artifact` locus; written `inspect --handoff ./handoff/`, the same refusal's `operand` is `./handoff/`. `inspect --handoff absent`, naming no directory, gives code `handoff-read` with `locus` `{"kind": "input", "member": null, "operand": "absent", "pointer": null}`. AC-2's copy with one node count more gives code `handoff-read-back-differs` with `member` `selection.json`, `pointer` `null`; AC-1's copy whose `checked-package.json` has `contract_version` changed to `filament.checked-package/v1` gives code `handoff-reader` with `member` `checked-package.json` and `pointer` `/contract_version`, the pointer the strict reader names for that refusal (`unknown_contract_version`). | Test (TC-1748) |
+| FR-665-AC-6 | Over AC-1's copy whose `checked-package.json` has the `end` of its first `source_map` region one greater, which the strict reader admits and `Selection::check` accepts, `verify` refuses and `inspect --handoff handoff` gives code `handoff-read-back-differs` with `member` `null` and `pointer` `null`. | Test (TC-1748) |
 
 ## Dependencies
 
