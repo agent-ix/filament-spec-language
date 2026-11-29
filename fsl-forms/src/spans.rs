@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 #[cfg(doc)]
 use super::ExprNode;
@@ -61,6 +62,10 @@ struct ReachCache {
 struct ReachState {
     reached: HashMap<usize, Option<SpanId>>,
     held: Vec<Location>,
+    /// Links whose addresses remain valid because `held` retains their chain.
+    /// At most one is retained per span node; later independent chains use
+    /// the uncached walk below.
+    retained_links: usize,
     /// The ancestry links visited, so a test can bound the work.
     #[cfg(test)]
     visited: usize,
@@ -386,8 +391,10 @@ impl ExpressionSpans {
 
     /// The node `location`'s path reaches from the root, each step `i` moving
     /// to child `i`: the one resolution of a location to a span node. Each
-    /// link of a location chain is reached once for the life of this tree,
-    /// whatever the order of the locations asked about.
+    /// retained ancestry link is reached once for the life of this tree.
+    /// Retention is bounded by the tree size; independently rebuilt paths
+    /// beyond that budget are resolved without caching their addresses.
+    #[implements("FR-096-AC-1")]
     pub fn locate(&self, location: &Location) -> Option<SpanId> {
         let mut state = self
             .reach
@@ -409,12 +416,23 @@ impl ExpressionSpans {
             }
             pending.push((address, index));
         }
-        if !pending.is_empty() {
+        // A location may have been rebuilt from the root instead of sharing
+        // its parent's chain. Retaining every such chain would keep the sum
+        // of all path lengths alive (quadratic for a deep body). Bound the
+        // address cache to the span tree's size. Once full, resolve this path
+        // without inserting raw addresses, so the cache does not keep these
+        // links alive after the caller releases the location.
+        let link_budget = self.nodes.len().saturating_sub(1);
+        let retain = state.retained_links.saturating_add(pending.len()) <= link_budget;
+        if retain && !pending.is_empty() {
             state.held.push(location.clone());
+            state.retained_links += pending.len();
         }
         for (address, index) in pending.into_iter().rev() {
             let next = self.child(node, index);
-            state.reached.insert(address, next);
+            if retain {
+                state.reached.insert(address, next);
+            }
             node = next?;
         }
         Some(node)
@@ -627,7 +645,7 @@ mod tests {
             .map(Location::depth)
             .sum();
         assert!(
-            retained_links <= 2 * DEPTH,
+            retained_links <= DEPTH,
             "reach cache retained {retained_links} path links for {DEPTH} span nodes"
         );
     }
