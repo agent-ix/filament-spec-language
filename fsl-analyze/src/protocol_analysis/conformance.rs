@@ -1453,7 +1453,7 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     None
 }
 
-#[implements("FR-896-AC-11")]
+#[implements("FR-896-AC-11", "FR-255-AC-49")]
 #[allow(
     clippy::too_many_arguments,
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
@@ -1708,6 +1708,7 @@ impl ConformanceReplayRefusal {
 /// [`ConformanceReplayRefusal`] when the counterexample is malformed or the
 /// subject cannot build its protocol system.
 #[ix_trace_rs::string_edge]
+#[implements("FR-255-AC-49")]
 pub fn replay_counterexample(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,
