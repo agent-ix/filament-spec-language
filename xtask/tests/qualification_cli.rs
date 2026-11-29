@@ -258,8 +258,16 @@ fn qualify_empty_default_scope_refusal_names_cause_and_resolved_scope() {
 
         assert_eq!(output.status.code(), Some(2), "{}", utf8(&output.stderr));
         assert!(output.stdout.is_empty(), "a refusal has no verdict or report");
-        assert!(utf8(&output.stderr).contains("empty-scope"));
-        assert!(utf8(&output.stderr).contains("resolved-scope"));
+        assert!(
+            utf8(&output.stderr).contains("empty-scope"),
+            "{}",
+            utf8(&output.stderr)
+        );
+        assert!(
+            utf8(&output.stderr).contains("resolved-scope"),
+            "{}",
+            utf8(&output.stderr)
+        );
     }
 }
 
