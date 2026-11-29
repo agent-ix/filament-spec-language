@@ -771,6 +771,17 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 settled.items[0]["record"]["cause"]["primary"],
                 "inconclusive"
             );
+            let expected_cross_check = match verdict {
+                fsl_replay::CrossCheckVerdict::Proved => "proved",
+                fsl_replay::CrossCheckVerdict::Refuted => "refuted",
+                fsl_replay::CrossCheckVerdict::Inconclusive => {
+                    unreachable!("the disagreement branch excludes inconclusive Z3")
+                }
+            };
+            assert_eq!(
+                settled.items[0]["record"]["cause"]["cross_check"],
+                expected_cross_check
+            );
         }
     }
 
