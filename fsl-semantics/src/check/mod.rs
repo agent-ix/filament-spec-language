@@ -288,7 +288,8 @@ use std::fmt;
 
 pub use check::Scope;
 pub use claims::{
-    ClaimSite, PathGuard, RequirementMap, RequirementRecord, ResultBound, SiteGuard, ValueClaim,
+    ClaimSite, PathConditionView, PathGuard, RequirementMap, RequirementRecord, ResultBound,
+    SiteGuard, SitePathConditionView, ValueClaim,
 };
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
 pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
