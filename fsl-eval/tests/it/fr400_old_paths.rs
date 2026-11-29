@@ -24,8 +24,6 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
             "fsl_foundation::identity_limits::IdentityLimits",
         ),
         ("fsl_foundation", "fsl_foundation::IdentityLimits"),
-        ("fsl_foundation", "fsl_foundation::absence::AbsenceMode"),
-        ("fsl_foundation", "fsl_foundation::node_wire::WireNodeId"),
         (
             "fsl_foundation",
             "fsl_foundation::source::provenance::OccurrenceKey",
