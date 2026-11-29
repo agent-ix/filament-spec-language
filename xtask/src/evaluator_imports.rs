@@ -189,6 +189,36 @@ mod tests {
 
     #[trace("FR-400-AC-2")]
     #[test]
+    fn planted_forms_import_is_reported_with_file_and_line() {
+        let findings = scan_text("use fsl_forms::Expression;\n");
+
+        assert_eq!(
+            findings,
+            vec![Finding {
+                file: "fsl-eval/src/planted.rs".to_owned(),
+                line: 1,
+                item: "fsl_forms::Expression".to_owned(),
+            }]
+        );
+    }
+
+    #[trace("FR-400-AC-2")]
+    #[test]
+    fn wrong_snapshot_cause_owner_is_reported_with_file_and_line() {
+        let findings = scan_text("use another_crate::WrongSnapshotCause;\n");
+
+        assert_eq!(
+            findings,
+            vec![Finding {
+                file: "fsl-eval/src/planted.rs".to_owned(),
+                line: 1,
+                item: "another_crate::WrongSnapshotCause".to_owned(),
+            }]
+        );
+    }
+
+    #[trace("FR-400-AC-2")]
+    #[test]
     fn shipped_fsl_eval_sources_use_only_the_allowed_check_items() {
         let findings = scan(&workspace_root()).expect("source scan succeeds");
         assert!(
