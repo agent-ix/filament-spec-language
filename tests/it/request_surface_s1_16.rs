@@ -2537,7 +2537,7 @@ fn a_timed_clause_lowers_to_no_formula() {
 /// FR-931-AC-3: every malformed `tl_lowering` member is refused, exit 20,
 /// naming the member.
 #[test]
-#[trace("TC-2602", "FR-931-AC-3")]
+#[trace("TC-2602", "FR-931-AC-3", "FR-267-AC-35")]
 fn a_malformed_tl_lowering_member_is_refused() {
     let unit = low(EVENT_POSITION, LOW_BODY);
     let lower = |member: Value| run(&unit, true, ("tl_lowering", member));

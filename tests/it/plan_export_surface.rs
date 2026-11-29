@@ -2367,7 +2367,7 @@ fn a_step_for_step_refinement_transfers_previous_and_interval_clauses_proved() {
 /// returns the record each wrote, the command error of a refused request,
 /// and refuses a transfer `result` that is not a `filament.planner-result/v1`.
 #[test]
-#[trace("TC-2920", "FR-1030-AC-12")]
+#[trace("TC-2920", "FR-1030-AC-12", "TC-2921", "FR-1031-AC-2", "FR-267-AC-35")]
 fn a_refinement_transfer_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
     use fsl_command::command::{read_refinement_transfer_result, RefinementTransferDocument};
