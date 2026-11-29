@@ -8018,7 +8018,7 @@ pub(crate) fn emitted_document_nodes(
 /// `#[string_edge]`: the admitted timed nominal form selects the unit-node
 /// emission branch.
 #[string_edge]
-#[implements("FSpec-FR-322-AC-137")]
+#[implements("FSpec-FR-322-AC-137", "FSpec-FR-322-AC-553")]
 #[allow(clippy::too_many_arguments)]
 fn emit_package_nodes(
     package: &CheckedPackage,

@@ -99,9 +99,10 @@ fn object_end(bytes: &[u8], start: usize) -> usize {
 struct MemberWireBytes {
     rows: u64,
     type_ref: u64,
-    value_kind: u64,
     value: u64,
     object_and_separators: u64,
+    type_table_entries: u64,
+    type_table_bytes: u64,
 }
 
 fn member_field_bytes(row: &[u8], marker: &[u8]) -> usize {
@@ -113,7 +114,7 @@ fn member_field_bytes(row: &[u8], marker: &[u8]) -> usize {
             .expect("type_ref ends")
             + marker.len();
     }
-    if marker == b"\"value_kind\":" || marker == b"\"value\":" {
+    if marker == b"\"value\":" {
         let mut cursor = start;
         let mut escaped = false;
         while cursor < row.len() {
@@ -156,18 +157,64 @@ fn correspondence_member_wire_bytes(bytes: &[u8]) -> MemberWireBytes {
         if bytes.get(cursor) == Some(&b']') {
             break;
         }
-        assert_eq!(bytes.get(cursor), Some(&b'{'), "member object starts at {cursor}");
+        assert_eq!(
+            bytes.get(cursor),
+            Some(&b'{'),
+            "member object starts at {cursor}"
+        );
         let end = object_end(bytes, cursor);
         let row = &bytes[cursor..end];
         let type_ref = member_field_bytes(row, b"\"type_ref\":");
-        let value_kind = member_field_bytes(row, b"\"value_kind\":");
         let value = member_field_bytes(row, b"\"value\":");
         stats.rows += 1;
         stats.type_ref += type_ref as u64;
-        stats.value_kind += value_kind as u64;
         stats.value += value as u64;
-        stats.object_and_separators += (row.len() - type_ref - value_kind - value) as u64;
+        stats.object_and_separators += (row.len() - type_ref - value) as u64;
         cursor = end;
+    }
+    let nodes_marker = b"\"nodes\":[";
+    let mut node_cursor =
+        find_bytes(bytes, nodes_marker, graph).expect("semantic graph nodes") + nodes_marker.len();
+    let node_end = loop {
+        while bytes.get(node_cursor) == Some(&b',') {
+            node_cursor += 1;
+        }
+        assert_eq!(
+            bytes.get(node_cursor),
+            Some(&b'{'),
+            "node object starts at {node_cursor}"
+        );
+        let end = object_end(bytes, node_cursor);
+        if form_at < end {
+            break end;
+        }
+        node_cursor = end;
+    };
+    let node = &bytes[node_cursor..node_end];
+    let body_marker = b"\"body\":{";
+    let body_start =
+        find_bytes(node, body_marker, 0).expect("correspondence body") + body_marker.len() - 1;
+    let body_end = object_end(node, body_start);
+    let body = &node[body_start..body_end];
+    let type_table_marker = b"\"literal_types\":[";
+    let mut type_cursor = find_bytes(body, type_table_marker, 0).expect("literal type table")
+        + type_table_marker.len();
+    loop {
+        while body.get(type_cursor) == Some(&b',') {
+            type_cursor += 1;
+        }
+        if body.get(type_cursor) == Some(&b']') {
+            break;
+        }
+        assert_eq!(
+            body.get(type_cursor),
+            Some(&b'{'),
+            "type id starts at {type_cursor}"
+        );
+        let end = object_end(body, type_cursor);
+        stats.type_table_entries += 1;
+        stats.type_table_bytes += (end - type_cursor) as u64;
+        type_cursor = end;
     }
     stats
 }
@@ -175,8 +222,8 @@ fn correspondence_member_wire_bytes(bytes: &[u8]) -> MemberWireBytes {
 fn node_kind_byte_histogram(bytes: &[u8]) -> BTreeMap<String, u64> {
     let marker = b"\"nodes\":[";
     let graph = find_bytes(bytes, b"\"semantic_graph\":", 0).expect("semantic_graph");
-    let mut cursor = find_bytes(bytes, marker, graph).expect("semantic_graph nodes array")
-        + marker.len();
+    let mut cursor =
+        find_bytes(bytes, marker, graph).expect("semantic_graph nodes array") + marker.len();
     let mut histogram = BTreeMap::new();
     loop {
         while bytes.get(cursor) == Some(&b',') {
@@ -185,7 +232,11 @@ fn node_kind_byte_histogram(bytes: &[u8]) -> BTreeMap<String, u64> {
         if bytes.get(cursor) == Some(&b']') {
             break;
         }
-        assert_eq!(bytes.get(cursor), Some(&b'{'), "node object starts at {cursor}");
+        assert_eq!(
+            bytes.get(cursor),
+            Some(&b'{'),
+            "node object starts at {cursor}"
+        );
         let start = cursor;
         let mut depth = 0usize;
         let mut in_string = false;
@@ -318,35 +369,36 @@ fn measure_redefinition(links: usize) {
     let correspondence_bytes = correspondence_member_wire_bytes(outcome.package_bytes());
     let peak_rss = peak_rss_kib();
     eprintln!(
-        "QSL3644_EMIT_MEASURE links={links} output_bytes={output_bytes} peak_rss_kib={peak_rss:?} node_bytes={node_bytes:?} member_wire_bytes={{rows:{},type_ref:{},value_kind:{},value:{},object_and_separators:{}}} longest_phase={:?}",
+        "QSL3644_EMIT_MEASURE links={links} output_bytes={output_bytes} peak_rss_kib={peak_rss:?} node_bytes={node_bytes:?} correspondence={{rows:{},type_table_entries:{},type_table_bytes:{},member_type_ref_bytes:{},member_value_bytes:{},member_object_and_separators:{}}} longest_phase={:?}",
         correspondence_bytes.rows,
+        correspondence_bytes.type_table_entries,
+        correspondence_bytes.type_table_bytes,
         correspondence_bytes.type_ref,
-        correspondence_bytes.value_kind,
         correspondence_bytes.value,
         correspondence_bytes.object_and_separators,
         stats.longest_phase(),
     );
 }
 
-#[trace("TC-3242", "FR-620-AC-15")]
+#[trace("TC-3242", "FR-620-AC-15", "FSpec-FR-322-AC-553")]
 #[test]
 fn emit_memory_redefinition_at_100_links() {
     measure_redefinition(100);
 }
 
-#[trace("TC-3242", "FR-620-AC-15")]
+#[trace("TC-3242", "FR-620-AC-15", "FSpec-FR-322-AC-553")]
 #[test]
 fn emit_memory_redefinition_at_250_links() {
     measure_redefinition(250);
 }
 
-#[trace("TC-3242", "FR-620-AC-15")]
+#[trace("TC-3242", "FR-620-AC-15", "FSpec-FR-322-AC-553")]
 #[test]
 fn emit_memory_redefinition_at_500_links() {
     measure_redefinition(500);
 }
 
-#[trace("TC-3242", "FR-620-AC-15")]
+#[trace("TC-3242", "FR-620-AC-15", "FSpec-FR-322-AC-553")]
 #[test]
 fn emit_memory_redefinition_at_1000_links() {
     measure_redefinition(1_000);

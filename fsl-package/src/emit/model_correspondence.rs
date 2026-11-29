@@ -21,15 +21,15 @@ use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter
 /// share its root, so they share its node. The view of the unit's own `object`
 /// declarations (FR-569 "The source model") is no model selection: it has no
 /// root and no node. Any other view without a root is refused.
-/// The body is a flat, ordered sequence of typed scalar terms. Its closed
-/// grammar is documented by `append_preimage`; the strict reader rebuilds
-/// the original model preimage types without encoding identities as strings.
+/// The body is a flat, ordered sequence of scalar values indexed into a
+/// canonical literal-type table. The strict reader rebuilds the original
+/// model preimage types without encoding identities as strings.
 ///
 /// A body holds one preimage per effective declaration, so it can be far larger
 /// than the model it comes from: each preimage's terms are charged to `meter` as
 /// they are built (FR-264 Behavior 5), and an over-limit body is refused before
 /// the rest of it exists.
-#[implements("FR-264-AC-9", "FR-400-AC-14")]
+#[implements("FR-264-AC-9", "FR-400-AC-14", "FSpec-FR-322-AC-553")]
 pub(super) fn append<'a>(
     ids: &StructuralIds,
     graph: &'a CheckedGraph,
@@ -102,11 +102,7 @@ pub(super) fn append<'a>(
                     LiteralKind::Text => 1,
                     _ => return Err(EmitRefusal::SourceMapInvariant),
                 };
-                section.push(&CompactMember {
-                    type_ref,
-                    value_kind: kind,
-                    value,
-                })
+                section.push(&CompactMember { type_ref, value })
             })
         })?;
         let key = fsl_semantics::check::structural_node_key(
@@ -244,7 +240,6 @@ fn visit_original_pair<E>(
 
 struct CompactMember<'a> {
     type_ref: u32,
-    value_kind: LiteralKind,
     value: &'a str,
 }
 
@@ -256,8 +251,6 @@ impl Encode for CompactMember<'_> {
         writer.begin_object()?;
         writer.name("type_ref")?;
         writer.integer(i128::from(self.type_ref))?;
-        writer.name("value_kind")?;
-        writer.serialize(&self.value_kind)?;
         writer.name("value")?;
         writer.string(self.value)?;
         writer.end_object()?;
@@ -345,12 +338,7 @@ impl Encode for StreamingBody<'_> {
                         .ok_or(quire_canonical::Error::Internal {
                             invariant: "model correspondence literal type is absent from its table",
                         })?;
-                    CompactMember {
-                        type_ref,
-                        value_kind: kind,
-                        value,
-                    }
-                    .encode_into(writer)
+                    CompactMember { type_ref, value }.encode_into(writer)
                 })?;
                 writer.end_array()?;
                 writer.end_object()?;
