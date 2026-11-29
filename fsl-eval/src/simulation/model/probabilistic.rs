@@ -559,6 +559,7 @@ impl ModelSystem<'_> {
     /// its operation, receiver and non-random arguments. `None` for an
     /// operation this system does not apply, whose random parameters are
     /// unknown.
+    #[implements("FSpec-FR-410-AC-6")]
     pub fn scheduled_transition(&self, transition: &ModelTransition) -> Option<ModelTransition> {
         self.operation_of_text(transition.operation())?;
         let random = self.random_of_text(transition.operation());

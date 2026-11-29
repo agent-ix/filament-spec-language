@@ -2009,6 +2009,7 @@ pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
 #[implements("FSpec-FR-410-AC-9")]
 #[implements("FSpec-FR-410-AC-10")]
 #[implements("FSpec-FR-410-AC-11")]
+#[implements("FSpec-FR-410-AC-3")]
 fn statistical_verdict_wire(
     verdict: &StatisticalVerdict,
 ) -> Result<serde_json::Value, CounterexampleWireError> {

@@ -1108,6 +1108,7 @@ fn scheduled_wire(
 ///
 /// The error is the pointer, rooted at the step, of the first member with no
 /// spelling.
+#[implements("FSpec-FR-410-AC-6")]
 fn sampled_step_wire(
     step: &fsl_eval::simulation::SampledStep,
     declarations: &dyn WitnessDeclarations,
