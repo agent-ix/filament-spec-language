@@ -383,9 +383,9 @@ fn check_model(
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     let simulation = request.subject.simulation.clone();
     let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
-        admit_read_identities(simulation)
+        admit_read_identities(simulation, &request.subject.proof_bounds)
     } else {
-        admit(simulation)
+        admit(simulation, &request.subject.proof_bounds)
     }?;
     check_system(
         &system,
@@ -469,7 +469,10 @@ fn check_protocol(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
-    let model = admit(request.subject.model.simulation.clone())?;
+    let model = admit(
+        request.subject.model.simulation.clone(),
+        &request.subject.model.proof_bounds,
+    )?;
     let input = &request.subject.model.simulation.input;
     let definition = input
         .protocol_definition(&request.subject.protocol)

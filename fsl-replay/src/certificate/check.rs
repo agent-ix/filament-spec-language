@@ -12,6 +12,8 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::{EncodingRefusal, ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
+use fsl_foundation::bound::ProofBound;
+use ix_trace_rs::implements;
 
 use crate::certificate::closure::{ClosureRefusal, TemporalCertificateCheck};
 use crate::model_check::limits::ModelCheckLimit;
@@ -64,18 +66,24 @@ impl Budgets {
 
 /// FR-120's admission of `simulation`'s `ModelSystem`, with EN-1's
 /// requires-bound pre-check.
-pub(super) fn admit(
-    simulation: ModelSimulationRequest<'_>,
-) -> Result<ModelSystem<'_>, ClosureRefusal> {
-    bounded(ModelSystem::new(simulation))
+#[implements("FR-281-AC-22")]
+pub(super) fn admit<'a>(
+    simulation: ModelSimulationRequest<'a>,
+    proof_bounds: &[ProofBound],
+) -> Result<ModelSystem<'a>, ClosureRefusal> {
+    bounded(ModelSystem::new(simulation).map(|system| system.with_proof_bounds(proof_bounds)))
 }
 
 /// [`admit`] for the derived deadlock-freedom item, which reads the
 /// identities its subject's universes cover alone (FR-124-AC-12).
-pub(super) fn admit_read_identities(
-    simulation: ModelSimulationRequest<'_>,
-) -> Result<ModelSystem<'_>, ClosureRefusal> {
-    bounded(ModelSystem::new_over_read_identities(simulation))
+pub(super) fn admit_read_identities<'a>(
+    simulation: ModelSimulationRequest<'a>,
+    proof_bounds: &[ProofBound],
+) -> Result<ModelSystem<'a>, ClosureRefusal> {
+    bounded(
+        ModelSystem::new_over_read_identities(simulation)
+            .map(|system| system.with_proof_bounds(proof_bounds)),
+    )
 }
 
 fn bounded(
