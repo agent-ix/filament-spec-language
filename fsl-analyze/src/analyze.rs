@@ -117,7 +117,7 @@ pub use exact::{
 };
 #[cfg(feature = "test-support")]
 pub use exact::{cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document};
-pub(crate) use exact::on_each_has_instance;
+pub(crate) use exact::{on_each_has_instance, OnEachInstances};
 pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use exact::claim_identity;

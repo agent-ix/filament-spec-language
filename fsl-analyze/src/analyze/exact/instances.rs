@@ -72,6 +72,7 @@ pub(super) fn run(
         Err(error) => return failure(error, &limits, subject),
     };
     match outcome {
+        OnEach::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
         OnEach::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
         OnEach::Holds { document } => {
             let checked = checker.check_document_as_with_work_scope(
@@ -130,6 +131,7 @@ pub(in crate::analyze) fn statistical(
     subject: SubjectLimits<'_>,
 ) -> EngineReport {
     match read {
+        OnEachRead::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
         OnEachRead::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
         OnEachRead::Unimplemented => super::not_yet(),
         OnEachRead::Cancelled(cause) => settled(&ExactProbBuildIssue::Cancelled(cause), subject),

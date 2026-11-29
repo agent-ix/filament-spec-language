@@ -5376,6 +5376,7 @@ impl PackageDeclarations {
             signatures: &signatures,
             dispatch_tables: &dispatch_tables,
             models: &models,
+            clock_reading: &self.clock_reading,
             model_objects: &model_objects,
             object_types: &object_types,
             time_sources: &self.time_sources,

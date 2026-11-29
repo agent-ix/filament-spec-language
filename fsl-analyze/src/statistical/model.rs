@@ -126,8 +126,9 @@ fn read_on_each(
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
     match crate::analyze::on_each_has_instance(&system, claim, cancel) {
-        Ok(false) => OnEachRead::NoInstance,
-        Ok(true) => OnEachRead::Unimplemented,
+        Ok(crate::analyze::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
+        Ok(crate::analyze::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
+        Ok(crate::analyze::OnEachInstances::Some) => OnEachRead::Unimplemented,
         Err(error) => OnEachRead::Document(error),
     }
 }

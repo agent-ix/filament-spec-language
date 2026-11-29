@@ -48,6 +48,9 @@ type Key = ProbabilityProductKey;
 
 /// What `on each` settles to.
 pub enum OnEach {
+    /// The subject has no initial state: `no-initial-state`, before
+    /// `no-instance` (FSpec FR-361-AC-16).
+    NoInitialState,
     /// The population has no instance (FR-875-AC-1).
     NoInstance,
     /// Every instance holds: the unchecked `conditional` certificate bytes.
@@ -208,9 +211,65 @@ impl Instances {
         })
     }
 
-    fn is_empty(&self) -> bool {
-        self.initials.is_empty() || self.overs.is_empty() || self.each.is_empty()
+}
+
+/// What an `on each` claim's instances are (FR-125 "Instancing").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OnEachInstances {
+    /// The subject has an initial state and the claim has an instance.
+    Some,
+    /// The subject has no initial state.
+    NoInitialState,
+    /// The subject has an initial state and the claim no instance.
+    NoInstance,
+}
+
+/// The producer's own FR-125 instancing reading of an `on each` claim: no
+/// initial state settles before no instance, over the claim's `over` type
+/// and its activation type. Only the populations are read.
+fn instancing(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<OnEachInstances, ProbabilityDocumentError> {
+    use fsl_eval::simulation::model::NoClaimInstances;
+    let ClaimActivation::Each { value_type, .. } = &claim.activation else {
+        return Err(ProbabilityDocumentError::Unsupported);
+    };
+    let mut no_initial = false;
+    let mut no_instance = false;
+    for value_type in claim
+        .over
+        .iter()
+        .map(|over| &over.value_type)
+        .chain(std::iter::once(&**value_type))
+    {
+        match system.claim_instances(value_type) {
+            Ok(_) => {}
+            Err(NoClaimInstances::NotSimulated(error)) => return Err(not_simulated(error)),
+            Err(NoClaimInstances::NoInitialState) => no_initial = true,
+            Err(NoClaimInstances::NoInstance) => no_instance = true,
+        }
     }
+    Ok(if no_initial {
+        OnEachInstances::NoInitialState
+    } else if no_instance {
+        OnEachInstances::NoInstance
+    } else {
+        OnEachInstances::Some
+    })
+}
+
+/// A population that does not expand, as the document refusal it settles.
+fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocumentError {
+    ProbabilityDocumentError::from(match error {
+        fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
+            ExactProbabilityGraphError::RequiresBound
+        }
+        fsl_eval::simulation::NotSimulated::Extent(
+            fsl_semantics::family::ClassifyFailure::Limit(_),
+        ) => ExactProbabilityGraphError::ExtentLimit,
+        _ => ExactProbabilityGraphError::ExpansionRefused,
+    })
 }
 
 /// The written reference of each instance of `value_type` (FR-741
@@ -223,17 +282,7 @@ fn references(
     let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
     };
-    let instances: Vec<ModelInstance> = system.instances(value_type).map_err(|error| {
-        ProbabilityDocumentError::from(match error {
-            fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
-                ExactProbabilityGraphError::RequiresBound
-            }
-            fsl_eval::simulation::NotSimulated::Extent(
-                fsl_semantics::family::ClassifyFailure::Limit(_),
-            ) => ExactProbabilityGraphError::ExtentLimit,
-            _ => ExactProbabilityGraphError::ExpansionRefused,
-        })
-    })?;
+    let instances: Vec<ModelInstance> = system.instances(value_type).map_err(not_simulated)?;
     instances
         .iter()
         .map(|instance| {
@@ -630,11 +679,11 @@ fn values(rows: &Rows) -> Vec<ExactProbabilityValue> {
         .collect()
 }
 
-/// Whether the `on each` claim has an instance over `system`: an initial
-/// state, an `over` instance when the claim has an `over` parameter, and an
-/// object of the activation's type (FR-875 "Instances"). Only the
-/// populations are read, so an empty instance set settles `no-instance`
-/// whatever the claim's form or evidence kind.
+/// What the `on each` claim's instances over `system` are: no initial state,
+/// then no `over` instance or no object of the activation's type, settle
+/// first (FR-125 "Instancing", FR-875 "Instances"). Only the populations are
+/// read, so an empty instance set settles whatever the claim's form or
+/// evidence kind.
 ///
 /// # Errors
 /// A claim whose activation is not `on each`, a population that has no
@@ -644,9 +693,9 @@ pub fn on_each_has_instance(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
-) -> Result<bool, ProbabilityDocumentError> {
+) -> Result<OnEachInstances, ProbabilityDocumentError> {
     poll(cancel)?;
-    Ok(!Instances::of(system, claim)?.is_empty())
+    instancing(system, claim)
 }
 
 /// Settle every instance of the `on each` claim `claim` (the obligation
@@ -668,11 +717,14 @@ pub fn on_each_outcome(
     work: &WorkScope,
 ) -> Result<OnEach, ProbabilityDocumentError> {
     poll(cancel)?;
-    let instances = Instances::of(system, claim)?;
-    // An empty instance set is `no-instance` before the profile is admitted.
-    if instances.is_empty() {
-        return Ok(OnEach::NoInstance);
+    // No initial state, then no instance, settle before the profile is
+    // admitted (FR-125 "Instancing", FR-875-AC-1).
+    match instancing(system, claim)? {
+        OnEachInstances::NoInitialState => return Ok(OnEach::NoInitialState),
+        OnEachInstances::NoInstance => return Ok(OnEach::NoInstance),
+        OnEachInstances::Some => {}
     }
+    let instances = Instances::of(system, claim)?;
     let subject = admit(system, claim)?;
     let found = roots(system, &subject, &instances, limits, cancel)?;
     let mut meter = work.meter().with_cancel(cancel.clone());

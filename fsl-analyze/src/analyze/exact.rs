@@ -78,7 +78,7 @@ pub use fairness_records::{admit_fair_profile, fairness_records, write_timed_fai
 pub use long_run_document::{long_run_document, weighted_long_run_document};
 #[cfg(feature = "test-support")]
 pub use long_run_subject::{long_run_subject, LongRunSubject};
-pub(crate) use on_each::on_each_has_instance;
+pub(crate) use on_each::{on_each_has_instance, OnEachInstances};
 #[cfg(feature = "test-support")]
 pub use on_each::{on_each_outcome, OnEach};
 #[cfg(feature = "test-support")]

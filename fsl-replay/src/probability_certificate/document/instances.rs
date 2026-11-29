@@ -203,6 +203,8 @@ fn instances_of(
     let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
     };
+    // FR-125 "Instancing": the one derivation. A claim with no instance is
+    // settled by `instancing_outcome` before any route reads its instances.
     system
         .instances(value_type)
         .map_err(instance_graph_error)?
