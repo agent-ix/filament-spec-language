@@ -842,7 +842,7 @@ impl DeepSum {
 }
 
 /// Resident and high-water resident set size, printed at a named stage.
-fn rss(stage: &str) {
+fn rss(terms: usize, stage: &str) {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let kib = |key: &str| {
         status
@@ -852,7 +852,7 @@ fn rss(stage: &str) {
             .to_owned()
     };
     eprintln!(
-        "RSS stage={stage} vm_rss_kb={} vm_hwm_kb={}",
+        "RSS scenario=deep_sum terms={terms} stage={stage} vm_rss_kb={} vm_hwm_kb={}",
         kib("VmRSS:"),
         kib("VmHWM:")
     );
@@ -897,7 +897,7 @@ fn tc_736_a_100000_term_source_is_refused_at_the_default_stage_limits() {
 fn tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict() {
     on_small_stack(|| {
         let sum = DeepSum::compile();
-        rss("compiled");
+        rss(DEEP_TERMS, "compiled");
         let raised = deep_replay_limits();
         let limits: BTreeMap<String, u64> = BTreeMap::from(
             [
@@ -927,16 +927,16 @@ fn tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict() {
         // The raised settings replay, from the witness and from the input.
         let mut wire = sum.witness();
         wire.stage_limits = limits.clone();
-        rss("request-built");
+        rss(DEEP_TERMS, "request-built");
         assert_reproduced(replay(wire, raised));
-        rss("witness-replayed");
+        rss(DEEP_TERMS, "witness-replayed");
         let mut input = sum.request(typed_input(
             sum.parameter.clone(),
             list(sum.record.clone(), DEEP_TERMS),
         ));
         input.stage_limits = limits;
         assert_reproduced(replay(input, raised));
-        rss("input-replayed");
+        rss(DEEP_TERMS, "input-replayed");
     });
 }
 

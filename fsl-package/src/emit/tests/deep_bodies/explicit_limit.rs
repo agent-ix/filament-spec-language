@@ -100,7 +100,7 @@ fn checked_family(family: Family, count: usize) -> (String, CheckedPackage) {
 }
 
 /// Resident and high-water resident set size, printed at a named stage.
-fn rss(stage: &str) {
+fn rss(family: Family, count: usize, stage: &str) {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let kib = |key: &str| {
         status
@@ -110,7 +110,7 @@ fn rss(stage: &str) {
             .to_owned()
     };
     eprintln!(
-        "RSS stage={stage} vm_rss_kb={} vm_hwm_kb={}",
+        "RSS family={family:?} count={count} stage={stage} vm_rss_kb={} vm_hwm_kb={}",
         kib("VmRSS:"),
         kib("VmHWM:")
     );
@@ -194,7 +194,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         limits.storage,
         limits.locations
     );
-    rss("checked");
+    rss(family, count, "checked");
     let emission = crate::emit::emit_checked(&package, crate::EmitLimits::new(limits.bytes))
         .unwrap_or_else(|failure| {
             panic!("{family:?}: emission failed with code {:?}", failure.code())
@@ -202,7 +202,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     let actual_bytes = emission.package().bytes().len();
     assert!(u64::try_from(actual_bytes).unwrap() <= limits.bytes);
     eprintln!("EMITTED family={family:?} bytes={actual_bytes}");
-    rss("emitted");
+    rss(family, count, "emitted");
     if require_default_denial {
         const DEFAULT: u64 = 16_777_216;
         let failure = match crate::emit::emit_checked(&package, crate::EmitLimits::new(DEFAULT)) {
@@ -240,10 +240,12 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
                 assert_eq!(location.last_index(), Some(0));
                 if let Some(previous) = previous {
                     assert_eq!(parent.last_index(), Some(1));
-                    assert!(parent
-                        .parent()
-                        .unwrap()
-                        .shares_chain_with(&previous.parent().unwrap()));
+                    assert!(
+                        parent
+                            .parent()
+                            .unwrap()
+                            .shares_chain_with(&previous.parent().unwrap())
+                    );
                 } else {
                     assert_eq!(parent.depth(), 0);
                 }
@@ -259,7 +261,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     drop(terms);
     drop(emission);
     drop(package);
-    rss("released");
+    rss(family, count, "released");
     let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage)
         .with_read_storage_limit(limits.storage);
     let read_limits = CheckedPackageReadLimits {
@@ -270,7 +272,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         diagnostics: limits.shape + 4096,
         work: limits.read_work,
     };
-    rss("before-read");
+    rss(family, count, "before-read");
     let admitted =
         match CheckedPackageV2::read_with_budget(wire.bytes(), read_limits, &evidence, &mut budget)
         {
@@ -323,7 +325,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         }
     );
     assert_eq!(*index, 0);
-    rss("read");
+    rss(family, count, "read");
     let mut cursor = admitted.body_locations(function, limits.locations).unwrap();
     let mut expected = Vec::with_capacity(count);
     for visit in 0..count {
@@ -362,7 +364,7 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
     assert!(cursor.next_location().unwrap().is_none());
     let location_work = cursor.work_consumed();
     assert!(location_work <= limits.locations);
-    rss("walked");
+    rss(family, count, "walked");
     eprintln!(
         "MEASURED family={family:?} count={count} bytes={actual_bytes} rows={} relative_entries={entries} strict_work={} strict_read_storage={read_storage} logical_storage={} location_work={location_work}",
         rows.len(),
