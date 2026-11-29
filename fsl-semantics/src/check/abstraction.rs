@@ -878,8 +878,8 @@ impl CheckedGraph {
         })
     }
 
-    /// Whether `binding` is admissible on its own: its key resolves and its
-    /// maps are well formed.
+    /// Whether `binding` is admissible on its own: its Rust spellings are
+    /// valid, its key resolves and its maps are well formed.
     #[implements("FR-304-AC-6")]
     fn admit_binding(&self, binding: &AuthoredBinding) -> Result<(), Box<AbstractionRefusal>> {
         validate_binding_rust_syntax(binding)?;
