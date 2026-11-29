@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::EffectiveId;
 use filament_semantic_value::declaration::TypeEnvironment;
+use ix_trace_rs::implements;
 
 use crate::model::domain_package::{Multiplicity, RelationshipDirection};
 use filament_checked::key::DeclarationKey;
@@ -113,6 +114,18 @@ impl Relationships {
             }
         }
         Self { declared, by_role }
+    }
+
+    /// Whether `receiver` can use `role` to name a relationship end, even
+    /// when an explicit `deref` prevents using that end as a field.
+    #[implements("FR-363-AC-5")]
+    pub(crate) fn declares_role_for(
+        &self,
+        types: &TypeEnvironment,
+        receiver: EffectiveId,
+        role: &str,
+    ) -> bool {
+        self.navigable(types, receiver, role).next().is_some()
     }
 
     /// The object type the end on `side` of the relationship `key` names.

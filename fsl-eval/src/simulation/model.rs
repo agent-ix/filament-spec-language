@@ -25,6 +25,8 @@ mod contracts;
 mod domain;
 pub(crate) mod encode;
 mod footprints;
+mod guard;
+pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod input;
 mod relation_input;

@@ -2443,6 +2443,69 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
     ));
 }
 
+/// TC-651 / FR-206-AC-3: protocol-expression findings stay undefined through
+/// both temporal model-only routes: at the origin in the first phase, and
+/// after activation in the dead-state walk behind an always-true monitor.
+#[trace("TC-651", "FR-206-AC-3")]
+#[test]
+fn protocol_expression_undefined_keeps_its_locus_in_liveness_routes() {
+    let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";
+    let run = "sequence Main { choice Pick by w visible (q(c) = 0) { \
+               case yes when { q(c) = 0 } sequence Zero { } \
+               case no when { not (q(c) = 0) } sequence Other { } } }";
+    let protocol = |activation: &str| {
+        format!(
+            "{}{}protocol R using p over (k: M::Cell) {activation} {{ \
+             capture c: Integer = 0; role w on M::Cell;\nrun {run}\n\
+             finish Done as (d: Boolean) {{ true }}; }}\n\
+             temporal RouteClaim using t0 over (k: M::Cell) clock \"model-steps\" \
+             on origin {{ always true }}\n",
+            contracts("true"),
+            kernel_function,
+        )
+    };
+    let letters = CellV { holds: |_| true };
+
+    let origin = World::with_kernel_functions(&protocol(ORIGIN), &["c"], &[0]);
+    let origin_item = origin.claim(&letters);
+    let origin_outcome = origin.check(origin_item, None, None);
+    let origin_counterexample = match origin_outcome {
+        ModelCheckOutcome::Violated { counterexample, .. } => counterexample,
+        other => panic!("expected the first phase to refute: {other:?}"),
+    };
+    let CounterexampleKind::UndefinedEvaluation(undefined) = origin_counterexample.kind else {
+        panic!("expected an undefined protocol finding: {origin_counterexample:?}");
+    };
+    assert!(matches!(
+        undefined.site.locus,
+        UndefinedLocus::Protocol(ref node) if node.contains("Pick")
+    ));
+    assert!(origin_counterexample.prefix.is_empty());
+
+    let each = World::with_kernel_functions(&protocol(EACH), &["c"], &[0]);
+    let each_item = each.claim(&letters);
+    let each_outcome = each.check(each_item, None, None);
+    let each_counterexample = match each_outcome {
+        ModelCheckOutcome::Violated { counterexample, .. } => counterexample,
+        other => panic!("expected the model-only dead-state walk to refute: {other:?}"),
+    };
+    let CounterexampleKind::UndefinedEvaluation(undefined) = each_counterexample.kind else {
+        panic!("expected an undefined protocol finding: {each_counterexample:?}");
+    };
+    assert!(matches!(
+        undefined.site.locus,
+        UndefinedLocus::Protocol(ref node) if node.contains("Pick")
+    ));
+    assert_eq!(
+        each_counterexample
+            .prefix
+            .iter()
+            .map(|step| step.transition.kind())
+            .collect::<Vec<_>>(),
+        [StepKind::Activate]
+    );
+}
+
 /// FR-882-AC-3 (TC-2506): an `over` input that is not an object reference
 /// ranges over its type's finite domain, one `origin` instance per value.
 #[trace("TC-2506", "FR-882-AC-3")]
