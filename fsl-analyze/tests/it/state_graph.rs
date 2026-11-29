@@ -2898,7 +2898,7 @@ fn graph_evidence_states_match_the_provider_schema() {
         panic!("an undefined evaluation");
     };
     let claim = world.claim("ReachesTwo");
-    let mut wire = fsl_replay::graph_evidence_wire(
+    let wire = fsl_replay::graph_evidence_wire(
         &GraphEvidence::Undefined {
             stem: stem.clone(),
             undefined: undefined.clone(),
