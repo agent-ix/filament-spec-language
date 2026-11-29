@@ -75,8 +75,8 @@ asserts.
   the source item is `refuted`, exit 10, and its FR-393 counterexample
   `instance` is `[ {"parameter":"v","key":<typed reference l>},
   {"parameter":"w","key":<typed reference k>} ]` in declaration order;
-  the all-true source item is `proved`, exit 0, and its `evidence` array has
-  one two-binding witness arm for each canonical tuple.
+  the all-true source item is `proved`, exit 0, and its `record.evidence` array
+  has one two-binding witness arm for each canonical tuple.
 - Step 6: the unadmitted key is refused and the admitted one is not.
 - Step 7: the records, refusal, instance and binding each criterion states.
 - Step 8: `refuted` from the confirmed instance, and `replay-parity` only when
