@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Generated comparisons for routes that build the same timed probability.
 
-use filament_exact::{Cancel, Rational};
+use filament_exact::Cancel;
 use fsl_analyze::exact_probabilistic::ProductRefusal;
 use fsl_analyze::exact_probabilistic::{
     build_product, build_product_with_region_route, decide_reachability, ExactProbLimits,
-    ExtRational, ProbBuild, ProductRequest, UnboundedObjective,
+    ExtRational, ProbBuild, ProductRequest, UnboundedObjective, UnboundedResult,
 };
 use fsl_conformance::{run_differential, DifferentialReport, GeneratedModel, RouteResult};
 use fsl_eval::model_subject::ModelSubject;
@@ -55,7 +55,30 @@ fn timed_models() -> impl Iterator<Item = GeneratedModel> {
     })
 }
 
-fn route(model: &GeneratedModel, region: bool) -> RouteResult<(Rational, Rational), String> {
+#[derive(Clone, Debug)]
+struct ObjectiveResult {
+    result: UnboundedResult,
+    initial_state: usize,
+}
+
+#[derive(Clone, Debug)]
+struct TimedObservation {
+    minimum: ObjectiveResult,
+    maximum: ObjectiveResult,
+}
+
+impl ObjectiveResult {
+    fn initial_value(&self) -> Option<&ExtRational> {
+        self.result.values.get(self.initial_state)
+    }
+}
+
+fn timed_outcomes_agree(left: &TimedObservation, right: &TimedObservation) -> bool {
+    left.minimum.initial_value() == right.minimum.initial_value()
+        && left.maximum.initial_value() == right.maximum.initial_value()
+}
+
+fn route(model: &GeneratedModel, region: bool) -> RouteResult<TimedObservation, String> {
     let Ok(source) = std::str::from_utf8(&model.source) else {
         return RouteResult::NonDecision("generated-source-is-utf8".to_owned());
     };
@@ -74,13 +97,13 @@ fn route(model: &GeneratedModel, region: bool) -> RouteResult<(Rational, Rationa
         return RouteResult::NonDecision("generated-claim-checks".to_owned());
     };
     let request = ProductRequest {
-            subject: ModelSubject {
-                simulation: world.request(),
-                proof_bounds: Vec::new(),
-            },
-            claim,
-            limits: ExactProbLimits::default(),
-        };
+        subject: ModelSubject {
+            simulation: world.request(),
+            proof_bounds: Vec::new(),
+        },
+        claim,
+        limits: ExactProbLimits::default(),
+    };
     let build = if region {
         build_product_with_region_route(request, &Cancel::new())
     } else {
@@ -94,38 +117,42 @@ fn route(model: &GeneratedModel, region: bool) -> RouteResult<(Rational, Rationa
     let target: Vec<bool> = product.labels.iter().map(|labels| labels[0]).collect();
     let start = product.initial[0].2.index();
     let limits = ExactProbLimits::default();
-    let mut extrema = Vec::with_capacity(2);
+    let mut objectives = Vec::with_capacity(2);
     for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
         match decide_reachability(&product, &target, objective, &limits, &Cancel::new()) {
-            Ok(result) => match result.values[start].clone() {
-                ExtRational::Finite(value) => extrema.push(value),
+            Ok(result) => match result.values.get(start) {
+                Some(ExtRational::Finite(_)) => objectives.push(ObjectiveResult {
+                    result,
+                    initial_state: start,
+                }),
                 other => return RouteResult::NonDecision(format!("non-finite:{other:?}")),
             },
             Err(error) => return RouteResult::NonDecision(format!("decision-refused:{error:?}")),
         }
     }
-    let [minimum, maximum] = extrema.as_slice() else {
-        unreachable!("both scheduler objectives were computed")
+    let [minimum, maximum] = match objectives.try_into() {
+        Ok(objectives) => objectives,
+        Err(_) => unreachable!("both scheduler objectives were computed"),
     };
-    RouteResult::Decided((minimum.clone(), maximum.clone()))
+    RouteResult::Decided(TimedObservation { minimum, maximum })
 }
 
 fn nondecision<T>(reason: ProductRefusal) -> RouteResult<T, String> {
     RouteResult::NonDecision(format!("{reason:?}"))
 }
 
-/// TC-2172: an unchanged generated retry model agrees through automatic
-/// digital dispatch and the region construction.
+/// TC-2172: an unchanged generated retry model retains both exact solve
+/// records and agrees on the initial minimum and maximum through each route.
 #[trace("TC-2172")]
 #[test]
 fn generated_digital_and_region_routes_agree() {
-    let report: DifferentialReport<(Rational, Rational), String> = run_differential(
+    let report: DifferentialReport<TimedObservation, String> = run_differential(
         timed_models(),
         "digital",
         |model| route(model, false),
         "region",
         |model| route(model, true),
-        |digital, region| digital == region,
+        timed_outcomes_agree,
         6,
         6,
     );
