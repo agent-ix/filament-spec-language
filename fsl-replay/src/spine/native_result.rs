@@ -1615,18 +1615,16 @@ fn validate_command_details(
                             && bound.is_some()))
             };
             let cause = document.cause.as_deref();
-            let source_not_supplied = cause == Some("missing-member")
-                && len == 1
-                && string("field") == Some("sources");
+            let source_not_supplied =
+                cause == Some("missing-member") && len == 1 && string("field") == Some("sources");
             let object_environment = cause == Some("wrong-value-kind")
                 && len == 2
                 && string("object").is_some()
                 && string("field").is_some();
-            let argument = cause.is_some_and(|cause| argument_causes.contains(&cause))
-                && has_argument_details;
-            let legacy_argument = cause.is_none()
-                && len == 1
-                && (parameter.is_some() ^ position.is_some());
+            let argument =
+                cause.is_some_and(|cause| argument_causes.contains(&cause)) && has_argument_details;
+            let legacy_argument =
+                cause.is_none() && len == 1 && (parameter.is_some() ^ position.is_some());
             if !(source_not_supplied || object_environment || argument || legacy_argument) {
                 return Err(invalid(
                     "details",
@@ -1743,9 +1741,9 @@ fn is_node_key_wire(root: NodeRef<'_>) -> bool {
             return false;
         };
         if members.len() != 3
-            || !node
-                .get("package")
-                .is_some_and(|package| matches!(package.node(), Node::String(value) if !value.is_empty()))
+            || !node.get("package").is_some_and(
+                |package| matches!(package.node(), Node::String(value) if !value.is_empty()),
+            )
             || !matches!(
                 node.get("ordinal").map(|ordinal| ordinal.node()),
                 Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()

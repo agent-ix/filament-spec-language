@@ -449,12 +449,14 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::TlSubject(_) => (types::Stage::Request, types::Details::Empty {}),
         RunCause::AnalyzePackage { pointer, .. } => (
             types::Stage::Request,
-            pointer.as_ref().map_or(types::Details::Empty {}, |pointer| {
-                types::Details::Object(serde_json::Map::from_iter([(
-                    "path".to_owned(),
-                    Value::String(pointer.clone()),
-                )]))
-            }),
+            pointer
+                .as_ref()
+                .map_or(types::Details::Empty {}, |pointer| {
+                    types::Details::Object(serde_json::Map::from_iter([(
+                        "path".to_owned(),
+                        Value::String(pointer.clone()),
+                    )]))
+                }),
         ),
         RunCause::TlFault(_) => (types::Stage::Output, types::Details::Empty {}),
         RunCause::AnalyzeFault | RunCause::MonitorFault | RunCause::MonitorCancelled => {
@@ -469,21 +471,23 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 types::Stage::Native(fsl_foundation::Phase::Profile)
             } else {
                 match &failure.refusal {
-                fsl_replay::ReplayRefusal::Recompile { refusal, .. }
-                | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } => {
-                    types::Stage::Spine(refusal.stage())
-                }
-                _ => types::Stage::Request,
+                    fsl_replay::ReplayRefusal::Recompile { refusal, .. }
+                    | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } => {
+                        types::Stage::Spine(refusal.stage())
+                    }
+                    _ => types::Stage::Request,
                 }
             },
-            replay_unknown_edition_details(&failure.refusal)
-                .map_or(types::Details::Empty {}, |(phase, code, path)| {
+            replay_unknown_edition_details(&failure.refusal).map_or(
+                types::Details::Empty {},
+                |(phase, code, path)| {
                     types::Details::Object(serde_json::Map::from_iter([
                         ("phase".to_owned(), Value::String(phase)),
                         ("code".to_owned(), Value::String(code)),
                         ("path".to_owned(), Value::String(path)),
                     ]))
-                }),
+                },
+            ),
         ),
         RunCause::ItemsFault => (types::Stage::Output, types::Details::Empty {}),
         RunCause::Spine(failure) => (
@@ -1205,9 +1209,7 @@ fn replay_unknown_edition_details(
             fsl_replay::spine::CompileRefusal::SourceDiagnostics { diagnostics } => diagnostics
                 .iter()
                 .find(|diagnostic| diagnostic.code == fsl_cst::CompleteCode::UnknownEdition),
-            fsl_replay::spine::CompileRefusal::Dependency { refusal, .. } => {
-                diagnostic(refusal)
-            }
+            fsl_replay::spine::CompileRefusal::Dependency { refusal, .. } => diagnostic(refusal),
             _ => None,
         }
     }
@@ -1707,9 +1709,9 @@ mod tests {
                 ),
             )))
         };
-        let object_environment = RunCause::SpineRun(Box::new(
-            fsl_replay::spine::RunRefusal::ObjectEnvironment(Box::new(
-                filament_semantic_value::admission::AdmissionRecord {
+        let object_environment =
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::ObjectEnvironment(
+                Box::new(filament_semantic_value::admission::AdmissionRecord {
                     catalog: filament_semantic_value::catalog::CatalogCode::new(
                         "invalid_runtime_input",
                         "wrong-value-kind",
@@ -1720,9 +1722,8 @@ mod tests {
                     ]),
                     path: Vec::new(),
                     kernel: None,
-                },
-            )),
-        ));
+                }),
+            )));
         let replay_unknown_edition = || {
             let source = SourceIdentity::new("agent-ix", "ix://agent-ix/replay-source");
             let bytes = b"language \"ix:native\" edition \"future\";\n";
@@ -1746,8 +1747,7 @@ mod tests {
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &filament_exact::Cancel::new(),
             )
-            .expect_err("the unknown edition refuses during recompile")
-            else {
+            .expect_err("the unknown edition refuses during recompile") else {
                 panic!("unknown edition returns a compile refusal");
             };
             assert_eq!(refusal.code(), fsl_foundation::Code::UnknownEdition);
@@ -1778,12 +1778,10 @@ mod tests {
             ),
             (
                 "source not supplied",
-                RunCause::SpineRun(Box::new(
-                    fsl_replay::spine::RunRefusal::SourceNotSupplied {
-                        reference: SourceIdentity::new("agent-ix", "ix://agent-ix/spec"),
-                        clause: None,
-                    },
-                )),
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::SourceNotSupplied {
+                    reference: SourceIdentity::new("agent-ix", "ix://agent-ix/spec"),
+                    clause: None,
+                })),
             ),
             (
                 "unknown requirement claim",
@@ -1794,10 +1792,19 @@ mod tests {
                     }),
                 },
             ),
-            ("unsupported helper with parameter", unsupported_helper(Some(0))),
-            ("unsupported helper without parameter", unsupported_helper(None)),
+            (
+                "unsupported helper with parameter",
+                unsupported_helper(Some(0)),
+            ),
+            (
+                "unsupported helper without parameter",
+                unsupported_helper(None),
+            ),
             ("object environment", object_environment),
-            ("replay recompile with unknown edition", replay_unknown_edition()),
+            (
+                "replay recompile with unknown edition",
+                replay_unknown_edition(),
+            ),
         ];
         let mut refused = Vec::new();
         for (label, cause) in causes {
@@ -1813,8 +1820,8 @@ mod tests {
             if label == "unknown requirement claim" {
                 let mut malformed_claim = document.clone();
                 malformed_claim["details"]["claim"]["occurrence"] = serde_json::json!(0);
-                let bytes = serde_json::to_vec(&malformed_claim)
-                    .expect("malformed claim JSON encodes");
+                let bytes =
+                    serde_json::to_vec(&malformed_claim).expect("malformed claim JSON encodes");
                 assert!(
                     fsl_replay::spine::read_native_run_result(&bytes).is_err(),
                     "the strict reader rejects a non-FR-331 claim occurrence"
@@ -1822,8 +1829,7 @@ mod tests {
             }
             let mut malformed_cause = document.clone();
             malformed_cause["cause"] = serde_json::json!("unexpected-cause");
-            let bytes = serde_json::to_vec(&malformed_cause)
-                .expect("malformed cause JSON encodes");
+            let bytes = serde_json::to_vec(&malformed_cause).expect("malformed cause JSON encodes");
             assert!(
                 fsl_replay::spine::read_native_run_result(&bytes).is_err(),
                 "{label}: the strict reader rejects a mismatched cause"
