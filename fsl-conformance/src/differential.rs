@@ -22,13 +22,36 @@ pub struct GeneratedModel {
 }
 
 /// Return reproducible source models from the shared bounded parity generator.
-#[must_use]
 pub fn generated_models(seed: u64, count: u64) -> impl Iterator<Item = GeneratedModel> {
     super::parity::generated_sources(seed, count).map(move |(index, source)| GeneratedModel {
         seed,
         index,
         source,
     })
+}
+
+/// One named route closure supplied to a generated comparison.
+pub struct NamedRoute<F> {
+    /// Name retained in any disagreement record.
+    pub name: &'static str,
+    /// Route evaluation for one generated model.
+    pub run: F,
+}
+
+impl<F> NamedRoute<F> {
+    /// Name a route closure for use with [`run_differential`].
+    pub const fn new(name: &'static str, run: F) -> Self {
+        Self { name, run }
+    }
+}
+
+/// Bounds for generated model evaluation and retained report details.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DifferentialLimits {
+    /// Maximum number of generated models evaluated.
+    pub max_models: u64,
+    /// Maximum retained findings and exclusions.
+    pub max_retained: usize,
 }
 
 /// A completed disagreement between two routes, with its generated model.
@@ -82,13 +105,10 @@ pub struct DifferentialReport<T, E> {
 #[must_use]
 pub fn run_differential<T, E, Models, Left, Right, Equal>(
     models: Models,
-    left_name: &str,
-    mut left_route: Left,
-    right_name: &str,
-    mut right_route: Right,
+    mut left: NamedRoute<Left>,
+    mut right: NamedRoute<Right>,
     decisions_equal: Equal,
-    max_models: u64,
-    max_retained: usize,
+    limits: DifferentialLimits,
 ) -> DifferentialReport<T, E>
 where
     Models: IntoIterator<Item = GeneratedModel>,
@@ -104,21 +124,21 @@ where
         findings: Vec::new(),
         exclusions: Vec::new(),
     };
-    let max_models = usize::try_from(max_models).unwrap_or(usize::MAX);
+    let max_models = usize::try_from(limits.max_models).unwrap_or(usize::MAX);
     for model in models.into_iter().take(max_models) {
         report.generated = report.generated.saturating_add(1);
-        let left = left_route(&model);
-        let right = right_route(&model);
-        match (left, right) {
+        let left_result = (left.run)(&model);
+        let right_result = (right.run)(&model);
+        match (left_result, right_result) {
             (RouteResult::Decided(left_value), RouteResult::Decided(right_value)) => {
                 report.comparable = report.comparable.saturating_add(1);
                 if !decisions_equal(&left_value, &right_value) {
                     report.disagreements = report.disagreements.saturating_add(1);
-                    if report.findings.len() < max_retained {
+                    if report.findings.len() < limits.max_retained {
                         report.findings.push(DifferentialFinding {
                             model: model.clone(),
-                            left_route: left_name.to_owned(),
-                            right_route: right_name.to_owned(),
+                            left_route: left.name.to_owned(),
+                            right_route: right.name.to_owned(),
                             left: left_value,
                             right: right_value,
                         });
@@ -127,7 +147,7 @@ where
             }
             (left_result, right_result) => {
                 report.excluded = report.excluded.saturating_add(1);
-                if report.exclusions.len() < max_retained {
+                if report.exclusions.len() < limits.max_retained {
                     report.exclusions.push(DifferentialExclusion {
                         model: model.clone(),
                         left: match left_result {
@@ -199,8 +219,8 @@ pub fn find_disagreement<T: Clone + Eq, E>(
 #[cfg(test)]
 mod tests {
     use super::{
-        compare_routes, find_disagreement, generated_models, run_differential, GeneratedModel,
-        RouteComparison, RouteResult,
+        compare_routes, find_disagreement, generated_models, run_differential, DifferentialLimits,
+        GeneratedModel, NamedRoute, RouteComparison, RouteResult,
     };
     use ix_trace_rs::trace;
 
@@ -267,25 +287,25 @@ mod tests {
     fn generated_routes_report_disagreement_and_exclude_incomplete_pairs() {
         let report = run_differential(
             generated_models(29, 10),
-            "source",
-            |model| {
+            NamedRoute::new("source", |model: &GeneratedModel| {
                 if model.index == 0 {
                     RouteResult::Decided(true)
                 } else {
                     RouteResult::NonDecision("incomplete")
                 }
-            },
-            "package",
-            |model| {
+            }),
+            NamedRoute::new("package", |model: &GeneratedModel| {
                 if model.index == 0 {
                     RouteResult::Decided(false)
                 } else {
                     RouteResult::NonDecision("unsupported")
                 }
-            },
+            }),
             |left, right| left == right,
-            2,
-            4,
+            DifferentialLimits {
+                max_models: 2,
+                max_retained: 4,
+            },
         );
         assert_eq!(
             (report.generated, report.comparable, report.excluded),
@@ -301,13 +321,17 @@ mod tests {
 
         let sampled_exact = run_differential(
             generated_models(31, 1),
-            "sampler",
-            |_| RouteResult::<_, &str>::Decided((100_i64, 95_i64, 105_i64)),
-            "exact",
-            |_| RouteResult::Decided((103_i64, 103_i64, 103_i64)),
+            NamedRoute::new("sampler", |_: &GeneratedModel| {
+                RouteResult::<_, &str>::Decided((100_i64, 95_i64, 105_i64))
+            }),
+            NamedRoute::new("exact", |_: &GeneratedModel| {
+                RouteResult::Decided((103_i64, 103_i64, 103_i64))
+            }),
             |sample, exact| sample.1 <= exact.0 && exact.0 <= sample.2,
-            1,
-            1,
+            DifferentialLimits {
+                max_models: 1,
+                max_retained: 1,
+            },
         );
         assert_eq!(sampled_exact.disagreements, 0);
     }

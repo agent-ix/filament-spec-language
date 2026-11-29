@@ -7,7 +7,10 @@ use fsl_analyze::exact_probabilistic::{
     build_product, build_product_with_region_route, decide_reachability, ExactProbLimits,
     ExtRational, ProbBuild, ProductRequest, UnboundedObjective, UnboundedResult,
 };
-use fsl_conformance::{run_differential, DifferentialReport, GeneratedModel, RouteResult};
+use fsl_conformance::{
+    run_differential, DifferentialLimits, DifferentialReport, GeneratedModel, NamedRoute,
+    RouteResult,
+};
 use fsl_eval::model_subject::ModelSubject;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -148,13 +151,13 @@ fn nondecision<T>(reason: ProductRefusal) -> RouteResult<T, String> {
 fn generated_digital_and_region_routes_agree() {
     let report: DifferentialReport<TimedObservation, String> = run_differential(
         timed_models(),
-        "digital",
-        |model| route(model, false),
-        "region",
-        |model| route(model, true),
+        NamedRoute::new("digital", |model: &GeneratedModel| route(model, false)),
+        NamedRoute::new("region", |model: &GeneratedModel| route(model, true)),
         timed_outcomes_agree,
-        6,
-        6,
+        DifferentialLimits {
+            max_models: 6,
+            max_retained: 6,
+        },
     );
     assert_eq!(report.generated, 6);
     let exclusions: Vec<_> = report

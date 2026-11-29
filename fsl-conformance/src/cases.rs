@@ -16,7 +16,10 @@ use crate::matrix::{
 #[cfg(test)]
 mod differential_route_tests {
     use super::{case, LINK, LINK_SUBJECT};
-    use crate::differential::{run_differential, DifferentialReport, GeneratedModel, RouteResult};
+    use crate::differential::{
+        run_differential, DifferentialLimits, DifferentialReport, GeneratedModel, NamedRoute,
+        RouteResult,
+    };
     use crate::matrix::{
         AnalyzeInput, Cancellation, CaseInput, EngineItem, Input, MatrixCell, OutcomeKind, Verb,
     };
@@ -160,24 +163,22 @@ mod differential_route_tests {
     fn generated_sampler_and_exact_routes_agree() {
         let report: DifferentialReport<ProbabilityObservation, String> = run_differential(
             generated_link_models(),
-            "sampler",
-            |model| {
+            NamedRoute::new("sampler", |model: &GeneratedModel| {
                 route(
                     model,
                     EngineItem::Statistical {
                         claim: "GeneratedStat",
                     },
                 )
-            },
-            "exact",
-            |model| {
+            }),
+            NamedRoute::new("exact", |model: &GeneratedModel| {
                 route(
                     model,
                     EngineItem::Exact {
                         claim: "GeneratedExact",
                     },
                 )
-            },
+            }),
             |sampled, exact| {
                 sampled.category == exact.category
                     && sampled.exit_code == exact.exit_code
@@ -196,8 +197,10 @@ mod differential_route_tests {
                         _ => false,
                     }
             },
-            6,
-            6,
+            DifferentialLimits {
+                max_models: 6,
+                max_retained: 6,
+            },
         );
         assert_eq!(report.generated, 6);
         let exclusions: Vec<_> = report

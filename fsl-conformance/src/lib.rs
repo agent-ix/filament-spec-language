@@ -40,7 +40,8 @@ pub use cases::{lifecycle_matrix, task_set_case};
 #[cfg(feature = "test-support")]
 pub use differential::{
     compare_routes, find_disagreement, generated_models, run_differential, DifferentialExclusion,
-    DifferentialFinding, DifferentialReport, GeneratedModel, RouteComparison, RouteResult,
+    DifferentialFinding, DifferentialLimits, DifferentialReport, GeneratedModel, NamedRoute,
+    RouteComparison, RouteResult,
 };
 pub use fault_backend::FaultInjectingBackend;
 pub use parity::{
