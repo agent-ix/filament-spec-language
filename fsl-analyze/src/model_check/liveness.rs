@@ -2057,9 +2057,10 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         if cut.instances {
             findings.push(Finding::InstanceBoundLimited);
         }
-        if findings
-            .iter()
-            .any(|finding| matches!(finding, Finding::Contract(_)))
+        if !self.replaying.get()
+            && findings
+                .iter()
+                .any(|finding| matches!(finding, Finding::Contract(_)))
         {
             self.found_at(state.depth);
         }
@@ -2128,16 +2129,19 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 observed_keys.push(model_key.clone());
             }
             let properties = self.step(before, &reading)?;
-            if let (true, Before::At(at)) = (properties.is_empty(), before) {
-                self.dead.borrow_mut().push(DeadRoot {
-                    via: Some((self.state_key_of(&state.model)?, at, transition.clone())),
-                    model: model.clone(),
-                    depth: state.depth.saturating_add(1),
-                });
+            if !self.replaying.get() && properties.is_empty() {
+                if let Before::At(at) = before {
+                    self.dead.borrow_mut().push(DeadRoot {
+                        via: Some((self.state_key_of(&state.model)?, at, transition.clone())),
+                        model: model.clone(),
+                        depth: state.depth.saturating_add(1),
+                    });
+                }
             }
-            if properties
-                .iter()
-                .any(|property| matches!(property, Property::Undefined { .. }))
+            if !self.replaying.get()
+                && properties
+                    .iter()
+                    .any(|property| matches!(property, Property::Undefined { .. }))
             {
                 self.found_at(state.depth.saturating_add(1));
             }
