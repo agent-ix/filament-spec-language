@@ -1207,7 +1207,7 @@ fn a_two_parameter_hp5_item_reports_its_refuting_tuple() {
     assert_eq!(proved.exit, 0, "{proved_text}");
     let proved_item = proved.item(0);
     assert_eq!(label(&proved_item), "proved", "{proved_text}");
-    let evidence = proved_item["evidence"]
+    let evidence = proved_item["record"]["evidence"]
         .as_array()
         .unwrap_or_else(|| panic!("an evidence array: {proved_text}"));
     assert_eq!(evidence.len(), 4, "{proved_text}");
