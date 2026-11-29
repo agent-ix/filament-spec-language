@@ -7,7 +7,8 @@
 
 use filament_exact::ObjectReference;
 use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateContext};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
+use fsl_eval::simulation::NotSimulated;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
 use fsl_semantics::check::CheckedProbabilisticClaim;
@@ -17,15 +18,21 @@ use ix_trace_rs::implements;
 /// occurrence ordinal, which must fit a `u32`.
 ///
 /// # Errors
-/// `ClaimNotBound` for an unassembled claim or an ordinal past `u32::MAX`.
+/// `ClaimNotBound` for an unassembled claim; `ClaimIdentity` with
+/// `ClaimOrdinalOutOfRange` for an ordinal past `u32::MAX`.
+#[implements("FR-201-AC-87")]
 pub fn claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    let ordinal = u32::try_from(occurrence.origin().ordinal())
-        .map_err(|_| ExactProbabilityGraphError::ClaimNotBound)?;
+    let ordinal = occurrence.origin().ordinal();
+    let ordinal = u32::try_from(ordinal).map_err(|_| {
+        ExactProbabilityGraphError::ClaimIdentity(
+            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+        )
+    })?;
     Ok(ObligationIdentity::new(
         occurrence.node().clone(),
         None,
@@ -37,9 +44,10 @@ pub fn claim_identity(
 /// for a claim with no `over`.
 ///
 /// # Errors
-/// `UnsupportedBinding` for a non-reference parameter or a population
-/// without exactly one instance; `RequiresBound`, `ExtentLimit` or
-/// `ExpansionRefused` when the instances cannot be listed or referenced.
+/// `UnsupportedBinding` for a non-reference parameter, a subject with no
+/// initial state, or a population without exactly one instance;
+/// `RequiresBound`, `ExtentLimit` or `ExpansionRefused` when the instances
+/// cannot be listed or referenced.
 #[implements("FR-125-AC-9")]
 pub fn claim_binding(
     system: &ModelSystem<'_>,
@@ -52,23 +60,27 @@ pub fn claim_binding(
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
     let listed = system
-        .instances(&over.value_type)
-        .map_err(|error| match error {
-            fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
+        .claim_instances(&over.value_type)
+        .map_err(|refusal| match refusal {
+            NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
                 ExactProbabilityGraphError::RequiresBound
             }
-            fsl_eval::simulation::NotSimulated::Extent(
+            NoClaimInstances::NotSimulated(NotSimulated::Extent(
                 fsl_semantics::family::ClassifyFailure::Limit(_),
-            ) => ExactProbabilityGraphError::ExtentLimit,
-            _ => ExactProbabilityGraphError::ExpansionRefused,
+            )) => ExactProbabilityGraphError::ExtentLimit,
+            NoClaimInstances::NotSimulated(_) => ExactProbabilityGraphError::ExpansionRefused,
+            NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
+                ExactProbabilityGraphError::UnsupportedBinding
+            }
         })?;
-    let [instance] =
-        <[_; 1]>::try_from(listed).map_err(|_| ExactProbabilityGraphError::UnsupportedBinding)?;
+    let [instance] = listed.as_slice() else {
+        return Err(ExactProbabilityGraphError::UnsupportedBinding);
+    };
     let reference = system
-        .written_reference(object.clone(), &instance)
+        .written_reference(object.clone(), instance)
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     Ok(Some(ClaimBinding {
-        instance,
+        instance: instance.clone(),
         reference,
     }))
 }
