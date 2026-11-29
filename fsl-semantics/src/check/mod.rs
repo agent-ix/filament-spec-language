@@ -271,7 +271,7 @@ use check::{bind_parameters, reserved_slot_refusal, NamedScope, Typer};
 #[cfg(any(test, feature = "test-support"))]
 pub use check::{Signature, Signatures};
 #[cfg(not(any(test, feature = "test-support")))]
-pub(crate) use check::{Signature, Signatures};
+pub(crate) use check::{NamedScope, Signature, Signatures};
 use facts::Definedness;
 use filament_exact::Identifier;
 
