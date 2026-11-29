@@ -132,7 +132,10 @@ pub enum SampleStop {
   vector, and record the step with the selected item index of each choice that drew,
   in choice-index order (a one-item choice records none), its
   drawn values (including those of one-item choices), its exact step
-  probability and its rewards.
+  probability and its rewards: one per reward its operation declares, in
+  ascending name order, and none on the terminal stutter step, every one of
+  whose rewards is 0 (FR-187; FSpec FR-410 "Sampled witness"). A reward a
+  step does not list is 0 on that step.
 - `SampledStep` and `SampledBehaviour` SHALL be public items of `fsl-eval`'s
   simulation module, beside `sample_probabilistic`. `SampleStop` SHALL be
   one too, because it carries `NotMarkov` and `ExpansionStop`, `fsl-eval`

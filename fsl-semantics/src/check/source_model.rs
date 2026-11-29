@@ -23,9 +23,9 @@ use fsl_forms::{
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::assemble::{source_member_type, AssemblyCause, AssemblyError, SourceObjectFault};
+use super::assemble::{AssemblyCause, AssemblyError, SourceObjectFault, source_member_type};
 use super::lowering::strongly_connected;
-use super::type_form::{resolve_form, TypeNames};
+use super::type_form::{TypeNames, resolve_form};
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
     NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
@@ -947,13 +947,15 @@ pub struct SourceRowOperation {
     pub name: String,
     /// The operation's parameters, in declaration order.
     pub parameters: Vec<SourceRowParameter>,
+    /// The operation's admitted source-declaration effect frame.
+    pub effect: OperationEffect,
 }
 
 /// One source object type, as a checked package's source-object identity row
 /// states it. The row also carries the type's fields, identity fields and
-/// populations, and not an operation's effect frame or result; the rebuilt
+/// populations, and not an operation result; the rebuilt
 /// source package holds only the types, supertypes, operations and parameters
-/// a `probabilistic` node joins to, so this carries only those.
+/// a `probabilistic` node joins to, including each operation's joined effect.
 #[derive(Clone, Debug)]
 pub struct SourceRowObject {
     /// The type's name.
@@ -972,9 +974,10 @@ pub struct SourceRowObject {
 /// type. It is what a reader that holds no source text rebuilds in place of
 /// the package S3 built: the same declaration keys, so the declarations a
 /// package's `probabilistic` nodes name join to it as they join to S3's.
-/// It holds no field, population, effect frame or result.
+/// It holds no field, population or result.
 #[must_use]
 #[implements("FR-740-AC-6")]
+#[implements("FR-940-AC-39")]
 pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> DomainPackage {
     let mut records = Vec::new();
     for object in objects {
@@ -1010,7 +1013,7 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
                         })
                         .collect(),
                     result: None,
-                    effect: OperationEffect::default(),
+                    effect: operation.effect.clone(),
                     requires: Vec::new(),
                     ensures: Vec::new(),
                     has_body: false,

@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational, Value};
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::selection::DefinitionRef;
 use fsl_semantics::check::Workload;
 use ix_trace_rs::implements;
@@ -38,9 +39,65 @@ mod replay;
 mod timed;
 
 pub use replay::{
-    replay_sampled, SampledDisagreement, SampledRecord, SampledReplay, SampledReplayRefusal,
+    replay_record, replay_timed_record, SampledDisagreement, SampledRecord, SampledReplay,
+    SampledReplayRefusal, TimedRecord, TimedReplay,
 };
 pub use timed::{draw_timed_delay, TimedDelayDraw, TimedDelayRefusal};
+
+/// One generator draw a sampled step consumed (FSpec FR-410 "Sampled
+/// witness"): the record a replay re-derives at its choice index.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Draw {
+    /// The draw's choice index within its step; `None` only for a delay that
+    /// drew nothing (a one-item choice, such as a window of one point holding
+    /// all its distribution's mass, or a uniform value at `q = 0`).
+    pub choice: Option<u32>,
+    /// What the draw selected.
+    pub value: DrawValue,
+}
+
+/// What one [`Draw`] selected.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DrawValue {
+    /// A racing identity's exact delay, in the model's unit (FR-254).
+    Delay {
+        /// The racing scheduled identity.
+        identity: ModelTransition,
+        /// Its drawn delay.
+        delay: Rational,
+    },
+    /// The 0-based index of the selected item in the choice's canonical
+    /// order: an operation, a scheduled identity, a random value or a
+    /// tie-break position (FR-188).
+    Item {
+        /// The selected index.
+        selected: u32,
+    },
+}
+
+/// How a sampled timed run ends after its last position (FSpec FR-410
+/// "Sampled witness", FR-420 "Sampling timed runs").
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SampleEnd {
+    /// The step that leaves the last position and lands after the window. It
+    /// is drawn for its rewards and adds no position.
+    Crossing(Box<SampledStep>),
+    /// A dense idle tail enters the window before its end: any number
+    /// `m >= 0` of stutter positions of the last position follow it.
+    DenseIdleTail,
+    /// No further position lies in the window, which is read in full.
+    Complete,
+    /// The run reached a time-lock before the window's end, or before its
+    /// window started. It ends there with the positions it has (FSpec FR-416
+    /// "How claims read a time-lock").
+    TimeLock {
+        /// The key of the time-locked timed state.
+        state: StateKey,
+        /// The exact time stamp at which the run reaches it, so a race that
+        /// advances time and takes no step is recorded.
+        stamp: Rational,
+    },
+}
 
 /// One step of a sampled behaviour (FR-188).
 #[derive(Clone, Debug)]
@@ -52,16 +109,18 @@ pub struct SampledStep {
     pub delay: Option<Rational>,
     /// The post-state's canonical key.
     pub post_state: StateKey,
-    /// The selected item index of each choice that drew, in choice-index
-    /// order; a one-item choice records none.
-    pub choices: Vec<u32>,
+    /// Every draw the step consumed, in consumption order (FSpec's sampler
+    /// definition, "Choices within a step"): over a timed subject the delay
+    /// draw of every identity that raced, the losers included, then the
+    /// tie-break draws. A one-item choice other than a delay records none.
+    pub draws: Vec<Draw>,
     /// The drawn value of each random parameter, one-item supports
     /// included, in declared order.
     pub random: Vec<Value>,
     /// The exact step probability FR-187 gives the transition.
     pub probability: Rational,
-    /// The step's rewards, in ascending name order; every reward 0 on the
-    /// stutter step.
+    /// The step's rewards: one per reward its operation declares, in
+    /// ascending name order; none on the stutter step (FSpec FR-410).
     pub rewards: Vec<(Identifier, Value)>,
 }
 
@@ -70,7 +129,7 @@ impl PartialEq for SampledStep {
         self.transition == other.transition
             && self.delay == other.delay
             && self.post_state == other.post_state
-            && self.choices == other.choices
+            && self.draws == other.draws
             && same_values(&self.random, &other.random)
             && self.probability == other.probability
             && same_rewards(&self.rewards, &other.rewards)
@@ -139,13 +198,13 @@ fn broken() -> SampleStop {
 }
 
 /// The draws of one step: its seed, trace and step, the next choice index,
-/// the selections recorded and the digests computed.
+/// the draws recorded and the digests computed.
 struct StepDraws {
     seed: u64,
     trace: u64,
     step: u64,
     choice: u32,
-    choices: Vec<u32>,
+    draws: Vec<Draw>,
     digests: u64,
 }
 
@@ -174,9 +233,13 @@ impl StepDraws {
             // enabled, non-empty set.
             WeightsRefusal::Empty | WeightsRefusal::NotPositive { .. } => broken(),
         })?;
+        self.draws.push(Draw {
+            choice: Some(self.choice),
+            value: DrawValue::Item {
+                selected: u32::try_from(index).map_err(|_| broken())?,
+            },
+        });
         self.choice = self.choice.checked_add(1).ok_or_else(broken)?;
-        self.choices
-            .push(u32::try_from(index).map_err(|_| broken())?);
         Ok(index)
     }
 }
@@ -249,12 +312,20 @@ pub struct StepAt {
 }
 
 /// One position of a sampled behaviour: its state and that state's
-/// Its state and canonical state key.
+/// canonical state key. Two positions are equal when their keys are.
 #[derive(Clone, Debug)]
 pub struct SampledPosition {
     state: ModelSimState,
     key: StateKey,
 }
+
+impl PartialEq for SampledPosition {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for SampledPosition {}
 
 impl SampledPosition {
     /// The position's state.
@@ -400,10 +471,10 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
                     transition: TransitionId::Stutter,
                     delay: None,
                     post_state: from.key.clone(),
-                    choices: Vec::new(),
+                    draws: Vec::new(),
                     random: Vec::new(),
                     probability: Rational::from_integer(Integer::one()),
-                    rewards: self.system.zero_rewards(),
+                    rewards: Vec::new(),
                 },
             ));
         }
@@ -412,7 +483,7 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
             trace: at.trace,
             step: at.step,
             choice: 0,
-            choices: Vec::new(),
+            draws: Vec::new(),
             digests: 0,
         };
         let taken = take_step(self.system, self.workload, &actions, &from.key, &mut draws);
@@ -423,7 +494,7 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
             transition: taken.transition,
             delay: None,
             post_state: position.key.clone(),
-            choices: draws.choices,
+            draws: draws.draws,
             random: taken.random,
             probability: taken.probability,
             rewards: taken.rewards,
@@ -441,10 +512,10 @@ struct Taken {
     rewards: Vec<(Identifier, Value)>,
 }
 
-/// The step [`take_step`] selects at `at`, with the choice indices it drew.
+/// The step [`take_step`] selects at `at`, with the draws it consumed.
 pub(crate) struct DrawnStep {
     pub(crate) transition: TransitionId,
-    pub(crate) choices: Vec<u32>,
+    pub(crate) draws: Vec<Draw>,
     pub(crate) random: Vec<Value>,
     pub(crate) probability: Rational,
     pub(crate) rewards: Vec<(Identifier, Value)>,
@@ -468,13 +539,13 @@ pub(crate) fn take_enabled_step(
         trace: at.trace,
         step: at.step,
         choice: 0,
-        choices: Vec::new(),
+        draws: Vec::new(),
         digests: 0,
     };
     let taken = take_step(system, workload, actions, state, &mut draws)?;
     Ok(DrawnStep {
         transition: taken.transition,
-        choices: draws.choices,
+        draws: draws.draws,
         random: taken.random,
         probability: taken.probability,
         rewards: taken.rewards,
@@ -567,7 +638,7 @@ fn take_step(
         transition: TransitionId::Operation(transition.clone()),
         random: draw.random.clone(),
         probability,
-        rewards: draw.rewards.clone(),
+        rewards: system.declared_rewards_of(operation, &draw.rewards),
     })
 }
 

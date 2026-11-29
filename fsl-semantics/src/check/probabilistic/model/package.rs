@@ -15,11 +15,12 @@
 //! record's source order is its order in the package.
 
 use filament_exact::{
-    admit_text, EffectiveId, Integer, Meter, NodeKey, Quantity, Rational, ScalarLimits,
-    TextPayload, Value, ValueType,
+    EffectiveId, Integer, Meter, NodeKey, Quantity, Rational, ScalarLimits, TextPayload, Value,
+    ValueType, admit_text,
 };
 
 use filament_checked::node::CheckedLiteral;
+use ix_trace_rs::implements;
 
 use super::{
     CheckedProbabilisticModel, Delay, DelayDistribution, ProbabilisticOperation, RandomParameter,
@@ -317,6 +318,7 @@ impl StateModel {
             .ok_or_else(|| PackageProbabilisticRefusal::UnknownModel(node.clone()))
     }
 
+    #[implements("FR-940-AC-39")]
     fn operation<'o>(
         &self,
         operations: &'o OperationTable,
@@ -331,10 +333,32 @@ impl StateModel {
     > {
         let (view, key, effective) = self.model_type(node)?;
         let unknown = || PackageProbabilisticRefusal::UnknownOperation(name.to_owned());
+        // `model_type` found this exact object type in an admitted package
+        // view. Package analysis can lack the external model's object type
+        // in its value environment, so resolve that view's own declarations
+        // directly through the shared operation table. When the value
+        // environment does contain the type, keep the normal inherited and
+        // ambiguity-aware resolver.
+        let lookup = if self.types.object_type(effective.clone()).is_some() {
+            operations.resolve(&self.types, effective.clone(), name)
+        } else {
+            let mut matching = operations
+                .declared_by(effective.clone())
+                .iter()
+                .filter(|operation| operation.name() == name);
+            match (matching.next(), matching.next()) {
+                (None, _) => OperationLookup::Missing,
+                (Some(operation), None) => OperationLookup::Declared {
+                    declaring: effective.clone(),
+                    operation,
+                },
+                (Some(_), Some(_)) => OperationLookup::Ambiguous(vec![effective.clone()]),
+            }
+        };
         let OperationLookup::Declared {
             declaring,
             operation,
-        } = operations.resolve(&self.types, effective.clone(), name)
+        } = lookup
         else {
             return Err(unknown());
         };

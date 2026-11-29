@@ -12,7 +12,7 @@ use filament_exact::{CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionStop, RequiresBound, SampledStep};
+use fsl_eval::simulation::{Draw, ExpansionStop, RequiresBound, SampleEnd, SampledStep};
 use fsl_foundation::selection::DefinitionRef;
 use fsl_semantics::model::observation::AdmissionFailure;
 
@@ -32,8 +32,8 @@ pub use settle::{
     SubjectLimits, UnsettledRefusal,
 };
 pub use witness::{
-    replay_sampled_witness, SampledParity, SampledWitnessRefusal, SampledWitnessReplay,
-    WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
+    replay_sampled_witness, RecordedReading, SampledParity, SampledWitnessRefusal,
+    SampledWitnessReplay, WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
 };
 
 /// How a request decides a claim from its samples (FR-189, FR-190;
@@ -519,6 +519,9 @@ pub struct SampledWitness {
     pub trace: u64,
     /// The sample's steps (FR-188), one per position after the first.
     pub steps: Vec<SampledStep>,
+    /// How the timed run ended after its last position (FSpec FR-410
+    /// "Sampled witness"); `None` for an untimed sample.
+    pub end: Option<SampleEnd>,
     /// The product of the steps' probabilities.
     pub path_probability: Rational,
     /// What the claim evaluated to on the sample.
@@ -553,11 +556,11 @@ pub struct StatisticalVerdict {
 impl StatisticalVerdict {
     /// Bytes the verdict adds to an encoded record beyond its fixed size:
     /// its tests, its provenance's tests and each witness with its steps,
-    /// selections, drawn values and rewards (FR-069-AC-4).
+    /// draws, drawn values and rewards (FR-069-AC-4).
     pub(crate) fn measured_bytes(&self) -> usize {
         let step = |step: &SampledStep| {
             size_of::<SampledStep>()
-                .saturating_add(step.choices.len().saturating_mul(size_of::<u32>()))
+                .saturating_add(step.draws.len().saturating_mul(size_of::<Draw>()))
                 .saturating_add(
                     step.random
                         .len()
@@ -566,9 +569,15 @@ impl StatisticalVerdict {
                 )
         };
         let witnesses = self.witnesses.iter().fold(0_usize, |bytes, witness| {
+            // A crossing end holds one more step, drawn for its rewards.
+            let crossing = match &witness.end {
+                Some(SampleEnd::Crossing(crossing)) => Some(crossing.as_ref()),
+                _ => None,
+            };
             let steps = witness
                 .steps
                 .iter()
+                .chain(crossing)
                 .fold(0_usize, |sum, each| sum.saturating_add(step(each)));
             bytes
                 .saturating_add(size_of::<SampledWitness>())

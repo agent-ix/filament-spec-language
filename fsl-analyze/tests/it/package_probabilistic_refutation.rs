@@ -8,13 +8,13 @@ use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use fsl_semantics::check::{ProbForm, ReachTarget};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
-    admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,
+    DocumentProvision, ObservationLimits, admit_trace_snapshot, document_reference,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::analyze_cli_support::{
-    analyze, label, package_selection, request_over, Workspace, HANDOFF,
+    HANDOFF, Workspace, analyze, label, package_selection, request_over,
 };
 use crate::counter::UNLIMITED;
 
@@ -24,8 +24,7 @@ const LINK_MODEL: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
 const LINK_START: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
-const TOO_LIKELY: &str =
-    "probabilistic TooLikely using inf on M over (m: M::Msg) under Even on origin \
+const TOO_LIKELY: &str = "probabilistic TooLikely using inf on M over (m: M::Msg) under Even on origin \
      { probability >= rational(99, 100) [ eventually holds(m.delivered) ] }";
 
 /// EN-5 refutes 99/100 because the exact probability is 391/400. Its
@@ -288,10 +287,10 @@ fn enum_draws_preserve_workload_package_refutation_parity() {
 #[test]
 fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     use filament_exact::Cancel;
-    use fsl_analyze::analyze::document::{
-        resolve_items, settle_run, AnalyzeRun, ItemSelection, SubjectSelection,
-    };
     use fsl_analyze::analyze::DeadlineSupply;
+    use fsl_analyze::analyze::document::{
+        AnalyzeRun, ItemSelection, SubjectSelection, resolve_items, settle_run,
+    };
     use fsl_analyze::analyze::{AnalyzeLimits, Counterexample, Engines, SubjectBinding};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -520,13 +519,15 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         settled.document["items"][0]["counterexample"],
         source.item(0)["counterexample"]
     );
-    assert!(actual["scheduler"]["entries"]
-        .as_array()
-        .expect("written scheduler")
-        .iter()
-        .any(|entry| entry["choice"]["arguments"]
+    assert!(
+        actual["scheduler"]["entries"]
             .as_array()
-            .is_some_and(|arguments| arguments.iter().any(|value| value["type"] == "enum"))));
+            .expect("written scheduler")
+            .iter()
+            .any(|entry| entry["choice"]["arguments"]
+                .as_array()
+                .is_some_and(|arguments| arguments.iter().any(|value| value["type"] == "enum")))
+    );
 }
 
 fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde_json::Value {
@@ -606,6 +607,12 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let package_form = bare
         .probability_claim_form(&occurrence)
         .expect("the exact eventuality form reads from the package");
+    let package_predicate = match &package_form.form {
+        fsl_semantics::check::PackageProbabilityClaimBody::Eventually { predicate, .. } => {
+            predicate
+        }
+        _ => panic!("the fixture is a package eventuality"),
+    };
     if claim.contains("under every scheduler") {
         assert_eq!(
             package_form.scheduler,
@@ -655,6 +662,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let expected = checked
         .evaluate_state_predicate(
             predicate,
+            checked.graph().scope().types(),
             &objects,
             Some(over.clone()),
             Vec::new(),
@@ -664,6 +672,8 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     let actual = bare
         .evaluate_probability_predicate(
             &package_form.occurrence,
+            package_predicate,
+            bare.world().expect("the package world").types(),
             &objects,
             Some(over),
             &mut package_meter,
@@ -724,12 +734,12 @@ fn every_scheduler_package_replay_authenticates_owner_ordinal_model_and_slice() 
 
 fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     use filament_exact::Cancel;
-    use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+    use fsl_analyze::analyze::{Engines, analyze_items, exact_probabilistic_item};
     use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
     use fsl_foundation::RequestIndex;
     use fsl_replay::{
-        replay_probabilistic_witness, replay_probabilistic_witness_from_package, ModelCheckLimits,
-        ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
+        ModelCheckLimits, ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
+        replay_probabilistic_witness, replay_probabilistic_witness_from_package,
     };
 
     let world = crate::prob_world::World::new(&crate::prob_world::link(claim));
