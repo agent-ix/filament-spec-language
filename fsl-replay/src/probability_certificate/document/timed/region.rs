@@ -110,7 +110,7 @@ impl CheckerRegion {
                     .map(|cell| {
                         if cell.saturated {
                             cell.whole
-                        } else if cell.rank > 0 && cell.rank >= split + 1 {
+                        } else if cell.rank > 0 && cell.rank > split {
                             cell.whole + 1
                         } else {
                             cell.whole

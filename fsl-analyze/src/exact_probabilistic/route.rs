@@ -278,16 +278,17 @@ pub(super) fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm
 /// FR-204 sends every other bounded-window formula through the region route.
 #[implements("FR-921-AC-5")]
 pub(super) fn requires_region(formula: &CheckedTemporalFormula) -> bool {
-    let has_timed_interval = formula.formula().nodes().iter().any(|node| match node {
-        FormulaNode::Unary {
-            interval: Some(CheckedInterval::Timed(_)),
-            ..
-        }
-        | FormulaNode::Binary {
-            interval: Some(CheckedInterval::Timed(_)),
-            ..
-        } => true,
-        _ => false,
+    let has_timed_interval = formula.formula().nodes().iter().any(|node| {
+        matches!(
+            node,
+            FormulaNode::Unary {
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            } | FormulaNode::Binary {
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            }
+        )
     });
     has_timed_interval && event_shape(formula).is_none()
 }
