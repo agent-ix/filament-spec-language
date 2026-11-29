@@ -2233,6 +2233,7 @@ struct Settlement<'a> {
     cancel: &'a filament_exact::Cancel,
 }
 
+#[implements("FR-961-AC-7")]
 fn run_configured(
     path: &Path,
     limits: RunLimits,
@@ -2245,73 +2246,68 @@ fn run_configured(
         options,
         cancel,
     } = settlement;
-    // FR-961 step 2: the registry is fixed before any stage runs, so a
-    // provider that cannot register refuses the request first.
-    let engines = analyze::engines_with(providers, options).map_err(|cause| {
-        Box::new(RunError {
-            cause,
-            sources: crate::Sources::default(),
-        })
-    })?;
-    let settle = Settle {
-        negotiate,
-        engines: &engines,
-        cancel,
-    };
     // FR-644: a `native-monitor/1` request runs its record file as the batch
-    // stream.
-    let special = with_request_limits(path, limits.request_bytes, |directory, bytes| {
-        request_shape::admit(request_shape::Family::Run, bytes)?;
-        if monitor::is_monitor_request(bytes) {
-            monitor::run_bytes(directory, bytes, limits.dependent_bytes, overrides, &settle)
-                .map(Some)
-        } else if replay::is_replay_request(bytes) {
-            // FR-862: a `native-replay/1` request replays its FR-336 request.
-            let caller = overrides::command_limits(
-                overrides::RunRoute::Replay,
-                CommandLimits::replay(),
-                overrides,
-            )?;
-            replay::run_bytes(
-                directory,
-                path.to_str(),
-                bytes,
-                limits.dependent_bytes,
-                &caller,
-            )
-            .map(Some)
-        } else {
-            // FR-1045 closes the relationship selection. Check duplicate
-            // names before special request readers (notably export's unique
-            // JSON admission) normalize the raw request and lose the later
-            // member's JSON Pointer.
-            if let Some(member) =
-                relationships::duplicate_selection_member(bytes).map_err(RunCause::Json)?
-            {
-                return Err(RunCause::ClauseRequest {
-                    member,
-                    reason: "member is repeated".to_owned(),
-                });
-            }
-            if let Some(result) = export::run_bytes(directory, bytes, limits, overrides)? {
-                return Ok(Some(result));
-            }
-            plan::check_member(bytes)?;
-            if let Some(result) = plan::run_bytes(directory, bytes, limits, overrides, &settle)? {
-                return Ok(Some(result));
-            }
-            if let Some(result) = version_argv(bytes, overrides)? {
-                Ok(Some(result))
-            } else if let Some(result) = check_argv(directory, bytes, overrides)? {
-                Ok(Some(result))
-            } else if let Some(result) = synthesis::run_bytes(directory, bytes, limits, overrides)?
-            {
-                Ok(Some(result))
+    // stream. FR-961 admits the request envelope before building the provider
+    // registry, then fixes the registry before any stage runs.
+    let (special, engines) =
+        with_request_limits(path, limits.request_bytes, |directory, bytes| {
+            request_shape::admit(request_shape::Family::Run, bytes)?;
+            let engines = analyze::engines_with(providers, options)?;
+            let settle = Settle {
+                negotiate,
+                engines: &engines,
+                cancel,
+            };
+            if monitor::is_monitor_request(bytes) {
+                monitor::run_bytes(directory, bytes, limits.dependent_bytes, overrides, &settle)
+                    .map(|result| (Some(result), engines))
+            } else if replay::is_replay_request(bytes) {
+                // FR-862: a `native-replay/1` request replays its FR-336 request.
+                let caller = overrides::command_limits(
+                    overrides::RunRoute::Replay,
+                    CommandLimits::replay(),
+                    overrides,
+                )?;
+                replay::run_bytes(
+                    directory,
+                    path.to_str(),
+                    bytes,
+                    limits.dependent_bytes,
+                    &caller,
+                )
+                .map(|result| (Some(result), engines))
             } else {
-                if let Some(result) =
+                // FR-1045 closes the relationship selection. Check duplicate
+                // names before special request readers (notably export's unique
+                // JSON admission) normalize the raw request and lose the later
+                // member's JSON Pointer.
+                if let Some(member) =
+                    relationships::duplicate_selection_member(bytes).map_err(RunCause::Json)?
+                {
+                    return Err(RunCause::ClauseRequest {
+                        member,
+                        reason: "member is repeated".to_owned(),
+                    });
+                }
+                if let Some(result) = export::run_bytes(directory, bytes, limits, overrides)? {
+                    return Ok((Some(result), engines));
+                }
+                plan::check_member(bytes)?;
+                if let Some(result) = plan::run_bytes(directory, bytes, limits, overrides, &settle)? {
+                    return Ok((Some(result), engines));
+                }
+                if let Some(result) = version_argv(bytes, overrides)? {
+                    Ok((Some(result), engines))
+                } else if let Some(result) = check_argv(directory, bytes, overrides)? {
+                    Ok((Some(result), engines))
+                } else if let Some(result) =
+                    synthesis::run_bytes(directory, bytes, limits, overrides)?
+                {
+                    Ok((Some(result), engines))
+                } else if let Some(result) =
                     items::run_bytes(directory, bytes, limits, overrides, &settle)?
                 {
-                    Ok(Some(result))
+                    Ok((Some(result), engines))
                 } else {
                     #[cfg(feature = "quire-extraction")]
                     if let Some(result) = run_extracted_clause_bytes(
@@ -2320,16 +2316,20 @@ fn run_configured(
                         limits.dependent_bytes,
                         overrides,
                     )? {
-                        return Ok(Some(result));
+                        return Ok((Some(result), engines));
                     }
-                    Ok(None)
+                    Ok((None, engines))
                 }
             }
-        }
-    })?;
+        })?;
     if let Some(result) = special {
         return Ok(result);
     }
+    let settle = Settle {
+        negotiate,
+        engines: &engines,
+        cancel,
+    };
     let prepared = prepare_run_with_overrides(path, limits, overrides)?;
     let sources = prepared.admitted_sources();
     execute_prepared(prepared, &settle).map_err(|cause| Box::new(RunError { cause, sources }))

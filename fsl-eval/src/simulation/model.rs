@@ -2123,6 +2123,31 @@ impl<'a> ModelSystem<'a> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
     }
 
+    /// FR-196's canonical `schedule` `[operation,receiver,arguments]` of
+    /// `scheduled`: the schedule member of its drawn pending form.
+    ///
+    /// # Errors
+    /// The identity owner's encoding failure.
+    pub fn schedule_value(
+        &self,
+        scheduled: &ScheduledIdentity,
+    ) -> Result<serde_json::Value, ModelKeyError> {
+        let bytes = encode::bounded::pending_bytes(
+            scheduled,
+            &[],
+            self.typing(),
+            IdentityLimits::default(),
+            &mut UnmeteredModelKeyBudget,
+            &filament_exact::Cancel::default(),
+        )?;
+        let drawn: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|_| ModelKeyError::Unsupported("schedule"))?;
+        drawn
+            .get(1)
+            .cloned()
+            .ok_or(ModelKeyError::Unsupported("schedule"))
+    }
+
     /// The operation text a transition of `operation` carries (FR-181): the
     /// declaration identity text of the operation `name` that `declaring`
     /// declares, which [`ModelTransition::operation`] returns for each of its
