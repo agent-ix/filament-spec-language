@@ -620,7 +620,8 @@ fn a_clock_start_steps_measure_reads_only_inside_its_window() {
         decided(&world, &closed),
         (Some(ms(0)), Decision::Rejected),
         "within 1 ms"
-    );    let late = measured(
+    );
+    let late = measured(
         &world,
         "Steps4",
         clocked(None, ClockOp::GreaterOrEqual, ms(5)),
