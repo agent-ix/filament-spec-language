@@ -1526,10 +1526,12 @@ impl<'a> IntoIterator for &'a PackageInput {
 /// document with no declared identity refuses `wrong-model-selection`; two
 /// documents declaring one identity refuse
 /// `invalid_package`/`conflicting-definition` (one domain package per
-/// identity). Each document is read here under no byte limit, and again when
-/// a selection admits it under the caller's `intake.input_bytes`.
+/// identity). Each document is read here under no byte limit and its parsed
+/// representation is reused when a selection admits it under the caller's
+/// `intake.input_bytes`.
 #[implements("NFR-141-AC-10")]
 #[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-28")]
 pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {

@@ -2357,6 +2357,7 @@ pub(crate) fn recompile_with_temporal_selections(
 }
 
 #[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-28")]
 fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter>(
     request: &ReplayRequest,
     limits: &CallerLimits,

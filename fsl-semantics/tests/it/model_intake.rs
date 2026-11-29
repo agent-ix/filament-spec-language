@@ -135,7 +135,9 @@ fn package_input_and_admission_parse_each_document_once() {
 #[test]
 fn concurrent_admission_parses_each_package_document_once() {
     let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
-    let packages = std::sync::Arc::new(package_input([bytes.as_slice()]).expect("package input parses"));
+    let packages = std::sync::Arc::new(
+        std::iter::once(("acme/orders".to_owned(), bytes.to_vec())).collect::<PackageInput>(),
+    );
     let barrier = std::sync::Arc::new(Barrier::new(16));
     std::thread::scope(|scope| {
         for _ in 0..16 {
@@ -143,8 +145,12 @@ fn concurrent_admission_parses_each_package_document_once() {
             let barrier = std::sync::Arc::clone(&barrier);
             scope.spawn(move || {
                 barrier.wait();
-                admit("acme/orders", &packages, fsl_foundation::IntakeLimits::default())
-                    .expect("concurrent package admission succeeds");
+                admit(
+                    "acme/orders",
+                    &packages,
+                    fsl_foundation::IntakeLimits::default(),
+                )
+                .expect("concurrent package admission succeeds");
             });
         }
     });
