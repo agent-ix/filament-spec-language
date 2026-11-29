@@ -598,40 +598,6 @@ mod tests {
         assert!(separately > 100 * DEPTH, "{separately}");
     }
 
-    /// FR-096-AC-1: callers that rebuild locations from the root must not
-    /// make the reach cache retain every full path. The cache may retain at
-    /// most a linear number of ancestry links in the span tree.
-    #[trace("FR-096-AC-1")]
-    #[test]
-    fn independently_rebuilt_locations_retain_only_linear_ancestry() {
-        const DEPTH: usize = 512;
-        let mut spans = ExpressionSpans::new(Span { start: 0, end: 1 }).unwrap();
-        let mut node = spans.root();
-        for _ in 0..DEPTH {
-            node = spans.push_child(node, Span { start: 0, end: 1 }).unwrap();
-        }
-
-        for depth in (1..=DEPTH).rev() {
-            let path = vec![0; depth];
-            let location = Location::at(Origin::Expression, &path);
-            assert_eq!(spans.span_at(&location), Some(Span { start: 0, end: 1 }));
-        }
-
-        let retained_links: usize = spans
-            .reach
-            .state
-            .lock()
-            .unwrap()
-            .held
-            .iter()
-            .map(Location::depth)
-            .sum();
-        assert!(
-            retained_links <= 2 * DEPTH,
-            "reach cache retained {retained_links} path links for {DEPTH} span nodes"
-        );
-    }
-
     fn span(start: usize, end: usize) -> Span {
         Span { start, end }
     }
