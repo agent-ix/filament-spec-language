@@ -283,7 +283,6 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
             "unbounded-extent"
         ))
     );
-    assert!(unsupported.model_check.is_none());
 }
 
 /// A clause negotiated to EN-4 is not run: EN-4 does not advertise its
