@@ -1407,16 +1407,11 @@ impl<'a> ModelSystem<'a> {
                 path: vec![0, ordinal],
             };
             if let Some(range) = self.proof_integer_ranges.get(&key) {
-                let length = range
-                    .upper()
-                    .sub(range.lower())
-                    .add(&Integer::one())
-                    .to_u64()
-                    .map_or(u128::MAX, u128::from);
-                return Some(domain::Domain::Int {
-                    lower: range.lower().clone(),
-                    len: length,
-                });
+                return self.value_domain_with_clock_selectors(
+                    &ValueType::Int(range.clone()),
+                    references,
+                    selectors,
+                );
             }
         }
         self.value_domain_with_clock_selectors(&field.value_type, references, selectors)
