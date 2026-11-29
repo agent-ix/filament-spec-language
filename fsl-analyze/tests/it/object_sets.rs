@@ -1871,6 +1871,28 @@ fn smt_temporal_refuses_in_its_table_order() {
     ]);
 }
 
+/// A conflict found after the bound and initial-state outcomes is row 7 of
+/// FR-315's table, with that row's `subject-admission` code, not row 4.
+#[trace("TC-900", "FR-315-AC-62")]
+#[test]
+fn smt_temporal_conflicting_identity_is_row_seven() {
+    let library = CONFLICT.library(
+        "temporal C using t0 over (x: M::Animal) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
+    );
+    let refused = encode_temporal_smt_query(
+        &library.subject(),
+        library.package.graph().temporal_clauses()[0].clause(),
+        SmtQueryKind::InductionBase { depth: 1 },
+        &SmtEncodingLimits::default(),
+    )
+    .expect_err("two types under one key");
+    assert_eq!(
+        (refused.code(), refused.row()),
+        (Some("subject-admission"), 7),
+        "{refused:?}"
+    );
+}
+
 #[trace("TC-900", "FR-315-AC-62")]
 #[test]
 fn smt_temporal_refuses_no_instance_before_object_lifecycle() {
