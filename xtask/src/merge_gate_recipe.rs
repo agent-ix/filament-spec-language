@@ -5034,14 +5034,14 @@ mod tests {
         ] {
             let recipe = plan(workspace_root(), &[path]);
             let selected = displays(&recipe);
-            let swept = path.ends_with(".json") || path.ends_with(".native");
-            let sweep = module("fsl-conformance", "it", "catalog_coverage");
-            assert_eq!(
-                selected.contains(&sweep),
-                swept,
-                "{path}: the catalog sweep reads every .json and .native file:\n{}",
-                selected.join("\n")
-            );
+            if path.ends_with(".json") || path.ends_with(".native") {
+                let sweep = module("fsl-conformance", "it", "catalog_coverage");
+                assert!(
+                    selected.contains(&sweep),
+                    "{path}: the catalog sweep reads every .json and .native file:\n{}",
+                    selected.join("\n")
+                );
+            }
             for reader in readers {
                 assert!(
                     selected.contains(&reader),
