@@ -4254,6 +4254,98 @@ mod tests {
 
     #[test]
     #[trace("NFR-142-AC-12")]
+    fn a_support_file_declared_by_an_auto_discovered_test_target_selects_that_target() {
+        for path in [
+            "fsl-semantics/tests/support/tc1070.rs",
+            "fsl-semantics/tests/support/variant_fields.rs",
+        ] {
+            let recipe = plan(workspace_root(), &[path]);
+
+            assert!(
+                recipe.selectors.contains(&TestSelector {
+                    package: "fsl-package".to_owned(),
+                    target: TestTarget::Integration("checked_term_protocol_rows".to_owned()),
+                    filter: None,
+                    exact: false,
+                    skip: Vec::new(),
+                    timed: false,
+                    threads: None,
+                    no_match_is_note: false,
+                    features: Vec::new(),
+                }),
+                "fsl-package/tests/checked_term_protocol_rows.rs declares {path}: {}",
+                displays(&recipe).join("\n")
+            );
+        }
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-12")]
+    fn a_crate_fixture_that_is_no_module_runs_every_integration_module_of_its_crate() {
+        let workspace = tempfile::tempdir().expect("a temporary workspace");
+        write_files(
+            workspace.path(),
+            &[
+                ("fsl-x/tests/it/main.rs", "mod alpha;\nmod beta;\n"),
+                ("fsl-x/tests/it/alpha.rs", "#[test]\nfn first() {}\n"),
+                ("fsl-x/tests/it/beta.rs", "#[test]\nfn second() {}\n"),
+                ("fsl-x/tests/fixtures/model.json", "{}\n"),
+                ("fsl-x/tests/fixtures/attempt.rs", "fn attempt() {}\n"),
+                (
+                    "fsl-x/src/lib.rs",
+                    "#[cfg(test)]\nmod tests {\n    include!(\"../tests/fixtures/attempt.rs\");\n}\n",
+                ),
+            ],
+        );
+        for path in [
+            "fsl-x/tests/fixtures/model.json",
+            "fsl-x/tests/fixtures/attempt.rs",
+        ] {
+            let recipe = plan(workspace.path(), &[path]);
+
+            assert_eq!(
+                displays(&recipe),
+                [
+                    "cargo test --locked -p fsl-x --test it -- alpha",
+                    "cargo test --locked -p fsl-x --test it -- beta",
+                ],
+                "{path}"
+            );
+            assert!(
+                recipe.notes.iter().any(|note| note.contains(path)),
+                "{path}: {:?}",
+                recipe.notes
+            );
+        }
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-12")]
+    fn live_crate_data_and_include_fixtures_get_a_recipe() {
+        let rover = plan(
+            workspace_root(),
+            &["fsl-analyze/tests/fixtures/rover/rover.semantic-ir.json"],
+        );
+        let runs = integration_runs(&rover, "fsl-analyze");
+        for expected in [pair("it", "analysis_view"), pair("it", "analyze_cli")] {
+            assert!(runs.contains(&expected), "{expected:?}");
+        }
+        let attempt = plan(
+            workspace_root(),
+            &["fsl-semantics/tests/fixtures/protocol_attempt.rs"],
+        );
+        assert!(
+            attempt
+                .selectors
+                .iter()
+                .any(|selector| selector.package == "fsl-semantics"),
+            "{}",
+            displays(&attempt).join("\n")
+        );
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-12")]
     fn fsl_bench_integration_root_uses_its_declared_target_and_feature() {
         let recipe = plan(workspace_root(), &["fsl-bench/tests/it/main.rs"]);
 
