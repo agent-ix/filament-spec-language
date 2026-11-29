@@ -668,7 +668,7 @@ impl CheckedPackage {
     /// each (FSpec FR-451).
     ///
     /// A successful binding derives again everything checking derives from
-    /// the relation ([`CheckedGraph::with_abstraction`]) and drops the
+    /// the relation ([`CheckedGraph::bind_abstraction`]) and drops the
     /// remembered emission. A graph shared before the binding
     /// ([`Self::shared_graph`]) is unchanged.
     ///
@@ -682,9 +682,7 @@ impl CheckedPackage {
         bindings: &[AuthoredBinding],
         sites: Vec<filament_semantic_value::location::ExpressionLocation>,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        let relation = self.graph.check_abstraction(bindings)?.with_sites(sites);
-        // A new graph, so a graph another package already shares is unchanged.
-        self.graph = Arc::new(self.graph.with_abstraction(relation)?);
+        CheckedGraph::bind_abstraction(&mut self.graph, bindings, sites)?;
         #[cfg(feature = "std")]
         {
             self.emission = RwLock::new(None);
