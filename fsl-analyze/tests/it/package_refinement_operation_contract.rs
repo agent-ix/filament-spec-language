@@ -230,7 +230,7 @@ fn generated_operation_contract_ordinals(
 
 fn assert_generated_occurrences(
     run: &crate::analyze_cli_support::Run,
-    refinement_node: &filament_exact::NodeKey,
+    refinement_node: &Value,
     expected_ordinals: &[u64],
 ) {
     let document = run.document();
@@ -242,9 +242,8 @@ fn assert_generated_occurrences(
     for (index, item) in items.iter().enumerate() {
         assert_eq!(item["request_index"], json!(index), "{document}");
         let claim = &item["request"]["claim"];
-        assert_eq!(claim["node"]["package"], refinement_node.package());
+        assert_eq!(claim["node"], *refinement_node);
         assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
-        assert_eq!(claim["node"]["ordinal"], refinement_node.ordinal());
         assert_eq!(claim["occurrence"]["role"], "generated");
         actual_ordinals.push(
             claim["occurrence"]["ordinal"]
@@ -269,6 +268,17 @@ fn operation_contract_nodes(wire: &Value) -> usize {
         .flatten()
         .filter(|node| node["node_tag"] == "claim" && node["semantic_form"] == "operation_contract")
         .count()
+}
+
+fn refinement_owner(run: &crate::analyze_cli_support::Run) -> Value {
+    run.document()["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .and_then(|item| item.get("request"))
+        .and_then(|request| request.get("claim"))
+        .and_then(|claim| claim.get("node"))
+        .expect("source item carries its refinement owner")
+        .clone()
 }
 
 fn package_analyze(ws: &Workspace, members: &Value) -> crate::analyze_cli_support::Run {
@@ -329,9 +339,10 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
             .all(|row| row["kind"] != "operation-contract")
     );
 
-    assert_generated_occurrences(&source, &refinement_node, &generated);
+    let source_owner = refinement_owner(&source);
+    assert_generated_occurrences(&source, &source_owner, &generated);
     let package = package_analyze(&ws, &members);
-    assert_generated_occurrences(&package, &refinement_node, &generated);
+    assert_generated_occurrences(&package, &source_owner, &generated);
     assert_eq!(package.exit, source.exit);
     assert_eq!(package.stdout, source.stdout);
     for item in package.document()["items"]
@@ -368,16 +379,12 @@ fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
 
     for (case, refinement) in [("hidden", hidden), ("history", history), ("any", any)] {
         let ws = Workspace::new(&format!("refinement-{case}-operation-contract-package"));
-        let (source, members, bytes, world) = if case == "hidden" {
+        let (source, members, bytes, _world) = if case == "hidden" {
             refinement_request_with_hidden_abstract_field(&ws, &refinement)
         } else {
             refinement_request(&ws, &refinement)
         };
-        let refinement_node = world
-            .refinement()
-            .v2_emission()
-            .expect("the refinement has a V2 package node")
-            .identity;
+        let source_owner = refinement_owner(&source);
         let package = package_analyze(&ws, &members);
         for run in [&source, &package] {
             let document = run.document();
@@ -388,9 +395,8 @@ fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
             let item = &items[0];
             assert_eq!(item["request_index"], 0, "case {case}: {item}");
             let claim = &item["request"]["claim"];
-            assert_eq!(claim["node"]["package"], refinement_node.package());
+            assert_eq!(claim["node"], source_owner, "case {case}: {item}");
             assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
-            assert_eq!(claim["node"]["ordinal"], refinement_node.ordinal());
             assert_eq!(claim["occurrence"]["role"], "declaration");
             assert_eq!(claim["occurrence"]["ordinal"], 0);
             assert_eq!(label(item), "unsupported", "case {case}: {item}");
@@ -462,6 +468,7 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
         .chain(&ordinals)
         .copied()
         .collect();
+    let source_owner = refinement_owner(&source);
     let package = package_analyze(&ws, &members);
     for run in [&source, &package] {
         let document = run.document();
@@ -471,6 +478,7 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
         for (index, item) in items.iter().take(expected.len()).enumerate() {
             assert_eq!(item["request_index"], json!(index), "{document}");
             let claim = &item["request"]["claim"];
+            assert_eq!(claim["node"], source_owner, "{document}");
             assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
             assert_eq!(claim["occurrence"]["role"], "generated");
             actual.push(
@@ -483,17 +491,10 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
         let sibling = items.last().expect("later temporal sibling");
         assert_eq!(sibling["request_index"], json!(expected.len()));
         assert_eq!(sibling["request"]["kind"], "temporal-satisfaction");
-        assert_eq!(
-            sibling["request"]["claim"]["node"]["package"],
-            refinement_node.package()
-        );
+        assert_eq!(sibling["request"]["claim"]["node"], source_owner);
         assert_eq!(
             sibling["request"]["claim"]["node"]["path"],
             json!(["CasRefinesCounter"])
-        );
-        assert_eq!(
-            sibling["request"]["claim"]["node"]["ordinal"],
-            refinement_node.ordinal()
         );
         assert_eq!(
             sibling["request"]["claim"]["occurrence"]["role"],
