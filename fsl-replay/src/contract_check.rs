@@ -220,7 +220,7 @@ impl ContractClaim {
     /// step rows in declaration order.
     #[implements("FR-940-AC-54")]
     pub fn package_simulation(claim: OccurrenceKey) -> Result<Self, ContractSelection> {
-        if claim.origin().role().as_str() != "generated" {
+        if fsl_package::occurrence_role(&claim) != Some(CheckedOccurrenceRole::Generated) {
             return Err(ContractSelection::NoForm);
         }
         let ordinal =
@@ -253,7 +253,7 @@ impl ContractClaim {
         claim: OccurrenceKey,
         bound: bool,
     ) -> Result<Self, ContractSelection> {
-        if claim.origin().role().as_str() != "claim" || !bound {
+        if fsl_package::occurrence_role(&claim) != Some(CheckedOccurrenceRole::Claim) || !bound {
             return Err(ContractSelection::NoForm);
         }
         Ok(Self {
