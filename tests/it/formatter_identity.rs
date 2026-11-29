@@ -9,7 +9,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
 use ix_trace_rs::trace;
 
-use crate::support::front_end::emitted;
+use crate::support::front_end::{emitted, semantic_graph_without_regions};
 
 #[trace("TC-931", "FR-003-AC-3", "FR-003-AC-9")]
 #[test]
@@ -1830,6 +1830,34 @@ fn replay_importing_and_call_mapping_units_keep_format_identity() {
         &DependencyInput::default(),
     )
     .unwrap();
+}
+
+/// The graph comparison drops source positions at every depth and nothing
+/// else, and reads only `semantic_graph`.
+#[trace("TC-885", "FR-003-AC-9")]
+#[test]
+fn the_graph_comparison_leaves_out_only_source_positions() {
+    let graph = |package: &str| semantic_graph_without_regions(package.as_bytes());
+    let original = graph(
+        r#"{"package":1,"semantic_graph":{"nodes":[{"kind":"a","region":[0,1],"body":{"regions":[2],"span":3,"value":-4}},true,null]}}"#,
+    );
+    let moved = graph(
+        r#"{"package":2,"semantic_graph":{"nodes":[{"kind":"a","region":[5,9],"body":{"regions":[],"span":8,"value":-4}},true,null]}}"#,
+    );
+    assert_eq!(original, moved);
+    assert_eq!(
+        String::from_utf8(original.clone()).unwrap(),
+        r#"{"nodes":[{"kind":"a","body":{"value":-4,},},true,null,],}"#
+    );
+    for changed in [
+        r#"{"semantic_graph":{"nodes":[{"kind":"b","body":{"value":-4}},true,null]}}"#,
+        r#"{"semantic_graph":{"nodes":[{"kind":"a","body":{"value":4}},true,null]}}"#,
+        r#"{"semantic_graph":{"nodes":[true,{"kind":"a","body":{"value":-4}},null]}}"#,
+        r#"{"semantic_graph":{"nodes":[{"kind":"a","body":{"value":-4}},true]}}"#,
+        r#"{"semantic_graph":{"nodes":[{"kind":"a","body":{"value":"-4"}},true,null]}}"#,
+    ] {
+        assert_ne!(original, graph(changed), "{changed}");
+    }
 }
 
 // Read actual authored literals without maintaining another source copy.
