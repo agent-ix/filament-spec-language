@@ -6,9 +6,10 @@ struct LiveByteAllocator;
 
 static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 
-// SAFETY: This allocator delegates every operation to System and only tracks
-// the requested live byte total with atomics; it does not inspect or reuse
-// pointers.
+// SAFETY: A process-global allocator is required because safe Rust exposes no
+// live-allocation counter. This wrapper forwards each layout and pointer to
+// System unchanged and tracks requested bytes with atomics; it never inspects
+// or reuses pointers.
 unsafe impl GlobalAlloc for LiveByteAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: layout is forwarded unchanged to the system allocator.
