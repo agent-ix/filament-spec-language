@@ -22,6 +22,7 @@ pub(crate) mod ring_queue;
 const TEST_PACKAGE_NAME: &str = "fsl-semantics-integration-tests";
 
 mod aggregate_threshold;
+mod abstraction_rust_syntax;
 mod annotated_let;
 mod bare_native_members;
 #[cfg(feature = "test-support")]
