@@ -252,20 +252,13 @@ fn proven_positive(value: &Integer) -> NonZeroInteger<'_> {
 /// A digest split into two unsigned halves, read as one big-endian Integer.
 #[implements("FR-188-AC-2")]
 fn big_endian_words(digest: [u8; 32]) -> Integer {
-    let word = |index: usize| {
-        let start = index * 8;
-        u64::from_be_bytes(
-            digest[start..start + 8]
-                .try_into()
-                .expect("each digest word has 8 bytes"),
-        )
-    };
-    let high = Integer::from(word(0))
+    let [first, second, third, fourth] = digest_words(digest);
+    let high = Integer::from(first)
         .shifted_left(64)
-        .add(&Integer::from(word(1)));
-    let low = Integer::from(word(2))
+        .add(&Integer::from(second));
+    let low = Integer::from(third)
         .shifted_left(64)
-        .add(&Integer::from(word(3)));
+        .add(&Integer::from(fourth));
     high.shifted_left(128).add(&low)
 }
 
