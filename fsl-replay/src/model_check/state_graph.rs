@@ -5,6 +5,7 @@
 //! The engine is `fsl-analyze`'s; the core owns this vocabulary because the
 //! settlement map and the replay of the evidence read it (ADR-029 CB-2).
 
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
@@ -17,6 +18,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::BackendId;
 use fsl_foundation::ReductionKind;
 use fsl_package::ObligationIdentity;
+use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::check::PredicateRole;
 use fsl_semantics::check::StateGraphForm;
 use serde::{Serialize, Serializer};
@@ -24,6 +26,7 @@ use serde::{Serialize, Serializer};
 use crate::certificate::state_graph::StateGraphCertificate;
 use crate::model_check::counterexample::ModelStep;
 use crate::model_check::limits::ReachedLimit;
+use crate::model_check::subject_identity::SubjectIdentity;
 use crate::proof_result::{AppliedReduction, IncompleteCause};
 
 /// A path of the subject's state graph (ADR-022 GX-1): an initial state and
@@ -261,12 +264,14 @@ impl crate::witness::FamilyPayload for GraphEvidence {
     }
 }
 
-/// FR-393's model-graph replay envelope. Its obligation identity names the
-/// subject, claim and instance; unlike backend and input replay envelopes it
-/// has no replay target or nested transcript/input source.
+/// FR-393's model-graph replay envelope. Its obligation identity is the claim
+/// triple and the subject part, and names no instance; unlike backend and
+/// input replay envelopes it has no replay target or nested transcript/input
+/// source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphEvidenceEnvelope {
     obligation_identity: ObligationIdentity,
+    subject_obligation: ItemObligation<SubjectIdentity>,
     occurrence_key: fsl_foundation::source::provenance::OccurrenceKey,
     claim_node: NodeKey,
     profile_selections: Vec<ProfileSelection>,
@@ -274,14 +279,16 @@ pub struct GraphEvidenceEnvelope {
     declared_domains: Vec<DeclaredDomain>,
     backend: BackendId,
     family_payload: GraphEvidence,
-    zone_certificate: Option<Box<crate::ZoneCertificate<fsl_route::deadlock::ItemObligation<()>>>>,
+    zone_certificate: Option<Box<crate::ZoneCertificate<ItemObligation<()>>>>,
 }
 
 impl GraphEvidenceEnvelope {
     /// Build a typed model-graph evidence envelope.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-170-AC-11")]
     pub fn new(
         obligation_identity: ObligationIdentity,
+        subject_obligation: ItemObligation<SubjectIdentity>,
         occurrence_key: fsl_foundation::source::provenance::OccurrenceKey,
         claim_node: NodeKey,
         profile_selections: Vec<ProfileSelection>,
@@ -292,6 +299,7 @@ impl GraphEvidenceEnvelope {
     ) -> Self {
         Self {
             obligation_identity,
+            subject_obligation,
             occurrence_key,
             claim_node,
             profile_selections,
@@ -307,15 +315,22 @@ impl GraphEvidenceEnvelope {
     #[must_use]
     pub fn with_zone_certificate(
         mut self,
-        certificate: crate::ZoneCertificate<fsl_route::deadlock::ItemObligation<()>>,
+        certificate: crate::ZoneCertificate<ItemObligation<()>>,
     ) -> Self {
         self.zone_certificate = Some(Box::new(certificate));
         self
     }
 
-    /// The obligation identity of the checked subject, claim and instance.
+    /// The claim triple of the obligation identity: the checked claim node,
+    /// no model, and the ordinal.
     pub fn obligation_identity(&self) -> ObligationIdentity {
         self.obligation_identity.clone()
+    }
+
+    /// The subject part of the obligation identity: the model subject, the
+    /// claim's authored occurrence and the item's reductions.
+    pub fn subject_obligation(&self) -> &ItemObligation<SubjectIdentity> {
+        &self.subject_obligation
     }
 
     /// The claim's checked occurrence key.
@@ -354,9 +369,7 @@ impl GraphEvidenceEnvelope {
     }
 
     /// The timed-zone certificate, when this is a timed state-graph item.
-    pub fn zone_certificate(
-        &self,
-    ) -> Option<&crate::ZoneCertificate<fsl_route::deadlock::ItemObligation<()>>> {
+    pub fn zone_certificate(&self) -> Option<&crate::ZoneCertificate<ItemObligation<()>>> {
         self.zone_certificate.as_deref()
     }
 

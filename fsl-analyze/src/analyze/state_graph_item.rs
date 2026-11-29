@@ -27,8 +27,8 @@ use fsl_replay::{
     GraphReplayResult, GraphReplaySettlement, ModelTraceSubject, ProfileSelection, ReplayRefusal,
     ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
     StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphInstanceOutcome,
-    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue, TrapClosure,
-    WitnessPath, ZoneCertificateRequest, ZoneCertificateVerdict,
+    StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, SubjectIdentity, TerminalValue,
+    TrapClosure, WitnessPath, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
@@ -1774,8 +1774,17 @@ fn replay_instance(
     };
     let package = super::clause_item::read_package(&bytes, &read.limits).map_err(Box::new)?;
     let obligation = ObligationIdentity::new(node.clone(), None, 0);
+    let subject_obligation = ItemObligation {
+        subject: SubjectIdentity::of(&ModelSubject {
+            simulation: read.simulation(),
+            proof_bounds: read.form.proof_bounds.clone(),
+        }),
+        kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
+        reductions: read.form.reductions.obligation_identity(),
+    };
     let mut envelope = GraphEvidenceEnvelope::new(
         obligation.clone(),
+        subject_obligation,
         occurrence,
         node,
         Vec::<ProfileSelection>::new(),
