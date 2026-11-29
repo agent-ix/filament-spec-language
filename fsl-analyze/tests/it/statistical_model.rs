@@ -4693,6 +4693,7 @@ fn window_world_uniform() -> crate::timed_world::World {
 /// under a provenance with no time horizon, refuses `TimedUnsupported`
 /// (`unsupported_projection`) rather than reaching the untimed checker,
 /// which would read its delay draws as item draws.
+#[trace("TC-709")]
 #[test]
 fn a_windowless_timed_witness_refuses_timed_unsupported() {
     let world = race_world("");
@@ -4833,6 +4834,7 @@ fn tie_picks(draws: &[Draw]) -> Vec<u32> {
 /// settles parity at the first step. FSpec FR-410-AC-15's rewards: the `a`
 /// step records `cost` 1, the `b` step, whose operation declares no reward,
 /// records none, and a `b` step recording `cost` 0 refuses `invalid-value`.
+#[trace("TC-709", "FR-193-AC-7", "FSpec-FR-410-AC-15")]
 #[test]
 fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
     let world = tie_world(false);
@@ -4909,6 +4911,7 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
 /// race's five draws (three one-point delays and the two tie-breaks) are all
 /// on its first taken step, none is dropped, the later taken step records
 /// none, and the run replays `Reproduced`.
+#[trace("TC-709", "FR-193-AC-7")]
 #[test]
 fn a_disabled_middle_tied_pick_drops_no_race_draw() {
     let world = tie_world(true);

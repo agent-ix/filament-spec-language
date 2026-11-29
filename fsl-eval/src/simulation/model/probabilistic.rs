@@ -641,6 +641,7 @@ impl ModelSystem<'_> {
     /// The rewards among `rewards` that the operation whose identity text is
     /// `operation` declares, in their order: a sampled step's rewards (FSpec
     /// FR-410 "Sampled witness", FR-405).
+    #[implements("FSpec-FR-410-AC-15")]
     pub(crate) fn declared_rewards_of(
         &self,
         operation: &str,

@@ -1047,6 +1047,7 @@ impl<'c> Shared<'_, '_, 'c> {
     /// positions the replay of an untimed record of `test` reaches, taking
     /// each step from `steps` and running no sampler. `None` where the
     /// reading needs a step past the record.
+    #[implements("FSpec-FR-331-AC-70")]
     fn read_record(
         &mut self,
         test: &TestSubject,
