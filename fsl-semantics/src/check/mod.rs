@@ -264,7 +264,8 @@ use crate::model::domain_package::DomainPackageRef;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub use check::FormedUnits;
-use check::{bind_parameters, reserved_slot_refusal, NamedScope, Typer};
+use check::{bind_parameters, reserved_slot_refusal, Typer};
+pub(crate) use check::NamedScope;
 // `Signature` is public only under `test-support`: the layer-5 evaluator's
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.

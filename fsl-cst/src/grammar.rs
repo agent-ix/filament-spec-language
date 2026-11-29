@@ -949,6 +949,13 @@ fn source_and_types(g: &mut Grammar) {
                 r(P::UnitExpression),
                 opt(s(vec![x(","), r(P::TypeReference)])),
                 x(">"),
+                opt(s(vec![
+                    x("["),
+                    r(P::QuantityLiteral),
+                    x(","),
+                    r(P::QuantityLiteral),
+                    x("]"),
+                ])),
             ]),
             s(vec![
                 x("Population"),
