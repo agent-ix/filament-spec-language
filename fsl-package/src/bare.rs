@@ -775,20 +775,6 @@ impl BareCallRequirement {
     }
 }
 
-/// The role of `occurrence` as the package model's closed
-/// [`CheckedOccurrenceRole`](filament_contract_model::CheckedOccurrenceRole),
-/// read by that type's own wire spelling; `None` for any other word.
-pub fn occurrence_role(
-    occurrence: &OccurrenceKey,
-) -> Option<filament_contract_model::CheckedOccurrenceRole> {
-    use serde::de::value::{Error, StrDeserializer};
-
-    filament_contract_model::CheckedOccurrenceRole::deserialize(StrDeserializer::<Error>::new(
-        occurrence.origin().role().as_str(),
-    ))
-    .ok()
-}
-
 fn checked_occurrence_role(
     role: &filament_contract_model::CheckedOccurrenceRole,
 ) -> Option<&'static str> {

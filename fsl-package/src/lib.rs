@@ -152,9 +152,8 @@ mod wire_form;
 
 #[cfg(feature = "std")]
 pub use bare::{
-    occurrence_role, BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal,
-    IdentityJoinFailure, IdentityMember, IdentityWitnessRefusal, ReadIdentityRows,
-    IDENTITIES_FORMAT,
+    BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
+    IdentityMember, IdentityWitnessRefusal, ReadIdentityRows, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
 pub use bare_slot::{BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure};

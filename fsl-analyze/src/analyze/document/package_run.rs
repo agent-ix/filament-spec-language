@@ -1860,7 +1860,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         {
             return Err(fault());
         }
-        let role = fsl_package::occurrence_role(&occurrence);
+        let role = fsl_package::occurrence_role(occurrence.origin().role().as_str());
         let input = match role {
             Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
                 if occurrence.origin().ordinal() == 0 =>
