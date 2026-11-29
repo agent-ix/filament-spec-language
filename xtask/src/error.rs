@@ -2,7 +2,43 @@
 //! Typed errors for the workspace xtask gates.
 use std::{fmt, io, path::PathBuf};
 
+use ix_trace_rs::implements;
+
 use crate::refinement::report::Verdict;
+
+/// A stable cause for an FR-353 qualification refusal.
+#[implements("FR-353-AC-5")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QualificationCause {
+    /// The default qualification scope resolved to no capabilities.
+    EmptyScope,
+}
+
+impl fmt::Display for QualificationCause {
+    #[implements("FR-353-AC-5")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyScope => f.write_str("empty-scope"),
+        }
+    }
+}
+
+/// The resolved input location associated with an FR-353 qualification refusal.
+#[implements("FR-353-AC-5")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QualificationLocus {
+    /// The capability set selected by the qualification scope resolver.
+    ResolvedScope,
+}
+
+impl fmt::Display for QualificationLocus {
+    #[implements("FR-353-AC-5")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ResolvedScope => f.write_str("resolved-scope"),
+        }
+    }
+}
 
 /// Stable failure category, independent of message prose.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -489,6 +525,14 @@ pub enum Error {
     /// FR-353: corpus preflight or invocation refused before any vector ran.
     #[error("qualify: {0}")]
     QualificationRefusal(String),
+    /// FR-353-AC-5: the resolved default scope contains no capabilities.
+    #[error("qualify: {cause} at {locus}")]
+    QualificationScopeRefusal {
+        /// The stable reason the scope was refused.
+        cause: QualificationCause,
+        /// The resolved input location to which the refusal applies.
+        locus: QualificationLocus,
+    },
 }
 
 impl Error {
@@ -501,6 +545,7 @@ impl Error {
     }
 
     /// This error's stable failure category, independent of its message text.
+    #[implements("FR-353-AC-5")]
     pub fn code(&self) -> Code {
         match self {
             Self::Usage(_) => Code::Usage,
@@ -546,7 +591,9 @@ impl Error {
             | Self::RefinementCorpus { .. }
             | Self::RefinementRegistryBuild { .. }
             | Self::LayeringUnexpectedRun { .. } => Code::Refinement,
-            Self::QualificationRefusal(_) => Code::Qualification,
+            Self::QualificationRefusal(_) | Self::QualificationScopeRefusal { .. } => {
+                Code::Qualification
+            }
             Self::ExamplesCheckUnset { .. } | Self::ExamplesCheckMissing { .. } => {
                 Code::ExamplesCheckInput
             }
