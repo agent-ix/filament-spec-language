@@ -622,8 +622,10 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
     })
 }
 
-/// Verify a handoff directory by compiling its named inputs and checking the
-/// emitted package against the strict reader and selection sidecar.
+/// Verify a handoff directory: read `checked-package.json` with the strict
+/// reader and the evidence its named inputs compile to, check the admitted
+/// package against the selection sidecar, and require it to be the bytes those
+/// inputs compile to. The first of these to fail gives the refusal.
 ///
 /// The command's inspect/read-back surface uses this entry point; the return
 /// value retains the admitted package and the checked in-process package for
@@ -641,16 +643,18 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
     let compiled = emit_checked_v2::compile_inputs(&parser, inputs)?;
-    if compiled.emitted.package().bytes() != bytes.as_slice() {
-        return Err(Error::ReadBackDiffers {
-            detail: "the sources compile to bytes other than checked-package.json".to_owned(),
-        });
-    }
     let evidence = read_evidence(&compiled)?;
     let admitted = admit(read_checked_package(&bytes, READ_LIMITS, &evidence))?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
+    // Last, so that a defect the reader or the sidecar names keeps their
+    // refusal. Only the bytes this process emits are returned.
+    if compiled.emitted.package().bytes() != bytes.as_slice() {
+        return Err(Error::ReadBackDiffers {
+            detail: "the sources compile to bytes other than checked-package.json".to_owned(),
+        });
+    }
     Ok(admitted)
 }
 

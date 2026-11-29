@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use filament_contract_model::CheckedPackageRefusalCode;
 use fsl_command::checked_handoff::{self, CheckedHandoffRequest, Corpus};
 use fsl_command::command;
 use fsl_command::emit_checked_v2::Request;
@@ -118,4 +119,76 @@ fn handoff_refusal_loci_name_operand_member_and_pointer() {
         Some("checked-package.json"),
         Some("/contract_version"),
     );
+}
+
+/// A changed byte, an empty file and a non-UTF-8 file are defects of the byte
+/// stream: the strict reader refuses each `malformed_wire`, with no cause and
+/// no pointer (filament-contract-ir FR-038-AC-509).
+#[trace("TC-1748", "FR-665-AC-2")]
+#[test]
+fn damaged_package_bytes_get_the_strict_readers_refusal() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = root.path().join("handoff");
+    write_handoff(&handoff);
+    let package = handoff.join("checked-package.json");
+    let mut changed = std::fs::read(&package).expect("package bytes");
+    changed[0] = b'!';
+
+    for (label, bytes) in [
+        ("one changed byte", changed.as_slice()),
+        ("empty", b"".as_slice()),
+        ("non-UTF-8", b"\xff".as_slice()),
+    ] {
+        std::fs::write(&package, bytes).expect("damage the package");
+        let error = checked_handoff::verify(&handoff).expect_err(label);
+        let checked_handoff::Error::ReaderRefused(refused) = error else {
+            panic!("{label}: the strict reader decides: {error:?}");
+        };
+        assert_eq!(
+            refused.code,
+            CheckedPackageRefusalCode::MalformedWire,
+            "{label}"
+        );
+        assert_eq!(refused.cause, None, "{label}");
+        assert!(
+            refused.loci.iter().all(|locus| locus.path.is_none()),
+            "{label}: {refused:?}"
+        );
+        let outcome = refusal(&handoff, "handoff");
+        assert_eq!(
+            outcome["diagnostics"][0]["code"], "handoff-reader",
+            "{label}"
+        );
+        assert_input_locus(&outcome, "handoff", Some("checked-package.json"), None);
+    }
+}
+
+/// A package the strict reader and the sidecar both accept, but which is not
+/// the one the listed sources compile to, is a read-back difference.
+#[trace("TC-1748", "FR-665-AC-6")]
+#[test]
+fn an_admitted_package_the_sources_do_not_compile_to_is_a_read_back_difference() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = root.path().join("handoff");
+    write_handoff(&handoff);
+    let package = handoff.join("checked-package.json");
+    let mut changed: Value =
+        serde_json::from_slice(&std::fs::read(&package).expect("package bytes")).unwrap();
+    let end = changed
+        .pointer_mut("/source_map/0/regions/0/end")
+        .expect("a source region");
+    *end = json!(end.as_u64().unwrap() + 1);
+    std::fs::write(&package, serde_json::to_vec(&changed).unwrap()).expect("move the region");
+
+    let error = checked_handoff::verify(&handoff).expect_err("the moved region is refused");
+    assert!(
+        matches!(error, checked_handoff::Error::ReadBackDiffers { .. }),
+        "{error:?}"
+    );
+    let outcome = refusal(&handoff, "handoff");
+    assert_eq!(
+        outcome["diagnostics"][0]["code"],
+        "handoff-read-back-differs"
+    );
+    assert_input_locus(&outcome, "handoff", None, None);
 }
