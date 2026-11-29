@@ -896,6 +896,58 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         );
     }
 
+    let checked = check(&package, &parameters, &expression);
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Expression {
+            expression: Arc::new(checked),
+            arguments: vec![argument.clone()],
+            environment: environment.clone(),
+        },
+        backend: ExecutionBackendChoice::Interpreter,
+    };
+    let token = Arc::new(std::sync::Mutex::new(None::<filament_exact::Cancel>));
+    let observed = Arc::downgrade(&token);
+    let polls = std::sync::atomic::AtomicUsize::new(0);
+    let cancel = filament_exact::Cancel::observing(move || {
+        if polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            if let Some(token) = observed.upgrade() {
+                token
+                    .lock()
+                    .expect("cancellation token lock")
+                    .as_ref()
+                    .expect("cancellation token initialized")
+                    .cancel(filament_exact::CancelCause::Deadline);
+            }
+        }
+    });
+    *token.lock().expect("cancellation token lock") = Some(cancel.clone());
+    let mut supplied_run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        filament_exact::Cancel::new(),
+    )
+    .expect("supplied run initializes");
+    let cancelled = fsl_eval::execution::execute(
+        &package,
+        &request,
+        &SuppliedBackends::default(),
+        &limits,
+        &mut supplied_run,
+        &cancel,
+    );
+    assert!(
+        matches!(
+            &cancelled,
+            Err(CallFailure::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ),
+        "cancellation during expression evaluation is a call failure: {cancelled:?}"
+    );
+    assert!(
+        cancel.tripped().is_some(),
+        "the observer cancelled evaluation"
+    );
+
     let postcondition_only = pre(all_instances(ValueType::Reference(scenario.a.clone())));
     let checked = check_postcondition(&package, &parameters, &postcondition_only);
     let request = ExecuteRequest {

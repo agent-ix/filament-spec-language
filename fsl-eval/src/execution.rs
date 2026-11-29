@@ -661,15 +661,23 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         limits: &CallLimits,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
+        if let Some(cause) = cancel.cause() {
+            return Err(CallFailure::Cancelled(cause));
+        }
         let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-        self.package
+        let evaluation = self
+            .package
             .evaluate_execute_expression_with_session_limits(
                 expression,
                 arguments.to_vec(),
                 environment,
                 limits.session,
                 &mut meter,
-            )
+            );
+        if let Some(cause) = cancel.tripped() {
+            return Err(CallFailure::Cancelled(cause));
+        }
+        evaluation
     }
 }
 
