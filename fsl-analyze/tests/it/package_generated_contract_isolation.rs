@@ -3,20 +3,20 @@
 //! isolation, retaining siblings and typed owner-form refusals.
 
 use std::sync::{
-    Arc,
     atomic::{AtomicUsize, Ordering},
+    Arc,
 };
 
 use fsl_analyze::analyze::{BackendTool, Engine};
 use fsl_analyze::provider::{ExternalProvider, ProviderRequest, ProviderVerdict};
 use fsl_foundation::BackendId;
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    Workspace, analyze, analyze_with_providers, label, package_selection, request_over,
+    analyze, analyze_with_providers, label, package_selection, request_over, Workspace,
 };
-use crate::graph_world::{CONFIG_CONTRACT, config_version};
+use crate::graph_world::{config_version, CONFIG_CONTRACT};
 
 const OPERATION_CONTRACT: &str = r#"abstraction A using v {
   type Config::ConfigVersion to "store::Version" { versionNumber to "number"; };
@@ -108,7 +108,7 @@ fn has_operation_contract_node_for_claim(wire: &Value, claim: &Value) -> bool {
         node["node_tag"] == "claim"
             && node["semantic_form"] == "operation_contract"
             && path.is_some_and(|path| {
-                path.get(0) == Some(&json!("claim"))
+                path.first() == Some(&json!("claim"))
                     && path.get(1) == Some(&json!("operation_contract"))
                     && path.get(2) == Some(&json!({"node": owner_index}))
                     && path.get(3) == Some(&json!(role))

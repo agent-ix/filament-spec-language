@@ -38,6 +38,7 @@ use fsl_forms::{
     ProtocolDeclarationForm, StateClauseKind, TypeForm, TypeFormHead,
 };
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::check::{
     bind_parameters, reserved_slot_refusal, NamedScope, Scope, StateContext, Typer,
@@ -1260,6 +1261,7 @@ impl Checker<'_, '_> {
     /// Checks `form` through the clause checker over `site`'s names: the
     /// checked body and the name each of its slots is bound under. A
     /// refusal is recorded and `None` returned.
+    #[implements("FR-381-AC-3")]
     fn expression(
         &mut self,
         site: &Site,
@@ -1299,7 +1301,10 @@ impl Checker<'_, '_> {
             &site.bound,
             goal,
             &declarations,
-            named,
+            BodyTypingOptions {
+                named,
+                protocol_capture_definedness: site.stage == ObligationStage::ProtocolCapture,
+            },
             &mut nodes,
             cx,
         );
@@ -1467,7 +1472,22 @@ pub(super) fn type_body(
     nodes: &mut u64,
     cx: &mut CheckContext<'_, Scope>,
 ) -> Result<CheckedBody, SemanticCheckRefusal> {
-    type_named_body(form, bound, goal, input, None, nodes, cx).map(|(body, _, _)| body)
+    type_named_body(
+        form,
+        bound,
+        goal,
+        input,
+        BodyTypingOptions::default(),
+        nodes,
+        cx,
+    )
+    .map(|(body, _, _)| body)
+}
+
+#[derive(Default)]
+pub(super) struct BodyTypingOptions {
+    pub(super) named: Option<NamedScope>,
+    pub(super) protocol_capture_definedness: bool,
 }
 
 /// [`type_body`], with the name each slot of the body is bound under,
@@ -1475,12 +1495,13 @@ pub(super) fn type_body(
 /// Lowering keys each binder's parameter node by its name (FR-093).
 /// `named`, when some, makes the body's population positions name the
 /// domain-package populations it holds (FR-391), as a state clause's do.
+#[implements("FR-381-AC-3")]
 pub(super) fn type_named_body(
     form: &ExpressionForm,
     bound: &[(String, ValueType)],
     goal: Goal<'_>,
     input: &ClauseDeclarations<'_>,
-    named: Option<NamedScope>,
+    options: BodyTypingOptions,
     nodes: &mut u64,
     cx: &mut CheckContext<'_, Scope>,
 ) -> Result<
@@ -1500,7 +1521,10 @@ pub(super) fn type_named_body(
     )
     .with_cancel(input.cancel)
     .with_context(cx.reborrow(input.scope));
-    if let Some(named) = named {
+    if options.protocol_capture_definedness {
+        typer = typer.with_protocol_capture_definedness();
+    }
+    if let Some(named) = options.named {
         typer = typer.with_named_populations(named);
     }
     bind_parameters(&mut typer, bound, input.location)?;
