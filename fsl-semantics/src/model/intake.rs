@@ -680,7 +680,7 @@ pub fn lift_document(bundle_root: &Path, module_roots: &[PathBuf]) -> Result<Vec
 pub struct PackageDocument {
     /// `{"ir": <document>}`: the bundle `agent_ix_semantic_ir::decide` reads
     /// (`input-bundle.schema.json` requires an `ir` member).
-    bundle: agent_ix_semantic_ir::json::Json,
+    bundle: Arc<agent_ix_semantic_ir::json::Json>,
     /// The same document as a `serde_json::Value`.
     tree: Value,
 }
@@ -737,9 +737,28 @@ impl PackageDocument {
             }
         };
         let document = Self {
-            bundle: agent_ix_semantic_ir::json::Json::Object(vec![("ir".to_owned(), ir)]),
+            bundle: Arc::new(agent_ix_semantic_ir::json::Json::Object(vec![("ir".to_owned(), ir)])),
             tree,
         };
+        document.check_collection_maxima(limits.sequence_maximum)?;
+        Ok(document)
+    }
+
+    fn from_bundle(
+        bundle: Arc<agent_ix_semantic_ir::json::Json>,
+        limits: IntakeLimits,
+    ) -> Result<Self, ModelRefusal> {
+        let ir = bundle.get("ir").ok_or_else(|| {
+            malformed_declaration(
+                "$".to_owned(),
+                None,
+                None,
+                MemberPath::new(MemberRoot::Package),
+                "package document bundle has no ir member".to_owned(),
+            )
+        })?;
+        let tree = value_from_json(ir).map_err(view_refusal)?;
+        let document = Self { bundle, tree };
         document.check_collection_maxima(limits.sequence_maximum)?;
         Ok(document)
     }
@@ -1309,6 +1328,71 @@ fn json_of(
     )
 }
 
+/// Builds the admission view from the cached semantic tree without recursion.
+fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<Value, BuildFault<&str>> {
+    use agent_ix_semantic_ir::json::Json;
+
+    enum Work<'a> {
+        Visit(&'a Json),
+        Array(usize),
+        Object(Vec<String>),
+    }
+
+    let mut work = vec![Work::Visit(root)];
+    let mut values = Vec::<Value>::new();
+    while let Some(item) = work.pop() {
+        match item {
+            Work::Visit(Json::Null) => values.push(Value::Null),
+            Work::Visit(Json::Bool(value)) => values.push(Value::Bool(*value)),
+            Work::Visit(Json::Str(value)) => values.push(Value::String(value.clone())),
+            Work::Visit(Json::Number(lexeme)) => {
+                let number = match lexeme.parse::<serde_json::Number>() {
+                    Ok(number) if number.is_f64() => {
+                        let Some(float) = lexeme
+                            .parse::<f64>()
+                            .ok()
+                            .and_then(serde_json::Number::from_f64)
+                        else {
+                            values.into_iter().for_each(quire_canonical::drop_value);
+                            return Err(BuildFault::Scalar(lexeme));
+                        };
+                        float
+                    }
+                    Ok(number) => number,
+                    Err(_) => {
+                        values.into_iter().for_each(quire_canonical::drop_value);
+                        return Err(BuildFault::Scalar(lexeme));
+                    }
+                };
+                values.push(Value::Number(number));
+            }
+            Work::Visit(Json::Array(items)) => {
+                work.push(Work::Array(items.len()));
+                work.extend(items.iter().rev().map(Work::Visit));
+            }
+            Work::Visit(Json::Object(members)) => {
+                work.push(Work::Object(
+                    members.iter().map(|(key, _)| key.clone()).collect(),
+                ));
+                work.extend(members.iter().rev().map(|(_, value)| Work::Visit(value)));
+            }
+            Work::Array(length) => {
+                let children = values.split_off(values.len() - length);
+                values.push(Value::Array(children));
+            }
+            Work::Object(keys) => {
+                let children = values.split_off(values.len() - keys.len());
+                let mut object = serde_json::Map::new();
+                for (key, value) in keys.into_iter().zip(children) {
+                    object.insert(key, value);
+                }
+                values.push(Value::Object(object));
+            }
+        }
+    }
+    values.pop().ok_or(BuildFault::Empty)
+}
+
 /// `node` as a `serde_json::Value`, or the first number lexeme `serde_json`
 /// cannot represent. The tree drops through [`quire_canonical::drop_value`]:
 /// `Value`'s own drop recurses once per level.
@@ -1362,8 +1446,13 @@ fn view_refusal(fault: BuildFault<&str>) -> ModelRefusal {
 /// that identity alone.
 pub struct PackageInput {
     bytes: BTreeMap<String, Vec<u8>>,
-    parsed: Mutex<HashMap<String, Arc<PackageDocument>>>,
+    parsed: Mutex<HashMap<String, CachedPackageDocument>>,
     parse_count: AtomicUsize,
+}
+
+struct CachedPackageDocument {
+    bundle: Arc<agent_ix_semantic_ir::json::Json>,
+    document: std::sync::Weak<PackageDocument>,
 }
 
 impl PackageInput {
@@ -1381,11 +1470,17 @@ impl PackageInput {
         self.parse_count.load(Ordering::Relaxed)
     }
 
-    fn cache(&self, identity: String, document: Arc<PackageDocument>) {
+    fn cache(&self, identity: String, bundle: Arc<agent_ix_semantic_ir::json::Json>) {
         self.parsed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(identity, document);
+            .insert(
+                identity,
+                CachedPackageDocument {
+                    bundle,
+                    document: std::sync::Weak::new(),
+                },
+            );
     }
 
     fn record_parse(&self) {
@@ -1403,12 +1498,26 @@ impl PackageInput {
             .parsed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(document) = parsed.get(identity) {
-            document.check_collection_maxima(limits.sequence_maximum)?;
-            return Ok(Arc::clone(document));
+        if let Some(cached) = parsed.get_mut(identity) {
+            if let Some(document) = cached.document.upgrade() {
+                document.check_collection_maxima(limits.sequence_maximum)?;
+                return Ok(document);
+            }
+            let document = Arc::new(PackageDocument::from_bundle(
+                Arc::clone(&cached.bundle),
+                limits,
+            )?);
+            cached.document = Arc::downgrade(&document);
+            return Ok(document);
         }
         let document = Arc::new(PackageDocument::parse(bytes, limits)?);
-        parsed.insert(identity.to_owned(), Arc::clone(&document));
+        parsed.insert(
+            identity.to_owned(),
+            CachedPackageDocument {
+                bundle: Arc::clone(&document.bundle),
+                document: Arc::downgrade(&document),
+            },
+        );
         self.record_parse();
         Ok(document)
     }
@@ -1460,7 +1569,17 @@ impl Clone for PackageInput {
                 self.parsed
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone(),
+                    .iter()
+                    .map(|(key, value)| {
+                        (
+                            key.clone(),
+                            CachedPackageDocument {
+                                bundle: Arc::clone(&value.bundle),
+                                document: std::sync::Weak::new(),
+                            },
+                        )
+                    })
+                    .collect(),
             ),
             parse_count: AtomicUsize::new(self.parse_count()),
         }
@@ -1566,7 +1685,7 @@ pub fn package_input<'a>(
                     ),
                 });
             }
-            parsed.push((compiled.identity().to_owned(), Arc::new(document)));
+            parsed.push((compiled.identity().to_owned(), Arc::clone(&document.bundle)));
             continue;
         }
         let document = PackageDocument::parse(
@@ -1598,10 +1717,10 @@ pub fn package_input<'a>(
                 ),
             });
         }
-        parsed.push((identity, Arc::new(document)));
+        parsed.push((identity, Arc::clone(&document.bundle)));
     }
-    for (identity, document) in parsed {
-        input.cache(identity, document);
+    for (identity, bundle) in parsed {
+        input.cache(identity, bundle);
         input.record_parse();
     }
     Ok(input)
@@ -13841,17 +13960,23 @@ mod tests {
         }
     }
 
-    /// TC-730 step 4: a `PackageDocument` holding a `serde_json` view
-    /// nested 100,000 deep drops on a 512 KiB thread.
+    /// TC-730 step 4: a cached semantic tree reconstructs a `serde_json`
+    /// admission view nested 100,000 deep on a 512 KiB thread.
     #[trace("TC-730", "FR-260-AC-5")]
     #[test]
-    fn tc_730_a_package_document_nested_100000_deep_drops_on_a_small_stack() {
+    fn tc_730_a_cached_package_document_nested_100000_deep_reconstructs_on_a_small_stack() {
         on_a_small_stack(|| {
             let document = read_text(&nested_arrays(100_000, "0"));
-            let package = PackageDocument {
-                bundle: agent_ix_semantic_ir::json::Json::Null,
-                tree: value_of(document.root()).expect("the deep tree builds"),
-            };
+            let ir = json_of(document.root()).expect("the deep tree builds");
+            let bundle = Arc::new(agent_ix_semantic_ir::json::Json::Object(vec![(
+                "ir".to_owned(),
+                ir,
+            )]));
+            let package = PackageDocument::from_bundle(
+                bundle,
+                IntakeLimits::default().with_sequence_maximum(u32::MAX),
+            )
+            .expect("the cached tree reconstructs");
             drop(package);
         });
     }
