@@ -269,6 +269,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
 /// `Lamp`, and a body false everywhere is refuted at `l`, never at the
 /// unadmitted `k` that is listed first.
 #[trace("TC-3219", "FR-181-AC-8")]
+#[trace("TC-3219", "FR-628-AC-4")]
 #[test]
 fn the_source_item_binds_only_an_admitted_key() {
     for (name, body) in [("guard", GUARD), ("read", READ)] {
@@ -308,6 +309,13 @@ fn the_source_item_binds_only_an_admitted_key() {
     assert_eq!(run.exit, 10, "{}", run.document());
     assert_eq!(
         item["counterexample"]["instance"],
+        bound_v(thing_reference("l", "Lamp")),
+        "{}",
+        run.document()
+    );
+    // The item-level binding is the evidence's, typed key and all.
+    assert_eq!(
+        item["record"]["instance"],
         bound_v(thing_reference("l", "Lamp")),
         "{}",
         run.document()

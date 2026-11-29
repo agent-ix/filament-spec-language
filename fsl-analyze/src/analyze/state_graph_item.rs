@@ -70,18 +70,15 @@ fn property_form(form: &StateGraphForm) -> StateGraphPropertyForm {
 fn item_instance(
     record: &StateGraphRecord,
     claim: &CheckedStateGraphClaim,
-    instance: Option<&ModelInstance>,
-) -> Option<fsl_replay::StateGraphInstance> {
+    over: Option<&ObjectReference>,
+) -> Result<Option<fsl_replay::StateGraphInstance>, fsl_replay::CounterexampleWireError> {
     if matches!(&record.value, TerminalValue::Proved { .. }) {
-        return None;
+        return Ok(None);
     }
-    let (Some(parameter), Some(instance)) = (claim.over(), instance) else {
-        return None;
+    let (Some(parameter), Some(over)) = (claim.over(), over) else {
+        return Ok(None);
     };
-    Some(fsl_replay::StateGraphInstance::new(
-        parameter.name.as_str(),
-        instance.key.as_str(),
-    ))
+    fsl_replay::StateGraphInstance::new(Some(parameter.name.as_str()), Some(over)).map(Some)
 }
 
 /// The EN-1 item that decides the state-graph claim at `key` over the
@@ -253,9 +250,6 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let (Some(record), Some(instance)) = (records.get(chosen), instances.get(chosen)) else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
-    let Some(bound) = bound_instance(&system, claim, instance.over.as_ref()) else {
-        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
-    };
     let property = property_form(claim.form());
     let parameter = claim.over().map(|over| over.name.as_str());
     let spelled = evidence_of(&system, claim, instance).map(|evidence| {
@@ -297,9 +291,12 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         depth: graph.stats.depth,
         ..fsl_replay::RunStats::default()
     };
+    let Ok(named) = item_instance(record, claim, instance.over.as_ref()) else {
+        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+    };
     EngineReport::StateGraph(Box::new(GraphReport {
         record: record.clone(),
-        instance: item_instance(record, claim, bound.as_ref()),
+        instance: named,
         exploration,
         counterexample,
         evidence,
@@ -618,7 +615,9 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                 _ => None,
             }),
         };
-        let selected_instance = item_instance(&record, read.claim, instance.as_ref());
+        let Ok(selected_instance) = item_instance(&record, read.claim, over.as_ref()) else {
+            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        };
         let report = GraphReport {
             record,
             instance: selected_instance,
@@ -1468,7 +1467,9 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                     .map_or_else(Vec::new, |part| part.ef_nodes.clone())
             }
         });
-        let selected_instance = item_instance(&record, read.claim, instance.as_ref());
+        let Ok(selected_instance) = item_instance(&record, read.claim, over.as_ref()) else {
+            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        };
         let report = GraphReport {
             record,
             instance: selected_instance,

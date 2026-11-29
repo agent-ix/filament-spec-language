@@ -1002,7 +1002,7 @@ fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireErro
     Ok(written)
 }
 
-fn reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
+pub(super) fn reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
     fsl_eval::simulation::model::value_json(&Value::Reference(reference.clone()))
         .ok_or(CounterexampleWireError::Unspelled("object reference"))
 }
@@ -2402,11 +2402,8 @@ pub fn graph_evidence_wire(
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
-    let key = match over {
-        Some(found) => reference(found)?,
-        None => Json::Null,
-    };
-    let instance = json!({"type": "instance", "parameter": parameter, "key": key});
+    let instance = serde_json::to_value(super::StateGraphInstance::new(parameter, over)?)
+        .map_err(|_| CounterexampleWireError::Unspelled("evidence instance"))?;
     let mut written = json!({"type": "graph-evidence", "instance": instance});
     match evidence {
         GraphEvidence::Witness { paths, .. } => {

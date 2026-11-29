@@ -2038,7 +2038,7 @@ fn alter_b(evidence: &mut GraphEvidence) {
 /// starts at 0 and refuted of one that starts at 3. With one instance's
 /// evidence altered, a refutation of the other decides the item in either
 /// order, and beside a proof the disagreeing replay does.
-#[trace("TC-3219", "FR-621-AC-24")]
+#[trace("TC-3219", "FR-621-AC-24", "FR-628-AC-4")]
 #[test]
 fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
     let item = |starts: (i64, i64), altered: AlterEvidence| {
@@ -2074,6 +2074,11 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         .expect("one record");
         let report = record.state_graph.as_ref().expect("a state-graph record");
         let decided = report.counterexample.as_ref().map(|counterexample| {
+            // The item-level binding is the evidence's, typed key and all.
+            assert_eq!(
+                serde_json::to_value(&report.instance).expect("serializes"),
+                counterexample["instance"]
+            );
             counterexample["instance"]["key"]["identity"]
                 .as_str()
                 .expect("a key")

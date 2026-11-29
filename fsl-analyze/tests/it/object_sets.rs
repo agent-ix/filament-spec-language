@@ -454,7 +454,8 @@ impl Route {
 fn binding(item: &Json) -> Option<&str> {
     let cx = &item["counterexample"];
     [
-        &item["instance"]["key"],
+        &item["record"]["instance"]["key"]["identity"],
+        &item["instance"]["key"]["identity"],
         &cx["over_binding"]["identity"],
         &cx["instance"]["key"]["identity"],
         &cx["instance"][0]["key"]["value"],
