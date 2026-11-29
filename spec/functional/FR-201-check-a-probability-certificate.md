@@ -1806,7 +1806,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-84 | On AC-81's document, changing only K0's rank from 3 to 2 while K1 remains rank 2 rejects `RankBroken` at K0, the initial pretarget key and first failing key in canonical order. | Test (TC-639) |
 | FR-201-AC-85 | Over a subject with an empty `initial` list, the document form called with a document of another item's identity refuses `IdentityMismatch`, and with truncated bytes refuses `Malformed`; with a well-formed document of the claim's identity, whatever its kind, it returns `NoInitialState`, the wire form returns `CertificateCheck::NoInitialState`, and `fsl-probability-check` writes `status` `no-initial-state`. Over a subject with an initial state and no admitted key the three give `NoInstance` and `no-instance`. | Test (TC-3241) |
 | FR-201-AC-86 | The wire form, the document form and `fsl-probability-check`, given a well-formed document of the claim's identity, refuse `RequiresBound` over a subject with a universe missing and an empty `initial` list, never returning `NoInitialState`; and refuse `invalid_runtime_input/conflicting-identity` over records typing `c` as `Animal` in `animals` and `Dog` in `dogs`, never accepting or rejecting the document. | Test (TC-3241) |
-| FR-201-AC-87 | A checked probabilistic claim with occurrence ordinal `u32::MAX + 1` cannot acquire the same `ObligationIdentity` as the claim at ordinal `u32::MAX`; identity construction returns a typed overflow refusal. | Test (QSL-3653) |
+| FR-201-AC-87 | A claim occurrence with ordinal `u32::MAX + 1` cannot acquire the same O-09 `ObligationIdentity` as the occurrence at ordinal `u32::MAX`; construction returns a typed overflow refusal. | Test (TC-3243) |
 
 ## Dependencies
 
