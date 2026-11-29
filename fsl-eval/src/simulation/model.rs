@@ -62,8 +62,8 @@ pub use model_based_test::{
     ModelBasedTestCounts, ModelBasedTestDefect, ModelBasedTestDiscardCount,
     ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord,
     ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
-    ModelBasedTraceEvidence, ModelBasedValueBoundCut, ModelBasedValueBoundCuts, NativeAdmission,
-    RootAdmission, MAX_CASES_COUNT,
+    ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
+    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
 mod letters;
@@ -2178,27 +2178,35 @@ impl<'a> ModelSystem<'a> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
     }
 
-    /// FSpec FR-485 "Counterexample": the FR-181 typed value of the model
-    /// state as the context object's `record`, named by the object type's
-    /// declaration identity, one entry per declared field in declaration
-    /// order. `None` when `receiver` is no object of `state` or a value has
-    /// no canonical form.
+    /// FSpec FR-485 "Counterexample": the FR-181 typed `record` value of the
+    /// object `receiver` of `state`, named by its context's declaration
+    /// identity, its fields the object's fields. With no receiver the state
+    /// must hold exactly one object. `None` when no one object is named or it
+    /// has no canonical form.
     pub fn contract_state_record(
         &self,
-        state: &ModelSimState,
-        receiver: &ObjectReference,
+        state: &fsl_semantics::model::state::ModelState,
+        receiver: Option<&ObjectReference>,
     ) -> Option<serde_json::Value> {
-        let object = state
-            .state()
-            .populations
-            .values()
-            .find_map(|objects| objects.get(receiver.object().as_str()))?;
+        let mut objects = state.populations.values();
+        let object = match receiver {
+            Some(receiver) => objects.find_map(|keys| keys.get(receiver.object().as_str()))?,
+            None => {
+                let mut all = objects.flat_map(|keys| keys.values());
+                all.next().filter(|_| all.next().is_none())?
+            }
+        };
         encode::canonical_json(&encode::object_enc(
             &self.model,
             object,
             self.typing(),
             &|_| None,
         ))
+    }
+
+    /// The object a transition applies to, when it names one.
+    pub fn transition_receiver(transition: &ModelTransition) -> Option<ObjectReference> {
+        transition.receiver().and_then(encode::parse_reference)
     }
 
     /// The declaration identity text of each parameter of the operation

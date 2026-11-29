@@ -4,7 +4,9 @@
 //! refuses a record that deviates from them, naming the member. Every
 //! expected value is written from the spec text.
 
-use super::request_surface_s1_16::{passing_model_based_run, run, VALUE_HEADER};
+use super::request_surface_s1_16::{
+    model_based_run_bounded, model_based_run_of, passing_model_based_run, run, VALUE_HEADER,
+};
 use crate::support::route_result::{canonical, read_back};
 use fsl_command::command::{read_model_based_test_result, ModelBasedTestDocument};
 use fsl_replay::spine::NativeRunLimits;
@@ -103,11 +105,11 @@ fn the_refuted_nonneg_run_retains_a_one_minimal_assignment() {
     assert!(values[0].get("debug").is_none(), "{value}");
 }
 
-/// FR-190-AC-9: `max_cases` is a Count, so 2^53 refuses; the seed above 2^53
-/// is written as its decimal string.
+/// FR-190-AC-9: `max_cases` is a Count, so 2^53 refuses and 2^53 - 1 is
+/// admitted.
 #[test]
 #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-9")]
-fn max_cases_above_a_count_refuses_and_a_large_seed_is_a_decimal_string() {
+fn max_cases_is_admitted_up_to_a_count() {
     let unit =
         format!("{VALUE_HEADER}predicate Nonneg using v (q: Int[0, 3]): Boolean {{ q >= 0 }}\n");
     let (code, refusal) = run(
@@ -121,13 +123,35 @@ fn max_cases_above_a_count_refuses_and_a_large_seed_is_a_decimal_string() {
     assert_eq!(code, 20, "{refusal}");
     assert_eq!(refusal["code"], "invalid_runtime_input", "{refusal}");
     assert_eq!(refusal["cause"], "invalid-value", "{refusal}");
+    let refuted =
+        format!("{VALUE_HEADER}predicate Nonneg using v (q: Int[0, 3]): Boolean {{ false }}\n");
+    let (code, value) = run(
+        &refuted,
+        false,
+        (
+            "model_based_test",
+            json!({"clause": "Nonneg", "seed": 7, "max_cases": 9_007_199_254_740_991_u64}),
+        ),
+    );
+    assert_eq!(code, 10, "{value}");
+    assert_eq!(
+        value["model_based_test"]["limits"]["max_cases"], 9_007_199_254_740_991_u64,
+        "{value}"
+    );
+}
+
+/// FSpec FR-190-AC-28: a seed above 2^53 is written as its decimal string.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-28")]
+fn the_largest_seed_is_written_as_its_decimal_string() {
+    let unit =
+        format!("{VALUE_HEADER}predicate Nonneg using v (q: Int[0, 3]): Boolean {{ q >= 0 }}\n");
     let (code, value) = run(
         &unit,
         false,
         (
             "model_based_test",
-            json!({"clause": "Nonneg", "seed": 18_446_744_073_709_551_615_u64,
-                "max_cases": 9_007_199_254_740_991_u64 / 1_000_000_000_000}),
+            json!({"clause": "Nonneg", "seed": 18_446_744_073_709_551_615_u64, "max_cases": 10}),
         ),
     );
     assert_eq!(code, 0, "{value}");
@@ -230,8 +254,34 @@ fn the_strict_reader_refuses_a_record_that_deviates_from_the_table() {
             Box::new(|r: &mut Value| r["status"] = json!("tested")) as Box<dyn Fn(&mut Value)>,
         ),
         (
+            "evidence",
+            Box::new(|r: &mut Value| r["evidence"] = json!("tested")),
+        ),
+        (
+            "verdict",
+            Box::new(|r: &mut Value| r["verdict"] = Value::Null),
+        ),
+        ("domain", Box::new(|r: &mut Value| r["domain"] = json!("d"))),
+        (
             "operations",
-            Box::new(|r: &mut Value| r["operations"] = json!([])),
+            Box::new(|r: &mut Value| r["operations"] = Value::Null),
+        ),
+        (
+            "coverage",
+            Box::new(|r: &mut Value| r["coverage"] = Value::Null),
+        ),
+        (
+            "discarded_by",
+            Box::new(|r: &mut Value| {
+                r["cases"]["discarded_by"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("no-check-point");
+            }),
+        ),
+        (
+            "max_cases",
+            Box::new(|r: &mut Value| r["limits"]["max_cases"] = json!(0)),
         ),
         ("cause", Box::new(|r: &mut Value| r["cause"] = Value::Null)),
         (
@@ -262,70 +312,181 @@ fn the_strict_reader_refuses_a_record_that_deviates_from_the_table() {
     }
 }
 
-/// FR-190 "Result record" with FR-485 "Counterexample": a refuted
-/// `postcondition` clause retains an FR-485 `contract-counterexample`, not an
-/// FR-364 trace. Its states are FR-181 typed `record` values named by the
-/// context's declaration identity whose fields are the context object's
-/// fields, never FR-120 state keys; `bound` is false; one execution holds the
-/// shrunk failing application.
+const POST: &str = "post Never using v on Config::ConfigVersion::attemptUpdate { false }\n";
+
+/// FR-190 "Case accounting": with no implementation binding the goal of a
+/// `postcondition` is that the clause is defined, so a defined clause that is
+/// false at every step passes.
 #[test]
-#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-30")]
-fn a_refuted_postcondition_retains_an_fr485_contract_counterexample() {
-    use super::request_surface_s1_16::model_based_run_of;
-    let (code, value) = model_based_run_of(
-        "post Never using v on Config::ConfigVersion::attemptUpdate { false }\n",
+#[trace("FSpec-TC-1600", "FSpec-FR-485-AC-4")]
+fn a_defined_false_postcondition_with_no_binding_is_tested() {
+    let (code, value) = model_based_run_of(POST, "Never");
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["model_based_test"]["result"], "tested", "{value}");
+}
+
+/// A `postcondition` whose operation has an implementation binding needs the
+/// implementation's outcomes, which this runner cannot produce: it is refused
+/// and never `tested` against the contract relation.
+#[test]
+fn a_bound_postcondition_is_refused() {
+    let clauses = format!(
+        "{POST}abstraction A using v {{\n\
+         type Config::ConfigVersion to \"store::Version\" {{ versionNumber to \"number\"; }};\n\
+         population Config::config_history to \"store::history\";\n\
+         operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
+         }}\n"
+    );
+    let (code, value) = model_based_run_of(&clauses, "Never");
+    assert_eq!(code, 21, "{value}");
+    assert_eq!(value["code"], "unsupported_projection", "{value}");
+    assert_eq!(
+        value["cause"], "unsupported-requested-capability",
+        "{value}"
+    );
+}
+
+/// Read `value` with `edit` applied to its record; the refusal's text, or
+/// `None` when the reader accepts it.
+fn read_edited(value: &Value, edit: &dyn Fn(&mut Value)) -> Option<String> {
+    let mut changed = value.clone();
+    edit(&mut changed["model_based_test"]);
+    read_model_based_test_result(&canonical(&changed), NativeRunLimits::UNBOUNDED)
+        .err()
+        .map(|error| error.to_string())
+}
+
+/// FSpec FR-190 "Result record": a `refuted` record whose retained case has
+/// no value names its `undefined-evaluation` cause; the reader refuses the
+/// record without it, and the cause beside another disposition.
+#[test]
+fn the_strict_reader_requires_the_undefined_evaluation_cause() {
+    let (_, value) = nonneg("q <= 2");
+    let cause = json!({"type": "undefined-evaluation", "cause": "division-by-zero",
+        "where": {"locus": {"node": value["model_based_test"]["clause"],
+            "occurrence": {"role": "expression", "ordinal": 0}}}});
+    let undefined = |record: &mut Value| {
+        record["retained"]["disposition"] = json!("undefined-evaluation");
+    };
+    assert_eq!(
+        read_edited(&value, &|r| {
+            undefined(r);
+            r["cause"] = cause.clone();
+        }),
+        None
+    );
+    let refused = read_edited(&value, &undefined).expect("no cause is refused");
+    assert!(refused.contains("cause"), "{refused}");
+    let refused = read_edited(&value, &|r| r["cause"] = cause.clone())
+        .expect("a cause beside another disposition is refused");
+    assert!(refused.contains("cause"), "{refused}");
+}
+
+/// FSpec FR-485 "Counterexample": the reader decodes the shared
+/// `contract-counterexample` document, refusing a missing nullable member, an
+/// unknown member and an obligation outside the document's.
+#[test]
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-10")]
+fn the_strict_reader_decodes_the_shared_contract_counterexample() {
+    let (_, value) = model_based_run_of(
+        "invariant Never using v on Config::ConfigVersion at current { false }\n",
         "Never",
+    );
+    let record = &value["model_based_test"];
+    let state = json!({"type": "record", "name": "n", "fields": []});
+    let document = json!({
+        "type": "contract-counterexample", "obligation": "definedness",
+        "violated": {"node": record["clause"],
+            "occurrence": {"role": "claim", "ordinal": 0}},
+        "bound": false,
+        "executions": [{"operation": record["clause"], "pre_state": state,
+            "arguments": [{"parameter": "p", "value": {"type": "boolean", "value": true}}],
+            "result": null, "post_state": null}]
+    });
+    let contract = |r: &mut Value| r["counterexample"] = document.clone();
+    assert_eq!(read_edited(&value, &contract), None);
+    for edit in [
+        &(|c: &mut Value| {
+            c["executions"][0]
+                .as_object_mut()
+                .expect("an execution")
+                .remove("post_state");
+        }) as &dyn Fn(&mut Value),
+        &|c: &mut Value| c["executions"][0]["x"] = json!(1),
+        &|c: &mut Value| c["obligation"] = json!("other"),
+        &|c: &mut Value| c["executions"][0]["arguments"][0]["parameter"] = json!(0),
+    ] {
+        let refused = read_edited(&value, &|r| {
+            contract(r);
+            edit(&mut r["counterexample"]);
+        });
+        assert!(refused.is_some(), "{refused:?}");
+    }
+}
+
+/// FSpec FR-190-AC-32: a state clause trace is written with its FR-364
+/// members.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-32")]
+fn a_state_clause_counterexample_is_written_as_an_fr364_trace() {
+    let (code, value) = model_based_run_bounded(
+        "pre CanStep using v on Config::ConfigVersion::attemptUpdate \
+         { self.versionNumber <= 5 }\n\
+         post Step using v on Config::ConfigVersion::attemptUpdate \
+         { self.versionNumber = pre(self.versionNumber) + 1 }\n\
+         invariant Low using v on Config::ConfigVersion at current \
+         { self.versionNumber <= 5 }\n",
+        "Low",
+        6,
     );
     assert_eq!(code, 10, "{value}");
     let record = &value["model_based_test"];
-    assert_eq!(record["result"], "refuted", "{value}");
+    let trace = &record["counterexample"];
+    assert_eq!(trace["trace"], "model", "{value}");
+    assert_eq!(trace["kind"], "formula", "{value}");
+    assert_eq!(trace["initial_state"], 0, "{value}");
+    let steps = trace["prefix"].as_array().expect("prefix").len();
+    assert!(steps > 0, "{value}");
+    assert_eq!(trace["loop"], json!([]), "{value}");
+    assert_eq!(trace["fairness"], json!([]), "{value}");
+    assert_eq!(trace["interval"], Value::Null, "{value}");
+    assert_eq!(trace["trace_position"], json!(steps), "{value}");
+    assert!(trace["over_binding"].is_object(), "{value}");
     assert_eq!(
-        record["retained"]["disposition"], "model-check-failed",
+        record["retained"]["disposition"], "invariant-violated",
         "{value}"
     );
-    let counterexample = &record["counterexample"];
-    assert_eq!(counterexample["type"], "contract-counterexample", "{value}");
-    assert_eq!(counterexample["obligation"], "postcondition", "{value}");
-    assert_eq!(counterexample["bound"], false, "{value}");
-    assert_eq!(
-        counterexample["violated"]["node"], record["clause"],
-        "{value}"
+}
+
+/// FSpec FR-190-AC-28: `limits.max_trace_length` is a decimal string, never a
+/// number; and the strict reader refuses a counterexample whose form is not
+/// the clause kind's.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-28")]
+fn the_strict_reader_refuses_a_number_length_and_a_foreign_counterexample_form() {
+    let refused = |value: &Value, member: &str, edit: &dyn Fn(&mut Value)| {
+        let mut changed = value.clone();
+        edit(&mut changed["model_based_test"]);
+        let error = read_model_based_test_result(&canonical(&changed), NativeRunLimits::UNBOUNDED)
+            .err()
+            .expect("the deviating record is refused");
+        assert!(error.to_string().contains(member), "{member}: {error}");
+    };
+    let (_, state) = passing_model_based_run();
+    refused(&state, "max_trace_length", &|r| {
+        r["limits"]["max_trace_length"] = json!(4)
+    });
+    let (_, assignments) = nonneg("q <= 2");
+    let (_, trace) = model_based_run_of(
+        "invariant Never using v on Config::ConfigVersion at current { false }\n",
+        "Never",
     );
-    // The occurrence is the clause's checked claim occurrence, as the contract checker writes it.
-    assert_eq!(
-        counterexample["violated"]["occurrence"],
-        json!({"role": "claim", "ordinal": 0}),
-        "{value}"
-    );
-    let executions = counterexample["executions"].as_array().expect("executions");
-    assert_eq!(executions.len(), 1, "{value}");
-    let execution = &executions[0];
-    assert!(execution["operation"].is_object(), "{value}");
-    assert_eq!(execution["arguments"], json!([]), "{value}");
-    assert_eq!(execution["result"]["type"], "boolean", "{value}");
-    // The declaration identity text FR-120 writes for the object type.
-    let name = json!(
-        r#"{"node":"ix://example/config-version/ConfigVersion","package":"example/config-version"}"#
-    );
-    for state in ["pre_state", "post_state"] {
-        let state = &execution[state];
-        assert_eq!(state["type"], "record", "{value}");
-        assert_eq!(state["name"], name, "{value}");
-        let fields: Vec<&Value> = state["fields"]
-            .as_array()
-            .expect("fields")
-            .iter()
-            .map(|field| &field["name"])
-            .collect();
-        assert_eq!(
-            fields,
-            [&json!("versionNumber"), &json!("parent")],
-            "{value}"
-        );
-        assert!(state.get("key").is_none(), "{value}");
-    }
-    assert_eq!(
-        execution["pre_state"]["fields"][0]["value"]["type"], "integer",
-        "{value}"
-    );
+    let foreign_trace = trace["model_based_test"]["counterexample"].clone();
+    refused(&assignments, "counterexample", &|r| {
+        r["counterexample"] = foreign_trace.clone()
+    });
+    let foreign_values = assignments["model_based_test"]["counterexample"].clone();
+    refused(&trace, "counterexample", &|r| {
+        r["counterexample"] = foreign_values.clone()
+    });
 }

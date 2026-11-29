@@ -6,19 +6,20 @@
 //! the strict reader decodes the same types. A member present in every
 //! record is required, a member defined only for some records is omitted
 //! elsewhere and never `null`, and a nullable member is required and may be
-//! `null`. The trace counterexample is not yet FR-364's form (QSL-3637 leaves
-//! it to a later commit).
+//! `null`. A state-model trace counterexample is FR-364's form, and an
+//! operation contract clause's is FR-485's document.
 
 use std::collections::BTreeMap;
 
-use filament_exact::NodeKey;
 use fsl_eval::simulation::model::{
     ModelBasedCoverage, ModelBasedPartitionCoverage, ModelBasedTestDiscardCount,
     ModelBasedTestDiscardReason, ModelBasedTestEvidence, ModelBoundaryKind,
     ModelOperationCoverageEntry,
 };
+pub use fsl_foundation::node_wire::NodeId;
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable as nullable};
 use fsl_foundation::wire_format::WireFormat;
+use fsl_replay::contract_check::{ContractCounterexampleDocument, DocumentLocus};
 use fsl_replay::spine::{
     read_route_result, FormatMarker, Label, Labelled, NativeRunLimits, NativeRunReadError,
     RouteResult,
@@ -46,27 +47,6 @@ pub struct ModelBasedTestDocument {
 
 impl Labelled for ModelBasedTestDocument {
     const FORMAT: WireFormat = WireFormat::ModelBasedTestResult;
-}
-
-/// FSpec FR-322's `NodeId` object of a node.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NodeId(pub NodeKey);
-
-impl Serialize for NodeId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        fsl_foundation::node_wire::node_key_to_json(&self.0)
-            .map_err(serde::ser::Error::custom)?
-            .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for NodeId {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        fsl_foundation::node_wire::node_key_from_json(&value)
-            .map(Self)
-            .map_err(|_| serde::de::Error::custom("expected a node identity"))
-    }
 }
 
 /// A canonical unsigned decimal string: no sign, no leading zero.
@@ -170,6 +150,22 @@ pub enum Cause {
         /// The failed consistency check.
         defect: Defect,
     },
+    /// The retained case of a value clause has no value.
+    UndefinedEvaluation {
+        /// Where it has none.
+        #[serde(rename = "where")]
+        at: UndefinedWhere,
+        /// The catalogued reason.
+        cause: String,
+    },
+}
+
+/// The `where` of a value clause's `undefined-evaluation` cause.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UndefinedWhere {
+    /// The innermost undefined expression.
+    pub locus: DocumentLocus,
 }
 
 /// A native-oracle consistency failure.
@@ -490,35 +486,6 @@ impl<'de> Deserialize<'de> for TraceCounterexample {
     }
 }
 
-/// An FSpec FR-485 `contract-counterexample` document. The strict reader
-/// accepts the object whose `type` is `contract-counterexample` and whose
-/// members are exactly the table's.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct ContractCounterexample(pub serde_json::Value);
-
-impl<'de> Deserialize<'de> for ContractCounterexample {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let document = serde_json::Value::deserialize(deserializer)?;
-        let members = document.as_object().ok_or_else(|| {
-            serde::de::Error::custom("counterexample: a contract counterexample is an object")
-        })?;
-        let exact = ["type", "obligation", "violated", "bound", "executions"];
-        if members.len() != exact.len() || exact.iter().any(|name| !members.contains_key(*name)) {
-            return Err(serde::de::Error::custom(
-                "counterexample: a contract counterexample has exactly type, obligation, violated, bound and executions",
-            ));
-        }
-        if members["type"] != "contract-counterexample" {
-            return Err(serde::de::Error::custom("counterexample: type"));
-        }
-        Ok(Self(document))
-    }
-}
-
 /// The only `type` of an assignments counterexample.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -557,7 +524,7 @@ pub enum Counterexample {
     /// A trace over a model.
     Trace(TraceCounterexample),
     /// An FR-485 contract counterexample of an operation contract clause.
-    Contract(ContractCounterexample),
+    Contract(ContractCounterexampleDocument),
 }
 
 /// A member that is `null` when the exploration did not run and omitted for a
@@ -695,6 +662,20 @@ impl ModelBasedTestResultRecord {
         let refuted = self.result == ModelBasedTestEvidence::Refuted;
         present("counterexample", self.counterexample.is_some(), refuted)?;
         present("retained", self.retained.is_some(), refuted)?;
+        if let Some(counterexample) = &self.counterexample {
+            let over_a_model = !matches!(counterexample, Counterexample::Assignments(_));
+            if over_a_model != state_model {
+                return Err(format!(
+                    "unexpected member `counterexample` of this form: {beside}"
+                ));
+            }
+        }
+        if self.cases.discarded_by.len() != 4 {
+            return Err("`cases.discarded_by` holds each of its four reasons".to_owned());
+        }
+        if self.limits.max_cases.get() == 0 {
+            return Err("`limits.max_cases` is at least 1".to_owned());
+        }
         let unsupported = self.result == ModelBasedTestEvidence::Unsupported;
         present("diagnostic", self.diagnostic.is_some(), unsupported)?;
         let cause_result = match self.cause {
@@ -702,16 +683,21 @@ impl ModelBasedTestResultRecord {
             Some(Cause::NoEvaluatedCase) => Some(ModelBasedTestEvidence::Inconclusive),
             Some(Cause::LimitReached { .. }) => Some(ModelBasedTestEvidence::Incomplete),
             Some(Cause::ToolFailure { .. }) => Some(ModelBasedTestEvidence::Failed),
+            Some(Cause::UndefinedEvaluation { .. }) => Some(ModelBasedTestEvidence::Refuted),
         };
+        let undefined = self
+            .retained
+            .is_some_and(|retained| retained.disposition == Disposition::UndefinedEvaluation);
         present(
             "cause",
             self.cause.is_some(),
-            matches!(
-                self.result,
-                ModelBasedTestEvidence::Inconclusive
-                    | ModelBasedTestEvidence::Incomplete
-                    | ModelBasedTestEvidence::Failed
-            ),
+            undefined
+                || matches!(
+                    self.result,
+                    ModelBasedTestEvidence::Inconclusive
+                        | ModelBasedTestEvidence::Incomplete
+                        | ModelBasedTestEvidence::Failed
+                ),
         )?;
         if cause_result.is_some_and(|result| result != self.result) {
             return Err("unexpected member `cause` for this `result`".to_owned());

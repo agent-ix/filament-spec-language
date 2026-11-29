@@ -209,18 +209,18 @@ fn partition_record(
 }
 
 /// FSpec FR-485 "Counterexample": the `contract-counterexample` of a refuted
-/// operation contract clause. The states are FR-181 typed `record` values,
-/// not FR-120 state keys; the item's oracle is the contract relation, so
-/// `bound` is false.
+/// operation contract clause with no implementation binding, so its
+/// obligation is `definedness` and `bound` is false.
+#[implements("FSpec-FR-485-AC-10")]
 fn contract_counterexample_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
     contract: &fsl_eval::simulation::model::ModelBasedContractEvidence,
 ) -> Result<wire::model_based_test_result::Counterexample> {
-    use fsl_foundation::node_wire::node_key_to_json;
-    use serde_json::json;
-    let node = |key: &filament_exact::NodeKey| {
-        node_key_to_json(key).map_err(|error| invalid("model_based_test", format!("{error:?}")))
+    use fsl_replay::contract_check::{
+        ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecutionDocument,
+        ContractObligation, DocumentArgument, DocumentLocus,
     };
+    use wire::model_based_test_result::{Counterexample, NodeId};
     let clause = result
         .clause_node
         .as_ref()
@@ -233,32 +233,26 @@ fn contract_counterexample_record(
         .claim
         .as_ref()
         .ok_or_else(|| invalid("model_based_test", "the clause names no claim occurrence"))?;
-    let arguments: Vec<serde_json::Value> = contract
-        .arguments
-        .iter()
-        .map(|(parameter, value)| json!({"parameter": parameter, "value": value}))
-        .collect();
-    Ok(wire::model_based_test_result::Counterexample::Contract(
-        wire::model_based_test_result::ContractCounterexample(json!({
-            "type": "contract-counterexample",
-            "obligation": contract.obligation,
-            "violated": {
-                "node": node(clause)?,
-                "occurrence": {
-                    "role": claim.role().to_string(),
-                    "ordinal": claim.ordinal(),
-                },
-            },
-            "bound": false,
-            "executions": [{
-                "operation": node(anchor)?,
-                "pre_state": contract.pre_state,
-                "arguments": arguments,
-                "result": contract.result,
-                "post_state": contract.post_state,
-            }],
-        })),
-    ))
+    Ok(Counterexample::Contract(ContractCounterexampleDocument {
+        kind: ContractCounterexampleTag::ContractCounterexample,
+        obligation: ContractObligation::Definedness,
+        violated: DocumentLocus::new(clause, claim),
+        bound: false,
+        executions: vec![ContractExecutionDocument {
+            operation: Some(NodeId(anchor.clone())),
+            pre_state: contract.pre_state.clone(),
+            arguments: contract
+                .arguments
+                .iter()
+                .map(|(parameter, value)| DocumentArgument {
+                    parameter: parameter.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+            result: contract.result.clone(),
+            post_state: contract.post_state.clone(),
+        }],
+    }))
 }
 
 fn counterexample_record(
@@ -345,6 +339,19 @@ fn retained_record(
     })
 }
 
+/// The `undefined-evaluation` cause of a value clause's retained case.
+fn undefined_cause_record(
+    undefined: &fsl_eval::simulation::model::ModelBasedUndefined,
+) -> wire::model_based_test_result::Cause {
+    use fsl_replay::contract_check::DocumentLocus;
+    wire::model_based_test_result::Cause::UndefinedEvaluation {
+        at: wire::model_based_test_result::UndefinedWhere {
+            locus: DocumentLocus::new(undefined.locus.node(), undefined.locus.origin()),
+        },
+        cause: fsl_replay::undefined_reason(&undefined.cause).to_owned(),
+    }
+}
+
 /// The FR-331 cause of a record, `None` for a cause FR-190 states as a
 /// diagnostic instead.
 fn cause_record(
@@ -383,7 +390,12 @@ fn cause_record(
 /// # Errors
 ///
 /// A run entered below clause selection carries no clause node to write.
-#[implements("FR-190-AC-23", "FR-190-AC-27", "FR-190-AC-28")]
+#[implements(
+    "FSpec-FR-190-AC-23",
+    "FSpec-FR-190-AC-27",
+    "FSpec-FR-190-AC-28",
+    "FSpec-FR-190-AC-31"
+)]
 pub(super) fn result_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
     package: &str,
@@ -413,7 +425,11 @@ pub(super) fn result_record(
             identity: result.profile.identity().to_owned(),
         },
         result: result.evidence,
-        cause: result.cause.as_ref().and_then(cause_record),
+        cause: result
+            .undefined
+            .as_ref()
+            .map(undefined_cause_record)
+            .or_else(|| result.cause.as_ref().and_then(cause_record)),
         diagnostic,
         counterexample: counterexample_record(result)?,
         retained: retained_record(result),

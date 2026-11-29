@@ -151,14 +151,12 @@ mod tests {
         for format in WireFormat::ALL {
             let label = format.as_str();
             let (name, version) = label.rsplit_once('/').expect("label has a version");
+            let digits = version.strip_prefix('v').unwrap_or(version);
+            assert!(!name.is_empty(), "{label}");
             assert!(
-                !name.is_empty()
-                    && version
-                        .trim_start_matches('v')
-                        .bytes()
-                        .all(|b| b.is_ascii_digit())
+                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()),
+                "{label}"
             );
-            assert!(!version.is_empty(), "{label}");
             assert!(seen.insert(label), "duplicate label {label}");
             assert_eq!(WireFormat::from_label(label), Some(*format));
         }

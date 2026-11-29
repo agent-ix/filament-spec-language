@@ -228,6 +228,11 @@ pub(crate) fn passing_model_based_run() -> (u8, Value) {
 
 /// The same bounded model run for `clause` of `clauses`.
 pub(crate) fn model_based_run_of(clauses: &str, clause: &str) -> (u8, Value) {
+    model_based_run_bounded(clauses, clause, 2)
+}
+
+/// [`model_based_run_of`] with `VersionNumber`'s maximum `max`.
+pub(crate) fn model_based_run_bounded(clauses: &str, clause: &str, max: u32) -> (u8, Value) {
     let unit = format!("{MODEL_HEADER}{clauses}");
     let mut domain_package: Value =
         serde_json::from_str(spine::DOMAIN_PACKAGE).expect("the shared model is JSON");
@@ -237,25 +242,21 @@ pub(crate) fn model_based_run_of(clauses: &str, clause: &str) -> (u8, Value) {
         .iter_mut()
         .find(|ty| ty["identity"] == "ix://example/config-version/VersionNumber")
         .expect("the model declares VersionNumber");
-    let max = version_number["constraints"]
+    let bound = version_number["constraints"]
         .as_array_mut()
         .expect("VersionNumber has constraints")
         .iter_mut()
         .find(|constraint| constraint["keyword"] == "max")
         .expect("VersionNumber has a maximum");
-    max["operands"]["value"] = json!("2");
+    bound["operands"]["value"] = json!(max.to_string());
     let domain_package = serde_json::to_string(&domain_package).expect("the model serializes");
-    run_with(
-        &unit,
-        true,
-        (
-            "model_based_test",
-            json!({
+    let members = vec![(
+        "model_based_test",
+        json!({
         "clause": clause, "seed": 7, "max_cases": 50, "max_trace_length": 4,
         "initial": "spine-snapshot.json"}),
-        ),
-        Some(domain_package.as_bytes()),
-    )
+    )];
+    run_with_model(&unit, true, members, Some(domain_package.as_bytes()))
 }
 
 /// FR-752-AC-21: a direct model-based test run writes the
@@ -282,6 +283,12 @@ fn a_model_based_test_result_is_written_and_strictly_read() {
     );
     assert!(record.cause.is_none() && record.diagnostic.is_none());
     assert!(record.counterexample.is_none() && record.retained.is_none());
+    for absent in ["status", "evidence", "verdict", "domain", "counterexample"] {
+        assert!(
+            value["model_based_test"].get(absent).is_none(),
+            "{absent}: {value}"
+        );
+    }
     assert!((1..=50).contains(&record.cases.generated), "{value}");
     assert_eq!(record.limits.max_cases.get(), 50);
 
@@ -317,6 +324,22 @@ fn a_model_based_test_result_is_written_and_strictly_read() {
             "{name}: {source}"
         );
     }
+
+    let NativeRunReadError::MalformedMember { member, source } =
+        refusal_without::<ModelBasedTestDocument>(
+            &value,
+            &["model_based_test", "provenance"],
+            "max_value_bits",
+            read_model_based_test_result,
+        )
+    else {
+        panic!("a removed nullable member is refused at the record");
+    };
+    assert!(member.starts_with("model_based_test"), "{member}");
+    assert!(
+        source.to_string().contains("max_value_bits"),
+        "{member}: {source}"
+    );
 
     // A refused request is the `native-run-result/2` command error.
     let unit = format!(

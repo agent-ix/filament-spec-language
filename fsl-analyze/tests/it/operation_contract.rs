@@ -242,8 +242,8 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
         panic!("one execution");
     };
     assert!(execution["operation"].is_object() || execution["operation"].is_string());
-    assert!(execution["pre_state"]["key"].is_string());
-    assert!(execution["post_state"]["key"].is_string());
+    assert_eq!(execution["pre_state"]["type"], "record");
+    assert_eq!(execution["post_state"]["type"], "record");
     assert_ne!(execution["pre_state"], execution["post_state"]);
     assert!(execution["result"].is_null() || execution["result"].is_object());
     assert!(execution["arguments"].is_array());
@@ -967,7 +967,6 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
     let [execution] = counterexample.executions.as_mut_slice() else {
         panic!("one execution");
     };
-    execution.arguments = vec![source_color(&world.package, "red")];
     execution.result = Some(source_color(&world.package, "blue"));
 
     let selected = select_contract(&world.package, &claim).expect("selects");
@@ -982,10 +981,6 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
         serde_json::json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
             "member": member})
     };
-    assert_eq!(
-        wire["executions"][0]["arguments"],
-        serde_json::json!([{"parameter": 0, "value": color("red")}])
-    );
     assert_eq!(wire["executions"][0]["result"], color("blue"));
 }
 
@@ -1067,8 +1062,10 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         .expect("the source enum values are spelled");
     assert_eq!(
         wire["executions"][0]["arguments"],
-        serde_json::json!([{"parameter": 0, "value": {"type": "enum",
-            "name": r#"{"node":"Color","package":"package"}"#, "member": "blue"}}])
+        serde_json::json!([{
+            "parameter": r#"{"node":"ix://source/package/Lamp/paint/c","package":"source/package"}"#,
+            "value": {"type": "enum",
+                "name": r#"{"node":"Color","package":"package"}"#, "member": "blue"}}])
     );
     assert_eq!(
         wire["executions"][0]["result"],

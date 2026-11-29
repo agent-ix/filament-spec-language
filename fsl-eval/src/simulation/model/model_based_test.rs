@@ -8,14 +8,15 @@ use std::ops::Deref;
 
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    EffectiveId, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome, Value,
-    ValueType,
+    EffectiveId, Identifier, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome,
+    Value, ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::selection::DefinitionRef;
+use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Setting;
-use fsl_semantics::check::{CallableFunction, TemporalClauseNode};
+use fsl_semantics::check::{AbstractionKey, CallableFunction, OperationKey, TemporalClauseNode};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +42,7 @@ use super::{
 };
 use crate::simulation::choice::ChoicePoint;
 use crate::simulation::trace::SampleProvenance;
-use crate::value::{CheckedPackageEvaluation, QualifiedName};
+use crate::value::{expression_locus, CheckedPackageEvaluation, QualifiedName};
 
 /// The number of model-based cases evaluated by the run.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -217,12 +218,11 @@ pub struct ModelBasedTraceEvidence {
 }
 
 /// What FSpec FR-485 "Counterexample" writes of one refuted operation
-/// contract clause: the obligation and its one execution, the states
-/// already spelled as FR-181 typed `record` values.
+/// contract clause with no implementation binding, whose obligation is
+/// `definedness`: its one execution, the states already spelled as FR-181
+/// typed `record` values.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelBasedContractEvidence {
-    /// The obligation the clause kind gives: `postcondition`.
-    pub obligation: &'static str,
     /// The operation's declaring type and name.
     pub operation: (EffectiveId, String),
     /// The operation's `state`/`operation_anchor` node, set by the entry
@@ -238,8 +238,9 @@ pub struct ModelBasedContractEvidence {
     pub arguments: Vec<(String, serde_json::Value)>,
     /// The typed result, `None` for an operation with no result.
     pub result: Option<serde_json::Value>,
-    /// The post-state's typed `record`.
-    pub post_state: serde_json::Value,
+    /// The post-state's typed `record`; `None` for a precondition, whose
+    /// obligation reads none.
+    pub post_state: Option<serde_json::Value>,
 }
 
 /// The first value-bound cut: the shortest enabled prefix, in canonical step
@@ -417,6 +418,15 @@ fn retained_disposition(disposition: &str) -> ModelBasedRetainedDisposition {
     }
 }
 
+/// Where the retained value counterexample has no value, and why.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelBasedUndefined {
+    /// The innermost undefined expression.
+    pub locus: OccurrenceKey,
+    /// Why it has no value.
+    pub cause: crate::temporal::UndefinedCause,
+}
+
 /// One parameter of a retained value assignment, in FR-331's `Assignments`
 /// form: the parameter's node and its FR-181 typed value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -448,6 +458,8 @@ pub struct ModelBasedTestResult {
     /// What the FR-364 test-trace counterexample adds to the trace's steps;
     /// `Some` for a retained state-clause or temporal-clause trace.
     pub trace_evidence: Option<ModelBasedTraceEvidence>,
+    /// Of a value clause refuted because it has no value: where and why.
+    pub undefined: Option<ModelBasedUndefined>,
     /// Runtime resource bounds that produced this evidence.
     pub limits: ModelBasedRunLimits,
     /// The checked clause selected by the run.
@@ -618,7 +630,7 @@ pub type ModelBasedTestRecord = ModelBasedTestResult;
 pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 
 /// FR-752's single public model-based test entry.
-#[implements("FR-190-AC-9")]
+#[implements("FSpec-FR-190-AC-9")]
 pub fn run_model_based_test(
     package: &fsl_package::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,
@@ -735,6 +747,13 @@ fn run_selected_clause(
     if cancel.cause().is_some() {
         return Err(cancelled());
     }
+    if bound_postcondition(package, &system, identity) {
+        return Err(ModelBasedTestRefusal {
+            member: "clause",
+            code: "unsupported_projection",
+            cause: "unsupported-requested-capability",
+        });
+    }
     let result = run_model_based_test_with_system_and_admission(
         &system,
         identity,
@@ -751,6 +770,40 @@ fn run_selected_clause(
     )
     .map_err(refusal_of)?;
     Ok(result)
+}
+
+/// Whether `clause` is a `postcondition` of an operation with an FSpec
+/// FR-353 implementation binding. Its goal reads the implementation's
+/// outcomes, which this runner cannot produce, so it is not tested against
+/// the contract relation.
+fn bound_postcondition(
+    package: &fsl_package::CheckedPackage,
+    system: &ModelSystem<'_>,
+    clause: &NodeKey,
+) -> bool {
+    let Some(relation) = package.abstraction() else {
+        return false;
+    };
+    system
+        .contract_clauses()
+        .into_iter()
+        .filter(|found| {
+            found.identity == *clause && found.kind == ContractClauseKind::Postcondition
+        })
+        .filter_map(|found| found.operation)
+        .any(|(declaring, name)| {
+            let declaring = package.graph().object_type_key(declaring).cloned();
+            declaring
+                .zip(Identifier::new(&name).ok())
+                .is_some_and(|(declaring, operation)| {
+                    relation
+                        .get(&AbstractionKey::Frame(OperationKey {
+                            declaring,
+                            operation,
+                        }))
+                        .is_some()
+                })
+        })
 }
 
 fn cancelled() -> ModelBasedTestRefusal {
@@ -1484,6 +1537,7 @@ fn limit_record(
         clause_node: None,
         retained: None,
         trace_evidence: None,
+        undefined: None,
         limits,
         clause,
         profile: sampler.clone(),
@@ -2056,6 +2110,19 @@ fn run_model_based_value_function(
             })
         })
         .collect();
+    let undefined = match &counterexample {
+        Some(ModelBasedCounterexample::ValueAssignment(values))
+            if counterexample_disposition.as_deref() == Some("undefined-evaluation") =>
+        {
+            Some(value_undefined(
+                package,
+                &qualified_name,
+                values,
+                meter_limits,
+            )?)
+        }
+        _ => None,
+    };
     let assignment = match &counterexample {
         Some(ModelBasedCounterexample::ValueAssignment(values)) => {
             Some(typed_assignment(package, identity, values)?)
@@ -2068,6 +2135,7 @@ fn run_model_based_value_function(
         clause_node: None,
         retained: counterexample_disposition.map(|text| retained_disposition(&text)),
         trace_evidence: None,
+        undefined,
         limits: run_limits,
         clause: name,
         profile: sampler.clone(),
@@ -2137,6 +2205,38 @@ fn value_function_result(
                 outcome: format!("{outcome:?}"),
             });
         }
+    })
+}
+
+/// Where `function` has no value at `assignment`, and why.
+fn value_undefined(
+    package: &fsl_package::CheckedPackage,
+    function: &QualifiedName,
+    assignment: &[Value],
+    meter_limits: filament_exact::ScalarLimits,
+) -> Result<ModelBasedUndefined, ModelBasedTestError> {
+    let evaluation = package.call(
+        function,
+        assignment.to_vec(),
+        &ObjectEnvironment::default(),
+        &mut Meter::new(meter_limits),
+    )?;
+    let cause = match evaluation.outcome {
+        FamilyOutcome::Evaluated(Outcome::Undefined(reason)) => {
+            crate::temporal::UndefinedCause::Kernel(reason)
+        }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
+            crate::temporal::UndefinedCause::Family(cause.undefined_record())
+        }
+        _ => return Err(ModelBasedTestError::Unspelled),
+    };
+    Ok(ModelBasedUndefined {
+        locus: evaluation
+            .location
+            .as_ref()
+            .and_then(|location| expression_locus(package, location))
+            .ok_or(ModelBasedTestError::Unspelled)?,
+        cause,
     })
 }
 
@@ -2516,6 +2616,7 @@ where
         }
     }
 
+    let first_sampled_case = case_index;
     while case_index < max_cases && counterexample.is_none() {
         let current_case = case_index;
         case_index = case_index.saturating_add(1);
@@ -2658,8 +2759,21 @@ where
     } else {
         (ModelBasedTestEvidence::Tested, None)
     };
-    let first_cut = first_value_bound_cut(system, max_trace_length, reachability_limits)?;
+    // Read before the search for `first`, which expands states again and
+    // may meet states the run never did.
     let value_bound_cuts = system.value_bound_cuts();
+    let first_cut = first_value_bound_cut(
+        system,
+        max_trace_length,
+        reachability_limits,
+        Some(&SampledCases {
+            sampler,
+            seed,
+            cases: first_sampled_case..counts.generated,
+            position_limit,
+            omitted_clause: omitted_clause.as_ref(),
+        }),
+    )?;
 
     Ok(ModelBasedTestResult {
         state_model: true,
@@ -2667,6 +2781,7 @@ where
         clause_node: None,
         retained: counterexample_disposition.map(|text| retained_disposition(&text)),
         trace_evidence,
+        undefined: None,
         limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
         clause: clause.to_owned(),
         profile: sampler.clone(),
@@ -2909,7 +3024,7 @@ fn add_trace_checks(
     Ok(())
 }
 
-#[implements("FR-752-AC-20")]
+#[implements("FR-752-AC-20", "FSpec-FR-485-AC-4")]
 fn contract_result(
     system: &ModelSystem<'_>,
     clause: &ContractClause,
@@ -2918,6 +3033,7 @@ fn contract_result(
     stops: &RunStops,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
 ) -> Result<CaseResult, ModelBasedTestError> {
+    detail.replace(None);
     let Some((_, states)) = super::rebuild_model_trace(
         system,
         &trace.trace.initial,
@@ -2958,6 +3074,17 @@ fn contract_result(
             for case in cases {
                 evaluated = true;
                 if case.undecided.is_some() {
+                    if !undefined {
+                        detail.replace(Some(contract_evidence(
+                            system,
+                            trace,
+                            declaring,
+                            operation,
+                            &case.transition,
+                            state,
+                            None,
+                        )?));
+                    }
                     undefined = true;
                 }
             }
@@ -3070,41 +3197,38 @@ fn contract_result(
                     continue;
                 };
                 checked = true;
-                if cases.undecided.iter().any(|undecided| {
-                    undecided.transition == step.transition && undecided.clause == clause.name
-                }) {
-                    failure.get_or_insert_with(|| "undefined-postcondition".to_owned());
-                    continue;
-                }
+                // FSpec FR-485 "Clause": with no implementation binding the
+                // goal is that the clause is defined at the applied step, so
+                // a defined false value is not a failure.
                 let post_key = system
                     .state_key(
                         &states[index + 1],
                         fsl_foundation::IdentityLimits::default(),
                     )?
                     .1;
-                let mut clause_holds = false;
-                for candidate in &cases.steps {
-                    if candidate.transition != step.transition {
+                let mut undefined_here = false;
+                for undecided in &cases.undecided {
+                    if undecided.transition != step.transition || undecided.clause != clause.name {
                         continue;
                     }
-                    let candidate_key = system
-                        .state_key(&candidate.post, fsl_foundation::IdentityLimits::default())?
-                        .1;
-                    clause_holds |= candidate_key == post_key;
+                    undefined_here |= match &undecided.post {
+                        Some((post, _)) => system.state_key_of(post)?.1 == post_key,
+                        None => true,
+                    };
                 }
-                if !clause_holds {
+                if undefined_here {
                     if failure.is_none() {
                         detail.replace(Some(contract_evidence(
                             system,
                             trace,
                             declaring,
                             operation,
-                            step,
+                            &step.transition,
                             &states[index],
-                            &states[index + 1],
+                            Some(&states[index + 1]),
                         )?));
                     }
-                    failure.get_or_insert_with(|| "postcondition-false".to_owned());
+                    failure.get_or_insert_with(|| "undefined-postcondition".to_owned());
                 }
             }
             ContractClauseKind::Invariant => {
@@ -3125,59 +3249,55 @@ fn contract_result(
     })
 }
 
-/// FSpec FR-485 "Counterexample" for the refuted `postcondition` at `step`:
-/// the pre- and post-state as FR-181 typed `record` values, the arguments
-/// beside their parameter declarations and the typed result.
+/// FSpec FR-485 "Counterexample" for the clause undefined at `pre`, applying
+/// `transition`: the states as FR-181 typed `record` values, the arguments
+/// beside their parameter declarations, and the typed result when a
+/// `post`-state was read.
 fn contract_evidence(
     system: &ModelSystem<'_>,
     trace: &ModelTrace,
     declaring: &EffectiveId,
     operation: &str,
-    step: &crate::simulation::trace::Step<ModelTransition>,
+    transition: &ModelTransition,
     pre: &ModelSimState,
-    post: &ModelSimState,
+    post: Option<&ModelSimState>,
 ) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
-    let receiver = step
-        .transition
-        .receiver()
-        .and_then(super::encode::parse_reference)
-        .ok_or(ModelBasedTestError::Coverage)?;
+    let receiver = ModelSystem::transition_receiver(transition);
     let record = |state: &ModelSimState| {
         system
-            .contract_state_record(state, &receiver)
-            .ok_or(ModelBasedTestError::Coverage)
+            .contract_state_record(state.state(), receiver.as_ref())
+            .ok_or(ModelBasedTestError::Unspelled)
     };
     let parameters = system
         .operation_parameter_identities(declaring, operation)
-        .ok_or(ModelBasedTestError::Coverage)?;
+        .ok_or(ModelBasedTestError::Unspelled)?;
     let arguments = parameters
         .into_iter()
-        .zip(step.transition.arguments())
+        .zip(transition.arguments())
         .map(|(parameter, text)| {
             serde_json::from_str(text)
                 .map(|value| (parameter, value))
-                .map_err(|_| ModelBasedTestError::Coverage)
+                .map_err(|_| ModelBasedTestError::Unspelled)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let result = post
-        .reached_by()
+        .and_then(ModelSimState::reached_by)
         .and_then(|effect| effect.result.as_deref())
         .map(serde_json::from_str)
         .transpose()
-        .map_err(|_| ModelBasedTestError::Coverage)?;
+        .map_err(|_| ModelBasedTestError::Unspelled)?;
     Ok(ModelBasedTraceEvidence {
         initial_state: initial_state_index(system, trace)?,
         over: None,
         terminal_stutter: false,
         contract: Some(ModelBasedContractEvidence {
-            obligation: "postcondition",
             operation: (declaring.clone(), operation.to_owned()),
             operation_anchor: None,
             claim: None,
             pre_state: record(pre)?,
             arguments,
             result,
-            post_state: record(post)?,
+            post_state: post.map(record).transpose()?,
         }),
     })
 }
@@ -3541,8 +3661,8 @@ fn tool_failure_record(
     let (reachability, _) = operation_reachability(system, max_trace_length, reachability_limits)?;
     let operation_coverage = model_operation_coverage(&declared, &[], &reachability)
         .ok_or(ModelBasedTestError::Coverage)?;
-    let first_cut = first_value_bound_cut(system, max_trace_length, reachability_limits)?;
     let value_bound_cuts = system.value_bound_cuts();
+    let first_cut = first_value_bound_cut(system, max_trace_length, reachability_limits, None)?;
     let evidence = ModelBasedTestEvidence::Failed;
     Ok(ModelBasedTestResult {
         state_model: true,
@@ -3550,6 +3670,7 @@ fn tool_failure_record(
         clause_node: None,
         retained: None,
         trace_evidence: None,
+        undefined: None,
         limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
         clause: clause.to_owned(),
         profile: sampler.clone(),
@@ -4790,11 +4911,14 @@ fn operation_reachability(
 
 /// FSpec FR-190 `value_bound_cuts.first`: when the run counted a cut, the
 /// shortest prefix, in canonical step order, to a state whose expansion cut
-/// an application, with that application's transition identity.
+/// an application, with that application's transition identity. When the
+/// exploration limits stop that search before a cut the run's sampled traces
+/// met, `first` is the shortest prefix of those traces to a cut.
 fn first_value_bound_cut(
     system: &ModelSystem<'_>,
     max_depth: usize,
     limits: Limits,
+    sampled: Option<&SampledCases<'_>>,
 ) -> Result<Option<ModelBasedFirstValueBoundCut>, ModelBasedTestError> {
     if system.value_bound_cuts().is_empty() {
         return Ok(None);
@@ -4828,10 +4952,7 @@ fn first_value_bound_cut(
         let expanded =
             crate::simulation::order::expand(system, &current.state, super::identity_limits());
         let cut = system.capture_cut_transitions(false);
-        let successors = match expanded? {
-            Expanded::Successors { successors, .. } => successors,
-            Expanded::Stopped(stop) => return Err(ModelBasedTestError::Expansion(stop)),
-        };
+        let expanded = expanded?;
         if let Some(transition) = cut.into_iter().next() {
             let prefix = replayed_invocation_prefix(system, &current.initial, &current.steps)?;
             let transition = String::from_utf8(system.transition_key(&transition)?)
@@ -4843,6 +4964,10 @@ fn first_value_bound_cut(
             });
             break 'search;
         }
+        // A stopped expansion gives no successors; the run's record stands.
+        let Expanded::Successors { successors, .. } = expanded else {
+            continue;
+        };
         if current.steps.len() >= max_depth {
             continue;
         }
@@ -4878,7 +5003,82 @@ fn first_value_bound_cut(
             });
         }
     }
+    if found.is_none() {
+        if let Some(sampled) = sampled {
+            found = first_sampled_cut(system, max_depth, sampled)?;
+        }
+    }
     found.map(Some).ok_or(ModelBasedTestError::Coverage)
+}
+
+/// The seeded cases a run sampled, which sample the same traces again.
+struct SampledCases<'a> {
+    sampler: &'a DefinitionRef,
+    seed: u64,
+    cases: std::ops::Range<u64>,
+    position_limit: u64,
+    omitted_clause: Option<&'a NodeKey>,
+}
+
+/// The shortest prefix of a sampled trace to a state whose expansion cuts an
+/// application, the earliest case among equals.
+fn first_sampled_cut(
+    system: &ModelSystem<'_>,
+    max_depth: usize,
+    sampled: &SampledCases<'_>,
+) -> Result<Option<ModelBasedFirstValueBoundCut>, ModelBasedTestError> {
+    let mut found: Option<ModelBasedFirstValueBoundCut> = None;
+    for case in sampled.cases.clone() {
+        let trace = sample_model_with_omitted_clause(
+            system,
+            sampled.position_limit,
+            sampled.sampler,
+            sampled.seed,
+            case,
+            max_depth,
+            sampled.omitted_clause.cloned(),
+        )?;
+        let Some((_, states)) = super::rebuild_model_trace(
+            system,
+            &trace.trace.initial,
+            &trace.trace.steps,
+            trace.trace.provenance.as_ref(),
+            sampled.omitted_clause,
+        )?
+        else {
+            continue;
+        };
+        let shorter = found.as_ref().map_or(states.len(), |cut| cut.prefix.len());
+        for (depth, state) in states.iter().enumerate().take(shorter) {
+            system.forget_applications();
+            system.capture_cut_transitions(true);
+            let expanded = crate::simulation::order::expand(
+                &super::ModelRunView::new(system, sampled.omitted_clause.cloned()),
+                state,
+                super::identity_limits(),
+            );
+            let cut = system.capture_cut_transitions(false);
+            expanded?;
+            let Some(transition) = cut.into_iter().next() else {
+                continue;
+            };
+            let prefix = trace.trace.steps[..depth]
+                .iter()
+                .map(|step| {
+                    String::from_utf8(system.transition_key(&step.transition)?)
+                        .map_err(|_| ModelBasedTestError::Coverage)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            found = Some(ModelBasedFirstValueBoundCut {
+                initial_state: initial_state_index(system, &trace)?,
+                prefix,
+                transition: String::from_utf8(system.transition_key(&transition)?)
+                    .map_err(|_| ModelBasedTestError::Coverage)?,
+            });
+            break;
+        }
+    }
+    Ok(found)
 }
 
 fn replayed_invocation_prefix(

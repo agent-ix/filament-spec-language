@@ -275,6 +275,17 @@ fn add_big_world() -> World {
 }
 
 fn add_big_run(bits: u64, max_cases: u64) -> fsl_eval::simulation::model::ModelBasedTestResult {
+    let limits = Limits::default()
+        .with_max_states(1_000)
+        .with_max_transitions(50_000);
+    add_big_run_within(bits, max_cases, limits)
+}
+
+fn add_big_run_within(
+    bits: u64,
+    max_cases: u64,
+    limits: Limits,
+) -> fsl_eval::simulation::model::ModelBasedTestResult {
     let mut world = add_big_world();
     let bytes = json!({
         "format": "filament.state.snapshot/v1",
@@ -305,9 +316,7 @@ fn add_big_run(bits: u64, max_cases: u64) -> fsl_eval::simulation::model::ModelB
         8,
         Some(bits),
         10_000,
-        Limits::default()
-            .with_max_states(1_000)
-            .with_max_transitions(50_000),
+        limits,
     )
     .expect("the size-bounded native model run")
 }
@@ -1225,7 +1234,9 @@ fn a_run_with_only_no_check_point_discards_is_inconclusive_exit_22() {
 }
 
 /// FR-752-AC-7: the selected postcondition does not constrain its own
-/// generated operation step, then a false native result is retained.
+/// generated operation step, and with no implementation binding its goal is
+/// that it is defined there (FSpec FR-485 "Clause"), so a defined run is
+/// `tested`.
 #[trace("TC-2102", "FR-752-AC-7")]
 #[test]
 fn a_model_based_postcondition_is_checked_on_its_applied_step() {
@@ -1252,10 +1263,10 @@ fn a_model_based_postcondition_is_checked_on_its_applied_step() {
     )
     .expect("native postcondition oracle");
 
-    assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
-    assert_eq!(result.counts.generated, 5);
-    assert_eq!(result.counts.failing, 1);
-    assert!(result.counterexample.is_some());
+    assert_eq!(result.evidence, ModelBasedTestEvidence::Tested);
+    assert_eq!(result.counts.generated, 40);
+    assert_eq!(result.counts.failing, 0);
+    assert!(result.counterexample.is_none());
 }
 
 /// FR-752's deterministic contract prefix emits field partitions before
@@ -2699,11 +2710,153 @@ fn the_first_value_bound_cut_names_its_prefix_and_application() {
     assert!(before + amount(&first.transition) > 255);
 }
 
+/// FSpec FR-190-AC-43: when the exploration limits stop the search for the
+/// shortest cut after one state, a run whose sampled traces met a cut still
+/// writes its record, `first` read from those traces.
+#[trace("FSpec-TC-2004", "FSpec-FR-190-AC-43")]
+#[test]
+fn an_exploration_limit_still_writes_the_first_value_bound_cut() {
+    let limits = Limits::default().with_max_states(1).with_max_transitions(1);
+    let result = add_big_run_within(8, 100, limits);
+    let cuts = &result.provenance.value_bound_cuts;
+    assert!(cuts.count >= 1);
+    let first = cuts.first.as_ref().expect("a counted cut has a first");
+    let amount = |text: &str| {
+        let value: Json = serde_json::from_str(text).expect("a canonical transition identity");
+        value["arguments"][0]["value"]
+            .as_str()
+            .expect("exact integer")
+            .parse::<u64>()
+            .expect("a bounded amount")
+    };
+    let before: u64 = first.prefix.iter().map(|text| amount(text)).sum();
+    assert!(before + amount(&first.transition) > 255);
+}
+
+/// A division only Kernel checking admits in a function body: `quotient(0)`
+/// has no value.
+const QUOTIENT: &str =
+    "function quotient using v(divisor: Integer): Integer pure { 2 div divisor }";
+
+/// The counter model with an `inc` of `clauses`, its function bodies checked
+/// in Kernel mode so a clause may call a function that has no value.
+fn kernel_counter_world(clauses: &str) -> World {
+    let document = counters_document(
+        vec![operation("inc", &[], None, frame(&["value"], false, false))],
+        false,
+    );
+    build_world_document_checked(
+        document,
+        &format!("{QUOTIENT}\n{clauses}"),
+        "profile d = \"filament.value.integer-division.truncating/v1\";\n",
+        false,
+        false,
+        CheckMode::Kernel,
+    )
+    .expect("Kernel records no nonzero obligation")
+}
+
+/// Run the clause `name` of `world` from `value` 0.
+fn kernel_run(
+    world: &mut World,
+    identity: fn(&World) -> filament_exact::NodeKey,
+) -> fsl_eval::simulation::model::ModelBasedTestResult {
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = system(world, vec![initial], &["c1"], UNLIMITED);
+    run_model_based_test(
+        &system,
+        &identity(world),
+        &sampler(),
+        7,
+        40,
+        8,
+        10_000,
+        Limits::default()
+            .with_max_states(100)
+            .with_max_transitions(1_000),
+    )
+    .expect("the native run settles")
+}
+
+fn ratio(world: &World) -> filament_exact::NodeKey {
+    world
+        .package
+        .graph()
+        .state_clause("Ratio")
+        .expect("the checked clause")
+        .identity()
+        .clone()
+}
+
+/// FSpec FR-485 "Clause": an unbound postcondition undefined at an applied
+/// step is refuted, its execution holding the post-state.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-4")]
+#[test]
+fn an_undefined_postcondition_keeps_its_definedness_execution() {
+    let mut world = kernel_counter_world(
+        "pre CanInc using v on M::Counter::inc { self.value < 2 }\n\
+         post Inc using v on M::Counter::inc { self.value = pre(self.value) + 1 }\n\
+         post Ratio using v on M::Counter::inc { quotient(1 - self.value) >= 0 }",
+    );
+    let result = kernel_run(&mut world, ratio);
+    assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
+    let contract = result
+        .trace_evidence
+        .and_then(|evidence| evidence.contract)
+        .expect("the contract evidence");
+    assert_eq!(contract.pre_state["type"], "record");
+    assert!(contract.post_state.is_some());
+}
+
+/// FSpec FR-485 "Clause": an undefined precondition is refuted, its execution
+/// holding no result and no post-state.
+#[trace("FSpec-TC-974", "FSpec-FR-485-AC-4")]
+#[test]
+fn an_undefined_precondition_keeps_its_definedness_execution() {
+    let mut world = kernel_counter_world(
+        "pre Ratio using v on M::Counter::inc { quotient(self.value) >= 0 }\n\
+         post Inc using v on M::Counter::inc { self.value >= 0 }",
+    );
+    let result = kernel_run(&mut world, ratio);
+    assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
+    let contract = result
+        .trace_evidence
+        .and_then(|evidence| evidence.contract)
+        .expect("the contract evidence");
+    assert_eq!(contract.pre_state["type"], "record");
+    assert_eq!(contract.result, None);
+    assert_eq!(contract.post_state, None);
+}
+
+/// FSpec FR-190-AC-31 (the evaluator's half): a value clause with no value
+/// names the undefined expression's locus and reason.
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-31")]
+#[test]
+fn an_undefined_value_clause_names_its_locus_and_reason() {
+    let mut world =
+        kernel_counter_world("predicate Recip using v (q: Int[0, 3]): Boolean { 6 div q >= 1 }");
+    let result = kernel_run(&mut world, |world| {
+        world
+            .package
+            .graph()
+            .function_identity("Recip")
+            .expect("the checked predicate")
+            .clone()
+    });
+    assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
+    let undefined = result.undefined.expect("where and why");
+    assert_eq!(undefined.locus.origin().role().to_string(), "expression");
+    assert!(
+        format!("{:?}", undefined.cause).contains("DivisionByZero"),
+        "{:?}",
+        undefined.cause
+    );
+}
+
 /// FSpec FR-190-AC-32 (the evidence an FR-364 test trace adds to its steps):
 /// FR-190-AC-6's run retains four `inc` steps from the first initial state,
 /// whose `over` binding is the object `c1` the clause is false for, and no
 /// terminal-stutter loop.
-#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-32")]
 #[test]
 fn a_state_clause_trace_names_its_initial_state_and_bound_object() {
     let mut world = counter_run_world("Low", "self.value <= 3");
@@ -2811,7 +2964,6 @@ fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
 /// `max_trace_length` 8 settles `refuted`; the counterexample's steps are two
 /// `inc` and its loop is the one terminal stutter, so the evidence carries
 /// `terminal_stutter` and a trace of two steps.
-#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-33")]
 #[test]
 fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
     let clauses = "pre CanInc using v on M::Counter::inc { self.value < 2 }\n\
