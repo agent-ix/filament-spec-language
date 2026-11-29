@@ -24,7 +24,10 @@
 //! for that reading; the `timed_axes` window-slot unit tests guard it.
 #![cfg_attr(not(test), allow(dead_code))]
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use filament_exact::{Integer, Rational};
+use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};
 use fsl_semantics::check::Bound;
 use ix_trace_rs::implements;
 
@@ -74,8 +77,8 @@ pub(super) enum Monitor {
     Counting(Count),
     /// `B` held at a window position after activation.
     Reached(Count),
-    /// The window ended while counting.
-    Censored,
+    /// The window ended while counting, with the amount it had reached.
+    Censored(Count),
     /// The window ended before activation.
     Unactivated,
     /// A fraction still reading or weighing positions; `here` is `P` at the
@@ -120,7 +123,8 @@ fn satisfies(value: &Rational, bound: &Bound) -> bool {
 }
 
 impl Window {
-    fn open(&self) -> bool {
+    /// Whether the measure is still undecided.
+    pub(super) fn open(&self) -> bool {
         matches!(
             self.monitor,
             Monitor::Waiting | Monitor::Counting(_) | Monitor::Collecting { .. }
@@ -131,7 +135,7 @@ impl Window {
     fn end(&mut self) {
         self.monitor = match std::mem::replace(&mut self.monitor, Monitor::Unactivated) {
             Monitor::Waiting => Monitor::Unactivated,
-            Monitor::Counting(_) => Monitor::Censored,
+            Monitor::Counting(count) => Monitor::Censored(count),
             Monitor::Collecting { t, total, .. } => Monitor::Closed { t, total },
             decided => decided,
         };
@@ -247,7 +251,7 @@ impl WindowQuery {
                 if inside {
                     Self::read_interval(Monitor::Counting(grown), seen)
                 } else {
-                    Monitor::Censored
+                    Monitor::Censored(grown)
                 }
             }
             (_, Monitor::Waiting) if !inside => Monitor::Unactivated,
@@ -281,7 +285,7 @@ impl WindowQuery {
         match (&self.kind, &window.monitor) {
             (_, Monitor::Waiting | Monitor::Counting(_) | Monitor::Collecting { .. }) => None,
             (_, Monitor::Unactivated) => Some(Payoff::Value(int(0))),
-            (WindowKind::Steps(bound) | WindowKind::Accumulate(bound), Monitor::Censored)
+            (WindowKind::Steps(bound) | WindowKind::Accumulate(bound), Monitor::Censored(_))
             | (WindowKind::Steps(bound) | WindowKind::Accumulate(bound), Monitor::Reached(None)) => {
                 Some(Payoff::Value(truth(matches!(bound, Bound::AtLeast(_)))))
             }
@@ -295,7 +299,7 @@ impl WindowQuery {
                     Some(value) => Payoff::Value(Self::fraction_value(compare.as_ref(), value)),
                 })
             }
-            (WindowKind::Fraction { .. }, Monitor::Censored | Monitor::Reached(_))
+            (WindowKind::Fraction { .. }, Monitor::Censored(_) | Monitor::Reached(_))
             | (WindowKind::Steps(_) | WindowKind::Accumulate(_), Monitor::Closed { .. }) => {
                 Some(Payoff::Value(int(0)))
             }
@@ -314,19 +318,851 @@ impl WindowQuery {
     /// waiting is not activated, counting is censored; a collecting fraction
     /// counts 0 when its clock is below `H`, and at `w >= H` its window
     /// completes at the time-lock with the sums it has.
+    ///
+    /// An open measure's value is B-10's [`LOCKED_WINDOW_MEASURE`] entry for
+    /// the checker's own reading of the state.
     #[implements("FSpec-FR-407-AC-27")]
     pub(super) fn locked(&self, window: &Window) -> Payoff {
-        if let (WindowKind::Fraction { compare, .. }, Monitor::Collecting { .. }) =
-            (&self.kind, &window.monitor)
-        {
-            if window.w < self.horizon {
+        let reading = match &window.monitor {
+            Monitor::Waiting => Some(WindowLock::Inactive),
+            Monitor::Counting(_) => Some(WindowLock::Active),
+            Monitor::Collecting { .. } if window.w < self.horizon => {
+                Some(WindowLock::CollectingBeforeEnd)
+            }
+            _ => None,
+        };
+        let entry = reading.and_then(|reading| {
+            LOCKED_WINDOW_MEASURE
+                .iter()
+                .find(|(lock, _)| *lock == reading)
+                .map(|(_, value)| *value)
+        });
+        let mut ended = window.clone();
+        match (entry, &self.kind) {
+            (Some(WindowLockValue::Zero), WindowKind::Fraction { compare, .. }) => {
                 return Payoff::Value(Self::fraction_value(compare.as_ref(), int(0)));
             }
+            (Some(WindowLockValue::Unactivated), _) => ended.monitor = Monitor::Unactivated,
+            (Some(WindowLockValue::Censored), _) => {
+                if let Monitor::Counting(count) = &window.monitor {
+                    ended.monitor = Monitor::Censored(count.clone());
+                }
+            }
+            _ => ended.end(),
         }
-        let mut ended = window.clone();
-        ended.end();
         self.payoff(&ended).unwrap_or(Payoff::Value(int(0)))
     }
+}
+
+// -- the checker's wiring of the window monitor -------------------------------
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::{claim_binding, enumerate_digital_deadline, read_truths, time_units, Phase, Watch};
+use crate::probability_certificate::document::{
+    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimits,
+    TimedProbabilityRoute,
+};
+use crate::probability_certificate::{
+    end_components, CheckerGraph, CheckerState, ComponentKind, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ProbabilityBoundSide,
+    ProbabilityProductKey, RewardValues,
+};
+use filament_exact::{Cancel, Identifier, Value};
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedSystem};
+use fsl_semantics::check::{
+    BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, Event,
+    FractionMeasure, ProbForm, ProbScheduler, Weighting,
+};
+use serde_json::{json, Value as JsonValue};
+
+/// FR-196's reward descriptor of an `accumulate` or a weighted fraction, as
+/// the checker derives it: `[model, name]` and the reward's unit.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct RewardMember {
+    reward: JsonValue,
+    unit: JsonValue,
+}
+
+/// The checker's window state with what its key members need.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Keyed {
+    pub(super) window: Window,
+    pub(super) query: Rc<WindowQuery>,
+    pub(super) reward: Option<Rc<RewardMember>>,
+}
+
+/// What the digital enumerator reads for a time-window measure.
+pub(super) struct WindowWatch<'a> {
+    pub(super) query: Rc<WindowQuery>,
+    from: Option<&'a CheckedPredicate>,
+    until: Option<&'a CheckedPredicate>,
+    holds: Option<&'a CheckedPredicate>,
+    reward_name: Option<&'a Identifier>,
+    reward: Option<Rc<RewardMember>>,
+    /// The time-lock value of every open state the enumerator reached, for
+    /// the lock pre-pass.
+    pub(super) open: RefCell<BTreeMap<ProbabilityProductKey, Payoff>>,
+}
+
+/// The checked claim's time-window measure: the probability or mean bound
+/// and the watch.
+pub(super) struct WindowClaim<'a> {
+    pub(super) bound: Bound,
+    pub(super) mean: bool,
+    pub(super) watch: WindowWatch<'a>,
+}
+
+/// The time-window measure of `claim` on the digital grid `scale`, `None`
+/// when the claim is no such measure (FR-204 "Time-window measures").
+pub(super) fn claim_measure(
+    claim: &CheckedProbabilisticClaim,
+) -> Option<(Rational, WindowKind, MeasureReads<'_>, Bound, bool)> {
+    if !matches!(claim.activation, ClaimActivation::Origin) {
+        return None;
+    }
+    fn weighted(fraction: &FractionMeasure) -> Option<(&Identifier, Rational)> {
+        match (&fraction.weight, &fraction.timed_window) {
+            (Some(Weighting::Reward(name)), Some(h)) => Some((name, h.clone())),
+            _ => None,
+        }
+    }
+    match &claim.form {
+        ProbForm::Probability {
+            bound,
+            event: Event::Compare { measure, bound: c },
+        } => match measure {
+            BoundedMeasure::Steps {
+                from,
+                until,
+                timed_within: Some(h),
+                ..
+            } => Some((
+                h.clone(),
+                WindowKind::Steps(c.clone()),
+                MeasureReads {
+                    from: Some(from),
+                    until: Some(until),
+                    holds: None,
+                    reward: None,
+                },
+                bound.clone(),
+                false,
+            )),
+            BoundedMeasure::Accumulate {
+                reward,
+                from,
+                until,
+                timed_within: Some(h),
+                ..
+            } => Some((
+                h.clone(),
+                WindowKind::Accumulate(c.clone()),
+                MeasureReads {
+                    from: Some(from),
+                    until: Some(until),
+                    holds: None,
+                    reward: Some(reward),
+                },
+                bound.clone(),
+                false,
+            )),
+            BoundedMeasure::Fraction(fraction) => {
+                let (name, h) = weighted(fraction)?;
+                Some((
+                    h,
+                    WindowKind::Fraction {
+                        weighted: true,
+                        compare: Some(c.clone()),
+                    },
+                    MeasureReads {
+                        from: None,
+                        until: None,
+                        holds: Some(&fraction.predicate),
+                        reward: Some(name),
+                    },
+                    bound.clone(),
+                    false,
+                ))
+            }
+            _ => None,
+        },
+        ProbForm::MeanOfFraction { bound, fraction } => {
+            let (name, h) = weighted(fraction)?;
+            Some((
+                h,
+                WindowKind::Fraction {
+                    weighted: true,
+                    compare: None,
+                },
+                MeasureReads {
+                    from: None,
+                    until: None,
+                    holds: Some(&fraction.predicate),
+                    reward: Some(name),
+                },
+                bound.clone(),
+                true,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// The predicates and the reward a window measure reads.
+pub(super) struct MeasureReads<'a> {
+    from: Option<&'a CheckedPredicate>,
+    until: Option<&'a CheckedPredicate>,
+    holds: Option<&'a CheckedPredicate>,
+    reward: Option<&'a Identifier>,
+}
+
+/// The claim's window watch on the digital grid `scale`.
+pub(super) fn window_claim<'a>(
+    system: &ModelSystem<'_>,
+    claim: &'a CheckedProbabilisticClaim,
+    scale: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<Option<WindowClaim<'a>>, ProbabilityDocumentError> {
+    let Some((h, kind, reads, bound, mean)) = claim_measure(claim) else {
+        return Ok(None);
+    };
+    let horizon = time_units(&h, scale).ok_or(ProbabilityDocumentError::Unsupported)?;
+    let reward = match reads.reward {
+        Some(name) => {
+            let objective = crate::probability_certificate::reward::objective(
+                system, claim, name, limits, cancel, storage,
+            )?;
+            let model = fsl_foundation::node_wire::node_key_to_json(&objective.model)
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+            let unit = match &objective.unit {
+                None => JsonValue::Null,
+                Some(unit) => {
+                    let declared = unit
+                        .declared_key()
+                        .ok_or(ProbabilityDocumentError::Unsupported)?;
+                    json!([
+                        "declared",
+                        fsl_foundation::node_wire::node_key_to_json(declared)
+                            .map_err(|_| ProbabilityDocumentError::Unsupported)?
+                    ])
+                }
+            };
+            Some(Rc::new(RewardMember {
+                reward: json!([model, name.as_str()]),
+                unit,
+            }))
+        }
+        None => None,
+    };
+    Ok(Some(WindowClaim {
+        bound,
+        mean,
+        watch: WindowWatch {
+            query: Rc::new(WindowQuery { horizon, kind }),
+            from: reads.from,
+            until: reads.until,
+            holds: reads.holds,
+            reward_name: reads.reward,
+            reward,
+            open: RefCell::new(BTreeMap::new()),
+        },
+    }))
+}
+
+fn decimal(value: &Integer) -> String {
+    value.as_big().to_string()
+}
+
+fn rational_json(value: &Rational) -> JsonValue {
+    json!([decimal(value.numerator()), decimal(value.denominator())])
+}
+
+impl WindowWatch<'_> {
+    fn read(
+        &self,
+        system: &ModelSystem<'_>,
+        binding: Option<&filament_exact::ObjectReference>,
+        state: &ModelSimState,
+        cancel: &Cancel,
+    ) -> Result<Observed, ProbabilityDocumentError> {
+        let present = [self.from, self.until, self.holds];
+        let predicates = present.iter().flatten().copied().collect::<Vec<_>>();
+        let truths = read_truths(system, &predicates, binding, state, cancel)?;
+        let mut truths = truths.into_iter();
+        let mut next = |read: Option<&CheckedPredicate>| match read {
+            Some(_) => truths.next().ok_or(ProbabilityDocumentError::Malformed),
+            None => Ok(false),
+        };
+        Ok(Observed {
+            a: next(self.from)?,
+            b: next(self.until)?,
+            p: next(self.holds)?,
+        })
+    }
+
+    fn keyed(&self, window: Window) -> Phase {
+        Phase::Window(Box::new(Keyed {
+            window,
+            query: Rc::clone(&self.query),
+            reward: self.reward.clone(),
+        }))
+    }
+
+    /// Position 0 of `state`.
+    pub(super) fn first(
+        &self,
+        system: &ModelSystem<'_>,
+        binding: Option<&filament_exact::ObjectReference>,
+        state: &ModelSimState,
+        cancel: &Cancel,
+    ) -> Result<(Phase, u64), ProbabilityDocumentError> {
+        let seen = self.read(system, binding, state, cancel)?;
+        Ok((self.keyed(self.query.initial(seen)), 0))
+    }
+
+    /// One delay unit.
+    pub(super) fn delay(&self, keyed: &Keyed) -> (Phase, u64) {
+        let next = self.query.advance(&keyed.window, 1);
+        let w = next.w;
+        (self.keyed(next), w)
+    }
+
+    /// The discrete step to `post` whose draw has `rewards`.
+    pub(super) fn fire(
+        &self,
+        system: &ModelSystem<'_>,
+        binding: Option<&filament_exact::ObjectReference>,
+        keyed: &Keyed,
+        post: &ModelSimState,
+        rewards: &[(Identifier, Value)],
+        cancel: &Cancel,
+    ) -> Result<(Phase, u64), ProbabilityDocumentError> {
+        if !keyed.window.open() {
+            return Ok((Phase::Window(Box::new(keyed.clone())), keyed.window.w));
+        }
+        let reward = match self.reward_name {
+            None => int(0),
+            Some(name) => match rewards.iter().find(|(reward, _)| reward == name) {
+                None => int(0),
+                Some((_, Value::Integer(value))) => Rational::from_integer(value.clone()),
+                Some((_, Value::Quantity(value))) => value.magnitude().clone(),
+                Some(_) => return Err(ProbabilityDocumentError::Unsupported),
+            },
+        };
+        let seen = self.read(system, binding, post, cancel)?;
+        let next = self.query.fire(&keyed.window, &reward, seen);
+        let w = next.w;
+        Ok((self.keyed(next), w))
+    }
+
+    /// Entry into the idle tail.
+    pub(super) fn tail(&self, keyed: &Keyed) -> Phase {
+        self.keyed(self.query.tail(&keyed.window))
+    }
+}
+
+impl Keyed {
+    /// FR-920's monitor member.
+    pub(super) fn monitor_json(&self) -> JsonValue {
+        let phase = match &self.window.monitor {
+            Monitor::Waiting => "inactive",
+            Monitor::Counting(_) => "active",
+            Monitor::Reached(_) => "complete",
+            Monitor::Censored(_) => "censored",
+            Monitor::Unactivated => "unactivated",
+            Monitor::Collecting { .. } => return json!(["fraction", null, "collecting"]),
+            Monitor::Closed { .. } => return json!(["fraction", null, "complete"]),
+        };
+        json!(["measure", null, phase])
+    }
+
+    /// FR-920's accumulator member, in FR-196's encoding.
+    pub(super) fn accumulator_json(&self) -> Result<JsonValue, ProbabilityDocumentError> {
+        let (activated, count) = match &self.window.monitor {
+            Monitor::Waiting | Monitor::Unactivated => (false, Some(int(0))),
+            Monitor::Counting(count) | Monitor::Reached(count) | Monitor::Censored(count) => {
+                (true, count.clone())
+            }
+            Monitor::Collecting { t, total, .. } | Monitor::Closed { t, total } => {
+                let reward = self
+                    .reward
+                    .as_ref()
+                    .ok_or(ProbabilityDocumentError::Unsupported)?;
+                return Ok(json!([
+                    "weighted-fraction",
+                    reward.reward,
+                    reward.unit,
+                    rational_json(t),
+                    rational_json(total)
+                ]));
+            }
+        };
+        let above = json!(["above-bound"]);
+        match &self.query.kind {
+            WindowKind::Steps(_) => Ok(json!([
+                "steps",
+                activated,
+                count.map_or(above, |count| json!(decimal(count.numerator())))
+            ])),
+            WindowKind::Accumulate(_) => {
+                let reward = self
+                    .reward
+                    .as_ref()
+                    .ok_or(ProbabilityDocumentError::Unsupported)?;
+                Ok(json!([
+                    "reward",
+                    activated,
+                    reward.reward,
+                    reward.unit,
+                    count.map_or(above, |count| rational_json(&count))
+                ]))
+            }
+            WindowKind::Fraction { .. } => Err(ProbabilityDocumentError::Unsupported),
+        }
+    }
+}
+
+/// The value a decided window state pays, as `(payoff, accepting)`; a
+/// zero-weight window has no value and is refused (the timed route has no
+/// undefined path yet).
+pub(super) fn settled(keyed: &Keyed) -> Result<Option<(Rational, bool)>, ProbabilityDocumentError> {
+    match keyed.query.payoff(&keyed.window) {
+        None => Ok(None),
+        Some(Payoff::Value(value)) => {
+            let accepting = value == int(1);
+            Ok(Some((value, accepting)))
+        }
+        Some(Payoff::Undefined) => Err(ProbabilityDocumentError::Unsupported),
+    }
+}
+
+/// The time-lock value of an open window state.
+pub(super) fn locked_value(keyed: &Keyed) -> Result<(Rational, bool), ProbabilityDocumentError> {
+    match keyed.query.locked(&keyed.window) {
+        Payoff::Value(value) => {
+            let accepting = value == int(1);
+            Ok((value, accepting))
+        }
+        Payoff::Undefined => Err(ProbabilityDocumentError::Unsupported),
+    }
+}
+
+/// The lock pre-pass (FR-204 "Zero-delay cycles"): every zero-time end
+/// component of the checker's own graph with no exit is a time-lock; its
+/// members become terminal with their own window state's time-lock value.
+fn lock_closed_zero_time_classes(
+    graph: &mut CheckerGraph,
+    watch: &WindowWatch<'_>,
+    terminals: &mut BTreeMap<ProbabilityProductKey, (Rational, bool)>,
+    cancel: &Cancel,
+) -> Result<(), ProbabilityDocumentError> {
+    let components =
+        end_components(graph, cancel, None, ComponentKind::ZeroTime).map_err(unsupported_graph)?;
+    let open = watch.open.borrow();
+    for members in components {
+        let inside = members.iter().collect::<BTreeSet<_>>();
+        let closed = members.iter().all(|key| {
+            graph.states.get(key).is_some_and(|state| {
+                state.choices.iter().all(|choice| {
+                    choice
+                        .iter()
+                        .filter(|edge| edge.probability > int(0))
+                        .all(|edge| inside.contains(&edge.target))
+                })
+            })
+        });
+        if !closed {
+            continue;
+        }
+        for key in members {
+            let value = match open.get(&key) {
+                Some(Payoff::Value(value)) => value.clone(),
+                Some(Payoff::Undefined) | None => {
+                    return Err(ProbabilityDocumentError::Unsupported)
+                }
+            };
+            let accepting = value == int(1);
+            terminals.insert(key.clone(), (value, accepting));
+            graph.states.insert(
+                key,
+                CheckerState {
+                    terminal: Some(accepting),
+                    choices: Vec::new(),
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A graph-check refusal the window check reports as typed `unsupported`
+/// (FR-204's known gaps), never as an engine fault.
+fn unsupported_graph(error: ExactProbabilityGraphError) -> ProbabilityDocumentError {
+    match error {
+        ExactProbabilityGraphError::Cancelled(cause) => ProbabilityDocumentError::Cancelled(cause),
+        ExactProbabilityGraphError::Cycle
+        | ExactProbabilityGraphError::UnsupportedClaimForm
+        | ExactProbabilityGraphError::ExpansionRefused => ProbabilityDocumentError::Unsupported,
+        other => ProbabilityDocumentError::Graph(other),
+    }
+}
+
+/// The checker's own graph of a time-window measure under its workload,
+/// after the lock pre-pass, with each terminal's payoff.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn rebuild(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    measure: &WindowClaim<'_>,
+    timed: &TimedSystem<'_, '_>,
+    scale: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<
+    (
+        CheckerGraph,
+        BTreeMap<ProbabilityProductKey, (Rational, bool)>,
+    ),
+    ProbabilityDocumentError,
+> {
+    if !matches!(claim.scheduler, ProbScheduler::Workload(_)) || !claim.fairness.is_empty() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let binding = claim_binding(system, claim)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        .map(|binding| binding.reference);
+    let watch = Watch::Window(&measure.watch);
+    let mut terminals = BTreeMap::new();
+    let mut graph = enumerate_digital_deadline(
+        system,
+        timed,
+        claim,
+        binding.as_ref(),
+        &watch,
+        measure.watch.query.horizon,
+        scale,
+        limits,
+        cancel,
+        meter,
+        storage,
+        &mut terminals,
+    )?;
+    lock_closed_zero_time_classes(&mut graph, &measure.watch, &mut terminals, cancel)?;
+    Ok((graph, terminals))
+}
+
+/// FR-921 item 6: check a `time-window-measure` document against the
+/// checker's own rebuild, its bound being `bound` (the claim's, or a neutral
+/// one when only the certified value is wanted).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_with(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    document: ProbabilityCertificateDocument,
+    timed: &TimedSystem<'_, '_>,
+    route: TimedProbabilityRoute,
+    scale: u64,
+    bound: Option<&Bound>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let Some(measure) = window_claim(system, claim, scale, limits, cancel, storage)? else {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    };
+    if route != TimedProbabilityRoute::Digital {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    if !document.ranking.is_empty()
+        || document.cyclic_dtmc
+        || document.event.is_some()
+        || !document.failures.is_empty()
+        || document.reward.is_some()
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    let (graph, terminals) = rebuild(
+        system, claim, &measure, timed, scale, limits, cancel, meter, storage,
+    )?;
+    let residual = graph.states.values().any(|state| state.choices.len() > 1);
+    let optimization = super::workload_objective_for(&measure.bound, residual);
+    if document.optimization != optimization {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
+    let mut targets = if measure.mean {
+        Vec::new()
+    } else {
+        terminals
+            .iter()
+            .filter(|(_, (_, accepting))| *accepting)
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>()
+    };
+    targets.sort();
+    if targets != document.targets {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    let bound = bound.unwrap_or(&measure.bound);
+    let certificate = ExactProbabilityCertificate {
+        values: document.values,
+    };
+    let objective = super::scheduler_objective(optimization);
+    let checked = if measure.mean {
+        let rewards = terminals
+            .into_iter()
+            .map(|(key, (value, _))| (key, value))
+            .collect();
+        crate::probability_certificate::check_exact_terminal_rewards(
+            &graph,
+            &rewards,
+            &certificate,
+            objective,
+            bound,
+            RewardValues::Exact,
+            match bound {
+                Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
+                Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
+            },
+            &BTreeSet::new(),
+            cancel,
+        )
+    } else {
+        crate::probability_certificate::check_reachability_values(
+            &graph,
+            &certificate,
+            objective,
+            bound,
+            crate::probability_certificate::GraphCycles::CollapseNonprogressive,
+            crate::probability_certificate::ValueRelation::Exact,
+            cancel,
+        )
+    };
+    checked.map_err(unsupported_graph)
+}
+
+/// FR-923's path-set replay of a refuted time-window event (`probability op
+/// θ [M op c]` or `[fraction ... op θ']`) on the checker's own rebuild, as
+/// the deadline replay prices its paths.
+pub(in crate::probability_certificate) fn replay(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    witness: &crate::probability_certificate::ProbabilisticCounterexample,
+    limits: &crate::ExactProbLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<
+    crate::probability_certificate::ProbabilityWitnessReplay,
+    crate::probability_certificate::ProbabilityWitnessError,
+> {
+    use crate::probability_certificate::{
+        ProbabilityWitnessError as Error, ProbabilityWitnessReplay as Replay,
+    };
+    let unsupported = || Error::Graph(ExactProbabilityGraphError::UnsupportedClaimForm);
+    let from_document = |error: ProbabilityDocumentError| match error {
+        ProbabilityDocumentError::Limit { limit, bound, .. } => Error::Limit {
+            limit: limit.model_limit(),
+            value: bound,
+        },
+        ProbabilityDocumentError::Cancelled(cause) => {
+            Error::Graph(ExactProbabilityGraphError::Cancelled(cause))
+        }
+        ProbabilityDocumentError::Graph(error) => Error::Graph(error),
+        _ => unsupported(),
+    };
+    let timed = TimedSystem::new(system, &claim.subject.alias).map_err(|_| unsupported())?;
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
+        .map_err(from_document)?;
+    if route != TimedProbabilityRoute::Digital {
+        return Err(unsupported());
+    }
+    let scale = super::certificate_scale(system, &timed, claim, route).map_err(from_document)?;
+    let mut storage = 0;
+    let measure = window_claim(system, claim, scale, document_limits, cancel, &mut storage)
+        .map_err(from_document)?
+        .ok_or_else(unsupported)?;
+    if measure.mean {
+        return Err(unsupported());
+    }
+    let binding = claim_binding(system, claim)
+        .map_err(|_| unsupported())?
+        .map(|binding| binding.reference);
+    if binding != witness.binding {
+        return Err(Error::Refused);
+    }
+    let mut meter = work
+        .map_or_else(
+            || filament_exact::Meter::new(document_limits.accounting),
+            |scope| scope.meter(),
+        )
+        .with_cancel(cancel.clone());
+    let (graph, _) = rebuild(
+        system,
+        claim,
+        &measure,
+        &timed,
+        scale,
+        document_limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )
+    .map_err(from_document)?;
+    let scheduler = super::timed_scheduler_choices(&graph, witness)?;
+    if witness.initial_key != graph.initial {
+        return Err(Error::Refused);
+    }
+    let failing = matches!(measure.bound, Bound::AtLeast(_));
+    let threshold = match &measure.bound {
+        Bound::AtMost(threshold) => threshold.clone(),
+        Bound::AtLeast(threshold) => int(1).sub(threshold),
+    };
+    let sequences: Vec<Vec<ProbabilityProductKey>> = witness
+        .paths
+        .iter()
+        .map(|path| {
+            path.steps
+                .iter()
+                .map(|step| step.post_key.clone())
+                .collect()
+        })
+        .collect();
+    let Some((kept, mass)) = super::price_witness_paths(
+        &graph,
+        &scheduler,
+        failing,
+        &threshold,
+        &sequences,
+        limits.max_rational_bits,
+        cancel,
+    )?
+    else {
+        return Ok(Replay::Parity);
+    };
+    let mut validated = witness.clone();
+    validated.paths = kept
+        .into_iter()
+        .map(|index| witness.paths[index].clone())
+        .collect();
+    Ok(Replay::Reproduced(Box::new(
+        crate::probability_certificate::ReproducedProbabilityWitness::reproduced(validated, mass),
+    )))
+}
+
+/// FSpec FR-413 "Subsystem certificate" for a refuted `mean of (fraction
+/// ...)` window measure under its workload: the witness carries the
+/// `time-window-measure` document of the chain the workload induces (its
+/// residual choices optimised for the bound, as the claim's value is). The
+/// checker checks the document against its own rebuild and reproduces the
+/// refutation when the certified initial value is past the claim's bound.
+pub(in crate::probability_certificate) fn replay_subsystem(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    witness: &crate::probability_certificate::ProbabilisticCounterexample,
+    limits: &crate::ExactProbLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<
+    crate::probability_certificate::ProbabilityWitnessReplay,
+    crate::probability_certificate::ProbabilityWitnessError,
+> {
+    use crate::probability_certificate::{
+        ProbabilityWitnessError as Error, ProbabilityWitnessReplay as Replay,
+    };
+    let subsystem = witness.subsystem.as_ref().ok_or(Error::Refused)?;
+    if !witness.paths.is_empty() || !witness.scheduler.is_empty() {
+        return Err(Error::Refused);
+    }
+    let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
+    let mut meter = document_limits.accounting_meter_in_scope(cancel, work);
+    let mut storage = 0;
+    let document = super::super::read_document_profile(
+        subsystem.as_bytes(),
+        document_limits,
+        cancel,
+        &mut meter,
+        false,
+        None,
+        &mut storage,
+    )?;
+    if document.identity != witness.item {
+        return Err(Error::Refused);
+    }
+    let Some(objective) = document.timed.clone() else {
+        return Err(ProbabilityDocumentError::MalformedMember("objective").into());
+    };
+    let timed = TimedSystem::new(system, &claim.subject.alias)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let route =
+        super::admission::certificate_route(system, &timed, claim, document_limits, cancel)?;
+    let scale = super::certificate_scale(system, &timed, claim, route)?;
+    if objective.chain.is_some()
+        || objective.form != super::TimedProbabilityForm::TimeWindowMeasure
+        || objective.route != route
+        || objective.unit != timed.source().unit_node
+        || objective.scale != scale
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch.into());
+    }
+    let binding = claim_binding(system, claim)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        .map(|binding| binding.reference);
+    if binding != witness.binding {
+        return Err(Error::Refused);
+    }
+    let Some((_, _, _, bound, true)) = claim_measure(claim) else {
+        return Err(Error::Refused);
+    };
+    // The certified value itself is wanted: every value of a fraction meets
+    // `>= 0`, so only the document's own equations decide acceptance.
+    let neutral = Bound::AtLeast(int(0));
+    let checked = match check_with(
+        system,
+        claim,
+        document,
+        &timed,
+        route,
+        scale,
+        Some(&neutral),
+        document_limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    ) {
+        Ok(checked) => checked,
+        // The document states another objective than the checker's rebuild
+        // has: no refutation of this claim.
+        Err(ProbabilityDocumentError::OptimizationMismatch) => return Err(Error::Refused),
+        Err(error) => return Err(error.into()),
+    };
+    let value = match checked {
+        ExactProbabilityCertificateCheck::Accepted(accepted) => accepted.value,
+        ExactProbabilityCertificateCheck::Rejected(rejection) => {
+            return Err(Error::CertificateRejected(rejection));
+        }
+        // A window fraction has a finite value and one initial state.
+        _ => return Err(Error::Refused),
+    };
+    let past = match &bound {
+        Bound::AtMost(threshold) => value > *threshold,
+        Bound::AtLeast(threshold) => value < *threshold,
+    };
+    if !past {
+        return Ok(Replay::Parity);
+    }
+    Ok(Replay::Reproduced(Box::new(
+        crate::probability_certificate::ReproducedProbabilityWitness::reproduced(
+            witness.clone(),
+            int(1),
+        ),
+    )))
 }
 
 #[cfg(test)]
@@ -538,10 +1374,10 @@ mod tests {
             ab(false, true),
         ];
         for query in [steps(5, 9), accumulate(5, 9)] {
-            assert_eq!(
+            assert!(matches!(
                 run(&query, b_fourth[0], &events(b_fourth)).monitor,
-                Monitor::Censored
-            );
+                Monitor::Censored(_)
+            ));
         }
         let a_fourth = [
             ab(false, false),
@@ -573,7 +1409,7 @@ mod tests {
                 Event::Fire(0, ab(false, true)),
             ],
         );
-        assert_eq!(censored.monitor, Monitor::Censored);
+        assert!(matches!(censored.monitor, Monitor::Censored(_)));
         let late = run(
             &query,
             ab(false, false),
@@ -623,7 +1459,7 @@ mod tests {
         for query in [steps(11, 5), accumulate(11, 5)] {
             let (first, events) = send(10, |phase| ab(phase == 1, phase == 2));
             let window = run(&query, first, &events);
-            assert_eq!(window.monitor, Monitor::Censored);
+            assert!(matches!(window.monitor, Monitor::Censored(_)));
             assert_eq!(window.w, 12);
             assert_eq!(paid(&query, &window), int(0));
         }
@@ -773,6 +1609,33 @@ mod tests {
             &[Event::Wait(2), Event::Fire(1, at(false))],
         );
         assert_eq!(query.locked(&early), Payoff::Value(int(1)));
+    }
+
+    /// FR-921-AC-5 by hand for B-10's locked-window entries: a waiting
+    /// measure locked pays 0, a counting one is censored (`<= 5` pays 0,
+    /// `>= 5` pays 1), and a fraction collecting below its horizon pays 0.
+    #[test]
+    #[trace("FR-921-AC-5")]
+    fn checker_reads_each_locked_window_entry_as_stated_by_hand() {
+        assert_eq!(LOCKED_WINDOW_MEASURE.len(), 3);
+        let at_most = steps(5, 5);
+        let at_least = WindowQuery {
+            horizon: 5,
+            kind: WindowKind::Steps(Bound::AtLeast(int(5))),
+        };
+        let waiting = at_most.initial(ab(false, false));
+        assert_eq!(at_most.locked(&waiting), Payoff::Value(int(0)));
+        assert_eq!(at_least.locked(&waiting), Payoff::Value(int(0)));
+        let counting = at_most.initial(ab(true, false));
+        assert_eq!(at_most.locked(&counting), Payoff::Value(int(0)));
+        assert_eq!(at_least.locked(&counting), Payoff::Value(int(1)));
+        let weighted = fraction(5, true);
+        let collecting = run(
+            &weighted,
+            at(true),
+            &[Event::Wait(2), Event::Fire(1, at(true))],
+        );
+        assert_eq!(weighted.locked(&collecting), Payoff::Value(int(0)));
     }
 
     /// The clock caps at `H + 1` and is frozen once the measure is decided.

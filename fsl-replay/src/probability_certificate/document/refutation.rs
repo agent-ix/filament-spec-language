@@ -899,8 +899,13 @@ pub(in crate::probability_certificate) fn admit_subsystem(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    if profile_dispatch(bytes, limits, cancel)? == ProfileDispatch::LongRun {
-        return super::long_run::admit(bytes, limits, cancel);
+    match profile_dispatch(bytes, limits, cancel)? {
+        ProfileDispatch::LongRun => return super::long_run::admit(bytes, limits, cancel),
+        // A time-window fraction's subsystem is its timed-product document.
+        ProfileDispatch::Timed => {
+            return super::read_probability_certificate(bytes, limits, cancel).map(|_| ());
+        }
+        _ => {}
     }
     if super::measure::bounds::is_bound(bytes)? && owns(bytes)? {
         return admit(bytes, limits, cancel);
