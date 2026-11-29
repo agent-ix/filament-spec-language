@@ -72,6 +72,7 @@ pub(super) fn build<'s, 'a>(
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    force_region: bool,
 ) -> Result<ProbBuild, ProductRefusal> {
     let probabilistic = system.input().probabilistic;
     let workload = match &claim.scheduler {
@@ -84,7 +85,7 @@ pub(super) fn build<'s, 'a>(
     };
     let form = Form::of(claim)?;
     admit(system, claim)?;
-    let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form)?;
+    let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form, force_region)?;
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
@@ -222,6 +223,7 @@ enum Form<'c> {
 
 impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
+    #[implements("FR-498-AC-3")]
     fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.span,
@@ -298,13 +300,16 @@ impl<'c> Form<'c> {
                                 let Some(inner_upper) = inner.upper() else {
                                     return Err(shape_at(&[root_at, operand.index()]));
                                 };
-                                if inner.lower() != inner_upper
-                                    || !interval.lower_closed()
+                                if !interval.lower_closed()
                                     || !interval.upper_closed()
+                                {
+                                    return Err(shape_at(&[root_at]));
+                                }
+                                if inner.lower() != inner_upper
                                     || !inner.lower_closed()
                                     || !inner.upper_closed()
                                 {
-                                    return Err(shape_at(&[root_at]));
+                                    return Err(shape_at(&[root_at, operand.index()]));
                                 }
                                 return Ok(Self::NestedDeadline(Box::new(NestedDeadline {
                                     outer_kind: kind,
@@ -553,6 +558,7 @@ fn scale_of(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     form: &Form<'_>,
+    force_region: bool,
 ) -> Result<(u64, u64), ProductRefusal> {
     let mut denominators: Vec<BigInt> = Vec::new();
     let mut note = |value: &Rational| denominators.push(value.denominator().as_big().clone());
@@ -598,7 +604,7 @@ fn scale_of(
         .to_u64()
         .filter(|scale| *scale > 0)
         .ok_or_else(|| fault("digital-scale-fits-u64"))?;
-    if region_route(timed, claim) {
+    if force_region || region_route(timed, claim) {
         // For n model clocks plus the optional deadline clock, the standard
         // region partition has at most n+1 distinct fractional ranks. This
         // refinement gives each rank a representative on the integer grid,
@@ -658,7 +664,7 @@ pub(super) fn certificate_scale(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
-    let (base, subdivisions) = scale_of(system, timed, claim, &form)?;
+    let (base, subdivisions) = scale_of(system, timed, claim, &form, false)?;
     // A plain deadline form states the plain LCD (FR-920 "Keys"); the grid the
     // walk of the other forms refines is the producer's own representative.
     if plain_form(&form) {
