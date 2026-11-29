@@ -315,13 +315,21 @@ pub(super) fn zone_limits(bounds: &EngineBounds) -> ZoneCheckLimits {
 }
 
 /// The certificate checker's limits under `bounds`: its work is
-/// `zone_check.max_check_work`.
+/// `zone_check.max_check_work`, its edges and bytes are
+/// `certificate_check.max_certificate_edges` and `.max_certificate_bytes`.
+#[implements("FR-255-AC-49")]
 pub(super) fn certificate_limits(bounds: &EngineBounds) -> CertificateCheckLimits {
     let default = CertificateCheckLimits::default();
     CertificateCheckLimits {
         max_check_work: bounds
             .get(Setting::ZoneCheckMaxCheckWork)
             .unwrap_or(default.max_check_work),
+        max_certificate_edges: bounds
+            .get(Setting::CertificateCheckMaxCertificateEdges)
+            .unwrap_or(default.max_certificate_edges),
+        max_certificate_bytes: bounds
+            .get(Setting::CertificateCheckMaxCertificateBytes)
+            .unwrap_or(default.max_certificate_bytes),
         ..default
     }
 }
@@ -510,6 +518,28 @@ mod tests {
             }
         );
         assert_eq!(certificate_limits(&bounds).max_check_work, 3);
+    }
+
+    /// FR-255-AC-49: the caller's `certificate_check.*` bounds are the ones
+    /// the certificate checker and the probability document run under.
+    #[trace("TC-721", "FR-255-AC-49")]
+    #[test]
+    fn caller_certificate_bounds_reach_the_checkers() {
+        use crate::analyze::ProbabilisticLimits;
+
+        let mut caller = EngineBounds::default();
+        assert!(caller.set(Setting::CertificateCheckMaxCertificateEdges, 11));
+        assert!(caller.set(Setting::CertificateCheckMaxCertificateBytes, 12));
+        assert!(caller.set(Setting::CertificateCheckMaxWorkingBytes, 13));
+        let checker = certificate_limits(&caller);
+        assert_eq!(checker.max_certificate_edges, 11);
+        assert_eq!(checker.max_certificate_bytes, 12);
+        let exact = ProbabilisticLimits::Exact(Default::default()).under(&caller);
+        let ProbabilisticLimits::Exact(exact) = exact else {
+            panic!("the evidence kind is unchanged");
+        };
+        assert_eq!(exact.document.bytes, 12);
+        assert_eq!(exact.document.storage_bytes, 13);
     }
 
     /// A clock owner with no universe is a defect of the request's binding,

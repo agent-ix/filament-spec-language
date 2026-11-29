@@ -4859,7 +4859,7 @@ fn tie_replay(
         64,
         fsl_eval::simulation::TimedRecord { steps, end },
         &ratio(5, 1),
-        &mut |_| true,
+        &mut fsl_eval::simulation::model::AtOrigin,
         &Cancel::new(),
     )
 }
@@ -5051,7 +5051,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
             end: &run.end,
         },
         &ratio(4, 1),
-        &mut |_| true,
+        &mut fsl_eval::simulation::model::AtOrigin,
         &Cancel::new(),
     );
     assert!(

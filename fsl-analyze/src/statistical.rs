@@ -52,6 +52,11 @@ pub use claim::{
     reduce_quantile, require_statistical, Bound, ClaimRefusal, Comparison, MeasureEvent,
     QuantileComparison, StatisticalClaim,
 };
+/// Test support: FSpec FR-420 "Windows on an idle tail", the direction a
+/// formula's truth moves in as positions are appended, which decides a
+/// formula with a clock atom from its sampled positions.
+#[cfg(feature = "test-support")]
+pub use model::idle_clock::{monotone, Monotone};
 pub use model::{
     check_statistical, witness_reader, witness_reader_with_timed_sampling, ModelWitnessReader,
     StatisticalRequest,
