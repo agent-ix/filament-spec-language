@@ -362,10 +362,14 @@ impl BarePackage<'_> {
                     node,
                 )?
                 .into_iter()
-                .map(|(name, value_type, presence)| {
-                    filament_semantic_value::declaration::FieldDeclaration::new(
-                        &name, value_type, presence,
-                    )
+                // Clock places are carried by the timed model rather than the
+                // value type environment, as S3's declarations carry them.
+                .filter_map(|(name, value_type, presence)| {
+                    Some(filament_semantic_value::declaration::FieldDeclaration::new(
+                        &name,
+                        value_type?,
+                        presence,
+                    ))
                 })
                 .collect();
                 let supertypes = object
@@ -441,8 +445,9 @@ impl BarePackage<'_> {
                     node,
                 )?
                 .into_iter()
-                .map(|(name, value_type, presence)| {
-                    SourceRowField::declared(name, presence, &value_type)
+                .map(|(name, value_type, presence)| match value_type {
+                    Some(value_type) => SourceRowField::declared(name, presence, &value_type),
+                    None => SourceRowField::clock(name, presence),
                 })
                 .collect();
                 for operation in &row.operations {
@@ -510,11 +515,11 @@ impl BarePackage<'_> {
     }
 }
 
-/// The data fields a source-object row's type declares itself, in row order:
-/// each field's name, checked type and presence. The effective row also
-/// carries inherited members; an original identity equal to this object's
-/// canonical direct field key is the producer's ownership fact. Clock entries
-/// have no Exact value type and are not data fields.
+/// The fields a source-object row's type declares itself, in row order:
+/// each field's name, checked type and presence. A clock entry has no Exact
+/// value type and is given as `None`. The effective row also carries
+/// inherited members; an original identity equal to this object's canonical
+/// direct field key is the producer's ownership fact.
 fn direct_fields(
     types: &TypeReader<'_>,
     unit: &str,
@@ -522,7 +527,7 @@ fn direct_fields(
     row: &filament_contract_model::SelectedSourceObjectRow,
     facts: &[crate::SourceObjectMemberFacts],
     node: &CheckedNodeId,
-) -> Result<Vec<(String, ValueType, filament_exact::Presence)>, SourceModelFault> {
+) -> Result<Vec<(String, Option<ValueType>, filament_exact::Presence)>, SourceModelFault> {
     let mut fields = Vec::new();
     for (member, fact) in row.members.iter().zip(facts) {
         let direct_identity = format!("ix://{unit}/{object}/{}", member.name);
@@ -530,6 +535,7 @@ fn direct_fields(
             continue;
         }
         let Some(exact_type) = fact.value_type.as_ref() else {
+            fields.push((member.name.to_string(), None, fact.presence));
             continue;
         };
         let Some(type_node) = member.type_node.as_ref() else {
@@ -554,7 +560,11 @@ fn direct_fields(
                 fault: InternalFault::new("FR-531", "source-object-member-exact-type-agrees"),
             });
         }
-        fields.push((member.name.to_string(), exact_type.clone(), fact.presence));
+        fields.push((
+            member.name.to_string(),
+            Some(exact_type.clone()),
+            fact.presence,
+        ));
     }
     Ok(fields)
 }

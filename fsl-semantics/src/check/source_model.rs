@@ -971,6 +971,17 @@ impl SourceRowField {
             value_type,
         }
     }
+
+    /// A single-valued clock field, which S3 records with the clock type.
+    #[must_use]
+    pub fn clock(name: String, presence: Presence) -> Self {
+        Self {
+            name,
+            presence,
+            multiplicity: Multiplicity::one(),
+            value_type: ValueTypeRef::Clock,
+        }
+    }
 }
 
 /// One operation a source object type declares itself, as a checked
