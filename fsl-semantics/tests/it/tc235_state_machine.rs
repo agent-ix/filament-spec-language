@@ -337,7 +337,7 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
 
 /// M06 run 7 (FR-103-AC-7): `self.placed` is kept and bound as the
 /// postcondition of `place`, with its source identity.
-#[trace("FR-103-AC-7", "TC-993")]
+#[trace("FR-103-AC-7", "FR-103-AC-13", "TC-993")]
 #[test]
 fn tc235_m06_run7_postcondition_is_bound_to_place() {
     let document = mutate_k2(|document| {
@@ -391,7 +391,7 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
         "the clause keeps its artifact id"
     );
     assert!(ensures.span.is_some(), "the clause keeps its span");
-    record_charges(&package, 21);
+    record_charges(&package, 22);
 }
 
 /// FR-103-AC-13: operation contract ids resolve against the owning type's
@@ -434,7 +434,7 @@ fn operation_pre_is_kept_as_requires_in_order() {
         .collect();
     assert_eq!(
         kept,
-        [(0, "quire", "not self.placed"), (1, "ocl", "anything")]
+        [(0, "quire", "not self.placed"), (1, "quire", "self.placed")]
     );
     assert!(place.ensures.is_empty());
 }
