@@ -243,39 +243,55 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
     }
 }
 
-/// An `any` step remains visible as an unsupported generated operation
-/// contract on both routes and carries no checker verdict or counterexample.
-#[trace("FR-940-AC-55", "FSpec-FR-485-AC-14")]
+/// Hidden, history and `any` refinements select their declaration occurrence
+/// and settle the same typed not-proof-eligible refusal on both routes.
+#[trace("FR-940-AC-55", "FR-940-AC-57", "FSpec-FR-485-AC-14")]
 #[test]
-fn any_refinement_operation_contract_is_unsupported_without_contract_reading() {
-    let refinement = refinement_fixture::cas_refines_counter()
-        .replace(
-            "step Impl::Counter::commitA -> Spec::Counter::inc(self);",
-            "step Impl::Counter::commitA -> any;",
-        )
-        .replace(
-            "step Impl::Counter::commitB -> Spec::Counter::inc(self);",
-            "step Impl::Counter::commitB -> any;",
-        );
-    let ws = Workspace::new("refinement-any-operation-contract-package");
-    let (source, members, _, world) = refinement_request(&ws, &refinement);
-    let refinement_node = world
-        .refinement()
-        .v2_emission()
-        .expect("the refinement has a V2 package node")
-        .identity;
-    let generated = generated_operation_contract_ordinals(&world, &refinement_node);
-    assert_eq!(generated.first(), Some(&0));
-    let package = package_analyze(&ws, &members);
-    assert_generated_occurrences(&source, &refinement_node, &generated);
-    assert_generated_occurrences(&package, &refinement_node, &generated);
-    for run in [&source, &package] {
-        for item in run.document()["items"].as_array().expect("generated items") {
-            assert_eq!(label(item), "unsupported", "{item}");
+fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
+    let base = refinement_fixture::cas_refines_counter();
+    let hidden = base.replace("    value = self.value;\n", "");
+    assert_ne!(hidden, base, "the hidden-field fixture changes the row");
+    let mut history = base.clone();
+    let close = history
+        .rfind('}')
+        .expect("the refinement body closes");
+    history.insert_str(
+        close,
+        "history Impl::Counter.last : Option<Int[0, 1]> = 0 { }\n",
+    );
+    let any = base.replace(
+        "step Impl::Counter::commitA -> Spec::Counter::inc(self);",
+        "step Impl::Counter::commitA -> any;",
+    );
+    assert_ne!(any, base, "the any-row fixture changes the step");
+
+    for (case, refinement) in [("hidden", hidden), ("history", history), ("any", any)] {
+        let ws = Workspace::new(&format!("refinement-{case}-operation-contract-package"));
+        let (source, members, bytes, world) = refinement_request(&ws, &refinement);
+        let refinement_node = world
+            .refinement()
+            .v2_emission()
+            .expect("the refinement has a V2 package node")
+            .identity;
+        let package = package_analyze(&ws, &members);
+        for run in [&source, &package] {
+            let items = run.document()["items"]
+                .as_array()
+                .expect("one not-proof-eligible item");
+            assert_eq!(items.len(), 1, "case {case}: {}", run.document());
+            let item = &items[0];
+            assert_eq!(item["request_index"], 0, "case {case}: {item}");
+            let claim = &item["request"]["claim"];
+            assert_eq!(claim["node"]["package"], refinement_node.package());
+            assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
+            assert_eq!(claim["node"]["ordinal"], refinement_node.ordinal());
+            assert_eq!(claim["occurrence"]["role"], "declaration");
+            assert_eq!(claim["occurrence"]["ordinal"], 0);
+            assert_eq!(label(item), "unsupported", "case {case}: {item}");
             assert_eq!(
                 contract_refusal_reason(item),
                 "no-contract-level-reading",
-                "{item}"
+                "case {case}: {item}"
             );
             assert!(item.get("check").is_none(), "no check ran: {item}");
             assert!(
@@ -283,8 +299,30 @@ fn any_refinement_operation_contract_is_unsupported_without_contract_reading() {
                 "no counterexample: {item}"
             );
         }
+        assert_eq!(source.stdout, package.stdout, "case {case}");
+
+        let wire: Value = serde_json::from_slice(&bytes).expect("emitted package JSON");
+        let refinement_node = wire["semantic_graph"]["nodes"]
+            .as_array()
+            .expect("semantic nodes")
+            .iter()
+            .find(|node| node["semantic_form"] == "refinement")
+            .expect("refinement node");
+        assert_eq!(
+            refinement_node["occurrences"],
+            json!([{"role": "declaration", "ordinal": 0}]),
+            "case {case} retains only its declaration occurrence"
+        );
+        assert!(
+            wire["requirement_items"]
+                .as_array()
+                .expect("requirement rows")
+                .iter()
+                .all(|row| row["claim"]["node"]["path"] != json!(["CasRefinesCounter"])
+                    || row["kind"] != "operation-contract"),
+            "case {case} has no FR-146 generated rows"
+        );
     }
-    assert_eq!(source.stdout, package.stdout);
 }
 
 /// Expanding a refinement selector keeps later sibling selections ordered
@@ -301,7 +339,11 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
     let (source, members, _, world) = refinement_request_with_items(
         &ws,
         &refinement,
-        json!([selection.clone(), selection]),
+        json!([
+            selection.clone(),
+            selection,
+            {"claim": "CasRefinesCounter", "kind": "temporal-satisfaction"}
+        ]),
     );
     let refinement_node = world
         .refinement()
@@ -317,9 +359,9 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
     let package = package_analyze(&ws, &members);
     for run in [&source, &package] {
         let items = run.document()["items"].as_array().expect("expanded items");
-        assert_eq!(items.len(), expected.len(), "{}", run.document());
-        let mut actual = Vec::with_capacity(items.len());
-        for (index, item) in items.iter().enumerate() {
+        assert_eq!(items.len(), expected.len() + 1, "{}", run.document());
+        let mut actual = Vec::with_capacity(expected.len());
+        for (index, item) in items.iter().take(expected.len()).enumerate() {
             assert_eq!(item["request_index"], json!(index), "{}", run.document());
             let claim = &item["request"]["claim"];
             assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
@@ -331,6 +373,29 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
             );
         }
         assert_eq!(actual, expected, "{}", run.document());
+        let sibling = items.last().expect("later temporal sibling");
+        assert_eq!(sibling["request_index"], json!(expected.len()));
+        assert_eq!(sibling["request"]["kind"], "temporal-satisfaction");
+        assert_eq!(
+            sibling["request"]["claim"]["node"]["package"],
+            refinement_node.package()
+        );
+        assert_eq!(
+            sibling["request"]["claim"]["node"]["path"],
+            json!(["CasRefinesCounter"])
+        );
+        assert_eq!(
+            sibling["request"]["claim"]["node"]["ordinal"],
+            refinement_node.ordinal()
+        );
+        assert_eq!(
+            sibling["request"]["claim"]["occurrence"]["role"],
+            "declaration"
+        );
+        assert_eq!(
+            sibling["request"]["claim"]["occurrence"]["ordinal"],
+            0
+        );
     }
     assert_eq!(source.stdout, package.stdout);
 }
