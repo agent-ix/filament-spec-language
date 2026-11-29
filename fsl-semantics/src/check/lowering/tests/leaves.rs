@@ -565,7 +565,8 @@ fn union_leaf_vectors_match_the_complete_ordered_contract() {
              union Choice {{ Right(Text[0, 8; binary-utf8], Text[0, 8; nfc]), Left(Text[0, 8; nfc]), Empty }} \
              function f using v(a: Choice, b: Choice): Boolean pure {{ case a {{ {arms} }} }}"
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("union-vector", "source-arm-order"),
             "union.native",
             source.as_bytes(),

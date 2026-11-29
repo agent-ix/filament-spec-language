@@ -106,7 +106,8 @@ fn assemble_with(
     };
     let header = HEADER.replacen("model M", &format!("{profile}model M"), 1);
     let text = format!("{header}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

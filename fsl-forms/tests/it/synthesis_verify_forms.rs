@@ -35,7 +35,8 @@ const PICK_MAX: &str = "synthesis Pick using p grammar Digit domain Digit \
 fn built_form(declaration: &str) -> Result<DeclarationForm, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declaration}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -55,7 +56,8 @@ fn built_form(declaration: &str) -> Result<DeclarationForm, String> {
 fn synthesis_form(declaration: &str) -> Result<SynthesisForm, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declaration}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

@@ -71,7 +71,8 @@ fn fixture_package(
          hyper H using inf over behaviours (c: M::Counter) \
          forall trace a of M forall trace b of M {alignment} {{ {body} }}\n",
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

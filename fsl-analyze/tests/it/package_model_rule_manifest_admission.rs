@@ -2,9 +2,9 @@
 //! Model packages retain admission for their selected rule manifest.
 
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{HANDOFF, Workspace, analyze, package_selection, request_over};
+use crate::analyze_cli_support::{analyze, package_selection, request_over, Workspace, HANDOFF};
 use crate::graph_world::config_version;
 
 fn snapshot() -> Vec<u8> {

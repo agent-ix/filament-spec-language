@@ -21,7 +21,6 @@ use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
-use ix_trace_rs::implements;
 use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay::{
     evaluate_protocol_trace, settle_protocol_check, undefined_finding, CounterexampleKind,
@@ -31,6 +30,7 @@ use fsl_replay::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{CheckedProtocol, TemporalClauseNode};
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use filament_semantic_value::catalog::CatalogCode;

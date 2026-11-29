@@ -12,7 +12,7 @@ use fsl_cst::{CompleteDiagnostic, Limits, ParserContext};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::implements;
 
-use crate::dispatch::{FormsRefusal, build_unit};
+use crate::dispatch::{build_unit, FormsRefusal};
 use crate::syntax::{DeclarationForm, Expression, TypeForm};
 
 /// Why a clause text did not become an [`Expression`].

@@ -914,7 +914,8 @@ fn a_unit_without_the_timed_facet_refuses_every_timed_construct() {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{clocks}"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "fr-230-ac-7"),
         "unit.native",
         text.as_bytes(),
@@ -1512,7 +1513,8 @@ pub(crate) fn assemble_selected_as(
         ModelNormalizationLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("I1 admits the packages: {refusal:?}"));
-    let raw = fsl_cst::parse(&qsl3309_parser_context,
+    let raw = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new(authority, identity),
         "unit.native",
         text.as_bytes(),

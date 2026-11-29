@@ -235,7 +235,8 @@ fn refusal(packages: PackageInput, unit_body: &str) -> Option<(String, String)> 
          model G = \"acme/g\";\n\
          {unit_body}"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("qualification", "package-vector"),
         "package-vector.native",
         unit_source.as_bytes(),
