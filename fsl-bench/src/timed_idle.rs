@@ -11,7 +11,7 @@ use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalO
 ///
 /// `None` when the requested shape is below four pieces or is odd.
 pub fn invariant_flat_formula(pieces: usize) -> Option<String> {
-    if pieces < 4 || pieces % 2 != 0 {
+    if pieces < 4 || !pieces.is_multiple_of(2) {
         return None;
     }
     let bounds = pieces / 2;
