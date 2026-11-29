@@ -733,17 +733,36 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
     let mut size = query("ConfigVersion", "size", &[], None);
     let mut sub_size = query("Sub", "size", &[], Some("ConfigVersion"));
     for operation in [&mut size, &mut sub_size] {
-        let clause = json!({
-            "language": "quire",
-            "text": "false",
-            "origin": operation["origin"].clone(),
-        });
-        operation["pre"] = json!([clause]);
+        operation["pre"] = json!(["sizeRequires"]);
     }
     let document = package(
         vec![size, query("ConfigVersion", "probe", &[], None)],
         &[("Sub", "ConfigVersion", vec![sub_size])],
     );
+    // FR-103: each owning type declares the clause its operation's `pre` names.
+    let mut envelope: Value = serde_json::from_slice(&document).expect("the package parses");
+    for name in ["ConfigVersion", "Sub"] {
+        let owner = format!("ix://{PACKAGE}/{name}");
+        let identity = format!("{owner}/sizeRequires");
+        let node = envelope["types"]
+            .as_array_mut()
+            .expect("types")
+            .iter_mut()
+            .find(|node| node["identity"] == owner)
+            .expect("the owning type is declared");
+        node["clauses"] = json!([{
+            "identity": identity,
+            "clauseId": "sizeRequires",
+            "language": "quire",
+            "text": "false",
+            "origin": {"generated": {
+                "generatorIdentity": identity,
+                "generatorVersion": "1.0.0",
+                "inputIdentities": [identity],
+            }},
+        }]);
+    }
+    let document = serde_json::to_vec(&envelope).expect("valid JSON");
     let declarations = "body sizeA using v on Config::ConfigVersion::size() { 1 }\n\
          body sizeB using v on Config::Sub::size() { 2 }\n\
          pre preA1 using v on Config::ConfigVersion::size { true }\n\
