@@ -4593,7 +4593,6 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 Some(
                     SolverStatus::MissingTool
                     | SolverStatus::StoppedAtInputLimit
-                    | SolverStatus::StoppedAtMemoryLimit
                     | SolverStatus::StoppedAtWallClockLimit
                     | SolverStatus::StoppedAtOutputLimit
                     | SolverStatus::MalformedResponse
