@@ -73,7 +73,14 @@ fn tracked_manifests(root: &Path) -> Result<Vec<PathBuf>> {
     let output = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["ls-files", "-z", "--cached", "--", "Cargo.toml", "**/Cargo.toml"])
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--",
+            "Cargo.toml",
+            "**/Cargo.toml",
+        ])
         .stdin(Stdio::null())
         .output()
         .map_err(|error| Error::io(root, error))?;
@@ -254,19 +261,33 @@ mod tests {
             "build-target/cargo-home/git/checkouts/ir-0123/abc/tests/fixture/Cargo.toml",
             BRANCH_DEPENDENCY,
         );
-        write(root, ".cargo-home/git/checkouts/exact-0123/def/Cargo.toml", BRANCH_DEPENDENCY);
+        write(
+            root,
+            ".cargo-home/git/checkouts/exact-0123/def/Cargo.toml",
+            BRANCH_DEPENDENCY,
+        );
         git(root, &["add", "Cargo.toml"]);
 
         let outcome = run(root, &[]).expect("pin-check runs");
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);
-        assert!(outcome.stdout.contains("1 Cargo.toml manifests"), "{}", outcome.stdout);
+        assert!(
+            outcome.stdout.contains("1 Cargo.toml manifests"),
+            "{}",
+            outcome.stdout
+        );
 
-        write(root, "tests/fixtures/consumer/Cargo.toml", BRANCH_DEPENDENCY);
+        write(
+            root,
+            "tests/fixtures/consumer/Cargo.toml",
+            BRANCH_DEPENDENCY,
+        );
         git(root, &["add", "tests/fixtures/consumer/Cargo.toml"]);
         let outcome = run(root, &[]).expect("pin-check runs");
         assert_eq!(outcome.code, 1, "{}", outcome.stdout);
         assert!(
-            outcome.stdout.contains("tests/fixtures/consumer/Cargo.toml"),
+            outcome
+                .stdout
+                .contains("tests/fixtures/consumer/Cargo.toml"),
             "{}",
             outcome.stdout
         );
