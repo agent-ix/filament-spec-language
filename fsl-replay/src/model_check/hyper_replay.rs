@@ -1408,7 +1408,7 @@ fn closed_undefined(
         )));
     };
     let found = match found {
-        ClosedFirst::Undefined(found) => found,
+        ClosedFirst::Undefined(found) => *found,
         ClosedFirst::Unmatched => {
             return Err(refused(ModelTraceRefusal::HyperUnmatched {
                 joint: counterexample.trace_position,
@@ -1468,7 +1468,7 @@ struct ClosedFound {
 /// What the replay's own closed reading settles when it finds something.
 enum ClosedFirst {
     /// The first expression with no value.
-    Undefined(ClosedFound),
+    Undefined(Box<ClosedFound>),
     /// `μ` is false at a joint step: the tuple is outside the clause's scope.
     Unmatched,
     /// The reading stopped before it found a value.
@@ -1559,7 +1559,7 @@ fn first_closed_undefined(
                     .iter()
                     .find_map(fsl_eval::simulation::model::ModelFinding::undefined_contract)
                 {
-                    return Ok(Some(ClosedFirst::Undefined(ClosedFound {
+                    return Ok(Some(ClosedFirst::Undefined(Box::new(ClosedFound {
                         undefined: HyperUndefined {
                             position,
                             state_keys: Vec::new(),
@@ -1570,7 +1570,7 @@ fn first_closed_undefined(
                         },
                         components: vec![component],
                         state: Some(index),
-                    })));
+                    }))));
                 }
             }
         }
@@ -1578,7 +1578,7 @@ fn first_closed_undefined(
             break;
         }
     }
-    Ok(judged.map(ClosedFirst::Undefined))
+    Ok(judged.map(|found| ClosedFirst::Undefined(Box::new(found))))
 }
 
 /// The state key of the state `found` names in `execution`, re-derived by the
