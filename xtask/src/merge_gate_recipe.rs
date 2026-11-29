@@ -1934,6 +1934,7 @@ fn add_crate_shared_file(
 
 /// Selects, besides the xtask library tests, every xtask integration target
 /// whose module files name the changed fixture file.
+#[ix_trace_rs::string_edge]
 fn add_xtask_fixture_readers(workspace_root: &Path, recipe: &mut Recipe, path: &str) -> Result<()> {
     let Some(name) = path.rsplit('/').next().filter(|name| !name.is_empty()) else {
         return Ok(());
@@ -2328,6 +2329,7 @@ fn workspace_targets(workspace_root: &Path) -> Result<Arc<[TargetRoot]>> {
 
 /// The library and test targets in `metadata`, each root relative to the
 /// metadata's workspace root. A library is a target rooted at `lib.rs`.
+#[ix_trace_rs::string_edge]
 fn target_roots(metadata: &driver::Metadata) -> Result<Vec<TargetRoot>> {
     let workspace_root = metadata.workspace_root.as_deref().ok_or_else(|| {
         Error::MergeGateRecipe("cargo metadata names no workspace root".to_owned())
@@ -2557,6 +2559,7 @@ fn add_declaring_targets(
 /// Selects every test of the target rooted at `root`: one filter per top-level
 /// module when those modules hold all of its tests, else the unfiltered target.
 /// A target with no test fails closed.
+#[ix_trace_rs::string_edge]
 fn add_whole_target(
     workspace_root: &Path,
     recipe: &mut Recipe,
