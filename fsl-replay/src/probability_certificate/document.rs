@@ -2646,8 +2646,7 @@ fn check_document_bytes(
     // not, adds the `lower` document's progress ranking. An acyclic
     // `reachability/v1` base admits workload, minimum and maximum objectives;
     // `check_document_equalities` rederives the objective's one-step values.
-    let acyclic_eventual = !document.cyclic_dtmc
-        && is_eventual_reach(claim);
+    let acyclic_eventual = !document.cyclic_dtmc && is_eventual_reach(claim);
     let bound_base = if document.cyclic_dtmc {
         event.is_none()
     } else {

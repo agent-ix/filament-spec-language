@@ -1099,14 +1099,8 @@ fn acyclic_eventual_bounds_are_supported_under_every_scheduler() {
             document(&exact)["objective"]["profile"],
             "filament.probability-objective/reachability/v1"
         );
-        assert_eq!(
-            document(&exact)["objective"]["optimization"],
-            optimization
-        );
-        accepted(
-            &bound(&exact, claim_kind, &[], None, true),
-            rational(1, 2),
-        );
+        assert_eq!(document(&exact)["objective"]["optimization"], optimization);
+        accepted(&bound(&exact, claim_kind, &[], None, true), rational(1, 2));
         accepted(
             &bound(&exact, counterpart_kind, &[], None, false),
             rational(1, 2),
