@@ -2332,6 +2332,35 @@ fn reset_loop_is_nonprogressive_without_a_deadline_clock() {
     assert!(proved_value_of(&tampered).is_none());
 }
 
+/// FR-922-AC-6: the same loop never resets `x`, so every pass reaches a new
+/// exact valuation and the chain search's grid has no end. A bound the value
+/// route fails (the least time is 10/9, under 2) is searched, and the search
+/// stops at `exact_prob.max_iterations`, settling `incomplete` naming it.
+#[trace("TC-2491", "FR-922-AC-6")]
+#[test]
+fn a_chain_search_over_an_endless_grid_stops_at_the_iteration_limit() {
+    let world = retx_over(
+        &["x", "y"],
+        &[("send", &["late", "x"]), ("again", &["y"])],
+        GUARD,
+        true,
+        "pre Again using v on M::Call::again { not self.late and self.y < 1 ms }\n\
+         post Reset using v on M::Call::again { self.y = 0 ms }\n",
+        "probabilistic MeanHigh using inf on M over (c: M::Call) under every scheduler on origin \
+         { expected elapsed until holds(c.late) >= 2 ms }\n",
+    );
+    let record = settle_limited(&world, "MeanHigh", |limits| limits.max_iterations = 10_000);
+    assert_eq!(
+        record.terminal().expect("a terminal record").value(),
+        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxIterations,
+            value: 10_000,
+            required: None,
+        }),
+        "{record:#?}"
+    );
+}
+
 /// FR-923: a workload resolves a state by its weights, so an operation it
 /// weighs at zero cannot be dropped from the checker's product. The engine
 /// faults on a zero-weight race and retains no document for it, so the

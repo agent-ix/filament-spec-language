@@ -176,9 +176,5 @@ pub(super) fn solve(
         .into_iter()
         .collect::<Option<_>>()
         .ok_or_else(|| refuse(ChainRefusal::Malformed))?;
-    let work = u64::try_from(size)
-        .unwrap_or(u64::MAX)
-        .saturating_pow(3)
-        .max(1);
-    chain::expected_elapsed(&states, initial, work).map_err(refuse)
+    chain::expected_elapsed(&states, initial, |units| charge_work(meter, cancel, units))
 }

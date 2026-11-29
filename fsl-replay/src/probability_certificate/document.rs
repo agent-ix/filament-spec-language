@@ -488,6 +488,12 @@ pub enum ProbabilityDocumentError {
     Build(Box<crate::ExactProbBuildIssue>),
 }
 
+impl From<ChainRefusal> for ProbabilityDocumentError {
+    fn from(refusal: ChainRefusal) -> Self {
+        Self::Chain(refusal)
+    }
+}
+
 impl From<fsl_eval::probabilistic::MeasureError> for ProbabilityDocumentError {
     fn from(error: fsl_eval::probabilistic::MeasureError) -> Self {
         match error {

@@ -61,24 +61,32 @@ enum Stop {
     Cancelled(CancelCause),
 }
 
-/// The meter of the search's exact eliminations: one unit per row an
-/// elimination step rewrites, bounded by the run's `max_iterations`
-/// (`exact_prob.max_iterations`), with the cancellation polled at every step.
-struct SolveWork<'c> {
+/// The meter of the whole search, bounded by the run's `max_iterations`
+/// (`exact_prob.max_iterations`) and shared by every refinement, with the
+/// cancellation polled at every charge. Exploration charges one unit per delay
+/// tried and, for each state the grid gains, the width of the equation row that
+/// state adds to a solve; an elimination charges one unit per row a step
+/// rewrites.
+///
+/// The exploration charge is what ends a grid with no end: a loop that never
+/// resets some clock reaches a new exact valuation on every pass, so such a
+/// grid is infinite and the state and transition ceilings alone are far past
+/// any system the elimination could solve.
+struct SearchWork<'c> {
     spent: u64,
     limit: u64,
     cancel: &'c Cancel,
 }
 
-impl SolveWork<'_> {
-    fn charge(&mut self, rows: usize) -> Result<(), Stop> {
+impl SearchWork<'_> {
+    fn charge(&mut self, units: usize) -> Result<(), Stop> {
         // A poll is a charge the handle sees, so a cancellation is read here.
         if let Some(cause) = self.cancel.poll().then(|| self.cancel.cause()).flatten() {
             return Err(Stop::Cancelled(cause));
         }
         self.spent = self
             .spent
-            .saturating_add(u64::try_from(rows).unwrap_or(u64::MAX));
+            .saturating_add(u64::try_from(units).unwrap_or(u64::MAX));
         if self.spent > self.limit {
             return Err(Stop::Limit(
                 ModelCheckLimit::ExactProbMaxIterations,
@@ -201,8 +209,9 @@ impl Query<'_, '_, '_> {
     }
 
     /// Explore the concrete timed states from the initial one with every
-    /// delay of the grid `1/refinement`.
-    fn explore(&self, refinement: i64) -> Result<Grid, Stop> {
+    /// delay of the grid `1/refinement`, charging `work`.
+    #[implements("FR-922-AC-6")]
+    fn explore(&self, refinement: i64, work: &mut SearchWork<'_>) -> Result<Grid, Stop> {
         let mut starts = self.timed.initial();
         let (Some(start), None) = (starts.pop(), starts.pop()) else {
             return Err(Stop::Declined);
@@ -225,15 +234,14 @@ impl Query<'_, '_, '_> {
         let mut transitions: u64 = 0;
         let mut at = 0;
         while at < grid.states.len() {
-            if let Some(cause) = self.cancel.tripped() {
-                return Err(Stop::Cancelled(cause));
-            }
+            work.charge(1)?;
             let state = grid.states[at].clone();
             let goal = self.is_goal(&state)?;
             grid.goal.push(goal);
             let mut moves = Vec::new();
             if !goal {
                 for tick in 0..=ticks {
+                    work.charge(1)?;
                     let delay = ratio(tick, refinement).ok_or(Stop::Declined)?;
                     let Some(delayed) = self
                         .timed
@@ -270,6 +278,7 @@ impl Query<'_, '_, '_> {
                                             u64::try_from(max_states).unwrap_or(u64::MAX),
                                         ));
                                     }
+                                    work.charge(grid.states.len())?;
                                     grid.states.push(post);
                                     grid.keys.push(key.clone());
                                     index.insert(key, grid.states.len() - 1);
@@ -303,12 +312,15 @@ impl Query<'_, '_, '_> {
 /// The states from which some policy reaches the goal with probability 1: the
 /// greatest set in which every kept state has a move that stays in the set and
 /// can leave toward the goal.
-fn almost_sure(grid: &Grid) -> Vec<bool> {
+fn almost_sure(grid: &Grid, work: &mut SearchWork<'_>) -> Result<Vec<bool>, Stop> {
     let count = grid.goal.len();
     let mut inside = vec![true; count];
     loop {
         let mut reach: Vec<bool> = grid.goal.clone();
         loop {
+            // Both loops are monotone over the grid's states, which the
+            // exploration metered; each sweep only reads the cancellation.
+            work.charge(0)?;
             let mut changed = false;
             for state in 0..count {
                 if reach[state] || !inside[state] {
@@ -328,7 +340,7 @@ fn almost_sure(grid: &Grid) -> Vec<bool> {
             }
         }
         if reach == inside {
-            return inside;
+            return Ok(inside);
         }
         inside = reach;
     }
@@ -337,11 +349,16 @@ fn almost_sure(grid: &Grid) -> Vec<bool> {
 /// A policy that reaches the goal with probability 1 from every state of
 /// `inside`: each state's first move that stays inside and enters a state
 /// proven earlier.
-fn proper_policy(grid: &Grid, inside: &[bool]) -> Vec<Option<usize>> {
+fn proper_policy(
+    grid: &Grid,
+    inside: &[bool],
+    work: &mut SearchWork<'_>,
+) -> Result<Vec<Option<usize>>, Stop> {
     let count = grid.goal.len();
     let mut policy: Vec<Option<usize>> = vec![None; count];
     let mut done: Vec<bool> = grid.goal.clone();
     loop {
+        work.charge(0)?;
         let mut changed = false;
         for state in 0..count {
             if done[state] || !inside[state] {
@@ -358,7 +375,7 @@ fn proper_policy(grid: &Grid, inside: &[bool]) -> Vec<Option<usize>> {
             }
         }
         if !changed {
-            return policy;
+            return Ok(policy);
         }
     }
 }
@@ -370,7 +387,7 @@ fn evaluate(
     grid: &Grid,
     inside: &[bool],
     policy: &[Option<usize>],
-    work: &mut SolveWork<'_>,
+    work: &mut SearchWork<'_>,
 ) -> Result<Option<Vec<Option<Rational>>>, Stop> {
     let unknowns: Vec<usize> = (0..grid.goal.len())
         .filter(|state| inside[*state] && !grid.goal[*state])
@@ -457,14 +474,14 @@ fn climb(
     grid: &Grid,
     bound: &Bound,
     max_iterations: u64,
-    work: &mut SolveWork<'_>,
+    work: &mut SearchWork<'_>,
 ) -> Result<Option<Vec<Option<usize>>>, Stop> {
-    let inside = almost_sure(grid);
+    let inside = almost_sure(grid, work)?;
     if !inside[0] {
         return Ok(None);
     }
     let maximise = matches!(bound, Bound::AtMost(_));
-    let mut policy = proper_policy(grid, &inside);
+    let mut policy = proper_policy(grid, &inside, work)?;
     for _ in 0..=max_iterations {
         let Some(values) = evaluate(grid, &inside, &policy, work)? else {
             return Ok(None);
@@ -581,7 +598,7 @@ fn chain_of(grid: &Grid, policy: &[Option<usize>], value: Rational) -> Option<Ti
 fn value_of(
     grid: &Grid,
     policy: &[Option<usize>],
-    work: &mut SolveWork<'_>,
+    work: &mut SearchWork<'_>,
 ) -> Result<Option<Rational>, Stop> {
     let mut restricted: Vec<Option<usize>> = policy.to_vec();
     // States the policy never reaches have no move; drop them from the solve.
@@ -619,13 +636,13 @@ fn stopped(stop: Stop) -> Search {
 
 /// Search for a chain refuting the claim's bound.
 pub(super) fn search(query: &Query<'_, '_, '_>) -> Search {
-    let mut work = SolveWork {
+    let mut work = SearchWork {
         spent: 0,
         limit: query.limits.max_iterations,
         cancel: query.cancel,
     };
     for refinement in REFINEMENTS {
-        let grid = match query.explore(refinement) {
+        let grid = match query.explore(refinement, &mut work) {
             Ok(grid) => grid,
             Err(stop) => return stopped(stop),
         };
@@ -822,7 +839,7 @@ mod tests {
         let inside = vec![true, true];
         let policy = vec![Some(0), None];
         let cancel = Cancel::new();
-        let mut work = SolveWork {
+        let mut work = SearchWork {
             spent: 0,
             limit: 100,
             cancel: &cancel,
@@ -854,7 +871,7 @@ mod tests {
             moves: vec![vec![loop_move], Vec::new()],
         };
         let cancel = Cancel::new();
-        let mut work = SolveWork {
+        let mut work = SearchWork {
             spent: 0,
             limit: 1,
             cancel: &cancel,
@@ -886,7 +903,7 @@ mod tests {
         };
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
-        let mut work = SolveWork {
+        let mut work = SearchWork {
             spent: 0,
             limit: 100,
             cancel: &cancel,
