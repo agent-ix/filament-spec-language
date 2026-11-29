@@ -184,7 +184,9 @@ pub(super) struct Exploration<'r, 'a, 'v> {
 /// The run's working state.
 struct Walk {
     graph: ExploredStateGraph,
-    states: Vec<ModelSimState>,
+    /// Payloads exist only until their node is expanded. The graph keeps
+    /// canonical keys and parent edges for later counterexample replay.
+    states: Vec<Option<ModelSimState>>,
     queue: VecDeque<usize>,
     deadlock: Option<DeadlockEvent>,
     horizon_cut: bool,
@@ -271,7 +273,7 @@ impl Walk {
         self.graph.outgoing.push(Vec::new());
         self.graph.parent.push(parent);
         self.graph.root.push(root);
-        self.states.push(state);
+        self.states.push(Some(state));
         self.queue.push_back(node);
         node
     }
@@ -346,6 +348,9 @@ impl Exploration<'_, '_, '_> {
         if let Some(halt) = cancelled(self.cancel) {
             return Ok(Err(halt));
         }
+        let state = walk.states[at]
+            .take()
+            .ok_or_else(|| fault("a-state-is-expanded-at-most-once"))?;
         let mut keys = Vec::new();
         let mut predicates = Vec::new();
         for view in self.views.iter().flatten() {
@@ -356,10 +361,7 @@ impl Exploration<'_, '_, '_> {
                 }
             }
         }
-        let readings = match self
-            .system
-            .state_graph_predicates(&walk.states[at], &predicates)
-        {
+        let readings = match self.system.state_graph_predicates(&state, &predicates) {
             Ok(readings) => readings,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
@@ -375,7 +377,7 @@ impl Exploration<'_, '_, '_> {
             .collect();
         walk.graph.nodes[at].labels = labels;
         if let Some(name) = self.constraint {
-            match self.system.constraint_value(&walk.states[at], name) {
+            match self.system.constraint_value(&state, name) {
                 Ok(ConstraintValue::Holds) => {}
                 // FR-158 "Boundary states": stored and labelled, never
                 // expanded, and never a deadlock.
@@ -404,7 +406,7 @@ impl Exploration<'_, '_, '_> {
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
         }
-        let expansion = match self.system.successors(&walk.states[at]) {
+        let expansion = match self.system.successors(&state) {
             Ok(expansion) => expansion,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
@@ -432,7 +434,7 @@ impl Exploration<'_, '_, '_> {
         // FR-124: `terminal when` is read only where no transition is
         // enabled, which an undecided contract leaves unknown.
         let terminal = if expansion.successors.is_empty() && undefined.is_none() && !undecided {
-            match self.system.terminal_class(&walk.states[at], false) {
+            match self.system.terminal_class(&state, false) {
                 Ok(class) => Some(class),
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
@@ -493,7 +495,7 @@ impl Exploration<'_, '_, '_> {
                     .find(|(_, _, candidate, _, _)| candidate == transition)
                     .is_some_and(|(_, key, _, _, _)| !known.contains_key(key))
             };
-            match por.ample(&walk.states[at], &enabled, &fresh) {
+            match por.ample(&state, &enabled, &fresh) {
                 Ok(selected) => Some(selected),
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
