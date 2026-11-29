@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed checked-subject replay and EN-5 refutation integration.
 use crate::prob_world::{self, World};
+use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::source_value_support::source_color;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, Undefined, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -116,6 +117,11 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
     assert_eq!(wire["bound"]["comparison"], "less-or-equal");
     assert_eq!(wire["bound"]["type"], "probability");
     assert_eq!(wire["bound"].as_object().unwrap().len(), 3);
+    assert_valid(
+        &provider_definition("ProbabilisticBound"),
+        &wire["bound"],
+        "exact-path counterexample bound",
+    );
     assert_eq!(wire["bound"]["threshold"]["numerator"], "1");
     assert_eq!(wire["bound"]["threshold"]["denominator"], "2");
     assert_eq!(wire["evidence"]["type"], "path-set");

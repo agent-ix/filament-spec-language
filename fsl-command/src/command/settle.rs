@@ -105,6 +105,7 @@ pub(super) fn settle_call(
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
     })
 }
 
