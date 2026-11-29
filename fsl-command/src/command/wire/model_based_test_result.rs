@@ -160,7 +160,9 @@ pub enum Cause {
     },
 }
 
-/// The `where` of a value clause's `undefined-evaluation` cause.
+/// The `where` of a value clause's `undefined-evaluation` cause. The state
+/// model form (`position`, `state_key`, `locus`) is not written here, and the
+/// reader refuses that disposition over a state model (QSL-3670).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UndefinedWhere {
@@ -178,8 +180,7 @@ pub enum Defect {
     InvalidShrink,
 }
 
-/// The diagnostic of an `unsupported` record (FR-272), as FR-485 "Frame"
-/// states it for a frame item with no implementation binding.
+/// The diagnostic of an `unsupported` record (FR-272).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Diagnostic {
@@ -191,7 +192,7 @@ pub struct Diagnostic {
     pub detail: DiagnosticDetail,
 }
 
-/// The detail of the frame diagnostic.
+/// The detail of the diagnostic.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiagnosticDetail {
@@ -199,7 +200,7 @@ pub struct DiagnosticDetail {
     pub kind: String,
     /// The contract form.
     pub form: String,
-    /// The reason the form has no reading.
+    /// The reason the form is unsupported.
     pub reason: String,
 }
 
@@ -207,13 +208,23 @@ impl Diagnostic {
     /// FR-485 "Frame": the diagnostic of a frame item with no implementation
     /// binding.
     pub fn no_contract_level_reading() -> Self {
+        Self::operation_contract("frame", "no-contract-level-reading")
+    }
+
+    /// FR-485 "Clause": the diagnostic of a bound clause item whose
+    /// implementation cannot be run.
+    pub fn no_implementation_engine() -> Self {
+        Self::operation_contract("clause", "no-implementation-engine")
+    }
+
+    fn operation_contract(form: &str, reason: &str) -> Self {
         Self {
             code: "unsupported_projection".to_owned(),
             cause: "unsupported-requested-capability".to_owned(),
             detail: DiagnosticDetail {
                 kind: "operation-contract".to_owned(),
-                form: "frame".to_owned(),
-                reason: "no-contract-level-reading".to_owned(),
+                form: form.to_owned(),
+                reason: reason.to_owned(),
             },
         }
     }
@@ -476,11 +487,17 @@ impl<'de> Deserialize<'de> for TraceCounterexample {
         D: serde::Deserializer<'de>,
     {
         let document = serde_json::Value::deserialize(deserializer)?;
-        fsl_replay::replay_model_trace_document(
-            &document,
-            fsl_replay::TraceAlphabet::Model,
-            |_| Ok(true),
-        )
+        // The model-trace reader reads no `over` binding, which a state
+        // clause's test trace names by its typed reference.
+        let mut unbound = document.clone();
+        if let Some(over) = unbound.get_mut("over_binding") {
+            if over.get("type").and_then(serde_json::Value::as_str) == Some("reference") {
+                *over = serde_json::Value::Null;
+            }
+        }
+        fsl_replay::replay_model_trace_document(&unbound, fsl_replay::TraceAlphabet::Model, |_| {
+            Ok(true)
+        })
         .map_err(|refusal| serde::de::Error::custom(format!("counterexample: {refusal:?}")))?;
         Ok(Self(document))
     }
@@ -688,6 +705,11 @@ impl ModelBasedTestResultRecord {
         let undefined = self
             .retained
             .is_some_and(|retained| retained.disposition == Disposition::UndefinedEvaluation);
+        if undefined && state_model {
+            return Err(format!(
+                "`retained.disposition` `undefined-evaluation` is not read: {beside}"
+            ));
+        }
         present(
             "cause",
             self.cause.is_some(),

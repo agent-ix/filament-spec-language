@@ -2790,7 +2790,6 @@ fn ratio(world: &World) -> filament_exact::NodeKey {
 
 /// FSpec FR-485 "Clause": an unbound postcondition undefined at an applied
 /// step is refuted, its execution holding the post-state.
-#[trace("FSpec-TC-974", "FSpec-FR-485-AC-4")]
 #[test]
 fn an_undefined_postcondition_keeps_its_definedness_execution() {
     let mut world = kernel_counter_world(
@@ -2810,7 +2809,6 @@ fn an_undefined_postcondition_keeps_its_definedness_execution() {
 
 /// FSpec FR-485 "Clause": an undefined precondition is refuted, its execution
 /// holding no result and no post-state.
-#[trace("FSpec-TC-974", "FSpec-FR-485-AC-4")]
 #[test]
 fn an_undefined_precondition_keeps_its_definedness_execution() {
     let mut world = kernel_counter_world(
@@ -2844,12 +2842,25 @@ fn an_undefined_value_clause_names_its_locus_and_reason() {
             .clone()
     });
     assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
+    assert_eq!(
+        result.retained,
+        Some(fsl_eval::simulation::model::ModelBasedRetainedDisposition::UndefinedEvaluation)
+    );
+    // Case 0 is the refusal partition of `q`; case 1, `q` = 0, fails first.
+    assert_eq!(result.counts.generated, 2);
+    assert_eq!(result.counts.failing, 1);
+    let Some(ModelBasedCounterexample::ValueAssignment(values)) = &result.counterexample else {
+        panic!("a value assignment");
+    };
+    let [Value::Integer(q)] = values.as_slice() else {
+        panic!("one integer: {values:?}");
+    };
+    assert_eq!(q, &filament_exact::Integer::from(0_i64));
     let undefined = result.undefined.expect("where and why");
     assert_eq!(undefined.locus.origin().role().to_string(), "expression");
-    assert!(
-        format!("{:?}", undefined.cause).contains("DivisionByZero"),
-        "{:?}",
-        undefined.cause
+    assert_eq!(
+        undefined.cause,
+        fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
 }
 

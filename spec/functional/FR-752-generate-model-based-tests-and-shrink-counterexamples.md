@@ -50,8 +50,9 @@ obligation `definedness`, declared once as
 the contract checker; its state records carry the context object's fields and
 no population `set` field (QSL-3670). A `postcondition` of an operation with
 an implementation binding has no implementation outcome to read here, so the
-run is refused `unsupported_projection`/`unsupported-requested-capability`
-naming `clause`. A `model_based_test` plan step's `result` is the same
+record settles `unsupported` before any case, with the `diagnostic`
+`unsupported_projection`/`unsupported-requested-capability`, detail
+`{kind: operation-contract, form: clause, reason: no-implementation-engine}`. A `model_based_test` plan step's `result` is the same
 record.
 
 ## Entry
@@ -107,9 +108,7 @@ pub fn run_model_based_test(
   runs, and nothing else: the request-member refusals of FSpec FR-190
   "Refusals" (no clause, an unknown clause identity, a `max_cases` or
   `max_trace_length` of 0, and the `max_value_bits` refusals of "Value
-  domains"), each naming the member; a `postcondition` of an operation with
-  an implementation binding, `unsupported_projection`/
-  `unsupported-requested-capability` naming `clause`; a `max_trace_length` or `subject` that
+  domains"), each naming the member; a `max_trace_length` or `subject` that
   is `None` for a clause over a state model, `invalid_runtime_input`/
   `missing-member` naming the member, `max_trace_length` first, as FR-753
   refuses a missing plan input; a `subject` supplied for a value clause,
@@ -130,7 +129,8 @@ pub fn run_model_based_test(
   `tool-failure{defect: invalid-shrink}`, `incomplete` with the
   `limit-reached` cause of the limit or the cancellation that stopped the
   run (FSpec FR-461), `unsupported` for a `frame` clause with no
-  contract-level reading, `inconclusive` with `no-evaluated-case`, `tested`
+  contract-level reading or a bound `postcondition` with no implementation
+  engine, `inconclusive` with `no-evaluated-case`, `tested`
   and `refuted`. A stop inside native evaluation, expansion, replay or
   shrinking is therefore a settlement of the record, so a caller never has
   to map an error to a settlement.

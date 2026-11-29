@@ -372,6 +372,9 @@ pub enum ModelBasedTestCause {
     },
     /// A frame clause needs an implementation binding to have a contract reading.
     NoContractLevelReading,
+    /// A bound postcondition needs an implementation engine this runner does
+    /// not have.
+    NoImplementationEngine,
 }
 
 /// Closed native-oracle failures named by the model-based testing contract.
@@ -748,11 +751,22 @@ fn run_selected_clause(
         return Err(cancelled());
     }
     if bound_postcondition(package, &system, identity) {
-        return Err(ModelBasedTestRefusal {
-            member: "clause",
-            code: "unsupported_projection",
-            cause: "unsupported-requested-capability",
-        });
+        let Some(name) = clause_name(&system, identity) else {
+            return Err(refuse("clause", "unknown-member"));
+        };
+        let max_trace_length = usize::try_from(max_trace_length.unwrap_or(1))
+            .map_err(|_| refuse("max_trace_length", "invalid-value"))?;
+        return Ok(caseless_record(
+            ModelBasedRunLimits::for_run(&system, request.position_limit, request.exploration),
+            name,
+            &request.profile,
+            request.seed,
+            request.max_cases,
+            max_trace_length,
+            request.max_value_bits,
+            ModelBasedTestEvidence::Unsupported,
+            ModelBasedTestCause::NoImplementationEngine,
+        ));
     }
     let result = run_model_based_test_with_system_and_admission(
         &system,
@@ -774,8 +788,8 @@ fn run_selected_clause(
 
 /// Whether `clause` is a `postcondition` of an operation with an FSpec
 /// FR-353 implementation binding. Its goal reads the implementation's
-/// outcomes, which this runner cannot produce, so it is not tested against
-/// the contract relation.
+/// outcomes, which this runner cannot produce, so it settles `unsupported`
+/// and is not tested against the contract relation.
 fn bound_postcondition(
     package: &fsl_package::CheckedPackage,
     system: &ModelSystem<'_>,
@@ -1531,8 +1545,53 @@ fn limit_record(
             )])
         },
     });
+    let cause = ModelBasedTestCause::LimitReached {
+        limit: reached,
+        value: limit,
+        setting: match reached {
+            ExpansionLimit::EvaluationMeter(kind) => format!("accounting.{}", kind.as_str()),
+            ExpansionLimit::MaxCandidates => Setting::ExpansionMaxCandidates.name().to_owned(),
+        },
+    };
+    let mut record = caseless_record(
+        limits,
+        clause,
+        sampler,
+        seed,
+        max_cases,
+        max_trace_length,
+        max_value_bits,
+        ModelBasedTestEvidence::Incomplete,
+        cause,
+    );
+    record.state_model = model.is_some();
+    record.provenance.size_bounded = model
+        .map(|system| model_size_bounded_roots(system, max_value_bits))
+        .unwrap_or_default();
+    record.operations = operations;
+    record.coverage = coverage;
+    record
+}
+
+/// A record that settles with no case: zero counts, empty arrays and no
+/// coverage exploration. It is a state model's.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the existing internal run inputs"
+)]
+fn caseless_record(
+    limits: ModelBasedRunLimits,
+    clause: String,
+    sampler: &DefinitionRef,
+    seed: u64,
+    max_cases: u64,
+    max_trace_length: usize,
+    max_value_bits: Option<u64>,
+    result: ModelBasedTestEvidence,
+    cause: ModelBasedTestCause,
+) -> ModelBasedTestResult {
     ModelBasedTestResult {
-        state_model: model.is_some(),
+        state_model: true,
         assignment: None,
         clause_node: None,
         retained: None,
@@ -1552,24 +1611,15 @@ fn limit_record(
         partitions: Vec::new(),
         provenance: ModelBasedProvenance {
             max_value_bits,
-            size_bounded: model
-                .map(|system| model_size_bounded_roots(system, max_value_bits))
-                .unwrap_or_default(),
+            size_bounded: Vec::new(),
             value_bound_cuts: ModelBasedValueBoundCuts::default(),
             cases: Vec::new(),
         },
-        operations,
-        coverage,
-        result: ModelBasedTestEvidence::Incomplete,
-        evidence: ModelBasedTestEvidence::Incomplete,
-        cause: Some(ModelBasedTestCause::LimitReached {
-            limit: reached,
-            value: limit,
-            setting: match reached {
-                ExpansionLimit::EvaluationMeter(kind) => format!("accounting.{}", kind.as_str()),
-                ExpansionLimit::MaxCandidates => Setting::ExpansionMaxCandidates.name().to_owned(),
-            },
-        }),
+        operations: None,
+        coverage: None,
+        result,
+        evidence: result,
+        cause: Some(cause),
         counterexample: None,
     }
 }
@@ -3661,8 +3711,18 @@ fn tool_failure_record(
     let (reachability, _) = operation_reachability(system, max_trace_length, reachability_limits)?;
     let operation_coverage = model_operation_coverage(&declared, &[], &reachability)
         .ok_or(ModelBasedTestError::Coverage)?;
-    let value_bound_cuts = system.value_bound_cuts();
-    let first_cut = first_value_bound_cut(system, max_trace_length, reachability_limits, None)?;
+    let mut value_bound_cuts = system.value_bound_cuts();
+    // No case is recorded to sample again, so a cut whose first prefix the
+    // exploration limits hide is not counted, and the failure still settles.
+    let first_cut = match first_value_bound_cut(system, max_trace_length, reachability_limits, None)
+    {
+        Ok(first) => first,
+        Err(ModelBasedTestError::Coverage) => {
+            value_bound_cuts.clear();
+            None
+        }
+        Err(error) => return Err(error),
+    };
     let evidence = ModelBasedTestEvidence::Failed;
     Ok(ModelBasedTestResult {
         state_model: true,

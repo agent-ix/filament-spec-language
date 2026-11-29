@@ -47,7 +47,6 @@ use fsl_semantics::check::{
     AbstractionKey, Capability, CheckedAbstractionRelation, CheckedRefinement, OperationKey,
 };
 use fsl_semantics::model::state::ModelState;
-use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::refinement::{
@@ -812,6 +811,20 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         }))
     }
 
+    /// `state` as its FR-120 state key.
+    fn state_key_document(
+        &self,
+        state: &ModelState,
+    ) -> Result<serde_json::Value, crate::CounterexampleWireError> {
+        use crate::CounterexampleWireError::Unspelled;
+        let (_, key) = self
+            .concrete
+            .state_key_of(state)
+            .map_err(|_| Unspelled("contract state"))?;
+        serde_json::to_value(crate::shared_wire::StateLocus::from(&key))
+            .map_err(|_| Unspelled("contract state"))
+    }
+
     /// [`Self::document`] as JSON.
     ///
     /// # Errors
@@ -827,13 +840,18 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
 
     /// `counterexample` as its FSpec FR-485 document: each state the FR-181
     /// typed `record` of the context object, each argument beside its
-    /// parameter's declaration identity.
+    /// parameter's declaration identity. The document is unbound-only: it
+    /// has no `concrete` member.
+    ///
+    /// An execution with no receiver over a state that does not hold exactly
+    /// one object names no context object. FSpec does not say which record
+    /// that is, so the state is written as its FR-120 state key, as before,
+    /// and the violation stays refuted (QSL-3670).
     ///
     /// # Errors
     ///
-    /// [`crate::CounterexampleWireError::Unspelled`] when a state names no one
-    /// context object, or a node, state or value has no encoding.
-    #[implements("FSpec-FR-485-AC-10")]
+    /// [`crate::CounterexampleWireError::Unspelled`] when a node, state or
+    /// value has no encoding, or a receiver names no object of a state.
     pub fn document(
         &self,
         counterexample: &ContractCounterexample,
@@ -854,9 +872,12 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             .iter()
             .map(|execution| {
                 let state = |state: &ModelState| {
-                    self.concrete
-                        .contract_state_record(state, execution.subject.as_ref())
-                        .ok_or(Unspelled("contract state"))
+                    let subject = execution.subject.as_ref();
+                    match self.concrete.contract_state_record(state, subject) {
+                        Some(record) => Ok(record),
+                        None if subject.is_none() => self.state_key_document(state),
+                        None => Err(Unspelled("contract state")),
+                    }
                 };
                 let parameters = self.parameters(execution)?;
                 if parameters.len() != execution.arguments.len() {

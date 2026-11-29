@@ -605,6 +605,36 @@ mod simulation {
         assert!(counterexample.executions[0].operation.is_none());
     }
 
+    /// An initial state of two counters names no one context record: the
+    /// violation is still refuted, its state written as a state key
+    /// (QSL-3670).
+    #[trace("FSpec-TC-974", "FSpec-FR-485-AC-9")]
+    #[test]
+    fn a_two_object_initial_state_that_maps_to_no_abstract_state_is_refuted_not_failed() {
+        let world = Cas::with_keys(
+            Variant {
+                concrete_value: 1,
+                ..Variant::CAS
+            },
+            &cas_refines_counter(),
+            &["c0", "c1"],
+        );
+        let record = run(&world, &item(&world, None));
+        assert_eq!(
+            refuted(&record).obligation,
+            ContractObligation::SimulationInitial
+        );
+        let (_, counterexamples) =
+            fsl_analyze::analyze::split_records(vec![record], world.package());
+        let [found] = counterexamples.as_slice() else {
+            panic!("one refuted item");
+        };
+        let wire = found.wire.as_ref().expect("the violation is spelled");
+        let state = &wire["executions"][0]["pre_state"];
+        assert!(state.is_object(), "{state}");
+        assert_ne!(state["type"], "record", "{state}");
+    }
+
     #[trace("FSpec-TC-974", "FSpec-FR-485-AC-9")]
     #[test]
     fn a_compare_and_set_commit_simulates_inc_from_every_declared_pre_state() {

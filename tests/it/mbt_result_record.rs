@@ -318,7 +318,7 @@ const POST: &str = "post Never using v on Config::ConfigVersion::attemptUpdate {
 /// `postcondition` is that the clause is defined, so a defined clause that is
 /// false at every step passes.
 #[test]
-#[trace("FSpec-TC-1600", "FSpec-FR-485-AC-4")]
+#[trace("FSpec-TC-1600")]
 fn a_defined_false_postcondition_with_no_binding_is_tested() {
     let (code, value) = model_based_run_of(POST, "Never");
     assert_eq!(code, 0, "{value}");
@@ -326,10 +326,11 @@ fn a_defined_false_postcondition_with_no_binding_is_tested() {
 }
 
 /// A `postcondition` whose operation has an implementation binding needs the
-/// implementation's outcomes, which this runner cannot produce: it is refused
-/// and never `tested` against the contract relation.
+/// implementation's outcomes, which this runner cannot produce: it settles
+/// `unsupported` and is never `tested` against the contract relation.
 #[test]
-fn a_bound_postcondition_is_refused() {
+#[trace("FSpec-TC-1600")]
+fn a_bound_postcondition_is_unsupported() {
     let clauses = format!(
         "{POST}abstraction A using v {{\n\
          type Config::ConfigVersion to \"store::Version\" {{ versionNumber to \"number\"; }};\n\
@@ -339,11 +340,20 @@ fn a_bound_postcondition_is_refused() {
     );
     let (code, value) = model_based_run_of(&clauses, "Never");
     assert_eq!(code, 21, "{value}");
-    assert_eq!(value["code"], "unsupported_projection", "{value}");
+    let record = &value["model_based_test"];
+    assert_eq!(record["result"], "unsupported", "{value}");
     assert_eq!(
-        value["cause"], "unsupported-requested-capability",
+        record["diagnostic"],
+        json!({"code": "unsupported_projection",
+            "cause": "unsupported-requested-capability",
+            "detail": {"kind": "operation-contract", "form": "clause",
+                "reason": "no-implementation-engine"}}),
         "{value}"
     );
+    assert_eq!(record.get("cause"), None, "{value}");
+    assert_eq!(record["cases"]["generated"], 0, "{value}");
+    assert_eq!(record["operations"], Value::Null, "{value}");
+    assert_eq!(read_edited(&value, &|_| ()), None);
 }
 
 /// Read `value` with `edit` applied to its record; the refusal's text, or
@@ -380,13 +390,25 @@ fn the_strict_reader_requires_the_undefined_evaluation_cause() {
     let refused = read_edited(&value, &|r| r["cause"] = cause.clone())
         .expect("a cause beside another disposition is refused");
     assert!(refused.contains("cause"), "{refused}");
+    // The state model form of `where` is not read.
+    let (_, state) = model_based_run_of(
+        "invariant Never using v on Config::ConfigVersion at current { false }\n",
+        "Never",
+    );
+    assert_eq!(read_edited(&state, &|_| ()), None, "{state}");
+    let refused = read_edited(&state, &|r| {
+        undefined(r);
+        r["cause"] = cause.clone();
+    })
+    .expect("the disposition over a state model is refused");
+    assert!(refused.contains("retained.disposition"), "{refused}");
 }
 
 /// FSpec FR-485 "Counterexample": the reader decodes the shared
 /// `contract-counterexample` document, refusing a missing nullable member, an
 /// unknown member and an obligation outside the document's.
 #[test]
-#[trace("FSpec-TC-974", "FSpec-FR-485-AC-10")]
+#[trace("FSpec-TC-974")]
 fn the_strict_reader_decodes_the_shared_contract_counterexample() {
     let (_, value) = model_based_run_of(
         "invariant Never using v on Config::ConfigVersion at current { false }\n",
@@ -481,6 +503,11 @@ fn the_strict_reader_refuses_a_number_length_and_a_foreign_counterexample_form()
         "invariant Never using v on Config::ConfigVersion at current { false }\n",
         "Never",
     );
+    // The unedited trace record, with its `over` binding, is read.
+    assert_eq!(read_edited(&trace, &|_| ()), None, "{trace}");
+    refused(&trace, "counterexample", &|r| {
+        r["counterexample"]["over_binding"] = json!("c1")
+    });
     let foreign_trace = trace["model_based_test"]["counterexample"].clone();
     refused(&assignments, "counterexample", &|r| {
         r["counterexample"] = foreign_trace.clone()

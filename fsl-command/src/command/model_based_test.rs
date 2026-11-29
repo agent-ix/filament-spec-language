@@ -211,7 +211,6 @@ fn partition_record(
 /// FSpec FR-485 "Counterexample": the `contract-counterexample` of a refuted
 /// operation contract clause with no implementation binding, so its
 /// obligation is `definedness` and `bound` is false.
-#[implements("FSpec-FR-485-AC-10")]
 fn contract_counterexample_record(
     result: &fsl_eval::simulation::model::ModelBasedTestResult,
     contract: &fsl_eval::simulation::model::ModelBasedContractEvidence,
@@ -381,7 +380,8 @@ fn cause_record(
                 ModelBasedTestDefect::InvalidShrink => Defect::InvalidShrink,
             },
         },
-        ModelBasedTestCause::NoContractLevelReading => return None,
+        ModelBasedTestCause::NoContractLevelReading
+        | ModelBasedTestCause::NoImplementationEngine => return None,
     })
 }
 
@@ -412,11 +412,15 @@ pub(super) fn result_record(
     })?;
     let skipped = |reason| result.checks.skipped.get(&reason).copied().unwrap_or(0);
     let state_model = result.state_model;
-    let diagnostic = matches!(
-        result.cause,
-        Some(fsl_eval::simulation::model::ModelBasedTestCause::NoContractLevelReading)
-    )
-    .then(Diagnostic::no_contract_level_reading);
+    let diagnostic = match result.cause {
+        Some(fsl_eval::simulation::model::ModelBasedTestCause::NoContractLevelReading) => {
+            Some(Diagnostic::no_contract_level_reading())
+        }
+        Some(fsl_eval::simulation::model::ModelBasedTestCause::NoImplementationEngine) => {
+            Some(Diagnostic::no_implementation_engine())
+        }
+        _ => None,
+    };
     Ok(wire::ModelBasedTestResultRecord {
         package: package.to_owned(),
         clause: NodeId(clause),
@@ -795,4 +799,37 @@ pub(super) fn prepare(
             sources,
         },
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::undefined_cause_record;
+    use filament_exact::{NodeKey, Origin, PathSegment, Role, Undefined};
+    use fsl_eval::simulation::model::ModelBasedUndefined;
+    use fsl_eval::temporal::UndefinedCause;
+    use fsl_foundation::source::provenance::OccurrenceKey;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// FSpec FR-190-AC-31 (the writer's half): the cause of an undefined
+    /// value clause is `where.locus`, the undefined expression's occurrence,
+    /// and the catalogued reason.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-31")]
+    #[test]
+    fn a_division_by_zero_is_written_as_the_undefined_evaluation_cause() {
+        let node =
+            NodeKey::new("test", vec![PathSegment::Text("Recip".to_owned())], 0).expect("a node");
+        let written = serde_json::to_value(undefined_cause_record(&ModelBasedUndefined {
+            locus: OccurrenceKey::new(node.clone(), Origin::new(Role::new("expression"), 2)),
+            cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+        }))
+        .expect("a cause is JSON");
+        let node = serde_json::to_value(fsl_foundation::node_wire::NodeId(node)).expect("a NodeId");
+        assert_eq!(
+            written,
+            json!({"type": "undefined-evaluation", "cause": "division-by-zero",
+                "where": {"locus": {"node": node,
+                    "occurrence": {"role": "expression", "ordinal": 2}}}})
+        );
+    }
 }
