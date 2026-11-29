@@ -3,8 +3,9 @@
 //! through the checked-package/v2 correspondence node.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedSemanticNodeV2,
-    CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm, LiteralKind,
+    CheckedCompactModelCorrespondenceMember, CheckedNodeId, CheckedOccurrence,
+    CheckedOccurrenceRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion,
+    CheckedTerm, LiteralKind,
 };
 use filament_exact::{EffectiveId, PathSegment};
 use fsl_foundation::source::provenance::SourceRegion;
@@ -102,7 +103,7 @@ pub(super) fn append<'a>(
                     LiteralKind::Text => 1,
                     _ => return Err(EmitRefusal::SourceMapInvariant),
                 };
-                section.push(&CompactMember { type_ref, value })
+                section.push(&CheckedCompactModelCorrespondenceMember { type_ref, value })
             })
         })?;
         let key = fsl_semantics::check::structural_node_key(
@@ -238,26 +239,6 @@ fn visit_original_pair<E>(
     visit(LiteralKind::Text, node)
 }
 
-struct CompactMember<'a> {
-    type_ref: u32,
-    value: &'a str,
-}
-
-impl Encode for CompactMember<'_> {
-    fn encode_into<S: Sink + ?Sized>(
-        &self,
-        writer: &mut Writer<'_, S>,
-    ) -> Result<(), quire_canonical::Error> {
-        writer.begin_object()?;
-        writer.name("type_ref")?;
-        writer.integer(i128::from(self.type_ref))?;
-        writer.name("value")?;
-        writer.string(self.value)?;
-        writer.end_object()?;
-        Ok(())
-    }
-}
-
 pub(super) enum StreamingBody<'a> {
     Typed(CheckedTerm),
     Correspondence {
@@ -309,6 +290,7 @@ pub(super) fn streaming_body<'a>(
 }
 
 impl Encode for StreamingBody<'_> {
+    #[implements("FSpec-FR-322-AC-553")]
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
@@ -338,7 +320,7 @@ impl Encode for StreamingBody<'_> {
                         .ok_or(quire_canonical::Error::Internal {
                             invariant: "model correspondence literal type is absent from its table",
                         })?;
-                    CompactMember { type_ref, value }.encode_into(writer)
+                    CheckedCompactModelCorrespondenceMember { type_ref, value }.encode_into(writer)
                 })?;
                 writer.end_array()?;
                 writer.end_object()?;
