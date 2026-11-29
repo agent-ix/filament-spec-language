@@ -885,6 +885,22 @@ pub(super) fn claim_expressions(form: &ProbabilisticForm) -> Vec<&ExpressionForm
     expressions
 }
 
+/// The threshold expressions of a claim's measures: a bound the measure is
+/// compared with, never a predicate or guard.
+fn claim_thresholds(form: &ProbabilisticForm) -> Vec<&ExpressionForm> {
+    match &form.body {
+        ProbabilisticBody::Probability {
+            event: EventForm::Compare { threshold, .. },
+            ..
+        }
+        | ProbabilisticBody::Quantile { threshold, .. }
+        | ProbabilisticBody::ExpectedUntil { threshold, .. } => vec![threshold],
+        ProbabilisticBody::Probability { .. }
+        | ProbabilisticBody::MeanOfFraction { .. }
+        | ProbabilisticBody::LongRunFraction { .. } => Vec::new(),
+    }
+}
+
 /// Every exact value a claim states -- its threshold or level, then each
 /// confidence item -- in the order a site names them.
 pub(super) fn claim_exact_values(form: &ProbabilisticForm) -> Vec<&ExactValueForm> {
@@ -1232,30 +1248,50 @@ impl Pass<'_, '_> {
             .ok()
             .and_then(|value_type| Some((parameter.name.name.clone(), object_of(&value_type)?)));
         }
-        claim.expressions.iter().find_map(|expression| {
-            let own = guard
-                .is_some_and(|guard| std::ptr::eq(guard, *expression))
-                .then_some(guard_binder.as_ref())
-                .flatten();
-            binders.iter().chain(own).find_map(|(binder, object)| {
-                let span = super::super::timed_model::first_clock_read_of_binder(
-                    expression,
-                    binder,
-                    model,
-                    self.input.models,
-                    self.input.clock_reading,
-                    self.input.scope,
-                    object,
-                )?;
-                Some(SemanticCheckRefusal {
-                    location: claim.location(expression).ok()?,
-                    cause: Box::new(CheckCause::TimedNotChecked {
-                        construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
-                        span,
-                    }),
-                })
+        // Without an `over` binder a claim reads objects only through a
+        // population binder (`exists d in M::calls: d.x >= 2 ms`), which the
+        // detector reads against any object type of the model.
+        let population = model
+            .named_populations()
+            .find_map(|population| population.members.first().cloned());
+        let thresholds = claim_thresholds(claim.form);
+        claim
+            .expressions
+            .iter()
+            .filter(|expression| {
+                !thresholds
+                    .iter()
+                    .any(|threshold| std::ptr::eq(*threshold, **expression))
             })
-        })
+            .find_map(|expression| {
+                let own = guard
+                    .is_some_and(|guard| std::ptr::eq(guard, *expression))
+                    .then_some(guard_binder.as_ref())
+                    .flatten();
+                let read = |binder: Option<&str>, object: &EffectiveId| {
+                    let span = super::super::timed_model::first_clock_read_of_binder(
+                        expression,
+                        binder,
+                        model,
+                        self.input.models,
+                        self.input.clock_reading,
+                        self.input.scope,
+                        object,
+                    )?;
+                    Some(SemanticCheckRefusal {
+                        location: claim.location(expression).ok()?,
+                        cause: Box::new(CheckCause::TimedNotChecked {
+                            construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
+                            span,
+                        }),
+                    })
+                };
+                binders
+                    .iter()
+                    .chain(own)
+                    .find_map(|(binder, object)| read(Some(binder), object))
+                    .or_else(|| read(None, population.as_ref()?))
+            })
     }
 
     /// Resolve and type an `on each` trigger and its optional Boolean guard.

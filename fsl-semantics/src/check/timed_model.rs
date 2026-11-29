@@ -2797,19 +2797,22 @@ pub(crate) fn first_clock_read(
     Located::of(form, &clocks, context)?.first(form.expression.root_id())
 }
 
-/// [`first_clock_read`] for a claim expression whose object is the `over`
-/// binder `binder`, not `self`: each free occurrence of the binder reads as
+/// [`first_clock_read`] for a claim expression whose object is the binder
+/// `binder` (the claim's `over` or `on each` binder), not `self`: each free occurrence of the binder reads as
 /// `self` (FSpec FR-420 "Windows on an idle tail" names the claim predicates
 /// and guards that read a clock).
 pub(crate) fn first_clock_read_of_binder(
     form: &ExpressionForm,
-    binder: &str,
+    binder: Option<&str>,
     model: &AdmittedModel,
     models: &[AdmittedModel],
     clock_reading: &[super::assemble::ClockReadingDeclaration],
     scope: &super::check::Scope,
     context: &EffectiveId,
 ) -> Option<Span> {
+    let Some(binder) = binder else {
+        return first_clock_read(form, model, models, clock_reading, scope, context);
+    };
     let names = BTreeSet::from([binder]);
     let root = form.expression.root_id();
     let leaves: BTreeMap<ExprId, ExprNode> =

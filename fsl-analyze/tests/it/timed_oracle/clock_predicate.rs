@@ -83,6 +83,14 @@ fn claim_on(on: &str, form: &str) -> String {
     )
 }
 
+/// [`claim_on`] with no `over` binder.
+fn claim_free(form: &str) -> String {
+    format!(
+        "probabilistic Clk using ev on M under W on origin \
+         with alpha 0.1, beta 0.1, indifference 0.005 {{ {form} }}\n"
+    )
+}
+
 /// The guard test: no checked claim reads a clock in a predicate. A claim
 /// whose `A`, `B`, predicate or `when` guard reads a clock is refused at the
 /// check, so it cannot reach the sampler's window start, which reads
@@ -120,6 +128,40 @@ fn a_clock_reading_claim_never_reaches_the_sampler() {
             "{on} {form}: {refusals:?}"
         );
     }
+    // A claim with no `over` binder reads objects through a population.
+    for form in [
+        "probability >= 0.5 [elapsed from holds(exists(d in M::calls: d.x >= 2 ms)) \
+         until holds(exists(d in M::calls: d.phase = 1)) within 2 ms <= 1 ms]",
+        "mean of (fraction holds(forall(d in M::calls: d.x >= 2 ms)) over [0, 4 ms]) <= 0.25",
+    ] {
+        let refusals = timed_world::try_refusals(&document(), PROFILES, &body(&claim_free(form)))
+            .expect_err("the clock-reading claim must be refused, not checked");
+        assert!(
+            refusals.iter().any(is_clock_predicate_refusal),
+            "{form}: {refusals:?}"
+        );
+    }
+}
+
+/// A clock in a measure's threshold is no predicate or guard. A threshold is
+/// checked with no binder in scope, so `c.x` there is an unbound name, as it
+/// was before this refusal existed; it is not a clock-reading predicate.
+#[trace("TC-709")]
+#[test]
+fn a_clock_in_a_threshold_is_not_a_clock_reading_predicate() {
+    let claim = claim_on(
+        "on origin",
+        "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.phase = 1) \
+         within 2 ms <= c.x]",
+    );
+    let refusals = timed_world::refusals(&document(), PROFILES, &body(&claim));
+    assert!(
+        matches!(
+            refusals.as_slice(),
+            [refusal] if matches!(refusal.cause.as_ref(), CheckCause::MissingName(name) if name == "c")
+        ),
+        "{refusals:?}"
+    );
 }
 
 /// The refusal is at the read: its span is the text `c.x`, not the start of
