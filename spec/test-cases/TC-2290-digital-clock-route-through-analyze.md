@@ -16,7 +16,7 @@ Verify the caller-selected digital-clock route: it decides a closed subject
 and closed claim on EN-1 over the integer-clock reading with basis
 `exhaustive`, and refuses a strict constraint or interval and a claim that
 is not digitisable.
-Scope: FR-632-AC-4, FR-243-AC-4, FR-243-AC-5, FR-243-AC-7.
+Scope: FR-632-AC-4, FR-243-AC-4, FR-243-AC-5, FR-243-AC-7, FR-243-AC-10.
 
 ### Two-step subject
 
