@@ -91,13 +91,7 @@ fn assert_item_round_trip(settled: &SettledRun, item_index: usize) {
     assert_eq!(read_back.items()[item_index], settled.items[item_index]);
 }
 
-#[trace(
-    "FR-314-AC-23",
-    "TC-774",
-    "TC-1642",
-    "FR-290-AC-16",
-    "FR-621-AC-29"
-)]
+#[trace("FR-314-AC-23", "TC-774", "TC-1642", "FR-290-AC-16", "FR-621-AC-29")]
 #[test]
 fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let world = world(CONTRACT, &[("c", 0)]);

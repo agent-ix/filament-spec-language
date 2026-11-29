@@ -205,7 +205,7 @@ impl TerminalRecord {
             }
         };
         if matches!(
-            self.value,
+            &self.value,
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
         ) {
             if check.verdict != CrossCheckVerdict::Proved {
