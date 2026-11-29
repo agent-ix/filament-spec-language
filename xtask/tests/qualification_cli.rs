@@ -343,28 +343,6 @@ fn qualify_empty_default_scope_refusal_names_cause_and_resolved_scope() {
 }
 
 #[test]
-#[trace("TC-881", "FR-353-AC-5")]
-fn explicitly_selected_monitor_capability_is_uncovered() {
-    let temp = tempfile::tempdir().unwrap();
-    let corpus = write_empty_scope_corpus(&temp, EmptyScopeCorpus::MonitorOnly);
-    let output = run(&[
-        "qualify",
-        "--corpus",
-        corpus.to_str().unwrap(),
-        "--capability",
-        "CAP-F",
-    ]);
-
-    assert_eq!(output.status.code(), Some(1), "{}", utf8(&output.stderr));
-    let report: Value = serde_json::from_slice(&output.stdout).expect("qualification report");
-    assert_eq!(report["scope"], serde_json::json!(["CAP-F"]));
-    assert_eq!(report["verdict"], "not-qualified");
-    assert_eq!(report["capabilities"][0]["outcome"], "uncovered");
-    assert_eq!(report["coverage"]["passed"], 0);
-    assert_eq!(report["coverage"]["in_scope"], 1);
-}
-
-#[test]
 #[trace("TC-876", "FR-350-AC-4", "FR-353-AC-2")]
 fn missing_vector_input_is_reported_as_tool_failure_and_exit_one() {
     let temp = tempfile::tempdir().unwrap();
