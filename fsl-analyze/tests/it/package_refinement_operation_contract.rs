@@ -133,6 +133,18 @@ fn refinement_request_with_model_edit(
         }
     }
     let mut request = request_members(Some(items));
+    let concrete_initial = world.concrete_initial();
+    request["subject"] = json!({
+        "initial_states": [{
+            "authority": concrete_initial.authority.clone(),
+            "identity": concrete_initial.identity.clone()
+        }],
+        "universes": [{
+            "authority": concrete_initial.authority.clone(),
+            "identity": concrete_initial.identity.clone()
+        }],
+        "proof_bounds": []
+    });
     request["models"] = Value::Array(model_files);
 
     let snapshots: Vec<Value> = snapshot_provision
