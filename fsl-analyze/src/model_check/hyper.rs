@@ -2655,11 +2655,12 @@ impl<'a> Run<'_, 'a> {
     /// none (a co-safety body, `eventually p`) accepts every run that has no
     /// bad prefix: the states the automaton still has a run in, so the
     /// `Dead` states the product keeps for UE-1 accept nothing.
+    #[implements("FR-126-AC-27")]
     fn accepting(&self, run: &Explored<'_, '_>, base: &Graph) -> Result<Graph, ModelCheckRefusal> {
         let mut graph = base.clone();
-        let automaton = run.product.automaton();
+        let acceptance_set_count = run.product.automaton().acceptance_set_count();
         let vertices: Vec<Vertex> = graph.vertices().collect();
-        if automaton.acceptance_set_count() == 0 {
+        if acceptance_set_count == 0 {
             let mut live = Vec::new();
             for (index, _) in run.graph.states().iter().enumerate() {
                 if matches!(
@@ -2678,12 +2679,19 @@ impl<'a> Run<'_, 'a> {
                 .add_acceptance_set(live)
                 .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
         }
-        for set in 0..automaton.acceptance_set_count() {
+        for set in 0..acceptance_set_count {
             let mut members = Vec::new();
             for (index, _) in run.graph.states().iter().enumerate() {
-                if matches!(&run.state_at(ProductStateId(index))?.property,
-                    Property::After(at) if automaton.is_accepting_in(set, *at))
-                {
+                let state = run.state_at(ProductStateId(index))?;
+                let is_accepting = match &state.property {
+                    Property::After(at) => run.product.automaton().is_accepting_in(set, *at),
+                    Property::Dead
+                    | Property::Undefined { .. }
+                    | Property::Witnesses(_)
+                    | Property::Rejected
+                    | Property::MatchUndefined { .. } => false,
+                };
+                if is_accepting {
                     members.push(
                         vertices
                             .get(index)
