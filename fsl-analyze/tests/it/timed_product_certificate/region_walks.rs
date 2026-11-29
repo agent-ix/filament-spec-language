@@ -47,6 +47,76 @@ fn strict_two_clock_subject(claims: &str) -> World {
     )
 }
 
+fn time_lock_outcomes(invariant: &str) -> [String; 2] {
+    let claims = [("Early", "0 ms, 2 ms"), ("Later", "2 ms, 3 ms")]
+        .map(|(name, window)| {
+            format!(
+                "probabilistic {name} using ev on M over (c: M::Call) under every scheduler \
+                 on origin {{ probability >= 0.5 [ always[{window}] holds(not c.late) ] }}\n"
+            )
+        })
+        .concat();
+    let body = format!(
+        "{}\
+         pre Step using v on M::Call::step {{ self.late and not self.late }}\n\
+         post Stepped using v on M::Call::step {{ self.late = true }}\n\
+         time invariant Stop when {{ true }} {{ {invariant} }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[("step", &["late"])]),
+        PROFILES,
+        &body,
+    );
+    ["Early", "Later"].map(|claim| outcome(&settle(&world, claim)))
+}
+
+/// Both intervals read the terminal stutter as true when time is locked.
+#[trace("FR-924-AC-5")]
+#[test]
+fn always_at_a_time_lock_settles_proved_on_digital_and_region_routes() {
+    let observed = ["self.x <= 1 ms", "self.x < 1 ms"].map(time_lock_outcomes);
+    assert_eq!(
+        observed,
+        [
+            ["proved 1/1".to_owned(), "proved 1/1".to_owned()],
+            ["proved 1/1".to_owned(), "proved 1/1".to_owned()],
+        ],
+        "digital and region time-locks read both bounded Always windows as true",
+    );
+}
+
+/// The region route computes the dense infimum and supremum on the two-clock
+/// strict subject, including claims on both sides of those values.
+#[trace("TC-2491", "FR-922-AC-5")]
+#[test]
+fn expected_elapsed_over_two_clock_regions() {
+    let claims = [
+        ("High", "<= 5 ms"),
+        ("Low", ">= 0.1 ms"),
+        ("Under", "<= 1.5 ms"),
+    ]
+    .map(|(name, bound)| {
+        format!(
+            "probabilistic {name} using inf on M over (c: M::Call) under every scheduler \
+                 on origin {{ expected elapsed until holds(c.late) {bound} }}\n"
+        )
+    })
+    .concat();
+    let world = strict_two_clock_subject(&claims);
+    let observed = ["High", "Low", "Under"].map(|claim| outcome(&settle(&world, claim)));
+    assert_eq!(
+        observed,
+        [
+            "proved 1/1".to_owned(),
+            "proved 1/1".to_owned(),
+            "refuted".to_owned(),
+        ],
+        "expected elapsed values have infimum 1 ms and supremum 2 ms",
+    );
+}
+
 /// On every strict two-clock behavior `late` is reached in (1, 2) ms and
 /// remains true; the nested region minimum is therefore exactly one.
 #[trace("TC-2491", "FR-922-AC-4")]
