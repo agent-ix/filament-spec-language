@@ -781,7 +781,15 @@ struct EnabledDraw<'local> {
     random: Vec<Value>,
     probability: Rational,
     rewards: Vec<(Identifier, Value)>,
-    posts: Vec<(ModelSimState, Vec<u64>)>,
+    posts: Vec<EnabledPost>,
+}
+
+/// One timed post-state and the checked clock effects that produced it.
+struct EnabledPost {
+    model: ModelSimState,
+    clocks: Vec<u64>,
+    resets: Vec<usize>,
+    carries: Vec<(usize, usize)>,
 }
 
 /// A scheduled identity enabled at a digital state.
@@ -1209,7 +1217,12 @@ impl<'c> Builder<'_, '_, 'c> {
                     if !after.invariants.iter().all(|bound| bound.holds(&reset)) {
                         continue;
                     }
-                    posts.push((post.clone(), self.digital(&reset)?));
+                    posts.push(EnabledPost {
+                        model: post.clone(),
+                        clocks: self.digital(&reset)?,
+                        resets: step.resets().iter().map(|(place, _)| *place).collect(),
+                        carries: step.carries().to_vec(),
+                    });
                 }
                 draws.push(EnabledDraw {
                     transition: &draw.transition,
@@ -1247,13 +1260,13 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// Retain model-state evidence from the actual filtered draw. Filtering
     /// preserves the source draw's distinct canonical model-state order.
-    fn not_markov_post_keys(&self, posts: &[(ModelSimState, Vec<u64>)]) -> Step<Vec<StateKey>> {
+    fn not_markov_post_keys(&self, posts: &[EnabledPost]) -> Step<Vec<StateKey>> {
         let mut keys: Vec<StateKey> = Vec::with_capacity(posts.len().min(2));
-        for (model, _) in posts.iter().take(2) {
+        for post in posts.iter().take(2) {
             self.poll()?;
             let (_, key) = self
                 .system
-                .state_key(model, fsl_foundation::IdentityLimits::default())
+                .state_key(&post.model, fsl_foundation::IdentityLimits::default())
                 .map_err(|_| fault("state-key-encodes"))?;
             if keys.last().is_some_and(|previous| previous >= &key) {
                 return Err(fault("filtered-post-model-keys-are-distinct-and-ordered").into());
@@ -1470,10 +1483,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 unit,
                 scale: self.base_scale,
                 corner: boundary_region.then(|| Corner {
-                    coordinates: state
-                        .corner
-                        .clone()
-                        .unwrap_or_else(|| state.clocks.clone()),
+                    coordinates: state.corner.clone().unwrap_or_else(|| state.clocks.clone()),
                     ticks_per_unit: self.subdivisions,
                 }),
                 clocks,
@@ -2555,6 +2565,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// Add the boundary-region delay choices for expected elapsed time. The
     /// simulation clocks stay at a representative inside the successor
     /// region; the product key and elapsed reward use each closure corner.
+    #[implements("FR-922-AC-5")]
     fn mean_time_corner_successor(
         &mut self,
         at: usize,
@@ -2989,6 +3000,38 @@ impl<'c> Builder<'_, '_, 'c> {
             .collect())
     }
 
+    #[implements("FR-922-AC-5")]
+    fn mean_time_post_corner(&self, state: &DState, post: &EnabledPost) -> Step<Option<Vec<u64>>> {
+        let Some(corner) = state.corner.as_ref() else {
+            return Ok(None);
+        };
+        let mut reached = post
+            .clocks
+            .iter()
+            .enumerate()
+            .map(|(index, value)| corner.get(index).copied().unwrap_or(*value))
+            .collect::<Vec<_>>();
+        for (to, from) in &post.carries {
+            let Some(value) = corner.get(*from).copied() else {
+                return Err(fault("carried-clock-corner-exists").into());
+            };
+            let Some(slot) = reached.get_mut(*to) else {
+                return Err(fault("carried-clock-corner-target-exists").into());
+            };
+            *slot = value;
+        }
+        for place in &post.resets {
+            let Some(value) = post.clocks.get(*place).copied() else {
+                return Err(fault("reset-clock-corner-target-exists").into());
+            };
+            let Some(slot) = reached.get_mut(*place) else {
+                return Err(fault("reset-clock-corner-target-exists").into());
+            };
+            *slot = value;
+        }
+        Ok(Some(reached))
+    }
+
     #[implements("FR-204-AC-3", "FR-204-AC-18", "FR-204-AC-19")]
     fn picked_edges_scaled(
         &mut self,
@@ -3007,25 +3050,16 @@ impl<'c> Builder<'_, '_, 'c> {
                 probability: share.mul(&draw.probability),
             };
             let probability = share.mul(&draw.probability);
-            let post = |model: &ModelSimState, clocks: &[u64]| DState {
-                model: model.clone(),
-                clocks: clocks.to_vec(),
-                corner: state.corner.as_ref().map(|corner| {
-                    corner
-                        .iter()
-                        .zip(&state.clocks)
-                        .zip(clocks)
-                        .map(|((corner, before), after)| {
-                            if before == after { *corner } else { *after }
-                        })
-                        .collect()
-                }),
-                deadline: state.deadline,
-                tail: Tail::Running,
-                tied: Vec::new(),
-            };
-            if let [(model, clocks)] = draw.posts.as_slice() {
-                let mut reached = post(model, clocks);
+            if let [post_state] = draw.posts.as_slice() {
+                let model = &post_state.model;
+                let mut reached = DState {
+                    model: model.clone(),
+                    clocks: post_state.clocks.clone(),
+                    corner: self.mean_time_post_corner(state, post_state)?,
+                    deadline: state.deadline,
+                    tail: Tail::Running,
+                    tied: Vec::new(),
+                };
                 reached.tied = self.still_enabled(&reached, rest)?;
                 let target = self.arrive(
                     at,
@@ -3098,6 +3132,20 @@ impl<'c> Builder<'_, '_, 'c> {
                         .ok_or_else(|| fault("pending-draw-has-a-transition"))?,
                 )
                 .map_err(|_| fault("transition-key-encodes"))?;
+            let successors = draw
+                .posts
+                .iter()
+                .map(|post| {
+                    Ok(DState {
+                        model: post.model.clone(),
+                        clocks: post.clocks.clone(),
+                        corner: self.mean_time_post_corner(state, post)?,
+                        deadline: state.deadline,
+                        tail: Tail::Running,
+                        tied: Vec::new(),
+                    })
+                })
+                .collect::<Step<Vec<_>>>()?;
             let binding = self.binding_of(at)?;
             let monitor = self.nodes[at].key.monitor;
             let key = self.key_of(
@@ -3117,13 +3165,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 key,
                 state: state.clone(),
                 truths: self.nodes[at].truths.clone(),
-                resolution: Some(Resolution {
-                    successors: draw
-                        .posts
-                        .iter()
-                        .map(|(model, clocks)| post(model, clocks))
-                        .collect(),
-                }),
+                resolution: Some(Resolution { successors }),
             };
             super::observe_edge_construction();
             planned.push(Planned {
@@ -3662,7 +3704,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     continue;
                 };
                 for draw in &action.draws {
-                    let [(model, clocks)] = draw.posts.as_slice() else {
+                    let [post] = draw.posts.as_slice() else {
                         let (_, state) = self
                             .system
                             .state_key(&current.model, fsl_foundation::IdentityLimits::default())
@@ -3680,9 +3722,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     };
                     let mut reached = states.clone();
                     reached.push(DState {
-                        model: model.clone(),
-                        clocks: clocks.clone(),
-                        corner: current.corner.clone(),
+                        model: post.model.clone(),
+                        clocks: post.clocks.clone(),
+                        corner: self.mean_time_post_corner(&current, post)?,
                         deadline: current.deadline,
                         tail: Tail::Running,
                         tied: Vec::new(),

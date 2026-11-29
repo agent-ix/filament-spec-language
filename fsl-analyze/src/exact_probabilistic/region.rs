@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_replay::ClockPlace;
+use ix_trace_rs::implements;
 
 /// One clock region.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -104,27 +105,25 @@ impl Region {
     }
 
     /// The region first reached by any positive delay.
+    #[implements("FR-922-AC-1")]
     pub(super) fn successor(&self) -> Self {
         let mut next = self.clone();
         if !self.zero.is_empty() {
-            // Every clock at an integer leaves it into a new lowest class;
-            // one at its constant leaves it for good.
-            let mut lowest = BTreeSet::new();
-            for clock in &self.zero {
-                if self.integer[*clock] + 1 == self.caps[*clock] {
-                    next.saturated.insert(*clock);
-                    next.integer[*clock] = self.caps[*clock];
-                } else {
-                    lowest.insert(*clock);
-                }
-            }
+            // Every clock at an integer first enters the open interval above
+            // it, including the interval immediately below its cap.
+            let lowest = self.zero.clone();
             next.zero.clear();
             next.open.insert(0, lowest);
         } else if let Some(top) = self.open.last() {
             // The clocks of the top class reach the next integer together.
             for clock in top {
-                next.integer[*clock] += 1;
-                next.zero.insert(*clock);
+                if self.integer[*clock] + 1 == self.caps[*clock] {
+                    next.saturated.insert(*clock);
+                    next.integer[*clock] = self.caps[*clock];
+                } else {
+                    next.integer[*clock] += 1;
+                    next.zero.insert(*clock);
+                }
             }
             next.open.pop();
         }
@@ -170,6 +169,7 @@ impl Region {
     /// Open fraction classes form an ordered simplex: each closure vertex
     /// places a prefix of classes at its lower integer and the suffix at its
     /// upper integer. Saturated clocks stay at their cap.
+    #[implements("FR-922-AC-5")]
     pub(super) fn corners(&self) -> Vec<Vec<u64>> {
         (0..=self.open.len())
             .map(|split| {
@@ -330,6 +330,26 @@ mod tests {
             .expect("valid places");
         assert!(region.is_unbounded());
         assert_eq!(region.successor(), region);
+    }
+
+    #[trace("FR-922-AC-1")]
+    #[test]
+    fn a_clock_below_its_cap_enters_the_open_region_before_saturating() {
+        let at_cap_minus_one = Region::of(&[2], &[ClockPlace::Integer(1)])
+            .expect("an integer below the cap is a region");
+        let open = at_cap_minus_one.successor();
+        assert_eq!(
+            open.places(),
+            vec![ClockPlace::Open {
+                integer: 1,
+                class: 1
+            }]
+        );
+        assert_eq!(
+            open.successor().places(),
+            vec![ClockPlace::Saturated],
+            "the cap is reached only after crossing the open interval",
+        );
     }
 
     #[trace("FR-922-AC-1")]

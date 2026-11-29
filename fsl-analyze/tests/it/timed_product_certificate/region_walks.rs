@@ -90,7 +90,8 @@ fn always_at_a_time_lock_settles_proved_on_digital_and_region_routes() {
 }
 
 /// The region route computes the dense infimum and supremum on the two-clock
-/// strict subject, including claims on both sides of those values.
+/// strict subject. Their values are 1 and 2, neither attained: the endpoint
+/// claims fail, and a lower bound of 1.5 fails for the minimizing scheduler.
 #[trace("TC-2491", "FR-922-AC-5")]
 #[test]
 fn expected_elapsed_over_two_clock_regions() {
@@ -115,12 +116,12 @@ fn expected_elapsed_over_two_clock_regions() {
     assert_eq!(
         observed,
         [
-            "proved 1/1".to_owned(),
+            "proved 2/1".to_owned(),
             "proved 1/1".to_owned(),
             "refuted".to_owned(),
             "refuted".to_owned(),
             "refuted".to_owned(),
-            "proved 1/1".to_owned(),
+            "refuted".to_owned(),
         ],
         "the dense infimum 1 ms and supremum 2 ms are both unattained",
     );
