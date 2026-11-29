@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use fsl_command::unique_json::{self, Deep};
 use fsl_foundation::diagnostic::Code;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -406,6 +407,7 @@ pub fn execute_with_fspec(fspec: &Path, operands: &[OsString]) -> Result<Executi
 }
 
 /// Shared corpus, schema, scope and settings preflight. No vector executes here.
+#[implements("FR-353-AC-5")]
 fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
     let args = parse_args(operands)?;
     let limits = fsl_replay::CallerLimits::from_operands(args.limits.iter().map(String::as_str))
@@ -521,9 +523,10 @@ fn prepare(fspec: &Path, operands: &[OsString]) -> Result<PreparedCorpus> {
             .collect::<Result<Vec<_>>>()?
     };
     if scope.is_empty() {
-        return Err(Error::QualificationRefusal(
-            "empty-scope: no capabilities in the resolved qualification scope".to_owned(),
-        ));
+        return Err(Error::QualificationScopeRefusal {
+            cause: crate::error::QualificationCause::EmptyScope,
+            locus: crate::error::QualificationLocus::ResolvedScope,
+        });
     }
     scope.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
     let scope_ids = scope
@@ -1122,6 +1125,95 @@ mod tests {
     use super::json_equal;
     use fsl_command::unique_json::{self, Deep};
     use ix_trace_rs::trace;
+
+    fn monitor_only_corpus(fspec: &std::path::Path) -> tempfile::TempDir {
+        let fixtures = fspec.join("proposals/conformance-corpus-v1/fixtures");
+        let corpus_root = tempfile::tempdir().expect("a corpus scratch directory");
+        std::fs::create_dir(corpus_root.path().join("inputs"))
+            .expect("the fixture input directory");
+        std::fs::copy(
+            fixtures.join("complete-v1.json"),
+            corpus_root.path().join("complete-v1.json"),
+        )
+        .expect("copy the valid corpus fixture");
+        std::fs::copy(
+            fixtures.join("inputs/native.native"),
+            corpus_root.path().join("inputs/native.native"),
+        )
+        .expect("copy the valid vector input");
+        let corpus_path = corpus_root.path().join("complete-v1.json");
+        let mut corpus: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&corpus_path).unwrap()).unwrap();
+        corpus["coverage"]["primary"][0]["capability_id"] = serde_json::json!("CAP-F");
+        corpus["coverage"]["primary"][0]["applicability"]["consumer_types"] =
+            serde_json::json!(["monitor"]);
+        corpus["vectors"][0]["capability_id"] = serde_json::json!("CAP-F");
+        corpus["vectors"][0]["subject"]["consumer_type"] = serde_json::json!("monitor");
+        corpus["vectors"][0]["applicability"]["consumer_types"] = serde_json::json!(["monitor"]);
+        corpus["coverage"]["consumer_rollups"] = serde_json::json!([{
+            "consumer_type": "monitor",
+            "capability_ids": ["CAP-F"]
+        }]);
+        std::fs::write(
+            &corpus_path,
+            serde_json_canonicalizer::to_vec(&corpus).expect("canonical corpus bytes"),
+        )
+        .expect("write the monitor-only corpus");
+        corpus_root
+    }
+
+    #[trace("TC-881", "FR-353-AC-5")]
+    #[test]
+    fn empty_scope_refusal_carries_typed_cause_and_locus() {
+        let fspec = super::fspec_dir();
+        let corpus_root = monitor_only_corpus(fspec.path());
+
+        let operands = vec!["--corpus".into(), corpus_root.path().as_os_str().to_owned()];
+        let refusal = match super::prepare(fspec.path(), &operands) {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("the monitor-only default scope is empty"),
+        };
+        assert!(matches!(
+            refusal,
+            crate::error::Error::QualificationScopeRefusal {
+                cause: crate::error::QualificationCause::EmptyScope,
+                locus: crate::error::QualificationLocus::ResolvedScope,
+            }
+        ));
+        assert_eq!(refusal.code(), crate::error::Code::Qualification);
+        assert_eq!(refusal.exit_code(), 2);
+    }
+
+    #[trace("TC-881", "FR-353-AC-5")]
+    #[test]
+    fn explicitly_selected_monitor_capability_is_uncovered() {
+        let fspec = super::fspec_dir();
+        let corpus = monitor_only_corpus(fspec.path());
+        let operands = vec![
+            "--corpus".into(),
+            corpus.path().as_os_str().to_owned(),
+            "--capability".into(),
+            "CAP-F".into(),
+        ];
+        let parity = |_corpus: &std::path::Path| {
+            Ok(crate::qualify::PartReport {
+                part: "parity",
+                result: crate::qualify::PartResult::Passed,
+                failures: Vec::new(),
+            })
+        };
+        let execution =
+            super::execute_with_parts_and_parity(fspec.path(), &operands, Some(&[]), Some(&parity))
+                .expect("the explicitly selected capability settles as a report");
+        assert_eq!(execution.outcome.code, 1);
+        let report: serde_json::Value =
+            serde_json::from_str(&execution.outcome.stdout).expect("a qualification report");
+        assert_eq!(report["scope"], serde_json::json!(["CAP-F"]));
+        assert_eq!(report["verdict"], "not-qualified");
+        assert_eq!(report["capabilities"][0]["outcome"], "uncovered");
+        assert_eq!(report["coverage"]["passed"], 0);
+        assert_eq!(report["coverage"]["in_scope"], 1);
+    }
 
     /// Qualification as the command runs it. With `test-support` the
     /// generated parity units are few, because no test here asserts anything
