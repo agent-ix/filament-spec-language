@@ -25,6 +25,7 @@ use fsl_semantics::model::domain_package::DomainPackageRef;
 
 use crate::checked_views::{self, TemporalSubjectView, ViewRefusal};
 use crate::{AdmittedPackageRead, BarePackage};
+use ix_trace_rs::implements;
 
 /// The packages a view's package depends on, each once, nearest first, in
 /// lock-selection order. The root package is not listed.
@@ -63,6 +64,14 @@ mod sealed {
 pub trait AnalysisView: sealed::Sealed {
     /// The admitted package every other accessor reads.
     fn package(&self) -> &CheckedPackageV2;
+
+    /// The package's admitted abstraction rows, keyed by their typed model identities.
+    #[implements("FR-940-AC-53")]
+    fn abstraction_bindings(
+        &self,
+    ) -> Result<crate::PackageAbstractionBindings, crate::AbstractionBindingRefusal> {
+        crate::PackageAbstractionBindings::read(self.package())
+    }
 
     /// Borrow the original admitted model-refinement rows of this selected node.
     ///

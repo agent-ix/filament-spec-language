@@ -53,6 +53,8 @@ use super::super::{
     ItemOptions, NegotiatedItem, PackageClauseSubject, PackageDeadlockSubject,
     PackageInvariantSubject, PackageItemInputs, PackageStateGraphSubject, SubjectBinding,
 };
+use operation_contract::PackageOperationContractInput;
+mod operation_contract;
 mod probability;
 mod schedule;
 
@@ -423,8 +425,14 @@ enum Route<'a> {
     StateGraph(Box<PackageStateGraphSubject<'a>>),
     Hyper(Box<PackageHyperSubject<'a>>),
     Relation(Box<PackageRelationSubject<'a>>),
+    OperationContract(PackageOperationContractInput),
     Value(Box<PackageValue<'a>>),
     Schedule(Box<schedule::ScheduleRoute>),
+}
+
+enum RelationRoute<'a> {
+    Temporal(Box<PackageRelationSubject<'a>>),
+    OperationContract(PackageOperationContractInput),
 }
 
 /// A Boolean value clause's target over the package and the semantic type of
@@ -476,6 +484,7 @@ pub fn settle_package_call(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-940-AC-39")]
+#[implements("FR-940-AC-53")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -703,9 +712,14 @@ fn settle_package_run_inner(
                 selection,
             } => match reads.model_relation(index, name, &declaration, ordinal, selection)? {
                 Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, subject) => {
+                Resolution::Claim(claim, RelationRoute::Temporal(subject)) => {
                     relation_claims.push(claim.item.claim.clone());
                     routes.insert(index, Route::Relation(subject));
+                    resolved.push(ResolvedItem::Claim(claim));
+                }
+                Resolution::Claim(claim, RelationRoute::OperationContract(input)) => {
+                    relation_claims.push(claim.item.claim.clone());
+                    routes.insert(index, Route::OperationContract(input));
                     resolved.push(ResolvedItem::Claim(claim));
                 }
             },
@@ -2884,6 +2898,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ))
     }
 
+    #[implements("FR-940-AC-53")]
     fn model_relation(
         &self,
         index: RequestIndex,
@@ -2891,7 +2906,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         declaration: &CheckedNodeId,
         ordinal: u64,
         selection: &ItemSelection,
-    ) -> Result<Resolution<Box<PackageRelationSubject<'r>>>, PackageRunError> {
+    ) -> Result<Resolution<RelationRoute<'r>>, PackageRunError> {
         use filament_contract_model::{
             CapabilityKind, DomainKey as WireDomain, DomainKind as WireKind, RequirementExtent,
         };
@@ -3023,6 +3038,48 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ) {
             return Ok(Resolution::Settled(refused));
         }
+        if kind == Capability::OperationContract {
+            let operation_contract = PackageOperationContractInput::relation(
+                package,
+                &form,
+                relation.clone(),
+                claim.clone(),
+            )
+            .map_err(|fact| {
+                PackageRunError::Pending(PendingPackageFamily {
+                    request_index: Some(index),
+                    family: PendingFamily::OperationContractRequirementRecord,
+                    node: Some(declaration.clone()),
+                    note: Some(fact.to_owned()),
+                })
+            })?;
+            let candidates = tie(
+                self.registry.candidates(kind, named.as_ref()),
+                kind,
+                named.as_ref(),
+            );
+            let item = ClaimItem {
+                request_index: index,
+                claim,
+                kind,
+                extent: ExtentClassification::Bounded,
+                backend: named,
+                candidates: candidate_list(&candidates),
+                options: options(selection, backend_options),
+                form: None,
+            };
+            let unrouted = selection.unrouted_beyond_sampling();
+            return Ok(Resolution::Claim(
+                Box::new(ResolvedClaim {
+                    item,
+                    claim_name: name.to_owned(),
+                    candidates,
+                    subject: own_subject,
+                    unrouted,
+                }),
+                RelationRoute::OperationContract(operation_contract),
+            ));
+        }
         let candidates = self.registry.restrict_to_timing(
             if kind == Capability::TemporalSatisfaction {
                 fsl_route::request::requirement_candidates(
@@ -3062,12 +3119,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 subject: own_subject,
                 unrouted,
             }),
-            Box::new(PackageRelationSubject::new(
+            RelationRoute::Temporal(Box::new(PackageRelationSubject::new(
                 input,
                 relation,
                 self.binding.clone(),
                 self.limits,
-            )),
+            ))),
         ))
     }
 
@@ -3717,6 +3774,7 @@ impl<'a> WorkInputs<'_, 'a> {
     /// over its package form, a derived deadlock-freedom item over the
     /// package route's input, and any other kind its unadapted item.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-53")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
         let item = &negotiated.item;
         let temporal_kind = match &item.form {
@@ -3876,6 +3934,18 @@ impl<'a> WorkInputs<'_, 'a> {
                 if item.kind == Capability::TemporalSatisfaction =>
             {
                 subject.configured(form.clone()).item(item.request_index)
+            }
+            (_, Some(Route::OperationContract(input)))
+                if item.kind == Capability::OperationContract
+                    && negotiated.disposition.target().is_some_and(|backend| {
+                        backend.id().as_str() == crate::contract_check::manifest::BACKEND_ID
+                    }) =>
+            {
+                crate::contract_check::package_step_relation_item(
+                    item.request_index,
+                    item.claim.clone(),
+                    input.claim(),
+                )
             }
             // FR-489's tie routed the invariant over the model subject to
             // EN-1 (FR-625, FR-951), as on the source route.

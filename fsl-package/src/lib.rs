@@ -39,6 +39,8 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 
 #[cfg(feature = "std")]
+mod abstraction_bindings;
+#[cfg(feature = "std")]
 mod analysis_view;
 #[cfg(feature = "std")]
 mod composition_context;
@@ -61,6 +63,8 @@ pub use refinement_view::{
 mod model_relation_form;
 #[cfg(feature = "std")]
 pub mod occurrence_source;
+#[cfg(feature = "std")]
+pub use abstraction_bindings::{AbstractionBindingRefusal, PackageAbstractionBindings};
 #[cfg(feature = "std")]
 pub use analysis_view::{AnalysisView, ClaimOccurrence, DependencyClosure};
 #[cfg(feature = "std")]

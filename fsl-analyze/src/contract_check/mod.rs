@@ -44,6 +44,7 @@ use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
+use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
@@ -380,6 +381,46 @@ pub fn contract_item<'a>(
             }
         },
     )
+}
+
+/// The generated relation contract claim settled from its package-owned input.
+/// The admitted input guarantees a binding, so the existing claim refusal is
+/// decided before the source-backed checker opens any model systems.
+#[implements("FR-940-AC-53")]
+pub(crate) fn package_step_relation_item<'a>(
+    index: RequestIndex,
+    claim: OccurrenceKey,
+    selection: Result<ContractClaim, ContractSelection>,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new(
+        index,
+        Capability::OperationContract,
+        Some(fsl_semantics::check::DeclarationFamily::RelationClaim),
+        Mode::Bounded,
+        manifest::BACKEND_ID,
+        move |_| {
+            let claim = match selection {
+                Ok(claim) => claim,
+                Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
+                Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
+                    return EngineReport::Refused(incomplete_input())
+                }
+                Err(ContractSelection::Fault(fault)) => {
+                    return EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
+                }
+            };
+            match claim.refusal() {
+                Some(reason) => EngineReport::Contract(Box::new(ContractReport::Unsupported(
+                    claim.form(),
+                    reason,
+                ))),
+                None => EngineReport::Refused(Refusal::Failed(
+                    InternalFault::new("analyze", "package-step-relation-is-bound").catalog_code(),
+                )),
+            }
+        },
+    )
+    .claimed(claim)
 }
 
 /// Settle the arm's report as the item's FR-331 terminal record (FSpec

@@ -45,6 +45,7 @@ use fsl_semantics::check::{
     AbstractionKey, Capability, CheckedAbstractionRelation, CheckedRefinement, OperationKey,
 };
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 
 use crate::refinement::{
     check_initial, check_step, initial_history, map_state, ConcreteStep, MappingFailure,
@@ -190,6 +191,24 @@ pub struct ContractClaim {
 }
 
 impl ContractClaim {
+    /// The generated operation-contract claim of a relation whose admitted
+    /// package bindings cover every execution and referenced model element.
+    #[implements("FR-940-AC-53")]
+    pub fn package_step_relation(
+        claim: OccurrenceKey,
+        bound: bool,
+    ) -> Result<Self, ContractSelection> {
+        if claim.origin().role().as_str() != "claim" || !bound {
+            return Err(ContractSelection::NoForm);
+        }
+        Ok(Self {
+            claim,
+            form: ContractForm::StepRelation,
+            target: Target::StepRelation,
+            bound,
+        })
+    }
+
     /// The claim's `{node, occurrence}`, the locus of every `where`.
     pub fn claim(&self) -> &OccurrenceKey {
         &self.claim
