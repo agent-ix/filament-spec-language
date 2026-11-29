@@ -389,24 +389,33 @@ fn assert_undecided(world: &World, claim: &CheckedProbabilisticClaim, case: &str
 /// FR-254-AC-11's quantile: `x >= 2 ms` holds at neither sampled position
 /// and after a delay of 1 ms on the tail. The empty completion is not
 /// counted; one with a stutter at 2 ms or later is counted and censored, so
-/// the readings differ at trace 0. With `x >= 3 ms` the activating delays
-/// start at 2 ms, past the 2 ms window an `elapsed` would have from the
-/// tail's first position: an `elapsed` window starts at `A`, so they still
-/// activate and the readings still differ.
+/// the readings differ at trace 0.
+///
+/// An `elapsed` window starts at `A`, so `A`'s activating delays are not cut
+/// at a window end: `probability >= 0.5 [elapsed from holds(x >= 3 ms) until
+/// holds(phase = 1) within 2 ms <= 1 ms]` activates after a delay of 2 ms,
+/// past `within` from the tail's first position, with `B` holding (elapsed
+/// 0, true) where the empty completion is false: not stochastic, never
+/// rejected as if no completion could activate.
 #[trace("TC-709")]
 #[test]
-fn a_clock_start_quantile_that_differs_between_completions_is_not_stochastic() {
+fn a_clock_start_measure_that_differs_between_completions_is_not_stochastic() {
     let world = wake();
-    let (phase_zero, _) = phases(&world);
-    for bound in [2, 3] {
-        let claim = measured(
-            &world,
-            "Quantile",
-            clocked(None, ClockOp::GreaterOrEqual, ms(bound)),
-            phase_zero.copied().expect("a source predicate"),
-        );
-        assert_not_stochastic(&world, &claim, &format!("x >= {bound} ms"));
-    }
+    let (phase_zero, phase_one) = phases(&world);
+    let quantile = measured(
+        &world,
+        "Quantile",
+        clocked(None, ClockOp::GreaterOrEqual, ms(2)),
+        phase_zero,
+    );
+    assert_not_stochastic(&world, &quantile, "AC-11's quantile");
+    let late = measured(
+        &world,
+        "Ge",
+        clocked(None, ClockOp::GreaterOrEqual, ms(3)),
+        phase_one,
+    );
+    assert_not_stochastic(&world, &late, "x >= 3 ms");
 }
 
 /// The `elapsed` comparisons of the design note (T4, T6, T7, T8b, T8c, T9):
