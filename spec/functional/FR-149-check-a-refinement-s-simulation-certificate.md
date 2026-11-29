@@ -124,25 +124,29 @@ a written `NoAbstractMatch` verdict always names its transition. `FailedStep`
 excludes `Passes`, `Stopped` and `Fault`, which are never a rejection. A step's
 `Undetermined` carries the evaluation outcome that caused it, which is either a
 refusal or an incomplete evaluation naming the limit reached (the work units of
-the evaluation meter, for a meter that ran out), together with FR-141's
-`MappingUndetermined` or `UndecidedSuccessor` cause. The checker classifies a
+the evaluation meter, for a meter that ran out), together with the
+`MappingUndetermined`, `UndecidedSuccessor` or
+`ProtocolAssumptionNotEstablished` cause. The checker classifies a
 read as meter-only exactly when that outcome is an incomplete evaluation whose
 limit is the evaluation meter.
 
 **Wire form.** The terminal record writes the locus as `{"position": "<n>",
 "edge": "<n>" or null, "verdict": <verdict> or null}`, with unsigned integers
 as decimal strings; `verdict` is `null` for every rule but `StepFails`. A
-verdict is an object whose `kind` is one of FSpec FR-379's `refinement_failure`
-names, plus `UndefinedEvaluation` and `Undetermined`, and whose other members are the verdict's own:
+verdict is an object whose `kind` is one of the step-verdict kinds in the table
+below, with the listed members and no others:
 
 | `kind` | Members |
 | --- | --- |
 | `InitialNotAbstract` | `initial` (decimal string, the concrete initial state's index) |
 | `StutterChanged` | `position` |
 | `AbstractStepRejected` | `position`, `transition` (the transition identity encoding of FSpec FR-364, from FR-181, with `operation` written by FR-120's writer rule), `cause` |
-| `NoAbstractMatch` | `position`, `transition` (the failing edge's concrete transition, in the transition identity encoding of FSpec FR-364, from FR-181, with `operation` written by FR-120's writer rule) |
-| `UndefinedEvaluation` | `where` and `cause` (FR-127's `UndefinedEvaluation` encoding), the step verdict `Undefined`; FSpec FR-379's `Undefined{position, row}` is the same failure as the engine writes it, and `check_step` never returns that form |
-| `Undetermined` | `cause` (`MappingUndetermined` or `UndecidedSuccessor`) and `evaluation` (`{"outcome": "refused"}` or `{"outcome": "incomplete", "limit": <limit spelling>}`, where the limit spelling is `evaluation-meter` for the evaluation meter (the `ModelCheckLimit` wire spelling) and filament-exact's `LimitKind` name for another counter of the evaluation, in snake case such as `integer_bits`) |
+| `NoAbstractMatch` | `position`, `transition` (the failing edge's concrete transition, in the transition identity encoding of FSpec FR-364, from FR-181, with `operation` written by FR-120's writer rule); a position-only verdict is invalid |
+| `AbstractClockGuard` | `position`, `operation` (the mapped abstract operation whose clock guard has no satisfying valuation) |
+| `AbstractTimeInvariant` | `position`, `model` (the mapped abstract timed model whose invariant the concrete delay crosses) |
+| `Undefined`, `UndefinedContract` | `position`; these engine step verdicts are distinct from FSpec FR-379's `Undefined{position, row}` counterexample form |
+| `UndefinedEvaluation` | `where` and `cause` (FR-127's `UndefinedEvaluation` encoding), the step verdict `Undefined`; `where.locus` includes `capture` and `invariant` in addition to the loci named by FR-127 |
+| `Undetermined` | `cause` (`MappingUndetermined`, `UndecidedSuccessor` or `ProtocolAssumptionNotEstablished`) and `evaluation` (`{"outcome": "refused"}` or `{"outcome": "incomplete", "limit": <limit spelling>}`, where the limit spelling is `evaluation-meter` for the evaluation meter (the `ModelCheckLimit` wire spelling) and filament-exact's `LimitKind` name for another counter of the evaluation, in snake case such as `integer_bits`) |
 
 `position` inside a verdict is the refinement position FR-141 names and need
 not equal the locus `position`. A `cause` is `{"kind": "Precondition",

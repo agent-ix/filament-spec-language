@@ -264,7 +264,8 @@ use crate::model::domain_package::DomainPackageRef;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub use check::FormedUnits;
-use check::{bind_parameters, reserved_slot_refusal, NamedScope, Typer};
+pub(crate) use check::NamedScope;
+use check::{bind_parameters, reserved_slot_refusal, Typer};
 // `Signature` is public only under `test-support`: the layer-5 evaluator's
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.
@@ -8955,21 +8956,28 @@ impl CheckedGraph {
         Ok(())
     }
 
-    /// This graph with `relation` as its abstraction relation: everything
-    /// checking derives from the relation (each guarantee's item refusal and
-    /// relation node, each step relation's claim node, occurrences and
-    /// requirement records) is derived again, by the functions checking uses.
-    /// `self` is left as it is.
+    /// Check `bindings` against `shared` ([`Self::check_abstraction`]) and
+    /// make the relation they give, declared at `sites`, its
+    /// abstraction relation: everything checking derives from the relation
+    /// (each guarantee's item refusal and relation node, each step
+    /// relation's claim node, occurrences and requirement records) is derived
+    /// again, by the functions checking uses. The relation is only ever one
+    /// checked against this graph, and no new graph is handed out (FR-087
+    /// R-10). The graph is copied once: the copy replaces `shared`, so
+    /// another holder of the earlier graph keeps it unchanged.
     ///
     /// # Errors
     ///
-    /// An [`AbstractionRefusal`] when a derivation refuses.
+    /// Every refusal of the bindings, or an [`AbstractionRefusal`] when a
+    /// derivation refuses; a refusal leaves `shared` as it was.
     #[implements("FR-306-AC-5")]
-    pub fn with_abstraction(
-        &self,
-        relation: CheckedAbstractionRelation,
-    ) -> Result<Self, Vec<AbstractionRefusal>> {
-        let mut graph = self.clone();
+    pub fn bind_abstraction(
+        shared: &mut std::sync::Arc<Self>,
+        bindings: &[AuthoredBinding],
+        sites: Vec<Location>,
+    ) -> Result<(), Vec<AbstractionRefusal>> {
+        let relation = shared.check_abstraction(bindings)?.with_sites(sites);
+        let mut graph = Self::clone(shared);
         graph.abstraction = Some(relation);
         graph.derive_guarantees().map_err(|found| {
             found
@@ -8995,7 +9003,8 @@ impl CheckedGraph {
                 .collect::<Vec<_>>()
         })?;
         graph.occurrences_by_location = occurrences_by_location(&graph.occurrences);
-        Ok(graph)
+        *shared = std::sync::Arc::new(graph);
+        Ok(())
     }
 
     /// Take out what [`finish_step_relations`] added for each step relation,

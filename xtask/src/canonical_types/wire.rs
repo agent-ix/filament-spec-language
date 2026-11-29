@@ -115,6 +115,7 @@ impl<'a> WireVisit<'a> {
     /// The string literals of any other macro's tokens, and the `json!`
     /// invocations inside them.
     #[implements("FR-272-AC-6", "FR-272-AC-7")]
+    #[ix_trace_rs::string_edge]
     fn tokens(&mut self, tokens: &TokenStream) {
         let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
         let mut at = 0;
@@ -211,6 +212,7 @@ fn value_literal(entry: &[TokenTree]) -> Option<String> {
 
 /// Whether `attrs` mark test-only code: `#[test]`, or a `cfg` expression
 /// that names `test` and no `not` or `any`.
+#[ix_trace_rs::string_edge]
 fn test_only(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         if attr
@@ -318,6 +320,7 @@ impl<'ast> Visit<'ast> for WireVisit<'_> {
         }
     }
 
+    #[ix_trace_rs::string_edge]
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         if let syn::Type::Path(path) = &*node.self_ty {
             if let Some(ident) = path.path.get_ident() {
@@ -358,6 +361,7 @@ impl<'ast> Visit<'ast> for WireVisit<'_> {
         }
     }
 
+    #[ix_trace_rs::string_edge]
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         if node
             .path
@@ -392,6 +396,7 @@ fn string_array(expr: &syn::Expr) -> Option<BTreeSet<String>> {
 /// The serde name of every member a `Deserialize` struct reads, when it
 /// derives `Deserialize` and has named fields.
 #[implements("FR-272-AC-8")]
+#[ix_trace_rs::string_edge]
 fn shape_of(node: &syn::ItemStruct, file: &str) -> Option<StructShape> {
     let mut derives = false;
     let struct_attrs = expanded(&node.attrs);
@@ -423,7 +428,7 @@ fn shape_of(node: &syn::ItemStruct, file: &str) -> Option<StructShape> {
             if meta.path.is_ident("deny_unknown_fields") {
                 strict = true;
             } else if meta.path.is_ident("rename_all") {
-                rule = deserialize_name(&meta)?;
+                rule = deserialize_name(&meta)?.and_then(|name| RenameRule::from_name(&name));
             } else {
                 skip_value(&meta)?;
             }
@@ -457,8 +462,8 @@ fn shape_of(node: &syn::ItemStruct, file: &str) -> Option<StructShape> {
         }
         let ident = field.ident.as_ref()?.to_string();
         let ident = ident.strip_prefix("r#").unwrap_or(&ident).to_owned();
-        names.insert(renamed.unwrap_or_else(|| match &rule {
-            Some(rule) => apply_case(rule, &ident),
+        names.insert(renamed.unwrap_or_else(|| match rule {
+            Some(rule) => rule.apply(&ident),
             None => ident,
         }));
     }
@@ -506,33 +511,62 @@ fn skip_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
     Ok(())
 }
 
-/// A serde `rename_all` rule applied to a snake-case field name.
-fn apply_case(rule: &str, name: &str) -> String {
-    let words: Vec<&str> = name.split('_').filter(|word| !word.is_empty()).collect();
-    let capital = |word: &str| {
-        let mut chars = word.chars();
-        chars.next().map_or_else(String::new, |first| {
-            first.to_uppercase().collect::<String>() + chars.as_str()
-        })
-    };
-    match rule {
-        "lowercase" => name.to_lowercase(),
-        "UPPERCASE" => name.to_uppercase(),
-        "PascalCase" => words.iter().map(|word| capital(word)).collect(),
-        "camelCase" => words
-            .iter()
-            .enumerate()
-            .map(|(index, word)| {
-                if index == 0 {
-                    (*word).to_owned()
-                } else {
-                    capital(word)
-                }
+/// A serde `rename_all` rule that changes a snake-case field name.
+#[derive(Clone, Copy)]
+enum RenameRule {
+    Lower,
+    /// `UPPERCASE` and `SCREAMING_SNAKE_CASE` spell a field the same way.
+    Upper,
+    Pascal,
+    Camel,
+    Kebab,
+    ScreamingKebab,
+}
+
+impl RenameRule {
+    /// The rule a `rename_all` value names; `None` for `snake_case` and any
+    /// other spelling, which leave a field name as written.
+    #[implements("FR-272-AC-8")]
+    #[ix_trace_rs::string_edge]
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "lowercase" => Some(Self::Lower),
+            "UPPERCASE" | "SCREAMING_SNAKE_CASE" => Some(Self::Upper),
+            "PascalCase" => Some(Self::Pascal),
+            "camelCase" => Some(Self::Camel),
+            "kebab-case" => Some(Self::Kebab),
+            "SCREAMING-KEBAB-CASE" => Some(Self::ScreamingKebab),
+            _ => None,
+        }
+    }
+
+    /// The rule applied to a snake-case field name.
+    #[implements("FR-272-AC-8")]
+    fn apply(self, name: &str) -> String {
+        let words: Vec<&str> = name.split('_').filter(|word| !word.is_empty()).collect();
+        let capital = |word: &str| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().collect::<String>() + chars.as_str()
             })
-            .collect(),
-        "SCREAMING_SNAKE_CASE" => name.to_uppercase(),
-        "kebab-case" => name.replace('_', "-"),
-        "SCREAMING-KEBAB-CASE" => name.to_uppercase().replace('_', "-"),
-        _ => name.to_owned(),
+        };
+        match self {
+            Self::Lower => name.to_lowercase(),
+            Self::Upper => name.to_uppercase(),
+            Self::Pascal => words.iter().map(|word| capital(word)).collect(),
+            Self::Camel => words
+                .iter()
+                .enumerate()
+                .map(|(index, word)| {
+                    if index == 0 {
+                        (*word).to_owned()
+                    } else {
+                        capital(word)
+                    }
+                })
+                .collect(),
+            Self::Kebab => name.replace('_', "-"),
+            Self::ScreamingKebab => name.to_uppercase().replace('_', "-"),
+        }
     }
 }

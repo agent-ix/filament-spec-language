@@ -90,11 +90,7 @@ pub fn operation_contract_simulation_occurrences(
 ) -> Vec<fsl_foundation::source::provenance::OccurrenceKey> {
     generated_operation_contract_occurrences(
         owner,
-        (0..=refinement.steps().count()).filter_map(|ordinal| {
-            u64::try_from(ordinal)
-                .ok()
-                .map(|ordinal| ("generated", ordinal))
-        }),
+        (0..=refinement.steps().count()).filter_map(|ordinal| u64::try_from(ordinal).ok()),
     )
 }
 
@@ -135,7 +131,7 @@ pub fn package_operation_contract_simulation_occurrences(
         .filter(|occurrence| {
             occurrence.role == filament_contract_model::CheckedOccurrenceRole::Generated
         })
-        .map(|occurrence| ("generated", occurrence.ordinal))
+        .map(|occurrence| occurrence.ordinal)
         .collect();
     if generated.is_empty() {
         return Some(vec![
@@ -154,11 +150,7 @@ pub fn package_operation_contract_simulation_occurrences(
         return None;
     };
     let expected: Vec<_> = (0..=steps.len())
-        .filter_map(|ordinal| {
-            u64::try_from(ordinal)
-                .ok()
-                .map(|ordinal| ("generated", ordinal))
-        })
+        .filter_map(|ordinal| u64::try_from(ordinal).ok())
         .collect();
     if generated != expected {
         return None;
@@ -167,14 +159,13 @@ pub fn package_operation_contract_simulation_occurrences(
 }
 
 #[implements("FR-940-AC-54")]
-fn generated_operation_contract_occurrences<'a>(
+fn generated_operation_contract_occurrences(
     owner: &NodeKey,
-    occurrences: impl IntoIterator<Item = (&'a str, u64)>,
+    ordinals: impl IntoIterator<Item = u64>,
 ) -> Vec<fsl_foundation::source::provenance::OccurrenceKey> {
-    let mut generated: Vec<_> = occurrences
+    let mut generated: Vec<_> = ordinals
         .into_iter()
-        .filter(|(role, _)| *role == "generated")
-        .map(|(_, ordinal)| {
+        .map(|ordinal| {
             fsl_foundation::source::provenance::OccurrenceKey::new(
                 owner.clone(),
                 filament_exact::Origin::new(filament_exact::Role::new("generated"), ordinal),

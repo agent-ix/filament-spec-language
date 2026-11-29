@@ -3147,18 +3147,24 @@ fn add_package_replay_controls(recipe: &mut Recipe) {
     );
 }
 
+/// A workspace package's library root, relative to the workspace root.
+#[ix_trace_rs::string_edge]
+fn library_root(package: &str) -> PathBuf {
+    match package {
+        "filament-spec-language" => PathBuf::from("src/lib.rs"),
+        "xtask" => PathBuf::from("xtask/src/lib.rs"),
+        "fsl-probability-check" => PathBuf::from("tools/fsl-probability-check/src/lib.rs"),
+        _ => PathBuf::from(package).join("src/lib.rs"),
+    }
+}
+
 #[ix_trace_rs::string_edge]
 fn add_named_library_modules(
     workspace_root: &Path,
     recipe: &mut Recipe,
     package: &str,
 ) -> Result<()> {
-    let root = match package {
-        "filament-spec-language" => PathBuf::from("src/lib.rs"),
-        "xtask" => PathBuf::from("xtask/src/lib.rs"),
-        "fsl-probability-check" => PathBuf::from("tools/fsl-probability-check/src/lib.rs"),
-        _ => PathBuf::from(package).join("src/lib.rs"),
-    };
+    let root = library_root(package);
     let source = fs::read_to_string(workspace_root.join(&root)).map_err(|error| {
         Error::MergeGateRecipe(format!(
             "cannot read library root {} for named test selection: {error}",

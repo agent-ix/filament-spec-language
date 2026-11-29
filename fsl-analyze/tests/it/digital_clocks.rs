@@ -1859,7 +1859,7 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
 /// is `9/10`: `>= 0.99` is refuted on it and `>= 0.9` is proved by it.
 #[trace("TC-1288", "FR-498-AC-8", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495: a window form that is not a deadline event reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-3324: a window form that is not a deadline event reads the window monitor; incomplete until it is built"]
 fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     let claim = |name: &str, bound: &str| {
         format!(
@@ -2333,6 +2333,83 @@ fn pair_claim(name: &str, bound: &str) -> String {
         "probabilistic {name} using ev on M over (c: M::Call) under Share on origin \
          {{ probability {bound} [ eventually[0 ms, 3 ms] holds(c.late) ] }}\n"
     )
+}
+
+/// FR-204-AC-19's literal population shape: two `Node` objects, each with a
+/// `fire` identity, and `G` enabled only for `n1`.
+fn pair_population(claims: &str) -> World {
+    let document = String::from_utf8(timed_world::scoped_document(
+        &["x"],
+        &[("fire", &["phase", "late"]), ("G", &["phase", "inflight"])],
+    ))
+    .expect("the timed fixture is UTF-8")
+    .replace("Call", "Node")
+    .into_bytes();
+    timed_world::world_armed(
+        &document,
+        PROFILES,
+        &format!(
+            "{}\
+             pre Gfire using v on M::Node::fire {{ self.phase = 0 }}\n\
+             post Pfire using v on M::Node::fire {{ self.phase = 1 and self.late = true }}\n\
+             pre GG using v on M::Node::G {{ self.phase = 0 and self.inflight }}\n\
+             post PG using v on M::Node::G {{ self.phase = 1 and self.inflight = false }}\n\
+             time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+             delay M::Node::fire ~ discrete {{ 2 ms: 1 }};\n\
+             delay M::Node::G ~ discrete {{ 2 ms: 1, 3 ms: 1 }};\n\
+             workload Share on M {{ weight Node::fire = 4; weight Node::G = 1; }}\n\
+             {claims}",
+            timed_world::DENSE,
+        ),
+        &["n1", "n2"],
+        &["n1"],
+    )
+}
+
+/// FR-204-AC-19 reads the named population without binding one of its members.
+fn pair_population_claim(name: &str, bound: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M under Share on origin {{ probability {bound} [ \
+         eventually[0 ms, 3 ms] holds(exists(o in allInstances<M::Node>(M::calls) : o.late)) ] }}\n"
+    )
+}
+
+fn pair_bound_claim(name: &str, bound: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M over (c: M::Node) under Share on origin {{ \
+         probability {bound} [ eventually[0 ms, 3 ms] holds(c.late) ] }}\n"
+    )
+}
+
+/// FR-204-AC-19's population predicate is available to a probabilistic claim.
+#[trace("TC-3205", "FR-204-AC-19")]
+#[test]
+fn no_over_population_predicate_is_admitted() {
+    let claim = pair_population_claim("AnyFire", ">= 0.9");
+    let world = pair_population(&claim);
+    let record = settle_trio(&world, "AnyFire", None);
+    assert_eq!(exact_value(&record), ratio(1, 1));
+}
+
+/// FR-204-AC-19 binds one of the two live objects without collapsing its
+/// product root into the other object's root.
+#[trace("TC-3205", "FR-204-AC-19")]
+#[test]
+fn over_claim_builds_one_root_per_population_instance() {
+    let claim = pair_bound_claim("OneNode", ">= 0.45");
+    let world = pair_population(&claim);
+    let built = build(&world, "OneNode");
+    let Ok(ProbBuild::Built(product)) = built else {
+        if let Err(ProductRefusal::NotMarkov(cause)) = &built {
+            panic!(
+                "NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
+                cause.transition, cause.drawn_transition, cause.random, cause.post_states,
+            );
+        }
+        panic!("expected a product, got a refusal");
+    };
+    assert_eq!(product.initial.len(), 2);
+    assert_ne!(product.initial[0].2, product.initial[1].2);
 }
 
 /// FR-204-AC-19 (TC-3205): the weight of an operation is divided among its
