@@ -252,6 +252,35 @@ pub(crate) fn world(document: &[u8], profiles: &str, body: &str) -> World {
     world_over(document, profiles, body, &["c"])
 }
 
+/// The refusals the check returns for `document` with `body` as its unit
+/// under `profiles` (the model profiles [`world`] selects).
+pub(crate) fn refusals(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+) -> Vec<fsl_semantics::check::SemanticCheckRefusal> {
+    try_refusals(document, profiles, body).expect_err("the unit is refused")
+}
+
+/// [`refusals`] as a result: `Ok` where the unit checks.
+pub(crate) fn try_refusals(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    let packages = package_input([document]).unwrap();
+    let unit = unit_text(PACKAGE, profiles, body);
+    check_unit(
+        &packages,
+        &unit,
+        true,
+        CheckMode::Linked,
+        "fr-239",
+        "package",
+    )
+    .map(|_| ())
+}
+
 /// [`world`] checked under a distinct source identity, for equal names in
 /// separate checked packages.
 pub(crate) fn world_with_source_identity(
@@ -441,23 +470,17 @@ fn world_built_in_with_protocol_selection(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn world_built_in_with_protocol_selection_and_source(
-    package: &str,
-    documents: &[&[u8]],
-    profiles: &str,
-    body: &str,
-    keys: &[&str],
-    armed: &[&str],
-    extra: &Json,
+/// The S1-S3 pipeline over `unit`: the checked graph, or the refusals the
+/// check returns.
+fn check_unit(
+    packages: &fsl_semantics::model::intake::PackageInput,
+    unit: &str,
     select_protocol_profile: bool,
     mode: CheckMode,
     source_identity: &str,
     checked_package: &str,
-) -> World {
+) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input(documents.iter().copied()).unwrap();
-    let unit = unit_text(package, profiles, body);
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", source_identity),
@@ -470,7 +493,7 @@ fn world_built_in_with_protocol_selection_and_source(
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = admit_unit(
         &built.selections().models,
-        &packages,
+        packages,
         ModelNormalizationLimits::default(),
     )
     .expect("the model selection admits")
@@ -492,14 +515,38 @@ fn world_built_in_with_protocol_selection_and_source(
             .retain(|selection| selection.identity != "filament.protocol.finite-global/v1");
         declarations.protocol_profile = None;
     }
-    let graph = declarations
-        .with_unwritten_timed_members()
-        .check(
-            mode,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
+    declarations.with_unwritten_timed_members().check(
+        mode,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // one fixture's package, text and universe
+fn world_built_in_with_protocol_selection_and_source(
+    package: &str,
+    documents: &[&[u8]],
+    profiles: &str,
+    body: &str,
+    keys: &[&str],
+    armed: &[&str],
+    extra: &Json,
+    select_protocol_profile: bool,
+    mode: CheckMode,
+    source_identity: &str,
+    checked_package: &str,
+) -> World {
+    let packages = package_input(documents.iter().copied()).unwrap();
+    let unit = unit_text(package, profiles, body);
+    let graph = check_unit(
+        &packages,
+        &unit,
+        select_protocol_profile,
+        mode,
+        source_identity,
+        checked_package,
+    )
+    .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let header = json!({"identity": package});
     let mut fields = json!({"phase": {"integer": "0"}, "inflight": {"boolean": false},
         "late": {"boolean": false}, "retried": {"boolean": false}});

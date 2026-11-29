@@ -1892,6 +1892,20 @@ impl Scope {
             .find(|member| member.kind == kind && &member.owner == owner && member.name == name)
     }
 
+    /// Whether the object type `owner` holds a clock place whose path starts
+    /// at the field `name`: such a field is no data attribute, so a data read
+    /// of it is a clock read.
+    pub(crate) fn holds_clock_field(
+        &self,
+        owner: &filament_exact::EffectiveId,
+        name: &str,
+    ) -> bool {
+        self.clock_places.iter().any(|(place_owner, steps, _)| {
+            self.types.conforms(owner.clone(), place_owner.clone())
+                && matches!(steps.first(), Some(super::lowering::PlaceStep::Field(first)) if first == name)
+        })
+    }
+
     pub(crate) fn with_variant_types(mut self, variant_types: Vec<VariantTypeDeclaration>) -> Self {
         self.index.variant_types(&variant_types);
         self.variant_types = variant_types;

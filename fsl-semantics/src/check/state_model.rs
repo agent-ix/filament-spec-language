@@ -17,7 +17,7 @@ use super::check::UntypedKind;
 use super::ir::{Node, NodeId};
 use super::navigation::Navigable;
 use super::refusal::{
-    AmbiguousMember, CheckCause, KeyFault, MemberCandidate, SemanticCheckRefusal,
+    AmbiguousMember, CheckCause, KeyFault, MemberCandidate, SemanticCheckRefusal, TimedConstruct,
 };
 use crate::family::{CheckContext, CheckOutcome, FamilyContract, FamilyKind};
 
@@ -317,6 +317,20 @@ impl FamilyContract for StateModelFamily {
                                 scope.untyped_member(object, field, UntypedKind::Field)
                             {
                                 return Err(refuse(location, untyped_cause(untyped)));
+                            }
+                            // FSpec FR-420 "Windows on an idle tail": a clock is
+                            // no data field, and a predicate or guard that reads
+                            // one can start a window at an idle-tail stutter
+                            // position, which no checked route reads yet.
+                            if scope.holds_clock_field(object, field) {
+                                return Err(refuse(
+                                    location,
+                                    CheckCause::TimedNotChecked {
+                                        construct: TimedConstruct::ClockReadingPredicate,
+                                        span: member_span
+                                            .unwrap_or(fsl_foundation::Span { start: 0, end: 0 }),
+                                    },
+                                ));
                             }
                             let owner = scope
                                 .object_type_name(source_owner.as_ref(), object)
