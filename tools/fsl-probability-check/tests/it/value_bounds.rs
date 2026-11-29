@@ -1082,23 +1082,35 @@ fn a_subset_lower_over_a_whole_graph_ranks_exactly_the_states_it_names() {
     }
 }
 
-/// Pins a known gap, not required behaviour: FR-1042 "Bases" admits
-/// `reachability/v1` under every scheduler as well as under a workload, and
-/// neither side offered for the claim under every scheduler is checked yet.
-///
-/// Remaining work: QSL-3405
+/// FR-1042-AC-33: acyclic `reachability/v1` bounds are accepted for both
+/// minimum and maximum objectives under every scheduler.
+#[trace("TC-3151", "FR-1042-AC-33")]
 #[test]
-fn an_acyclic_eventual_base_takes_no_bounds_under_every_scheduler() {
-    let source = acyclic("rational(2,5)", false)
-        .replace("under Even on origin", "under every scheduler on origin");
-    let exact = proof(&source);
-    assert_eq!(
-        document(&exact)["objective"]["profile"],
-        "filament.probability-objective/reachability/v1"
-    );
-    assert_eq!(document(&exact)["objective"]["optimization"], "minimum");
-    for (kind, claim_side) in [("lower", true), ("upper", false)] {
-        unsupported(&bound(&exact, kind, &[], None, claim_side));
+fn acyclic_eventual_bounds_are_supported_under_every_scheduler() {
+    for (operator, threshold, optimization, claim_kind, counterpart_kind) in [
+        (">=", "rational(2,5)", "minimum", "lower", "upper"),
+        ("<=", "rational(3,5)", "maximum", "upper", "lower"),
+    ] {
+        let source = acyclic(threshold, false)
+            .replace("probability >=", &format!("probability {operator}"))
+            .replace("under Even on origin", "under every scheduler on origin");
+        let exact = proof(&source);
+        assert_eq!(
+            document(&exact)["objective"]["profile"],
+            "filament.probability-objective/reachability/v1"
+        );
+        assert_eq!(
+            document(&exact)["objective"]["optimization"],
+            optimization
+        );
+        accepted(
+            &bound(&exact, claim_kind, &[], None, true),
+            rational(1, 2),
+        );
+        accepted(
+            &bound(&exact, counterpart_kind, &[], None, false),
+            rational(1, 2),
+        );
     }
 }
 
