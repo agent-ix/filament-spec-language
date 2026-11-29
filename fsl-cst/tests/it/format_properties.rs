@@ -92,6 +92,26 @@ fn significant(parsed: &ParsedSource) -> Vec<Vec<u8>> {
         .collect()
 }
 
+fn lexed_significant(source_text: &str) -> Option<Vec<Vec<u8>>> {
+    let source = fsl_foundation::source::Source::read_typed(
+        identity(),
+        "unit.native",
+        source_text.as_bytes(),
+        Limits::default().source_bytes,
+    )
+    .ok()?;
+    fsl_cst::lexer::recognize(&source, Limits::default())
+        .ok()?
+        .into_iter()
+        .filter(|token| token.kind != fsl_cst::token::Kind::Comment)
+        .map(|token| {
+            source
+                .slice(token.span)
+                .map(|spelling| spelling.as_bytes().to_vec())
+        })
+        .collect()
+}
+
 /// Render a derivation with its layout replaced. `None` when the derivation does not lex.
 fn render(derivations: &[Derivation], unit: &Unit) -> Option<String> {
     let base = parse(&derivations[unit.derivation].source)?;
@@ -199,13 +219,40 @@ fn check(source: &str, law: Law, format: Formatter) -> Verdict {
     let Some(once) = format(&parsed) else {
         return Verdict::Broken(format!("formatter refused an admissible unit:\n{source}"));
     };
-    let Some(reparsed) = parse(&once) else {
-        return Verdict::Broken(format!("formatted unit does not read:\n{once}"));
-    };
     let broken = |what: &str, detail: String| {
         Verdict::Broken(format!(
             "{what}\n{detail}\n--- unit ---\n{source}\n--- format(unit) ---\n{once}"
         ))
+    };
+    if law == Law::Tokens {
+        let (before, Some(after)) = (significant(&parsed), lexed_significant(&once)) else {
+            return broken("formatted token stream could not be lexed", String::new());
+        };
+        if before == after {
+            return Verdict::Held;
+        }
+        let at = before
+            .iter()
+            .zip(&after)
+            .position(|(a, b)| a != b)
+            .unwrap_or(before.len().min(after.len()));
+        return broken(
+            "significant tokens changed",
+            format!(
+                "first differing token index {at}: {:?} vs {:?}\nbefore: {}\nafter: {}",
+                before
+                    .get(at)
+                    .map(|t| String::from_utf8_lossy(t).into_owned()),
+                after
+                    .get(at)
+                    .map(|t| String::from_utf8_lossy(t).into_owned()),
+                text(&before),
+                text(&after)
+            ),
+        );
+    }
+    let Some(reparsed) = parse(&once) else {
+        return Verdict::Broken(format!("formatted unit does not read:\n{once}"));
     };
     match law {
         Law::Idempotent => {
@@ -226,32 +273,7 @@ fn check(source: &str, law: Law, format: Formatter) -> Verdict {
                 )
             }
         }
-        Law::Tokens => {
-            let (before, after) = (significant(&parsed), significant(&reparsed));
-            if before == after {
-                Verdict::Held
-            } else {
-                let at = before
-                    .iter()
-                    .zip(&after)
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(before.len().min(after.len()));
-                broken(
-                    "significant tokens changed",
-                    format!(
-                        "first differing token index {at}: {:?} vs {:?}\nbefore: {}\nafter: {}",
-                        before
-                            .get(at)
-                            .map(|t| String::from_utf8_lossy(t).into_owned()),
-                        after
-                            .get(at)
-                            .map(|t| String::from_utf8_lossy(t).into_owned()),
-                        text(&before),
-                        text(&after)
-                    ),
-                )
-            }
-        }
+        Law::Tokens => unreachable!("token property is checked before reparsing"),
         Law::Comments => {
             let (before, after) = (comments(&parsed), comments(&reparsed));
             if before == after {
@@ -438,7 +460,11 @@ fn dropped_token_is_caught() {
         },
     );
     match outcome {
-        Err(proptest::test_runner::TestError::Fail(_, minimal)) => {
+        Err(proptest::test_runner::TestError::Fail(why, minimal)) => {
+            assert!(
+                why.contains("significant tokens changed"),
+                "negative control failed before token comparison: {why}"
+            );
             assert!(
                 minimal.drop.is_none() && minimal.gaps.iter().all(|gap| *gap == 0),
                 "layout did not shrink: {minimal:?}"
