@@ -1139,7 +1139,8 @@ fn a_zone_temporal_over_binding_names_the_admitted_member_type() {
     assert_eq!(item["record"]["backend"], "en-6", "{item}");
     assert_eq!(
         item["counterexample"]["over_binding"],
-        the_admitted_derived(),
+        // FSpec FR-181: the UTF-8 byte of the key `c`.
+        crate::model_instances::with_identity(the_admitted_derived(), "63"),
         "{item}"
     );
 }

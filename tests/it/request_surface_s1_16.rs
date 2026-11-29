@@ -3633,7 +3633,8 @@ fn a_model_counterexample_keeps_a_non_conforming_admitted_binding() {
         "observations": {snapshot_identity.as_str(): "s.json"}});
     let expected = json!({
         "type": "reference",
-        "identity": "a",
+        // FSpec FR-181: the UTF-8 byte of the key "a".
+        "identity": "61",
         "object_type": {"owner_effective_type": null, "original": {
             "package": "example/config-version", "node": identity("Published")}},
         "universe": {"package": "example/config-version", "ordinal": 0,

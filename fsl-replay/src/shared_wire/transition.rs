@@ -2,6 +2,10 @@
 //! FSpec FR-181's source transition identity
 //! `{type, operation, receiver, arguments}`: a thin wrapper over
 //! [`ModelTransition`], its one writer and its one strict reader.
+//!
+//! A [`ModelTransition`] holds a reference's object identity as its text. The
+//! wire writes it as FSpec FR-181's `identity`, the lowercase hexadecimal of
+//! that text's UTF-8 bytes, and the read restores the text.
 
 use std::borrow::Cow;
 
@@ -15,6 +19,98 @@ use super::{closed_object, member, unique_object, WireDefect, WireDefectKind};
 use crate::written_operation::WrittenOperation;
 
 const KIND: &str = "transition";
+
+/// FSpec FR-181's spelling of an object identity.
+#[implements("FR-267-AC-32", "FR-120-AC-40")]
+fn identity_to_wire(identity: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut written = String::with_capacity(identity.len().saturating_mul(2));
+    for byte in identity.as_bytes() {
+        written.push(char::from(HEX[usize::from(byte >> 4)]));
+        written.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    written
+}
+
+/// The object identity `written` spells; `None` for anything but non-empty,
+/// even-length lowercase hexadecimal of UTF-8 bytes.
+#[implements("FR-267-AC-32")]
+pub(crate) fn identity_from_wire(written: &str) -> Option<String> {
+    let nibble = |digit: u8| match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        _ => None,
+    };
+    let (pairs, rest) = written.as_bytes().as_chunks::<2>();
+    if pairs.is_empty() || !rest.is_empty() {
+        return None;
+    }
+    let bytes = pairs
+        .iter()
+        .map(|&[high, low]| Some((nibble(high)? << 4) | nibble(low)?))
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// The `identity` string of `value`, when `value` is a typed reference.
+fn reference_identity(value: &mut Value) -> Option<&mut String> {
+    let object = value.as_object_mut()?;
+    if object.get("type").and_then(Value::as_str) != Some("reference") {
+        return None;
+    }
+    match object.get_mut("identity") {
+        Some(Value::String(identity)) => Some(identity),
+        _ => None,
+    }
+}
+
+/// Spell the object identity of every reference in the typed value `value`,
+/// nested ones included.
+#[implements("FR-267-AC-32", "FR-120-AC-40")]
+pub(crate) fn write_reference_identities(value: &mut Value) {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        if let Some(identity) = reference_identity(value) {
+            *identity = identity_to_wire(identity);
+        }
+        match value {
+            Value::Object(object) => pending.extend(object.values_mut()),
+            Value::Array(elements) => pending.extend(elements),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+}
+
+/// The inverse of [`write_reference_identities`] over the typed value at
+/// `pointer`. An `identity` that is no string is left for the typed-value
+/// check of the format that reads it.
+///
+/// # Errors
+/// The pointer to an `identity` string outside FSpec FR-181's spelling.
+#[implements("FR-267-AC-32")]
+fn read_reference_identities(value: &mut Value, pointer: &str) -> Result<(), String> {
+    let mut pending = vec![(pointer.to_owned(), value)];
+    while let Some((at, value)) = pending.pop() {
+        if let Some(identity) = reference_identity(value) {
+            *identity = identity_from_wire(identity).ok_or_else(|| format!("{at}/identity"))?;
+        }
+        match value {
+            Value::Object(object) => pending.extend(
+                object
+                    .iter_mut()
+                    .map(|(name, member)| (format!("{at}/{name}"), member)),
+            ),
+            Value::Array(elements) => pending.extend(
+                elements
+                    .iter_mut()
+                    .enumerate()
+                    .map(|(index, element)| (format!("{at}/{index}"), element)),
+            ),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+    Ok(())
+}
 
 /// The members of a written transition: checked for shape, with no identity
 /// text admitted yet.
@@ -116,7 +212,10 @@ impl<'a> TransitionIdentity<'a> {
             .and_then(WrittenOperation::admit_identity_text)
             .ok_or_else(|| refuse("/operation", WireDefectKind::Invalid))?;
         let text = |value: &Value, pointer: &str| {
-            serde_json::to_string(value).map_err(|_| refuse(pointer, WireDefectKind::Invalid))
+            let mut value = value.clone();
+            read_reference_identities(&mut value, pointer)
+                .map_err(|at| refuse(&at, WireDefectKind::Invalid))?;
+            serde_json::to_string(&value).map_err(|_| refuse(pointer, WireDefectKind::Invalid))
         };
         let receiver = members
             .receiver
@@ -125,7 +224,8 @@ impl<'a> TransitionIdentity<'a> {
         let arguments = members
             .arguments
             .iter()
-            .map(|argument| text(argument, "/arguments"))
+            .enumerate()
+            .map(|(index, argument)| text(argument, &format!("/arguments/{index}")))
             .collect::<Result<Vec<_>, _>>()?;
         ModelTransition::new(operation, receiver, arguments, limits)
             .map(Self::owned)
@@ -136,7 +236,11 @@ impl<'a> TransitionIdentity<'a> {
 impl Serialize for TransitionIdentity<'_> {
     #[implements("FR-120-AC-40")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let value = |text: &str| serde_json::from_str::<Value>(text).map_err(S::Error::custom);
+        let value = |text: &str| {
+            let mut value = serde_json::from_str::<Value>(text).map_err(S::Error::custom)?;
+            write_reference_identities(&mut value);
+            Ok(value)
+        };
         let receiver = self.0.receiver().map(value).transpose()?;
         let arguments = self
             .0
@@ -202,6 +306,62 @@ mod tests {
             let read = TransitionIdentity::read(&wire).expect("reads").into_model();
             assert_eq!(read.operation(), identity);
             assert_eq!(read, transition);
+        }
+    }
+
+    /// A reference whose `identity` is `identity`.
+    fn reference(identity: &str) -> Value {
+        json!({"type": "reference", "identity": identity,
+            "universe": {"package": "a/b", "path": ["C"], "ordinal": 0},
+            "object_type": {"owner_effective_type": null,
+                "original": {"package": "a/b", "node": "ix://a/b/C"}}})
+    }
+
+    fn with_references(receiver: &str, nested: &str) -> Value {
+        json!({"type": "transition", "operation": "tick", "receiver": reference(receiver),
+            "arguments": [{"type": "sequence", "elements": [reference(nested)]}]})
+    }
+
+    // FSpec FR-181's `identity` is lowercase hexadecimal UTF-8: `c` is 63 and
+    // U+00E9 is c3a9.
+    #[trace("TC-471", "FR-120-AC-40", "TC-1160", "FR-267-AC-32")]
+    #[test]
+    fn a_reference_identity_is_written_as_hex_and_reads_back_as_text() {
+        let wire = with_references("63", "c3a9");
+        let read = TransitionIdentity::read(&wire).expect("reads").into_model();
+        let held = |text: &str| serde_json::from_str::<Value>(text).expect("canonical JSON");
+        assert_eq!(held(read.receiver().expect("a receiver")), reference("c"));
+        assert_eq!(
+            held(&read.arguments()[0]),
+            json!({"type": "sequence", "elements": [reference("\u{e9}")]})
+        );
+        assert_eq!(
+            serde_json::to_value(TransitionIdentity::borrowed(&read)).expect("writes"),
+            wire
+        );
+    }
+
+    #[trace("TC-1160", "FR-267-AC-32")]
+    #[test]
+    fn a_reference_identity_outside_the_hex_spelling_is_refused_at_its_member() {
+        // Empty, odd length, uppercase, not hexadecimal, not UTF-8.
+        for spelling in ["", "6", "6A", "zz", "ff"] {
+            for (value, pointer) in [
+                (with_references(spelling, "63"), "/receiver/identity"),
+                (
+                    with_references("63", spelling),
+                    "/arguments/0/elements/0/identity",
+                ),
+            ] {
+                assert_eq!(
+                    TransitionIdentity::read(&value).map(TransitionIdentity::into_model),
+                    Err(WireDefect {
+                        pointer: pointer.to_owned(),
+                        kind: WireDefectKind::Invalid,
+                    }),
+                    "{value}"
+                );
+            }
         }
     }
 

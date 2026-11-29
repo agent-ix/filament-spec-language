@@ -23,6 +23,7 @@ pub use dbm::DbmBound;
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
 pub use transition::TransitionIdentity;
+pub(crate) use transition::{identity_from_wire, write_reference_identities};
 
 /// Why a shared wire value is not one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

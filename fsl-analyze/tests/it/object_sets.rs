@@ -451,17 +451,25 @@ impl Route {
 }
 
 /// The key the reported binding names, in whichever form the route writes it.
-fn binding(item: &Json) -> Option<&str> {
+fn binding(item: &Json) -> Option<String> {
     let cx = &item["counterexample"];
+    // An `over_binding` writes the key's UTF-8 bytes in hex (FSpec FR-181).
+    if let Some(hex) = cx["over_binding"]["identity"].as_str() {
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+            .collect::<Option<Vec<u8>>>()?;
+        return String::from_utf8(bytes).ok();
+    }
     [
         &item["instance"]["key"],
-        &cx["over_binding"]["identity"],
         &cx["instance"]["key"]["identity"],
         &cx["instance"][0]["key"]["value"],
         &cx["instance"]["identity"],
     ]
     .into_iter()
     .find_map(Json::as_str)
+    .map(str::to_owned)
 }
 
 fn short(value: &Json) -> String {
@@ -480,7 +488,7 @@ fn judge(case: &Case, i: usize, document: &Json, at: usize) -> Option<String> {
     let record = &item["record"];
     let right = match case.expect {
         Expect::Instances(instances) => match instances.get(i) {
-            Some(key) => record["result"] == "refuted" && binding(item) == Some(*key),
+            Some(key) => record["result"] == "refuted" && binding(item).as_deref() == Some(*key),
             None => record["result"] == "proved",
         },
         Expect::NoInstance => {
