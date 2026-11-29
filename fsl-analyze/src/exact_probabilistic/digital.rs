@@ -1263,6 +1263,29 @@ impl<'c> Builder<'_, '_, 'c> {
         })
     }
 
+    /// FR-920's `pending` member of a tie decision state,
+    /// `["tied",remaining]`: each identity of `tied` as FR-196's `schedule`,
+    /// in FR-187's canonical order; `None` for any other state.
+    fn tied_pending(&self, tied: &[ScheduledIdentity]) -> Step<Option<JsonValue>> {
+        if tied.is_empty() {
+            return Ok(None);
+        }
+        let mut ordered = Vec::with_capacity(tied.len());
+        for identity in tied {
+            let schedule = self
+                .system
+                .schedule_value(identity)
+                .map_err(|_| fault("tied-schedule-encodes"))?;
+            ordered.push((self.schedule_key(identity)?, schedule));
+        }
+        ordered.sort_by(|left, right| left.0.cmp(&right.0));
+        if ordered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(fault("tied-identities-are-distinct").into());
+        }
+        let remaining: Vec<JsonValue> = ordered.into_iter().map(|(_, schedule)| schedule).collect();
+        Ok(Some(json!(["tied", remaining])))
+    }
+
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
     fn certificate_key(
         &self,
@@ -1414,11 +1437,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 tail,
                 monitor,
                 accumulator: None,
-                pending: fsl_replay::probability_certificate::tied_pending_member(
-                    self.system,
-                    &state.tied,
-                )
-                .map_err(|_| fault("certificate-tied-pending-encodes"))?,
+                pending: self.tied_pending(&state.tied)?,
                 elapsed: measure,
             })
         } else {
@@ -2531,7 +2550,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// choice, applied alone with each of its draws and rewards at the same
     /// instant; [`Self::identity_edges`] keeps the tied identities not yet
     /// applied that are still enabled at the state each draw reaches.
-    #[implements("FR-204-AC-30")]
+    #[implements("FR-204-AC-35")]
     fn tie_picks(
         &mut self,
         at: usize,
@@ -2714,7 +2733,14 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             // A tie: the delay is taken once, to the tie decision state where
             // the scheduler picks the tied identities one at a time (FR-204
-            // "Ties under every scheduler").
+            // "Ties under every scheduler"). The region product has no such
+            // state yet.
+            if self.subdivisions != 1 {
+                return Err(ProductRefusal::RegionTie {
+                    state: Box::new(self.nodes[at].key.clone()),
+                }
+                .into());
+            }
             let decision = DState {
                 tied: tied.clone(),
                 ..start.clone()

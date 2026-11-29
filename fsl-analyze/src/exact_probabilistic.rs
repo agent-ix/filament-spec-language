@@ -772,6 +772,14 @@ pub enum ProductRefusal {
         /// The product key of the state.
         state: Box<ProbKey>,
     },
+    /// A tie at a race's least delay under every scheduler on the region
+    /// route, whose tie decision states (FR-204 "Ties under every scheduler")
+    /// the region product does not build yet.
+    #[error("an every-scheduler tie on the region route is not built")]
+    RegionTie {
+        /// The product key of the racing state.
+        state: Box<ProbKey>,
+    },
     /// A workload state where FR-204's `WorkloadResolve` reading and ADR-026
     /// SD-1 and SD-3 give different verdicts (FR-204 "remaining scope").
     #[error("workload free delay race: {0:?}")]

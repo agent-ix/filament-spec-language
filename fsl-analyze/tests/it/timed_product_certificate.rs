@@ -3101,13 +3101,40 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     assert_eq!(doc["objective"]["optimization"], "minimum");
     assert!(accepted(&world, "Race", &doc));
 
+    // The minimum, which `>= 0.8` reads, is the same 3/4 on the producer's
+    // product; the replayed path set is the two lone `retry` wins, one path
+    // of mass 1/2 * 1/2 = 1/4 > 1 - 0.8.
+    let high = match fsl_analyze::exact_probabilistic::build_product(
+        request(&world, "RaceHigh"),
+        &Cancel::new(),
+    ) {
+        Ok(fsl_analyze::exact_probabilistic::ProbBuild::Built(product)) => product,
+        other => panic!("expected a product, got {other:?}"),
+    };
+    let solved = fsl_analyze::exact_probabilistic::decide_bounded_event(
+        &high,
+        &fsl_semantics::check::Bound::AtLeast(ratio(4, 5)),
+        &ExactProbLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the race product solves");
+    let fsl_analyze::exact_probabilistic::FhResult::Exact { values, .. } = solved else {
+        panic!("an exact value: {solved:?}");
+    };
+    assert_eq!(values[high.initial[0].2.index()], ratio(3, 4));
     let refuted = settle(&world, "RaceHigh");
     assert!(is_refuted(&refuted), "{refuted:#?}");
+    let counterexample = refuted
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the refutation carries its replayed witness");
+    assert_eq!(counterexample.mass(), &ratio(1, 4));
+    assert_eq!(counterexample.evidence().paths.len(), 1);
 }
 
 // --- FR-204 "Ties under every scheduler" (TC-639) ---------------------------
 
-/// FR-204-AC-30's fixture T for deadline claims: TC-709's `Send` with
+/// FR-204-AC-35's fixture T for deadline claims: TC-709's `Send` with
 /// `send` (0 to 1) given `{2 ms: 1, 7 ms: 1}`, and `reply` (1 to 2) and
 /// `retry` (pre `phase = 1`, sets `retried`) both given 0 ms, so they tie
 /// where `send` landed; with `mark`, also `mark` (pre `phase = 1`, sets
@@ -3169,7 +3196,7 @@ fn document_keys(document: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// FR-204-AC-30 with deadline claims, by hand from "Ties under every
+/// FR-204-AC-35, by hand from "Ties under every
 /// scheduler": with probability 1/2 `send` lands at 7 ms, past the 5 ms
 /// window, and every claim below fails. Otherwise it lands at 2 ms, where
 /// `reply` and `retry` both draw 0 ms and tie. The delay (0) is taken once,
@@ -3184,7 +3211,7 @@ fn document_keys(document: &Value) -> Vec<Value> {
 /// at the decision state must take `retry`), and `<= 0.4` is refuted on the
 /// maximum. Each proof's document holds rows for the decision states, each
 /// with `pending` `["tied", ...]`.
-#[trace("TC-639", "FR-204-AC-30")]
+#[trace("TC-639", "FR-204-AC-35")]
 #[test]
 fn a_tie_is_picked_one_identity_at_a_time() {
     let world = tie_world(
@@ -3226,24 +3253,32 @@ fn a_tie_is_picked_one_identity_at_a_time() {
     }
 }
 
-/// FR-204-AC-30, a tie of three: `reply`, `retry` and `mark` tie at 2 ms.
-/// `inflight` and `retried` both hold only when `retry` and `mark` are
-/// picked before `reply`, which disables the other two: the orders
-/// `retry, mark, reply` and `mark, retry, reply`. The scheduler reaches them,
-/// so with `send` at 2 ms (probability 1/2) the maximum of
-/// `eventually[0, 5] holds(c.inflight and c.retried)` is 1/2: `<= 0.4` is
-/// refuted and `<= 0.6` proved at 1/2. The three orders "first pick, then
-/// the rest in canonical order" would miss both orders, a maximum of 0.
-#[trace("TC-639", "FR-204-AC-30")]
+/// FR-204-AC-35, a tie of three: `reply`, `retry` and `mark` tie where `send`
+/// landed. `holds(not c.retried) until[0, 5] holds(c.inflight and
+/// c.retried)` needs a position with both flags before any position with
+/// `retried` alone. Only the order `mark, retry, reply` gives one: `mark`
+/// sets `inflight`, then `retry` sets `retried` while `phase = 1`; `retry`
+/// first reaches `retried` alone, and `reply` before either of them sets
+/// `phase = 2`, which disables both. The scheduler can take that order, so
+/// with `send` at 2 ms (probability 1/2) the maximum is 1/2: `<= 0.4` is
+/// refuted and `<= 0.6` proved at 1/2. The old encoding, one pick and then
+/// the rest in canonical order (`mark < reply < retry`, by operation), has
+/// the orders `mark, reply, retry`, `reply, mark, retry` and `retry, mark,
+/// reply`: none of them applies `retry` right after `mark` before `reply`,
+/// so its maximum is 0 and it would prove `<= 0.4`.
+#[trace("TC-639", "FR-204-AC-35")]
 #[test]
 fn every_order_of_a_three_way_tie_is_reached() {
+    let until = |name: &str, bound: &str| {
+        format!(
+            "probabilistic {name} using ev on M over (c: M::Call) under every scheduler on \
+             origin {{ probability {bound} [ holds(not c.retried) until[0 ms, 5 ms] \
+             holds(c.inflight and c.retried) ] }}\n"
+        )
+    };
     let world = tie_world(
         true,
-        &format!(
-            "{}{}",
-            tie_claim("Both", "<= 0.4", "c.inflight and c.retried"),
-            tie_claim("BothHigh", "<= 0.6", "c.inflight and c.retried"),
-        ),
+        &format!("{}{}", until("Both", "<= 0.4"), until("BothHigh", "<= 0.6")),
     );
     assert!(is_refuted(&settle(&world, "Both")));
     let record = settle(&world, "BothHigh");
@@ -3251,7 +3286,24 @@ fn every_order_of_a_three_way_tie_is_reached() {
     assert!(accepted(&world, "BothHigh", &document(&record)));
 }
 
-/// FR-921-AC-9's forged tie keys over FR-204-AC-30's fixture T, by hand from
+/// FR-204 "Ties under every scheduler" on the region route: a lower window
+/// bound (`eventually[1 ms, 5 ms]`) reads clock regions, where the tie
+/// decision states are not built yet, so fixture T's tie settles
+/// `unsupported`, `not-yet-implemented`, never a value and never broken.
+#[trace("TC-639", "FR-204-AC-35")]
+#[test]
+fn a_tie_on_the_region_route_is_not_yet_decided() {
+    let world = tie_world(
+        false,
+        "probabilistic Late using ev on M over (c: M::Call) under every scheduler on origin \
+         { probability >= 0.4 [ eventually[1 ms, 5 ms] holds(c.phase = 2) ] }\n",
+    );
+    let record = settle(&world, "Late");
+    assert_eq!(unsupported_cause(&record), "not-yet-implemented");
+    assert!(record.terminal().is_none());
+}
+
+/// FR-921-AC-12's forged tie keys over FR-204-AC-35's fixture T, by hand from
 /// FR-920's key text: in the accepted `<= 0.6` document for `retried`, the two
 /// tie decision states' `pending` members are rewritten to an empty
 /// `remaining`, the two tied identities out of canonical order, an identity
@@ -3261,7 +3313,7 @@ fn every_order_of_a_three_way_tie_is_reached() {
 /// four forged keys names a state the checker does not rebuild, `Malformed`
 /// at `values`; each mixed form is `Malformed` when the key is read. The
 /// unaltered key re-encodes to its own bytes, so only the rewrite differs.
-#[trace("TC-2490", "FR-921-AC-9")]
+#[trace("TC-2490", "FR-921-AC-12")]
 #[test]
 fn forged_tie_keys_are_rejected() {
     let world = tie_world(false, &tie_claim("RetriedHigh", "<= 0.6", "c.retried"));

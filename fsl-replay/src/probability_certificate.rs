@@ -371,48 +371,6 @@ pub fn digital_probability_product_key(
     canonical_json(&product).map(ProbabilityProductKey)
 }
 
-/// FR-920's `pending` member of a tie decision state, `["tied",remaining]`:
-/// each identity of `remaining` as FR-196's `schedule`, in FR-187's canonical
-/// order. `None` when `remaining` is empty: such a state is no tie decision
-/// state, and its `pending` member is the one FR-196 states.
-///
-/// # Errors
-///
-/// [`ExactProbabilityGraphError::InvalidDigitalKey`] when an identity has no
-/// canonical schedule or appears twice.
-#[implements("FR-204-AC-30")]
-pub fn tied_pending_member(
-    system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    remaining: &[fsl_eval::simulation::model::ScheduledIdentity],
-) -> Result<Option<Value>, ExactProbabilityGraphError> {
-    if remaining.is_empty() {
-        return Ok(None);
-    }
-    let mut keyed = remaining
-        .iter()
-        .map(|identity| {
-            let order = system
-                .scheduled_identity_key(identity)
-                .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
-            let schedule = system
-                .schedule_value(identity)
-                .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
-            Ok((order, schedule))
-        })
-        .collect::<Result<Vec<_>, ExactProbabilityGraphError>>()?;
-    keyed.sort_by(|left, right| left.0.cmp(&right.0));
-    if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-    }
-    Ok(Some(json!([
-        "tied",
-        keyed
-            .into_iter()
-            .map(|(_, schedule)| schedule)
-            .collect::<Vec<_>>()
-    ])))
-}
-
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
     quire_canonical::to_vec(value, quire_canonical::Limits::new(u64::MAX))
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)
@@ -3039,6 +2997,40 @@ mod tests {
         ));
     }
 
+    /// FR-920 "Keys" by hand: a digital key outside a tie decision state is
+    /// FR-196's eight-member key with `pending` `null`, byte for byte; the
+    /// tie decision state's `pending` alternative leaves it unchanged.
+    #[trace("FR-196-AC-6")]
+    #[test]
+    fn a_digital_key_without_a_tie_keeps_its_bytes() {
+        let key = digital_probability_product_key(DigitalProductKeyInput {
+            binding: None,
+            discrete: json!([]),
+            unit: json!("second"),
+            scale: 1,
+            clocks: Vec::new(),
+            deadline: Some(DigitalDeadlineKey {
+                limit: 2,
+                elapsed: 0,
+            }),
+            tail: DigitalTail::Running,
+            monitor: Some(json!(["deadline", "eventually", "pending"])),
+            accumulator: None,
+            pending: None,
+            elapsed: None,
+        })
+        .expect("a valid digital key");
+        assert_eq!(
+            std::str::from_utf8(key.as_bytes()).expect("JCS text"),
+            concat!(
+                r#"["filament.probability-product-key/v1",null,null,null,"#,
+                r#"["filament.simulation.state-key/v1",["digital",[],"second","1",[],"#,
+                r#"["deadline","2","0"],"running"]],"#,
+                r#"["deadline","eventually","pending"],null,null]"#
+            )
+        );
+    }
+
     #[test]
     fn checker_mec_progress_uses_the_checked_deadline_clock() {
         let key = |elapsed| {
@@ -3663,7 +3655,7 @@ mod tests {
     /// FR-921 item 5 by hand: `0 -> 1` with probability 1 reaches the
     /// terminal `1` under every choice; a leaky self-loop `0 -> {0: 1/2,
     /// 1: 1/2}` reaches it with probability `sum (1/2)^k = 1` too.
-    #[trace("TC-2490", "FR-921-AC-10")]
+    #[trace("TC-2490", "FR-921-AC-14")]
     #[test]
     fn a_chain_and_a_leaky_loop_stop_for_every_scheduler() {
         let chain = hand_graph(&[(0, vec![vec![edge(1, 1, 1)]])], &[1]);
@@ -3682,7 +3674,7 @@ mod tests {
     /// takes time (no component holds it). A scheduler that always loops
     /// never stops, so 0 lies outside `F` and the check names it; its only
     /// choice being the loop names it too.
-    #[trace("TC-2490", "FR-921-AC-10")]
+    #[trace("TC-2490", "FR-921-AC-14")]
     #[test]
     fn a_positive_time_self_loop_does_not_stop() {
         let choosing = hand_graph(&[(0, vec![vec![edge(1, 1, 1)], vec![edge(0, 1, 1)]])], &[1]);
@@ -3709,7 +3701,7 @@ mod tests {
     /// `1` with positive probability; on the raw graph the internal choices
     /// leave 0 and 2 outside `F`. A component whose members have no exit
     /// stays outside `F`.
-    #[trace("TC-2490", "FR-921-AC-10")]
+    #[trace("TC-2490", "FR-921-AC-14")]
     #[test]
     fn a_zero_time_component_with_an_exit_stops_only_collapsed() {
         let graph = hand_graph(
@@ -3750,7 +3742,7 @@ mod tests {
     /// value is `(1/2 * 1) / (1 - 1/2) = 1`. The best exit is 1 for the
     /// maximum and 0 for the minimum; a choice of mass `1/2` is rejected at
     /// its member.
-    #[trace("FR-204")]
+    #[trace("TC-2490", "FR-921-AC-15")]
     #[test]
     fn a_component_is_valued_at_its_best_exit() {
         let graph = hand_graph(

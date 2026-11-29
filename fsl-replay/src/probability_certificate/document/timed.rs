@@ -3667,11 +3667,51 @@ fn digital_key(
         tail: state.tail,
         monitor,
         accumulator: None,
-        pending: crate::probability_certificate::tied_pending_member(system, &state.tied)
+        pending: tied_pending_member(system, &state.tied)
             .map_err(ProbabilityDocumentError::Graph)?,
         elapsed: measure.map(|(_, value)| (deadline, value)),
     })
     .map_err(ProbabilityDocumentError::Graph)
+}
+
+/// FR-920's `pending` member of a tie decision state, `["tied",remaining]`:
+/// each identity of `remaining` as FR-196's `schedule`, in FR-187's canonical
+/// order. `None` when `remaining` is empty: such a state is no tie decision
+/// state, and its `pending` member is the one FR-196 states.
+///
+/// [`ExactProbabilityGraphError::InvalidDigitalKey`] when an identity has no
+/// canonical schedule or appears twice. The producer writes this member with
+/// its own code.
+fn tied_pending_member(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    remaining: &[fsl_eval::simulation::model::ScheduledIdentity],
+) -> Result<Option<Value>, ExactProbabilityGraphError> {
+    if remaining.is_empty() {
+        return Ok(None);
+    }
+    let mut keyed = remaining
+        .iter()
+        .map(|identity| {
+            let order = system
+                .scheduled_identity_key(identity)
+                .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+            let schedule = system
+                .schedule_value(identity)
+                .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+            Ok((order, schedule))
+        })
+        .collect::<Result<Vec<_>, ExactProbabilityGraphError>>()?;
+    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+    if keyed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
+    }
+    Ok(Some(json!([
+        "tied",
+        keyed
+            .into_iter()
+            .map(|(_, schedule)| schedule)
+            .collect::<Vec<_>>()
+    ])))
 }
 
 #[allow(
@@ -4277,7 +4317,7 @@ fn digital_every_scheduler_race(
 /// decision state over the tied identities not yet applied that are still
 /// enabled there, or a running state when none is.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-30")]
+#[implements("FR-204-AC-35")]
 fn digital_tie_choices(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
