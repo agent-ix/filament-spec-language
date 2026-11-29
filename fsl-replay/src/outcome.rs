@@ -4421,13 +4421,18 @@ mod tests {
         (checked, emitted)
     }
 
-    fn wire_value_of(document: &OutcomeDocument) -> Value {
+    fn encoded_wire(document: &OutcomeDocument) -> (Vec<u8>, Value) {
         let bytes = document.to_bytes().expect("encodes");
-        serde_json::from_slice(&bytes).expect("is JSON")
+        let wire = serde_json::from_slice(&bytes).expect("is JSON");
+        (bytes, wire)
+    }
+
+    fn wire_value_of(document: &OutcomeDocument) -> Value {
+        encoded_wire(document).1
     }
 
     fn json_of(document: &OutcomeDocument) -> Value {
-        let wire = wire_value_of(document);
+        let (bytes, wire) = encoded_wire(document);
         static SCHEMA: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
         let schema = SCHEMA.get_or_init(|| {
             let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
