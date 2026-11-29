@@ -272,11 +272,13 @@ pub struct ParserContext(fsl_cst::ParserContext);
 impl ParserContext {
     /// Construct one complete-V1 grammar context.
     #[must_use]
+    #[implements("NFR-141-AC-10")]
     pub fn new() -> Self {
         Self(fsl_cst::ParserContext::new())
     }
 
     /// [`parse`] with these tables.
+    #[implements("NFR-141-AC-10")]
     pub fn parse(
         &self,
         identity: SourceIdentity,
@@ -288,6 +290,7 @@ impl ParserContext {
     }
 
     /// [`parse_source`] with these tables.
+    #[implements("NFR-141-AC-10")]
     pub fn parse_source(
         &self,
         source: Source,
@@ -297,6 +300,7 @@ impl ParserContext {
     }
 
     /// [`crate::parse_type_text`] with these tables and the default limits.
+    #[implements("NFR-141-AC-10")]
     pub fn parse_type_text(&self, text: &str) -> Result<TypeForm, ClauseTextRefusal> {
         crate::parse_type_text(&self.0, text)
     }
