@@ -166,6 +166,16 @@ fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
     );
     assert_eq!(record.region_cause, Some(cause), "{claim}");
     assert!(record.exact_probabilistic.is_none(), "{claim}");
+    let outcome = record
+        .outcome_item(&world.package)
+        .expect("the analysis has a terminal outcome")
+        .expect("the route-unavailable result spells without evidence");
+    let wire = serde_json::to_value(outcome).expect("the incomplete outcome serializes");
+    assert_eq!(
+        wire["cause"],
+        serde_json::json!({"kind": "route-unavailable", "reason": "region-mdp"}),
+        "{claim}: the required exact route's incomplete cause reaches the analyze result"
+    );
     let found = checker(world, claim);
     assert!(
         matches!(found, Err(ProbabilityDocumentError::ObjectiveMismatch)),
@@ -205,6 +215,7 @@ fn assert_digital_proof(world: &World, claim: &str) {
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-10")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn overtake_mixed_delays_are_not_read_at_integer_times() {
     let world = overtake(&unbounded(
