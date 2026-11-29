@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze, analyze_under, label, request_over, Run, Workspace};
-use crate::analyze_family_support::{rpc_snapshot, rpc_unit};
+use crate::analyze_family_support::rpc_snapshot;
 
 /// One always-enabled operation per task, each releasing that task of `set`.
 fn sources(set: &str, tasks: &[&str]) -> String {
@@ -43,13 +43,31 @@ fn request_for(name: &str, tasks: &[&str], declarations: &str, items: Value) -> 
         .iter()
         .map(|(name, fields)| (name.as_str(), *fields))
         .collect();
+    let body = format!("{}{}", crate::timed_world::DENSE, declarations);
+    let unit = crate::timed_world::unit_text(
+        crate::timed_world::PACKAGE,
+        crate::zone_search::TIMED,
+        &body,
+    );
     request_over(
         &ws,
-        &rpc_unit(4, declarations),
-        &crate::zone_search::rpc_document_with(&extra),
+        &unit,
+        &crate::timed_world::document(&[], &extra),
         &[rpc_snapshot()],
         json!({"items": items}),
     )
+}
+
+fn request_for_with_task_product_work(
+    name: &str,
+    tasks: &[&str],
+    declarations: &str,
+    items: Value,
+    max_work: u64,
+) -> std::path::PathBuf {
+    let mut items = items;
+    items[0]["temporal"] = json!({"limits": {"max_task_product_work": max_work}});
+    request_for(name, tasks, declarations, items)
 }
 
 /// `Pair`: `a` periodic 4 ms, deadline 3 ms; `b` sporadic 6 ms, deadline
@@ -236,12 +254,14 @@ fn whole(value: i64) -> (String, String) {
 #[test]
 fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
     let declarations = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let run = run(
+    let run = analyze(&request_for_with_task_product_work(
         "task-product-timing",
         &["a", "b"],
         &declarations,
         json!([{"claim": "PairFp", "backend": "en-6"}, {"claim": "PairFp"}]),
-    );
+        1,
+    ));
+    assert_eq!(run.exit, 0, "{}", run.document());
     let item = run.item(0);
     assert_eq!(item["request"]["candidates"]["backends"], json!(["en-6"]));
     // Unnamed, FR-962 narrows the release-backed `[en-6, en-7]` to EN-7.
@@ -733,8 +753,10 @@ fn a_miss_prefix_with_no_closed_loop_stays_incomplete() {
 #[test]
 fn a_release_backed_claim_routes_to_en_6_only_when_named() {
     let backed = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6"}]);
+    let mut items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6"}]);
+    items[1]["temporal"] = json!({"limits": {"max_task_product_work": 1}});
     let with = run("release-backed", &["a", "b"], &backed, items.clone());
+    assert_eq!(with.exit, 0, "{}", with.document());
     let unnamed = with.item(0);
     assert_eq!(
         unnamed["request"]["candidates"]["backends"],
