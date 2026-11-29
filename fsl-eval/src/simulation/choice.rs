@@ -270,11 +270,13 @@ fn big_endian_words(digest: [u8; 32]) -> Integer {
 }
 
 /// A draw digest read as a big-endian unsigned 256-bit integer.
+#[implements("FR-188-AC-2")]
 fn big_endian(digest: [u8; 32]) -> Integer {
     big_endian_words(digest)
 }
 
 /// Read one digest as four big-endian words.
+#[implements("FR-188-AC-2")]
 fn digest_words(digest: [u8; 32]) -> [u64; 4] {
     core::array::from_fn(|index| {
         let start = index * 8;
@@ -289,6 +291,7 @@ fn digest_words(digest: [u8; 32]) -> [u64; 4] {
 /// Whether the 256-bit digest is below the largest multiple of `total` in
 /// the draw range. For small totals the bound has the form `2^256 - r`, so
 /// its four words can be compared directly without materializing an Integer.
+#[implements("FR-188-AC-2")]
 fn accepts_fixed(words: [u64; 4], total: u64) -> bool {
     debug_assert!(total > 0);
     let modulus = u128::from(total);
@@ -303,6 +306,7 @@ fn accepts_fixed(words: [u64; 4], total: u64) -> bool {
 
 /// The accepted digest's remainder modulo a `u64` total, computed a word at
 /// a time. `remainder < total`, so the concatenation fits in `u128`.
+#[implements("FR-188-AC-2")]
 fn remainder_fixed(words: [u64; 4], total: u64) -> u64 {
     let modulus = u128::from(total);
     words.iter().fold(0_u128, |remainder, word| {
@@ -310,7 +314,8 @@ fn remainder_fixed(words: [u64; 4], total: u64) -> u64 {
     }) as u64
 }
 
-/// Select a scaled item using the same cumulative boundary as [`Weights::select`.
+/// Select a scaled item using the same cumulative boundary as [`Weights::select`].
+#[implements("FR-188-AC-2")]
 fn select_fixed(items: &Items, remainder: u64) -> Option<usize> {
     match items {
         Items::Unit(_) => usize::try_from(remainder).ok(),
@@ -349,6 +354,7 @@ fn choose_fixed(at: ChoicePoint, weights: &Weights) -> Option<(usize, u64)> {
 
 /// The index `weights` selects at `at`, and how many draw digests the
 /// selection computed: none for a one-item choice.
+#[implements("FR-188-AC-2")]
 pub(crate) fn choose(at: ChoicePoint, weights: &Weights) -> (usize, u64) {
     if weights.items.len() == 1 {
         return (0, 0);
@@ -360,6 +366,7 @@ pub(crate) fn choose(at: ChoicePoint, weights: &Weights) -> (usize, u64) {
 }
 
 /// Arbitrary-precision path for totals that do not fit the fixed-width draw.
+#[implements("FR-188-AC-2")]
 fn choose_big(at: ChoicePoint, weights: &Weights) -> (usize, u64) {
     if weights.items.len() == 1 {
         return (0, 0);
