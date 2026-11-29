@@ -36,6 +36,7 @@ pub use counterexample::{
     task_transition_wire, temporal_wire, CounterexampleWireError, ProbabilisticValueSchema,
     ProtocolWire, ReadCounterexample, TaskProductCounterexampleDocument,
     TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
+    WitnessDeclarations,
 };
 
 use crate::hybrid::{BoundDimension, SolverHorizon};
@@ -1106,6 +1107,9 @@ pub struct OutcomeItem {
     /// The FR-410 StatisticalVerdict of a completed measured result.
     #[serde(skip_serializing_if = "Option::is_none")]
     verdict: Option<serde_json::Value>,
+    /// FR-621 "Item notes".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<ItemNote>,
     /// The state-graph settlement method, when this item came from FR-391.
     #[serde(skip_serializing_if = "Option::is_none")]
     method: Option<&'static str>,
@@ -1583,6 +1587,15 @@ impl OutcomeItem {
             _ => (None, result, cause, value.category()),
         };
         let measured = measured.filter(|_| verdict.is_some());
+        let notes = match value {
+            TerminalValue::Measured(measured_verdict) if verdict.is_some() => {
+                omitted_witnesses(measured_verdict)
+                    .into_iter()
+                    .map(ItemNote::WitnessOmitted)
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         Self {
             request_index: record.request_index().get(),
             result: (!invalid_request).then_some(result),
@@ -1605,6 +1618,7 @@ impl OutcomeItem {
             warnings: record.cross_check_warning().into_iter().collect(),
             measured,
             verdict,
+            notes,
             method: None,
             max_depth: None,
             seed: None,
@@ -1736,6 +1750,7 @@ impl OutcomeItem {
             warnings: Vec::new(),
             measured: None,
             verdict: None,
+            notes: Vec::new(),
             method: None,
             max_depth: None,
             seed: None,
@@ -1817,6 +1832,7 @@ impl OutcomeItem {
             warnings: Vec::new(),
             measured: None,
             verdict: None,
+            notes: Vec::new(),
             method: None,
             max_depth: None,
             seed: None,
@@ -1921,54 +1937,65 @@ fn statistical_interval_wire(
     })
 }
 
-/// Why a sampled witness is not in a verdict's `witnesses` (FSpec FR-410).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WitnessOmission {
-    /// A step of the witness is the terminal stutter step, which has no FR-181
-    /// transition identity.
-    TerminalStutterStep,
-    /// The witness's measure is censored; `Quantity` has no spelling for it.
-    CensoredMeasure,
-    /// The schema requires each step's `scheduled` as a `TypedValue`, which
-    /// cannot hold the scheduled identity (operation, receiver, non-random
-    /// arguments), and the verdict records only the choice indexes.
-    ScheduledIdentityNotSpellable,
+/// The first member of a sampled witness that has no FSpec FR-410 spelling,
+/// so the witness is not in its verdict's `witnesses`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnspelledMember {
+    /// The RFC 6901 pointer to the member, rooted at the witness object;
+    /// empty for a witness nothing spelled.
+    pub at: String,
 }
 
-impl WitnessOmission {
-    /// The reason's spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::TerminalStutterStep => "terminal-stutter-step",
-            Self::CensoredMeasure => "censored-measure",
-            Self::ScheduledIdentityNotSpellable => "scheduled-identity-not-spellable",
-        }
-    }
-}
-
-/// One witness a verdict leaves out, and why.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// One witness a verdict leaves out, and the member that keeps it out: the
+/// `details` of FR-621's `witness-omitted` note.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct OmittedWitness {
     /// The witness's test index.
+    #[serde(serialize_with = "serialize_decimal")]
     pub test: u32,
     /// The witness's trace index.
+    #[serde(serialize_with = "serialize_decimal")]
     pub trace: u64,
-    /// Why it is not written.
-    pub reason: WitnessOmission,
+    /// [`UnspelledMember::at`].
+    pub at: String,
 }
 
-/// Every witness of `verdict` that is not written to its `witnesses`, with the
-/// reason. A witness is written only when every member of it is schema-valid.
+fn serialize_decimal<T: std::fmt::Display, S: Serializer>(
+    value: &T,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(value)
+}
+
+/// One FR-621 item note: a fact about how the item was written that changes
+/// neither its settlement nor its category.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "code", content = "details", rename_all = "kebab-case")]
+enum ItemNote {
+    WitnessOmitted(OmittedWitness),
+}
+
+/// Every witness of `verdict` that is not written to its `witnesses`, in test
+/// then trace order. A witness is written only when it has a whole spelling.
 pub fn omitted_witnesses(verdict: &StatisticalVerdict) -> Vec<OmittedWitness> {
-    verdict
+    let mut omitted: Vec<OmittedWitness> = verdict
         .witnesses
         .iter()
-        .map(|witness| OmittedWitness {
-            test: witness.test,
-            trace: witness.trace,
-            reason: counterexample::witness_omission(witness),
+        .filter_map(|witness| {
+            let at = match &witness.wire {
+                Some(Ok(_)) => return None,
+                Some(Err(member)) => member.at.clone(),
+                None => String::new(),
+            };
+            Some(OmittedWitness {
+                test: witness.test,
+                trace: witness.trace,
+                at,
+            })
         })
-        .collect()
+        .collect();
+    omitted.sort_by_key(|witness| (witness.test, witness.trace));
+    omitted
 }
 
 /// The FSpec FR-410 `StatisticalVerdict` of `verdict`.
@@ -2065,15 +2092,21 @@ fn statistical_verdict_wire(
         "sampler": "filament.simulation.sampler/v1",
         "tests": provenance_tests,
     });
-    // A witness is written only when every member of it is schema-valid;
-    // none is today (`omitted_witnesses` says why).
+    // The engine's order is kept (FSpec FR-408-AC-11: an undefined sample
+    // first, then trace-index order). A witness with no whole spelling is
+    // named by the item's note instead (`omitted_witnesses`).
+    let witnesses: Vec<&serde_json::Value> = verdict
+        .witnesses
+        .iter()
+        .filter_map(|witness| witness.wire.as_ref()?.as_ref().ok())
+        .collect();
     let mut value = serde_json::json!({
         "decision": decision,
         "bound": crate::shared_wire::ProbabilisticBound::from(&verdict.bound),
         "basis": basis,
         "provenance": provenance,
         "tests": tests,
-        "witnesses": [],
+        "witnesses": witnesses,
     });
     match statistical_estimate_wire(verdict.estimate.as_ref(), verdict.quantile.as_ref()) {
         Some(estimate) => value["estimate"] = estimate,

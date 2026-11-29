@@ -526,6 +526,11 @@ pub struct SampledWitness {
     pub path_probability: Rational,
     /// What the claim evaluated to on the sample.
     pub value: WitnessValue,
+    /// The sample's FSpec FR-410 spelling, or the first member with none,
+    /// written by [`crate::sampled_witness_wire`] while the sampled
+    /// subject's declarations are at hand. `None` on a witness no run over
+    /// a model subject spelled.
+    pub wire: Option<Result<serde_json::Value, crate::UnspelledMember>>,
 }
 
 /// A completed run's verdict (FR-192 `StatisticalVerdict`).

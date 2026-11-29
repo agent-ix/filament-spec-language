@@ -224,7 +224,7 @@ pub fn check_statistical(
         shared: Rc::new(RefCell::new(shared)),
     };
     let clause_meter = system.fresh_meter().with_cancel(cancel.clone());
-    check_sampled_with_meter(
+    let mut outcome = check_sampled_with_meter(
         SampledRequest {
             claim: &statistical,
             tests: &tests,
@@ -239,7 +239,13 @@ pub fn check_statistical(
         &mut model,
         cancel,
         clause_meter,
-    )
+    )?;
+    if let StatisticalOutcome::Completed(verdict) = &mut outcome {
+        for witness in &mut verdict.witnesses {
+            witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &system));
+        }
+    }
+    Ok(outcome)
 }
 
 /// The sampler state over an admitted `system`, and the claim's tests in

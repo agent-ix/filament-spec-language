@@ -1073,43 +1073,50 @@ pub(super) fn binding_wire(
     binding.map_or(Ok(Json::Null), reference)
 }
 
-/// Why `witness` cannot be written to a verdict's `witnesses`: the first
-/// member with no schema-valid spelling.
-pub(super) fn witness_omission(
-    witness: &crate::statistical::SampledWitness,
-) -> super::WitnessOmission {
-    use crate::statistical::{MeasureValue, WitnessValue};
-    use fsl_eval::simulation::model::TransitionId;
-    if matches!(witness.value, WitnessValue::Measure(MeasureValue::Censored)) {
-        return super::WitnessOmission::CensoredMeasure;
+/// The declarations of the sampled subject a witness is spelled with.
+pub trait WitnessDeclarations {
+    /// `value` in FR-181 typed canonical form; `None` when it has none.
+    fn typed_value(&self, value: &filament_exact::Value) -> Option<Json>;
+
+    /// `transition` without its random arguments (ADR-024 PM-2); `None` for
+    /// an operation the subject does not apply.
+    fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition>;
+}
+
+impl WitnessDeclarations for fsl_eval::simulation::model::ModelSystem<'_> {
+    fn typed_value(&self, value: &filament_exact::Value) -> Option<Json> {
+        Self::typed_value(self, value)
     }
-    if witness
-        .steps
-        .iter()
-        .any(|step| matches!(step.transition, TransitionId::Stutter))
-    {
-        return super::WitnessOmission::TerminalStutterStep;
+
+    fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition> {
+        self.scheduled_transition(transition)
     }
-    super::WitnessOmission::ScheduledIdentityNotSpellable
+}
+
+/// The scheduled identity of `transition`, spelled.
+fn scheduled_wire(
+    transition: &ModelTransition,
+    declarations: &dyn WitnessDeclarations,
+) -> Option<Json> {
+    model_transition(&declarations.scheduled(transition)?).ok()
 }
 
 /// One sampled witness step (FSpec FR-410 "Sampled witness"): its transition
 /// and post-state, its scheduled identity, its random values, its delay over
 /// a timed subject, every draw it consumed in consumption order and its
 /// rewards. A stutter step is the `stutter` arm with no draw and no reward.
-/// `None` where a member has no spelling: a step with random arguments,
-/// whose scheduled identity the record does not separate from them.
+///
+/// The error is the pointer, rooted at the step, of the first member with no
+/// spelling.
 fn sampled_step_wire(
     step: &fsl_eval::simulation::SampledStep,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    variants: &[fsl_semantics::check::VariantTypeDeclaration],
-    enums: &[fsl_semantics::check::EnumBinding],
-) -> Option<Json> {
-    use fsl_eval::simulation::model::{typed_value_json, TransitionId};
+    declarations: &dyn WitnessDeclarations,
+) -> Result<Json, String> {
+    use fsl_eval::simulation::model::TransitionId;
     use fsl_eval::simulation::DrawValue;
-    let post_state = state(&step.post_state).ok()?;
+    let post_state = state(&step.post_state).map_err(|_| "/post_state".to_owned())?;
     let TransitionId::Operation(transition) = &step.transition else {
-        return Some(json!({
+        return Ok(json!({
             "transition": {"type": "stutter"},
             "post_state": post_state,
             "scheduled": {"type": "stutter"},
@@ -1118,98 +1125,105 @@ fn sampled_step_wire(
             "rewards": [],
         }));
     };
-    if !step.random.is_empty() {
-        return None;
+    let identity = model_transition(transition).map_err(|_| "/transition".to_owned())?;
+    let scheduled =
+        scheduled_wire(transition, declarations).ok_or_else(|| "/scheduled".to_owned())?;
+    let mut random = Vec::with_capacity(step.random.len());
+    for (index, value) in step.random.iter().enumerate() {
+        random.push(
+            declarations
+                .typed_value(value)
+                .ok_or_else(|| format!("/random/{index}"))?,
+        );
     }
-    let identity = model_transition(transition).ok()?;
     let mut draws = Vec::with_capacity(step.draws.len());
-    for draw in &step.draws {
+    for (index, draw) in step.draws.iter().enumerate() {
         draws.push(match &draw.value {
             DrawValue::Delay { identity, delay } => json!({
                 "choice": draw.choice,
                 "delay": {
-                    "identity": model_transition(identity).ok()?,
+                    "identity": scheduled_wire(identity, declarations)
+                        .ok_or_else(|| format!("/draws/{index}/delay/identity"))?,
                     "delay": rational(delay),
                 },
             }),
-            DrawValue::Item { selected } => json!({"choice": draw.choice?, "item": selected}),
+            DrawValue::Item { selected } => json!({
+                "choice": draw.choice.ok_or_else(|| format!("/draws/{index}/choice"))?,
+                "item": selected,
+            }),
         });
     }
     let mut rewards = Vec::with_capacity(step.rewards.len());
-    for (name, value) in &step.rewards {
+    for (index, (name, value)) in step.rewards.iter().enumerate() {
         rewards.push(json!({
             "name": name.as_str(),
-            "value": typed_value_json(value, types, variants, enums)?,
+            "value": declarations
+                .typed_value(value)
+                .ok_or_else(|| format!("/rewards/{index}/value"))?,
         }));
     }
     let mut written = json!({
         "transition": identity,
         "post_state": post_state,
-        "scheduled": identity,
-        "random": [],
+        "scheduled": scheduled,
+        "random": random,
         "draws": draws,
         "rewards": rewards,
     });
     if let Some(delay) = &step.delay {
         written["delay"] = rational(delay);
     }
-    Some(written)
+    Ok(written)
 }
 
 /// A timed run's `end` (FSpec FR-410 "Sampled witness"): the crossing step,
 /// a time-lock with its state and stamp, a dense idle tail or a window read
-/// in full.
+/// in full. The error is the pointer, rooted at `end`, of the first member
+/// with no spelling.
 fn sampled_end_wire(
     end: &fsl_eval::simulation::SampleEnd,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    variants: &[fsl_semantics::check::VariantTypeDeclaration],
-    enums: &[fsl_semantics::check::EnumBinding],
-) -> Option<Json> {
+    declarations: &dyn WitnessDeclarations,
+) -> Result<Json, String> {
     use fsl_eval::simulation::SampleEnd;
-    Some(match end {
+    Ok(match end {
         SampleEnd::Crossing(step) => json!({
             "type": "crossing",
-            "step": sampled_step_wire(step, types, variants, enums)?,
+            "step": sampled_step_wire(step, declarations).map_err(|at| format!("/step{at}"))?,
         }),
         SampleEnd::DenseIdleTail => json!({"type": "idle-tail"}),
         SampleEnd::Complete => json!({"type": "complete"}),
         SampleEnd::TimeLock { state: key, stamp } => json!({
             "type": "time-lock",
-            "state": state(key).ok()?,
+            "state": state(key).map_err(|_| "/state".to_owned())?,
             "stamp": rational(stamp),
         }),
     })
 }
 
-/// One sampled witness (FSpec FR-410 "Sampled witness"), its drawn values
-/// spelled with the package's declarations: each step's draws in
-/// consumption order and its rewards, and over a timed subject the run's
-/// `end`. A timed long-run walk's witness ends `complete`: it draws no step
-/// from its last position and has no window. The verdict's `witnesses` do
-/// not yet carry this spelling (see [`super::omitted_witnesses`]).
+/// One sampled witness (FSpec FR-410 "Sampled witness"), its values spelled
+/// with the sampled subject's `declarations`: each step's scheduled identity,
+/// random values, draws in consumption order and rewards, and over a timed
+/// subject the run's `end`. A timed long-run walk's witness ends `complete`:
+/// it draws no step from its last position and has no window.
 ///
 /// # Errors
 ///
-/// [`super::WitnessOmission`] naming why the witness has no spelling: a
-/// censored measure, whose horizon the witness does not keep, or a step
-/// with random arguments, whose scheduled identity is not separated from
-/// them.
+/// [`super::UnspelledMember`] naming the first member with no spelling; a
+/// censored measure is one, since the witness does not keep its horizon.
 #[implements("FSpec-FR-410-AC-14")]
 pub fn sampled_witness_wire(
     witness: &crate::statistical::SampledWitness,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
-    variants: &[fsl_semantics::check::VariantTypeDeclaration],
-    enums: &[fsl_semantics::check::EnumBinding],
-) -> Result<Json, super::WitnessOmission> {
+    declarations: &dyn WitnessDeclarations,
+) -> Result<Json, super::UnspelledMember> {
     use crate::statistical::{MeasureValue, WitnessValue};
-    let unscheduled = super::WitnessOmission::ScheduledIdentityNotSpellable;
+    let unspelled = |at: String| super::UnspelledMember { at };
     let value = match &witness.value {
         WitnessValue::Event(holds) => json!({"type": "event", "value": holds}),
         WitnessValue::Fraction(fraction) | WitnessValue::Measure(MeasureValue::Value(fraction)) => {
             json!({"type": "measure", "value": {"value": rational(fraction)}})
         }
         WitnessValue::Measure(MeasureValue::Censored) => {
-            return Err(super::WitnessOmission::CensoredMeasure);
+            return Err(unspelled("/value".to_owned()));
         }
         WitnessValue::Undefined(evaluation) => {
             sampled_undefined_wire(&crate::statistical::SampledUndefined {
@@ -1217,12 +1231,15 @@ pub fn sampled_witness_wire(
                 trace: witness.trace,
                 evaluation: evaluation.clone(),
             })
-            .map_err(|_| witness_omission(witness))?
+            .map_err(|_| unspelled("/value".to_owned()))?
         }
     };
     let mut steps = Vec::with_capacity(witness.steps.len());
-    for step in &witness.steps {
-        steps.push(sampled_step_wire(step, types, variants, enums).ok_or(unscheduled)?);
+    for (index, step) in witness.steps.iter().enumerate() {
+        steps.push(
+            sampled_step_wire(step, declarations)
+                .map_err(|at| unspelled(format!("/steps/{index}{at}")))?,
+        );
     }
     let mut written = json!({
         "test": witness.test,
@@ -1232,7 +1249,8 @@ pub fn sampled_witness_wire(
         "value": value,
     });
     if let Some(end) = &witness.end {
-        written["end"] = sampled_end_wire(end, types, variants, enums).ok_or(unscheduled)?;
+        written["end"] =
+            sampled_end_wire(end, declarations).map_err(|at| unspelled(format!("/end{at}")))?;
     }
     Ok(written)
 }
@@ -3743,9 +3761,21 @@ mod tests {
             )
             .compile(&definition)
             .expect("the schema compiles");
-        let types =
+        /// A subject with no declared types and no random parameter.
+        struct Plain(filament_semantic_value::declaration::TypeEnvironment);
+        impl super::WitnessDeclarations for Plain {
+            fn typed_value(&self, value: &Value) -> Option<Json> {
+                fsl_eval::simulation::model::typed_value_json(value, &self.0, &[], &[])
+            }
+
+            fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition> {
+                Some(transition.clone())
+            }
+        }
+        let types = Plain(
             filament_semantic_value::declaration::TypeEnvironment::new(Vec::new(), Vec::new())
-                .expect("the empty environment is valid");
+                .expect("the empty environment is valid"),
+        );
         let identity = |name: &str| {
             ModelTransition::new(
                 format!(r#""{name}""#),
@@ -3800,6 +3830,7 @@ mod tests {
             end,
             path_probability: rational(1, 2),
             value: WitnessValue::Event(false),
+            wire: None,
         };
         let ends = [
             SampleEnd::TimeLock {
@@ -3823,8 +3854,8 @@ mod tests {
         witnesses.push(witness(vec![rewarded], Some(SampleEnd::Complete)));
         witnesses.push(witness(vec![item], None));
         for witness in &witnesses {
-            let written = sampled_witness_wire(witness, &types, &[], &[])
-                .expect("the witness has a spelling");
+            let written =
+                sampled_witness_wire(witness, &types).expect("the witness has a spelling");
             let errors: Vec<String> = match compiled.validate(&written) {
                 Ok(()) => Vec::new(),
                 Err(errors) => errors.map(|error| error.to_string()).collect(),
@@ -3834,7 +3865,7 @@ mod tests {
                 "the witness violates the schema: {errors:?}\n{written}"
             );
         }
-        let first = sampled_witness_wire(&witnesses[0], &types, &[], &[]).expect("spelled");
+        let first = sampled_witness_wire(&witnesses[0], &types).expect("spelled");
         assert_eq!(
             first["steps"][0]["draws"],
             json!([
@@ -3851,7 +3882,7 @@ mod tests {
                 "stamp": {"numerator": "7", "denominator": "2"}})
         );
         assert_eq!(witnesses[5].end, None);
-        assert!(sampled_witness_wire(&witnesses[5], &types, &[], &[])
+        assert!(sampled_witness_wire(&witnesses[5], &types)
             .expect("spelled")
             .get("end")
             .is_none());

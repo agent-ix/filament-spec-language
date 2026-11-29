@@ -5482,9 +5482,9 @@ fn certificate_kind(document: &Value) -> &'static str {
     bound.unwrap_or(if long_run { "long-run" } else { "exact" })
 }
 
-/// Write `locus` into every `undefined-evaluation` rejection cause of a
-/// statistical `verdict`: the replay layer holds no claim, and FSpec FR-410's
-/// `where` requires its `locus`.
+/// Write `locus` into every `undefined-evaluation` rejection cause and
+/// undefined witness value of a statistical `verdict`: the replay layer holds
+/// no claim, and FSpec FR-410 gives each its expression locus.
 fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
     let fill = |decision: &mut Value| {
         if let Some(at) = decision
@@ -5498,6 +5498,16 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
     if let Some(tests) = verdict["tests"].as_array_mut() {
         for test in tests {
             fill(&mut test["decision"]);
+        }
+    }
+    if let Some(witnesses) = verdict["witnesses"].as_array_mut() {
+        for witness in witnesses {
+            if let Some(at) = witness
+                .pointer_mut("/value/where")
+                .and_then(Value::as_object_mut)
+            {
+                at.insert("locus".to_owned(), locus.clone());
+            }
         }
     }
 }
@@ -5526,6 +5536,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     let certificate_document = record.remove("certificate_document");
     let certificate = record.remove("certificate");
     let counterpart = record.remove("counterpart");
+    let notes = record.remove("notes");
     let mut item = Map::new();
     item.insert("request_index".to_owned(), index);
     item.insert(
@@ -5717,8 +5728,44 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         record.insert("backend".to_owned(), json!(backend));
     }
     item.insert("record".to_owned(), Value::Object(record));
+    if let Some(notes) = notes {
+        item.insert("notes".to_owned(), notes);
+    }
     if let Some(counterpart) = counterpart {
         item.insert("counterpart".to_owned(), counterpart);
     }
     Value::Object(item)
+}
+
+#[cfg(test)]
+mod verdict_locus_tests {
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// An undefined witness's `where` takes the claim locus, as the
+    /// rejection cause does; any other witness value is left as written.
+    #[trace("FSpec-TC-359", "FSpec-FR-408-AC-11")]
+    #[test]
+    fn an_undefined_witness_value_takes_the_claim_locus() {
+        let locus = json!({"unit": "claim"});
+        let at = json!({"test": 0, "trace_index": "3"});
+        let mut verdict = json!({
+            "decision": {"type": "rejected"},
+            "witnesses": [
+                {"value": {"type": "undefined-evaluation", "where": at}},
+                {"value": {"type": "event", "value": false}},
+            ],
+        });
+
+        super::name_rejection_locus(&mut verdict, &locus);
+
+        assert_eq!(
+            verdict["witnesses"],
+            json!([
+                {"value": {"type": "undefined-evaluation",
+                    "where": {"test": 0, "trace_index": "3", "locus": {"unit": "claim"}}}},
+                {"value": {"type": "event", "value": false}},
+            ])
+        );
+    }
 }

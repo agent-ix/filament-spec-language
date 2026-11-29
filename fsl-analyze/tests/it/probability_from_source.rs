@@ -1990,8 +1990,9 @@ fn measured_and_proved_items_validate_against_the_backend_provider_schema() {
     // whose `object_type` and `identity` members the schema's `TypedValue`
     // `reference` arm spells differently (`NodeId`, hex identity): an open
     // spelling gap shared with the counterexample's references, so it is
-    // checked as a `reference` here and validated as `null`.
-    let mut verdict = item["verdict"].clone();
+    // checked as a `reference` here and validated as `null`. A witness's
+    // transition receivers are the same references.
+    let mut verdict = crate::statistical_witness_wire::without_receivers(&item["verdict"]);
     for test in verdict["provenance"]["tests"]
         .as_array_mut()
         .expect("provenance tests")
@@ -2180,8 +2181,8 @@ fn a_refuted_item_names_its_claim_in_the_document_held_form() {
 }
 
 /// FR-410: a `measured` verdict spells each test's `over` binding as a typed
-/// reference and its `instance` as null; no witness is written until every
-/// member of it has a schema-valid spelling.
+/// reference and its `instance` as null, and writes its first `max_witnesses`
+/// violating samples, each a sample on which the event is false.
 #[trace("TC-2066", "FR-741-AC-1")]
 #[test]
 fn a_verdict_spells_its_bindings_and_instances() {
@@ -2199,7 +2200,49 @@ fn a_verdict_spells_its_bindings_and_instances() {
         assert!(test["binding"].is_object(), "{test}");
         assert!(test["instance"].is_null(), "{test}");
     }
-    assert_eq!(verdict["witnesses"], json!([]), "{verdict}");
+    let witnesses = verdict["witnesses"].as_array().expect("witnesses");
+    assert_eq!(witnesses.len(), 8, "{verdict}");
+    for witness in witnesses {
+        assert_eq!(
+            witness["value"],
+            json!({"type": "event", "value": false}),
+            "{witness}"
+        );
+        crate::statistical_witness_wire::assert_schema_admits(witness);
+    }
+}
+
+/// FR-621 "Item notes": an `analyze` item names each kept witness its verdict
+/// does not write, as an item member beside `record`. Within one step a
+/// message is delivered or the `steps` measure is censored, and a censored
+/// measure has no horizon on the record, so every violating sample is left
+/// out for `/value`.
+#[trace("TC-3136", "FR-621-AC-15")]
+#[test]
+fn an_item_notes_each_witness_its_verdict_omits() {
+    let late = "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
+        with alpha 0.01, beta 0.01, indifference 0.01 \
+        { quantile 0.95 of (steps from holds(m.attempts = 0) \
+        until holds(m.delivered) within 1) <= 1 }";
+    let document = run(
+        "witness-omitted",
+        late,
+        json!([{"claim": "Late", "probabilistic": {
+            "evidence": "statistical", "method": {"type": "okamoto"},
+            "seed": "7", "max_witnesses": 2}}]),
+    );
+    let item = &document["items"][0];
+    assert!(item.is_object(), "{document}");
+    assert_eq!(label(item), "measured", "{item}");
+    assert_eq!(item["verdict"]["witnesses"], json!([]), "{item}");
+    assert!(item["record"].get("notes").is_none(), "{item}");
+    let notes = item["notes"].as_array().expect("notes");
+    assert_eq!(notes.len(), 2, "{item}");
+    for note in notes {
+        assert_eq!(note["code"], "witness-omitted", "{item}");
+        assert_eq!(note["details"]["test"], "0", "{item}");
+        assert_eq!(note["details"]["at"], "/value", "{item}");
+    }
 }
 
 /// FR-741 request members and FR-203 budgets: an exact item's

@@ -457,6 +457,7 @@ fn witness(
         end,
         path_probability,
         value,
+        wire: None,
     }
 }
 

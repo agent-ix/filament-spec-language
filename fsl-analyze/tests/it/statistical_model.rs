@@ -3568,6 +3568,50 @@ fn accumulate_and_steps_within_a_time_horizon_read_the_window_positions() {
     }
 }
 
+/// FSpec FR-410 "Sampled witness": a timed run's witness carries `end`, each
+/// step its delay, the draw of the racing identity and its reward. `send`
+/// lands at 2 ms; the `reply` drawn there lands at 12 ms, past the window, so
+/// the run ends `crossing` with that step.
+#[trace("FSpec-TC-431", "FSpec-FR-410-AC-14")]
+#[test]
+fn a_timed_witness_is_spelled_with_its_delays_and_run_end() {
+    let claim = "probability >= 0.5 [eventually[0 ms, 5 ms] holds(c.phase = 2)]";
+    let world = window_world(2, Some(10), COSTS, claim);
+    let outcome = run_timed_method(
+        &world,
+        "Probe",
+        StatisticalMethod::Okamoto,
+        7,
+        fsl_replay::statistical::TimedSampling::default(),
+        1,
+    );
+    let verdict = completed(outcome);
+    assert_eq!(verdict.witnesses.len(), 1);
+    let witness = verdict.witnesses[0]
+        .wire
+        .as_ref()
+        .expect("the run spells its witness")
+        .as_ref()
+        .expect("every member has a spelling");
+    crate::statistical_witness_wire::assert_schema_admits(witness);
+    let milliseconds = |value: i64| json!({"numerator": value.to_string(), "denominator": "1"});
+    let steps = witness["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1, "{witness}");
+    assert_eq!(witness["end"]["type"], "crossing", "{witness}");
+    for (step, delay, cost) in [(&steps[0], 2, "1"), (&witness["end"]["step"], 10, "3")] {
+        assert_eq!(step["delay"], milliseconds(delay), "{step}");
+        assert_eq!(step["scheduled"], step["transition"], "no random argument");
+        assert_eq!(step["random"], json!([]), "{step}");
+        assert_eq!(
+            step["draws"][0]["delay"],
+            json!({"identity": step["scheduled"], "delay": milliseconds(delay)}),
+            "{step}"
+        );
+        assert_eq!(step["rewards"][0]["name"], "cost", "{step}");
+        assert_eq!(step["rewards"][0]["value"]["value"], cost, "{step}");
+    }
+}
+
 /// FR-254-AC-6: the positions are stamped 0, 0, 2 and 4 ms.
 #[trace("TC-709", "FR-254-AC-6")]
 #[test]

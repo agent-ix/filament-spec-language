@@ -492,7 +492,8 @@ pub use outcome::{
     OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
     ProtocolConformanceOutput, ProtocolWire, ReadCounterexample, ResultLimit, ResultValue,
     TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
-    TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessOmission, OUTCOME_FORMAT,
+    TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
+    OUTCOME_FORMAT,
 };
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
