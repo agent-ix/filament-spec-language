@@ -31,7 +31,7 @@ use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -1021,7 +1021,8 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
                 }
                 if temporal.profile.is_some() || temporal.max_history.is_some() {
                     return Err(ItemSelectionReadError {
-                        message: "a non-protocol item carries an unsupported protocol member or count",
+                        message:
+                            "a non-protocol item carries an unsupported protocol member or count",
                     });
                 }
             }
@@ -1907,8 +1908,8 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    PackageRun, PackageRunError, PendingFamily, PendingPackageFamily, settle_package_call,
-    settle_package_run,
+    settle_package_call, settle_package_run, PackageRun, PackageRunError, PendingFamily,
+    PendingPackageFamily,
 };
 
 /// One requirement item of a run call (FR-395 "Item of the call") with the
@@ -3248,7 +3249,11 @@ fn read_identities<'p>(
                 .any(|universe| universe.population.package == *identity)
         })
         .collect();
-    if read.is_empty() { all } else { read }
+    if read.is_empty() {
+        all
+    } else {
+        read
+    }
 }
 
 fn candidate_list(candidates: &CandidateOutcome) -> Vec<fsl_route::Candidate> {
@@ -4045,11 +4050,9 @@ impl ClaimItem {
                     );
                     member.insert(
                         "max_witnesses".to_owned(),
-                        json!(
-                            probabilistic
-                                .max_witnesses
-                                .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)
-                        ),
+                        json!(probabilistic
+                            .max_witnesses
+                            .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)),
                     );
                     member.insert(
                         "workers".to_owned(),

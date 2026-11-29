@@ -3,20 +3,20 @@
 //! isolation, retaining siblings and typed owner-form refusals.
 
 use std::sync::{
-    Arc,
     atomic::{AtomicUsize, Ordering},
+    Arc,
 };
 
 use fsl_analyze::analyze::{BackendTool, Engine};
 use fsl_analyze::provider::{ExternalProvider, ProviderRequest, ProviderVerdict};
 use fsl_foundation::BackendId;
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    Workspace, analyze, analyze_with_providers, label, package_selection, request_over,
+    analyze, analyze_with_providers, label, package_selection, request_over, Workspace,
 };
-use crate::graph_world::{CONFIG_CONTRACT, config_version};
+use crate::graph_world::{config_version, CONFIG_CONTRACT};
 
 const OPERATION_CONTRACT: &str = r#"abstraction A using v {
   type Config::ConfigVersion to "store::Version" { versionNumber to "number"; };
