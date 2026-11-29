@@ -11,11 +11,11 @@ use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
-    ExactProbBuildIssue, ExactProbabilityCertificate, ProbabilisticCounterexample,
-    ProbabilityDocumentLimits,
+    on_each_outcome_with_work_scope, ExactProbBuildIssue, ExactProbabilityCertificate,
+    OnEachOutcome, ProbabilisticCounterexample, ProbabilityCheckSubject, ProbabilityDocumentLimits,
+    ProbabilityUndefinedWitness,
 };
 
-use super::on_each::{on_each_outcome, OnEach};
 use ix_trace_rs::implements;
 
 use super::{
@@ -23,7 +23,14 @@ use super::{
     graph_failure, settled, EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
 };
 
-#[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements(
+    "FR-203-AC-29",
+    "FR-203-AC-30",
+    "FR-203-AC-31",
+    "FR-203-AC-32",
+    "FR-875-AC-9",
+    "FR-875-AC-10"
+)]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -62,22 +69,22 @@ pub(super) fn run(
         return broken();
     };
     let claims = source_probabilistic.claims();
-    let outcome = match on_each_outcome(
+    let outcome = match on_each_outcome_with_work_scope(
         &system,
-        claim,
+        claims,
         &item,
         document_limits,
         limits.max_witness_paths,
         cancel,
-        &work,
+        Some(&work),
     ) {
         Ok(outcome) => outcome,
         Err(error) => return failure(error, &limits, subject),
     };
     match outcome {
-        OnEach::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
-        OnEach::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
-        OnEach::Holds { document } => {
+        OnEachOutcome::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
+        OnEachOutcome::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
+        OnEachOutcome::Holds { document } => {
             let checked = checker.check_document_as_with_work_scope(
                 claims,
                 &item,
@@ -95,7 +102,7 @@ pub(super) fn run(
             };
             checked_report(checked, certificate, None, None, subject)
         }
-        OnEach::Fails { evidence } => {
+        OnEachOutcome::Fails { evidence } => {
             let mut witness = *evidence;
             if let Some(tamper) = tamper_witness {
                 tamper(&mut witness);
@@ -123,6 +130,73 @@ pub(super) fn run(
                 subject,
             )
         }
+        OnEachOutcome::Undefined { evidence } => finish_undefined(
+            &checker, &system, claim, &evidence, &limits, cancel, subject, &work,
+        ),
+    }
+}
+
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
+fn finish_undefined(
+    checker: &ProbabilityCheckSubject<'_>,
+    system: &ModelSystem<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    witness: &ProbabilityUndefinedWitness,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    cancel: &Cancel,
+    subject: SubjectLimits<'_>,
+    work: &filament_exact::WorkScope,
+) -> EngineReport {
+    let replayed = checker.replay_undefined_with_work_scope(
+        &witness.path.item,
+        witness,
+        limits,
+        cancel,
+        Some(work),
+    );
+    match replayed {
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
+            let Some(bound) = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
+            else {
+                return super::not_yet();
+            };
+            let Some(occurrence) = claim.occurrence() else {
+                return broken();
+            };
+            let input = system.input();
+            let value_schema = fsl_replay::ProbabilisticValueSchema::new(
+                input.types,
+                input.variant_types,
+                input.enums,
+            );
+            let value_schema = match input.enum_members {
+                Some(enum_members) => value_schema.with_enum_members(enum_members),
+                None => value_schema,
+            };
+            let wire = fsl_replay::probabilistic_undefined_wire(
+                witness,
+                occurrence,
+                &bound,
+                &value_schema,
+                &|state| {
+                    system
+                        .state_key(state, fsl_foundation::IdentityLimits::default())
+                        .ok()
+                        .map(|(_, key)| key)
+                },
+                &[],
+            );
+            match wire {
+                Ok(wire) => {
+                    EngineReport::Exact(Box::new(ExactReport::Refuted(token, Box::new(Ok(wire)))))
+                }
+                Err(_) => broken(),
+            }
+        }
+        Ok(fsl_replay::ProbabilityWitnessReplay::Parity) => {
+            EngineReport::Exact(Box::new(ExactReport::ReplayParity))
+        }
+        Err(error) => super::undefined::failure(error, subject, limits),
     }
 }
 

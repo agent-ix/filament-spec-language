@@ -768,6 +768,70 @@ fn run_from(name: &str, claims: &str, start: Vec<u8>, items: Value) -> Value {
     analyze(&request).document()
 }
 
+/// The exact outcome item from a Kernel-checked fixture whose on-each guard
+/// or target reads division by zero at the initial state.
+fn kernel_on_each_undefined_document(name: &str, guard: &str, target: &str) -> Value {
+    let claim = format!(
+        "function q using v(x: Integer): Integer pure {{ 1 div x }}\n\
+         probabilistic E using inf on M under Even on each (k: M::Msg) when ({guard}) \
+         {{ probability >= rational(9, 10) [ eventually holds({target}) ] }}"
+    );
+    let world = World::new_with_mode(
+        &prob_world::link(&claim),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let engines = Engines::fsl().expect("the exact engine registers");
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("E", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record.terminal().expect("the claim settles");
+    assert_eq!(
+        terminal.value(),
+        &TerminalValue::Refuted,
+        "{name}: {terminal:?}"
+    );
+    let reproduced = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the undefined witness replays independently");
+    assert!(
+        matches!(
+            reproduced
+                .undefined()
+                .map(|witness| &witness.evaluation.cause),
+            Some(fsl_eval::temporal::UndefinedCause::Kernel(
+                filament_exact::Undefined::DivisionByZero
+            ))
+        ),
+        "{name}: {:?}",
+        reproduced.undefined()
+    );
+    let wire = reproduced
+        .wire
+        .as_ref()
+        .expect("the witness has its exact document spelling")
+        .clone();
+    serde_json::to_value(
+        fsl_replay::OutcomeItem::from_analyze(
+            terminal,
+            Some(wire),
+            Some((
+                "undefined-evaluation".to_owned(),
+                "division-by-zero".to_owned(),
+            )),
+        )
+        .expect("the exact outcome item is complete"),
+    )
+    .expect("the outcome item serializes")
+}
+
 /// FR-875-AC-1 (TC-2485): an `on each` claim over an empty population settles
 /// `inconclusive` with `no-instance`, never `proved` and never `unsupported`.
 #[trace("TC-2485", "FR-875-AC-1")]
@@ -835,6 +899,74 @@ fn probabilistic_on_each_names_first_failing_instance() {
         "{item}"
     );
     assert_eq!(item, &once()["items"][0], "a rerun names the same instance");
+}
+
+/// FR-875-AC-9: an undefined reachable activation guard refutes the named
+/// instance with an independently reproduced undefined-path witness.
+#[trace("FR-875-AC-9")]
+#[test]
+fn probabilistic_on_each_undefined_guard_is_a_replayed_refutation() {
+    let item = kernel_on_each_undefined_document(
+        "on-each-undefined-guard",
+        "q(k.attempts) > 0",
+        "k.delivered",
+    );
+    assert_eq!(item["result"], "refuted", "{item}");
+    assert_eq!(item["cause"]["kind"], "undefined-evaluation", "{item}");
+    assert_eq!(item["cause"]["cause"], "division-by-zero", "{item}");
+    assert_eq!(
+        item["counterexample"]["evidence"]["undefined"]["where"]["locus"]["occurrence"]["role"],
+        "claim",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["instance"]["identity"], "m",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["evidence"]["type"], "undefined-path",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["evidence"]["undefined"]["where"]["position"], 0,
+        "{item}"
+    );
+    assert!(item.get("certificate").is_none(), "{item}");
+    assert!(item.get("value").is_none(), "{item}");
+}
+
+/// FR-875-AC-10: an undefined reachable target refutes the active instance
+/// with an independently reproduced undefined-path witness.
+#[trace("FR-875-AC-10")]
+#[test]
+fn probabilistic_on_each_undefined_target_is_a_replayed_refutation() {
+    let item = kernel_on_each_undefined_document(
+        "on-each-undefined-target",
+        "not k.delivered",
+        "q(k.attempts) > 0",
+    );
+    assert_eq!(item["result"], "refuted", "{item}");
+    assert_eq!(item["cause"]["kind"], "undefined-evaluation", "{item}");
+    assert_eq!(item["cause"]["cause"], "division-by-zero", "{item}");
+    assert_eq!(
+        item["counterexample"]["evidence"]["undefined"]["where"]["locus"]["occurrence"]["role"],
+        "claim",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["instance"]["identity"], "m",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["evidence"]["type"], "undefined-path",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["evidence"]["undefined"]["where"]["position"], 0,
+        "{item}"
+    );
+    assert!(item.get("certificate").is_none(), "{item}");
+    assert!(item.get("value").is_none(), "{item}");
 }
 
 /// FR-741-AC-5 (TC-3062): an `on each` proof carries a `conditional`

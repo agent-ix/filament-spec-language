@@ -9,16 +9,22 @@ use std::io::{Read, Write};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, CancelCause};
 use fsl_cst::ParserContext;
-use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
-use fsl_package::ObligationIdentity;
-use fsl_replay::spine::SourceComponent;
-use fsl_replay::{
-    check_probability_certificate_package, check_probability_certificate_source, ByteProvision,
-    DefinitionSourceRef, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
-    ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilitySourceError,
-    ProbabilitySourceLimits, ProbabilitySourceRequest,
+use fsl_eval::simulation::model::{
+    ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
+use fsl_package::ObligationIdentity;
+use fsl_replay::spine::{self, DependencyInput, ParseRequest, SourceComponent};
+use fsl_replay::{
+    check_probability_certificate_package, check_probability_certificate_source, on_each_outcome,
+    ByteProvision, CallerLimits, DefinitionSourceRef, ExactProbLimits,
+    ExactProbabilityCertificateCheck, OnEachOutcome, ProbabilityCheckSubject,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityPackageRequest,
+    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
+    ProbabilitySubjectInput,
+};
+use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::DocumentRef;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -81,6 +87,14 @@ struct Request {
     initial: Vec<Document>,
     universes: Vec<Universe>,
     certificate: String,
+    /// Rebuild an `on each` undefined-path witness and replay it in this
+    /// separate checker process instead of checking a certificate.
+    #[serde(default)]
+    undefined_witness: bool,
+    /// The analyzer's unchecked counterexample wire, admitted only after it
+    /// matches the checker process's independently rebuilt witness.
+    #[serde(default)]
+    expected_counterexample: Option<Value>,
     /// Whether `certificate` is the document the claim rests on, rather than
     /// the counterpart of a value-bounds proof (FR-1042).
     claim_side: bool,
@@ -88,6 +102,9 @@ struct Request {
 }
 
 fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
+    if request.undefined_witness {
+        return check_undefined(request, cancel);
+    }
     let parser_context = ParserContext::new();
     let named = request.source.as_ref().map(|source| {
         DefinitionSourceRef::from_wire((source.authority.clone(), source.identity.clone()))
@@ -254,6 +271,221 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
             json!({"status":"rejected", "rule":rule, "at":at})
         }
     })
+}
+
+/// Rebuild and replay the first undefined `on each` read in an isolated
+/// checker process. This request deliberately accepts source, snapshots and
+/// identities as inputs; the producer's model graph and verdict are never
+/// trusted.
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
+fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
+    let Some(source) = request.source else {
+        return Err("an undefined-witness request names source".to_owned());
+    };
+    if request.package.is_some() {
+        return Err("an undefined-witness request names source, not package".to_owned());
+    }
+    let source_ref =
+        DefinitionSourceRef::from_wire((source.authority.clone(), source.identity.clone()));
+    let document_bytes = request.documents.clone();
+    let provision = ByteProvision::admit(
+        request.byte_provision,
+        request.documents,
+        [("source".to_owned(), &source_ref)],
+    )
+    .map_err(|error| error.to_string())?;
+    let source_bytes = provision
+        .get(&source_ref)
+        .ok_or_else(|| "the source is absent from the byte provision".to_owned())?;
+    if source_bytes != source.content.as_bytes() {
+        return Err("conflicting_identity: probability source".to_owned());
+    }
+
+    let identity = fsl_foundation::SourceIdentity::new(source.authority, source.identity);
+    let stage_operands = request
+        .limits
+        .stages
+        .iter()
+        .map(|(name, bound)| format!("{name}={bound}"))
+        .collect::<Vec<_>>();
+    let caller = CallerLimits::from_operands(stage_operands.iter().map(String::as_str))
+        .map_err(|error| error.to_string())?;
+    let spine_limits = caller.spine;
+    let source_input = ParseRequest {
+        source: &identity,
+        path: "bounded.native",
+        bytes: source_bytes,
+    };
+    let parser_context = ParserContext::new();
+    let parsed =
+        spine::parse_with_context(&source_input, spine_limits.source, cancel, &parser_context)
+            .map_err(|error| format!("source parse refused: {error:?}"))?
+            .into_value();
+    let packages = package_input(document_bytes.iter().filter_map(|bytes| {
+        fsl_semantics::model::observation::document_reference(bytes)
+            .is_none()
+            .then_some(bytes.as_slice())
+    }))
+    .map_err(|error| format!("domain package refused: {error:?}"))?;
+    let models = spine::select(&parsed, &packages, spine_limits.model, cancel)
+        .map_err(|error| format!("model selection refused: {error:?}"))?
+        .into_value();
+    let checked = spine::check_with_execution_points_and_source_inputs(
+        &parsed,
+        request
+            .package_name
+            .ok_or_else(|| "a source request names package_name".to_owned())?,
+        &spine::StateClauseExecutionPoints::default(),
+        spine::SourceInputs {
+            check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
+            ..spine::SourceInputs::default()
+        },
+        &models,
+        &DependencyInput::default(),
+        spine_limits,
+        cancel,
+    )
+    .map_err(|error| format!("kernel checking refused: {error:?}"))?
+    .into_value();
+
+    let node = fsl_foundation::node_wire::node_key_from_text(request.item.node_id.get())
+        .map_err(|error| error.to_string())?;
+    let item = ObligationIdentity::new(
+        node,
+        request.item.model.map(fsl_package::ModelIdentity::new),
+        request.item.ordinal,
+    );
+    let initial = request
+        .initial
+        .into_iter()
+        .map(|document| DocumentRef {
+            authority: document.authority,
+            identity: document.identity,
+        })
+        .collect();
+    let universes = request
+        .universes
+        .into_iter()
+        .map(|universe| PopulationUniverse {
+            population: DeclarationKey {
+                package: universe.population.package,
+                node: universe.population.node,
+            },
+            keys: universe.keys,
+        })
+        .collect();
+    let snapshots = document_bytes
+        .iter()
+        .filter_map(|bytes| {
+            fsl_semantics::model::observation::document_reference(bytes)
+                .map(|reference| (reference, bytes.clone()))
+        })
+        .collect();
+    let scalar = caller.accounting.0;
+    let simulation = ModelSimulationRequest {
+        input: ModelCheckInput::source(checked.package()),
+        packages: &packages,
+        normalization: spine_limits.model,
+        snapshots: &snapshots,
+        initial: initial.clone(),
+        universes: universes.clone(),
+        observation: caller.observation,
+        expansion: ExpansionLimits {
+            max_candidates: request.limits.expansion,
+        },
+        meter: scalar,
+        emit: spine_limits.package.emit(),
+    };
+    let checker_input = ProbabilitySubjectInput {
+        packages: &packages,
+        normalization: spine_limits.model,
+        snapshots: &snapshots,
+        initial: initial.clone(),
+        universes: universes.clone(),
+        observation: caller.observation,
+        expansion: ExpansionLimits {
+            max_candidates: request.limits.expansion,
+        },
+        meter: scalar,
+        emit: spine_limits.package.emit(),
+    };
+    let checker = ProbabilityCheckSubject::from_checked(checked.package(), checker_input, cancel)
+        .map_err(|error| format!("probability checker subject refused: {error:?}"))?;
+    let system = ModelSystem::new_with_cancel(simulation, cancel)
+        .map_err(|error| format!("probability subject refused: {error:?}"))?;
+    let claims = checked.package().graph().probabilistic_model().claims();
+    let document_limits = ProbabilityDocumentLimits {
+        bytes: request.limits.bytes,
+        storage_bytes: request.limits.storage_bytes,
+        states: request.limits.states,
+        edges: request.limits.edges,
+        scalar_bits: request.limits.scalar_bits,
+        accounting: scalar,
+    };
+    let outcome = on_each_outcome(
+        &system,
+        claims,
+        &item,
+        document_limits,
+        ExactProbLimits::default().max_witness_paths,
+        cancel,
+    )
+    .map_err(|error| format!("undefined witness construction refused: {error:?}"))?;
+    let OnEachOutcome::Undefined { evidence } = outcome else {
+        return Err("the independently rebuilt subject has no undefined on-each read".to_owned());
+    };
+    let expected = request.expected_counterexample.as_ref().ok_or_else(|| {
+        "an undefined-witness request supplies expected_counterexample".to_owned()
+    })?;
+    let claim = claims
+        .iter()
+        .find(|claim| {
+            fsl_replay::probabilistic_claim_identity(claim).is_ok_and(|identity| identity == item)
+        })
+        .ok_or_else(|| "claim identity refused".to_owned())?;
+    let bound = fsl_replay::shared_wire::ProbabilisticBound::of_claim(&claim.form)
+        .ok_or_else(|| "the checked claim has no probabilistic bound".to_owned())?;
+    let occurrence = claim
+        .occurrence()
+        .ok_or_else(|| "the checked claim has no occurrence identity".to_owned())?;
+    let input = system.input();
+    let value_schema =
+        fsl_replay::ProbabilisticValueSchema::new(input.types, input.variant_types, input.enums);
+    let value_schema = match input.enum_members {
+        Some(enum_members) => value_schema.with_enum_members(enum_members),
+        None => value_schema,
+    };
+    let generated = fsl_replay::probabilistic_undefined_wire(
+        &evidence,
+        occurrence,
+        &bound,
+        &value_schema,
+        &|state| {
+            system
+                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .ok()
+                .map(|(_, key)| key)
+        },
+        &[],
+    )
+    .map_err(|error| format!("undefined witness wire refused: {error:?}"))?;
+    if &generated != expected {
+        return Ok(json!({"status":"rejected", "reason":"undefined witness mismatch"}));
+    }
+    match checker
+        .replay_undefined(&item, &evidence, &ExactProbLimits::default(), cancel)
+        .map_err(|error| format!("undefined witness replay refused: {error:?}"))?
+    {
+        fsl_replay::ProbabilityWitnessReplay::Reproduced(_) => Ok(json!({
+            "status": "reproduced",
+            "evidence": "undefined-path",
+            "instance": evidence.path.instance.as_ref().map(|instance| instance.object().as_str()),
+            "position": evidence.evaluation.site.position,
+        })),
+        fsl_replay::ProbabilityWitnessReplay::Parity => {
+            Err("the independently rebuilt undefined witness did not replay".to_owned())
+        }
+    }
 }
 
 /// The checker-selected policy as `{state, action}` rows: the state's
@@ -465,7 +697,7 @@ fn main() {
     let (value, code) = match run() {
         Ok(value) => {
             let code = match value.get("status").and_then(Value::as_str) {
-                Some("accepted") => 0,
+                Some("accepted" | "reproduced") => 0,
                 Some("rejected") => 1,
                 _ => 2,
             };

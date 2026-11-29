@@ -18,6 +18,7 @@ mod certificate_kinds;
 mod timed_product;
 
 mod on_each;
+mod undefined_on_each;
 
 mod fair_mdp;
 mod routes;

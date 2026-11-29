@@ -211,6 +211,17 @@ impl ReproducedProbabilityWitness {
             undefined: None,
         }
     }
+
+    pub(crate) fn reproduced_undefined(
+        evidence: ProbabilisticCounterexample,
+        witness: ProbabilityUndefinedWitness,
+    ) -> Self {
+        Self {
+            evidence,
+            mass: rational(1),
+            undefined: Some(Box::new(witness)),
+        }
+    }
 }
 
 /// A refutation reproduced by the qualified core. No caller can construct it.
