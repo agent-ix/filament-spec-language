@@ -21,6 +21,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-416
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-875
+    type: depends_on
 ---
 # FR-254: Sample timed runs for statistical checking
 
@@ -94,13 +96,26 @@ server is available. Each estimate comes with its confidence and the grid
   every completion of FSpec FR-420 "Windows on an idle tail", by the tests
   stated there, never by trying chosen values of `m`.
 - **Clock-reading start.** If a `time dense` sample reaches an idle tail
-  before its window has started, and a `when` guard or an `elapsed`
-  measure's `A` reads a clock, then EN-4 SHALL start the window of each
-  completion at the first stutter position where the guard or `A` holds,
-  read a completion that starts none as not activated, and decide the
-  reading over every completion (FSpec FR-420 "Windows on an idle tail").
+  before its window has started, and "a `when` guard or an `elapsed`
+  measure's `A` that reads a clock can still start it at a stutter position
+  of the idle tail" (FSpec FR-410 "Sampled witness"), then EN-4 SHALL start
+  the window of each completion at the first stutter position where the
+  guard or `A` holds, read a completion that starts none as not activated,
+  and decide the reading over every completion (FSpec FR-420 "Windows on an
+  idle tail").
 - EN-4 SHALL NOT end such a sample as a window that never starts: its run
   ends `idle-tail` (FSpec FR-410), never `complete`.
+- A quiescent run whose clock-reading `when` guard or `elapsed` `A` can never
+  hold at a stutter position of the idle tail has no window to start, and
+  its run ends `complete`: "no step is drawn and none of the above holds"
+  (FSpec FR-410 "Sampled witness").
+- Where EN-4 cannot yet decide whether a clock-reading guard or `A` can
+  still start the window, it MAY take the `Incomplete(IdleTailUndecided{state,
+  reason: ClockPredicate})` stop of "Undecided completions" below instead of
+  either end.
+- For an `on each` claim (a `when` guard), until QSL-3703 S3 SHALL refuse a
+  guard that reads a clock at the read, `unsupported_construct`/`not-yet-implemented`;
+  FR-875 "Profile boundary" then governs a timed on-each claim.
 - Where all completions give one reading, EN-4 SHALL settle the sample with
   that reading.
 - If two completions give different readings, then EN-4 SHALL stop the run at
@@ -231,8 +246,9 @@ server is available. Each estimate comes with its confidence and the grid
 | FR-254-AC-8 | On the `Idle` fixture, each of these settles `Unsupported(NotStochasticIdleTail{state})`, `state` the timed state just after `send` (wire `not-stochastic` with `idle_tail` true and no `identity`): `mean of (fraction holds(c.phase = 1) over [0, 5 ms]) <= 0.25` (values `(1 + m)/(2 + m)`); `probability >= 0.5 [fraction holds(c.phase = 1) over [0, 5 ms] <= rational(3, 5)]` (true at `m = 0`, false for large `m`); `probability >= 0.5 [eventually[3 ms, 5 ms] holds(c.phase = 1)]` (false with no stutter position, true with one at 4 ms). With `send` at 5 ms the first claim settles `Rejected` with estimate `1/2`. | Test (TC-709) |
 | FR-254-AC-9 | `elapsed` starts at the first `A`. On TC-709's `Send` fixture (`phase` 1 first at 2 ms, 2 first at 12 ms), `probability >= 0.5 [elapsed from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 10 ms]` settles `Accepted` with estimate 1 (elapsed `12 - 2 = 10`), and with `within 9 ms <= 9 ms` it is censored, estimate 0, `Rejected`. On the `Send` variant whose `reply` is `discrete { 1 ms: 1 }`, `probability >= 0.5 [elapsed from holds(c.phase = 1) until holds(c.phase = 2) within 1 ms <= 1 ms]` settles `Accepted` with estimate 1 (elapsed `3 - 2 = 1`), though `A` first holds later than `h`. | Test (TC-709) |
 | FR-254-AC-10 | A witness over `uniform[0 ms, 4 ms]` records each step's delay, and replay with the recorded draws runs no sampler. At `q` 2, seed 424242, trace 0, step 0, choice 0, the draw-0 digest mod `2^2` is `k = 2`, so `u = 1/2` and the delay is `4 ms · 2/4 = 2 ms`; the recorded witness replays `Reproduced`. The same witness with its delay changed to `3 ms` fails recomputation `Inconclusive(ReplayParity)`, and so does the same witness with seed 424243, whose recomputed `k` is 0 and delay `0 ms`. At `q` 0 the recomputed `u` is 0 and the delay `0 ms`, which takes no choice index (`uniform[0 ms, 4 ms]` has a window of positive length; a `discrete` delay keeps its index at `q` 0), so the recorded draw (choice 0, `2 ms`) settles `Inconclusive(ReplayParity)` too. | Test (TC-709) |
-| FR-254-AC-11 | On TC-709's `Wake` fixture (`go` at 1 ms, then an idle tail at `phase = 1`, `x = 1 ms`, `x` never reset), each of these claims, whose predicate or `when` guard reads a clock, has a reading that differs between completions and settles at trace 0 either `Unsupported(NotStochasticIdleTail{state})` or `Incomplete(IdleTailUndecided{state, reason: ClockPredicate})`, `state` the timed state just after `go`, and never a `measured` verdict: `quantile 0.5 of (elapsed from holds(c.x >= 2 ms) until holds(c.phase = 0) within 2 ms) <= 1 ms` (conditioned on activation: not counted with no stutter position, counted and censored with one at 2 ms or later); `probability >= 0.5 [eventually[0 ms, 1 ms] holds(k.phase = 0)]` under `on each (k: M::Call) when (k.x >= 2 ms)` (not activated with no stutter position, the event false with one at 2 ms); and `mean of (fraction holds(c.x >= 2 ms) over [0 ms, 4 ms]) <= 0.25` (0 with no stutter position, `1/3` with one at 3 ms) (FSpec FR-420-AC-20). | Test (TC-709) |
+| FR-254-AC-11 | On TC-709's `Wake` fixture (`go` at 1 ms, then an idle tail at `phase = 1`, `x = 1 ms`, `x` never reset), each of these claims, whose predicate reads a clock, has a reading that differs between completions and settles at trace 0 either `Unsupported(NotStochasticIdleTail{state})` or `Incomplete(IdleTailUndecided{state, reason: ClockPredicate})`, `state` the timed state just after `go`, and never a `measured` verdict: `quantile 0.5 of (elapsed from holds(c.x >= 2 ms) until holds(c.phase = 0) within 2 ms) <= 1 ms` (conditioned on activation: not counted with no stutter position, counted and censored with one at 2 ms or later); and `mean of (fraction holds(c.x >= 2 ms) over [0 ms, 4 ms]) <= 0.25` (0 with no stutter position, `1/3` with one at 3 ms) (FSpec FR-420-AC-20). | Test (TC-709) |
 | FR-254-AC-12 | On TC-709's `Wake` fixture, each of these claims, whose predicate reads a clock, has the same reading on every completion and is decided: `probability >= 0.5 [elapsed from holds(c.x >= 1 ms) until holds(c.phase = 1) within 2 ms <= 1 ms]` (elapsed 0 at the idle tail's first position) settles `Accepted` with estimate 1; `mean of (fraction holds(c.x >= 2 ms) over [0 ms, 1 ms]) <= 0.25` (the empty choice the only completion, value 0) settles `Accepted` with estimate 0 (FSpec FR-420-AC-21). | Test (TC-709) |
+| FR-254-AC-13 | On TC-709's `Wake` fixture, `probability >= 0.5 [eventually[0 ms, 1 ms] holds(k.phase = 0)]` under `on each (k: M::Call) when (k.x >= 2 ms)`, whose `when` guard reads a clock, is refused at checking `unsupported_construct`/`not-yet-implemented` (`TimedNotChecked{ClockReadingPredicate}`) at the read `k.x`, never `UnknownField`; the unit emits no package, so no sample is drawn and no item settles (FSpec FR-420-AC-22). Sampling it, with the idle-tail stops of FR-254-AC-11 and never a `measured` verdict, is tracked in QSL-3703 (FR-875 "Profile boundary"). | Test (TC-709) |
 
 ## Dependencies
 
