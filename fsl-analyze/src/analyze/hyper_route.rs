@@ -294,11 +294,8 @@ fn single(
                 return EngineReport::Refused(Refusal::Failed(BROKEN));
             }
             let mut references = Vec::with_capacity(clause.parameters().len());
-            for (index, (parameter, instance)) in clause
-                .parameters()
-                .iter()
-                .zip(evidence.over())
-                .enumerate()
+            for (index, (parameter, instance)) in
+                clause.parameters().iter().zip(evidence.over()).enumerate()
             {
                 let Some(declared) = clause.parameter_object_type(index) else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
