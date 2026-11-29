@@ -114,7 +114,7 @@ impl Base {
 /// values the cyclic MDP equations do not hold for; the exhausted ceiling;
 /// the key owner's, accounting or expansion refusal; an undefined or
 /// refused predicate; or the cancellation cause.
-#[implements("FR-201-AC-1", "FR-203-AC-29")]
+#[implements("FR-203-AC-29")]
 pub fn probability_proof_document(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -486,7 +486,7 @@ fn unbounded_base(
 }
 
 /// The base document of `subject`: its targets, rows, ranks and objective.
-#[implements("FR-201-AC-1", "FR-201-AC-11")]
+#[implements("FR-201-AC-11")]
 fn document(
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
@@ -1289,7 +1289,7 @@ fn strongly_connected(
 /// `UnsupportedClaimForm` for a state with no formula control; the
 /// monitor's refusal; the rank or key ceiling; the fair profile's or the
 /// records' refusal; or the cancellation cause.
-#[implements("FR-201-AC-1", "FR-201-AC-48")]
+#[implements("FR-201-AC-48")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bounded_proof_document(
     system: &ModelSystem<'_>,
