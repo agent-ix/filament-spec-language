@@ -51,6 +51,11 @@ finite-horizon measure and quantile bases.
    document independently.
 10. Over AC-31's claim, a two-state model with exact mean `10999/11000` and
     threshold `<= 0.99999`, run EN-5 with `max_rational_bits` 1.
+11. Run AC-32's every-scheduler `>= 2` quantile claim over FR-1043-AC-6's
+    cyclic `link` model with `max_rational_bits` 1 and `max_precision_bits`
+    16, and check both documents in separate `fsl-probability-check`
+    processes, the `upper` as the claim side and the `lower` as the
+    counterpart.
 
 Tag the AC-17 assertions `#[trace("TC-3212", "FR-1042-AC-17")]`; tag each
 other assertion `#[trace("TC-3212", "FR-1042-AC-n")]` for its criterion.
@@ -77,3 +82,6 @@ other assertion `#[trace("TC-3212", "FR-1042-AC-n")]` for its criterion.
   `K0`.
 - Step 10 settles `proved`, `ValueBounds` enclosing `10999/11000` with the upper
   end at most `0.99999`.
+- Step 11 settles `proved`, `ValueBounds` enclosing `-17/30` with the upper
+  end below 0; the claim-side `upper` and the counterpart `lower` are each
+  accepted by the separate checker.
