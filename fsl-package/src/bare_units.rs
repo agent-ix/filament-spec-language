@@ -15,7 +15,7 @@ use filament_contract_model::{
 use filament_exact::{Integer, NodeKey, Rational};
 use filament_semantic_value::quantity::UnitTable;
 use fsl_semantics::value::{
-    admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage,
+    DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage, admit_unit_graph,
 };
 use ix_trace_rs::implements;
 
@@ -31,8 +31,8 @@ pub(crate) struct UnitDefinitions {
 }
 
 impl UnitDefinitions {
-    /// Read the authentic closure for a source-owned base Time dimension
-    /// and a direct non-affine unit. Derived units remain unsupported here.
+    /// Read a source-owned base Time dimension and one direct non-affine unit.
+    #[implements("FR-940-AC-39")]
     pub(crate) fn direct_time_nodes(
         &self,
         package: &CheckedPackageV2,
@@ -53,8 +53,8 @@ impl UnitDefinitions {
         let (unit_definition, _) = self.units.iter().find(|(_, key)| key == unit)?;
         let payload = UnitPayload::of(unit_definition)?;
         if payload.dimension() != dimension
-            || payload.target().is_some()
             || payload.offset().numerator() != &Integer::from(0_i64)
+            || payload.target().is_some()
         {
             return None;
         }
@@ -106,6 +106,7 @@ impl UnitDefinitions {
                 dimension_definition,
             ))),
         };
+        let payload = UnitPayload::of(unit_definition)?;
         let unit_node = TimeNominalNode {
             key: unit.clone(),
             form: TimeNominalForm::Unit,
@@ -321,9 +322,9 @@ pub(crate) fn read_unit_table(
 pub(crate) fn world_units(
     package: &crate::bare::BarePackage<'_>,
 ) -> Result<UnitTable, UnitDefinitionRefusal> {
+    use UnitDefinitionRefusal::{Disagreement, Graph};
     use filament_contract_model::{CheckedDimensionOperand, CheckedNodeKind, CheckedTerm};
     use fsl_semantics::check::EquivalenceClasses;
-    use UnitDefinitionRefusal::{Disagreement, Graph};
 
     let mut dimensions = std::collections::BTreeMap::new();
     let mut units = std::collections::BTreeMap::new();
@@ -626,14 +627,14 @@ mod tests {
     #[test]
     fn a_package_equivalence_resolves_its_admitted_direct_dependency() {
         use filament_contract_model::{
-            encode_checked_package_v2, CheckedDeclaredNodeId, CheckedDependencySelection,
-            CheckedDimensionOperand, CheckedNodeId, CheckedNodeKind, CheckedNodePathSegment,
-            CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageEvidence,
-            CheckedPackageNodeRef, CheckedPackageSidecarsRef,
-            CheckedPackageSourceCorrespondenceRef, CheckedTerm, NominalBody, ScalarTypeForm,
+            CheckedDeclaredNodeId, CheckedDependencySelection, CheckedDimensionOperand,
+            CheckedNodeId, CheckedNodeKind, CheckedNodePathSegment, CheckedOccurrence,
+            CheckedOccurrenceRole, CheckedPackageEvidence, CheckedPackageNodeRef,
+            CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedTerm,
+            NominalBody, ScalarTypeForm, encode_checked_package_v2,
         };
         use filament_exact::{Meter, Outcome, Quantity, ScalarLimits, UnitId};
-        use filament_semantic_value::quantity::{convert_quantity, QuantityTarget};
+        use filament_semantic_value::quantity::{QuantityTarget, convert_quantity};
         use fsl_semantics::library::LibraryName;
         let (dependency_emission, dependency) = admitted_units(
             "time-library",
