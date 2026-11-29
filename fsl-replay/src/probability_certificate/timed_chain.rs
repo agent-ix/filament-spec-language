@@ -81,3 +81,27 @@ pub enum ChainRefusal {
     /// The solved value does not violate the claim's bound.
     DoesNotRefute,
 }
+
+/// The checker's acceptance of a refuting chain: the only evidence a
+/// `refuted` record of an expected-elapsed claim is built from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReproducedTimedChain {
+    item: crate::ObligationIdentity,
+    value: Rational,
+}
+
+impl ReproducedTimedChain {
+    pub(crate) fn new(item: crate::ObligationIdentity, value: Rational) -> Self {
+        Self { item, value }
+    }
+
+    /// The claim the chain refutes.
+    pub fn item(&self) -> &crate::ObligationIdentity {
+        &self.item
+    }
+
+    /// The value the checker solved for the chain.
+    pub fn value(&self) -> &Rational {
+        &self.value
+    }
+}

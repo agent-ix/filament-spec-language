@@ -9,6 +9,7 @@
 //! native path set or subsystem certificate; a solved value alone never does.
 
 mod candidate;
+mod chain_search;
 mod elapsed;
 mod instances;
 mod long_run;
@@ -150,6 +151,9 @@ pub(crate) type SpelledWitness = (Box<ReproducedProbabilityWitness>, Probability
 pub(crate) enum ExactReport {
     /// Only independently reproduced path evidence can settle refuted.
     Refuted(Box<ReproducedProbabilityWitness>, Box<ProbabilityWire>),
+    /// The checker accepted a refuting chain of an expected-elapsed claim
+    /// (FR-922-AC-6).
+    RefutedByChain(Box<fsl_replay::ReproducedTimedChain>),
     /// The `on each` claim has no instance to read (FR-875).
     NoInstance,
     /// The subject has no initial state (FR-125, FR-201 "Instancing outcomes").
@@ -236,6 +240,16 @@ impl ExactReport {
                     None,
                     Some((reproduced, *wire)),
                 );
+            }
+            Self::RefutedByChain(reproduced) => {
+                let record = TerminalRecord::refuted_by_timed_chain(
+                    index,
+                    backend.clone(),
+                    reproduced.item(),
+                    &reproduced,
+                )
+                .unwrap_or_else(|| TerminalRecord::failed_with(index, backend, BROKEN));
+                return (record, None, None);
             }
             Self::NoInstance => (
                 TerminalRecord::inconclusive(index, backend, InconclusiveCause::NoInstance),
@@ -358,7 +372,7 @@ pub fn exact_probabilistic_item<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, None, None),
+        move |cancel| run(request, cancel, None, None, None),
     )
 }
 
@@ -376,7 +390,7 @@ pub fn settle_exact_engine_report(
         RequestIndex::new(0),
         Capability::ProbabilisticSatisfaction,
         engine,
-        run(request, cancel, None, None),
+        run(request, cancel, None, None, None),
     )
 }
 
@@ -395,7 +409,26 @@ pub fn exact_probabilistic_item_tampered<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, Some(&tamper), None),
+        move |cancel| run(request, cancel, Some(&tamper), None, None),
+    )
+}
+
+/// [`exact_probabilistic_item`] whose refuting chain `tamper` alters after the
+/// producer's search and before the checker's replay: the way a test shows a
+/// chain the checker refuses never settles `refuted`.
+#[cfg(feature = "test-support")]
+pub fn exact_probabilistic_item_chain_tampered<'a>(
+    index: RequestIndex,
+    request: ProductRequest<'a>,
+    tamper: impl Fn(&mut fsl_replay::TimedChain) + 'a,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new(
+        index,
+        Capability::ProbabilisticSatisfaction,
+        Some(DeclarationFamily::Probabilistic),
+        Mode::Unbounded,
+        en5::BACKEND_ID,
+        move |cancel| run(request, cancel, None, None, Some(&tamper)),
     )
 }
 
@@ -1147,6 +1180,7 @@ fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::MeanTime { bound, .. } = &claim.form else {
@@ -1286,6 +1320,28 @@ fn run_timed_mean(
         (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
         _ => false,
     };
+    // FR-922-AC-6: where the grid does not state the dense value (a region
+    // route) or the bound already fails, a finite chain the checker solves
+    // itself refutes the bound, or the value route decides.
+    let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
+    if !workload && !fair && !unreachable_minimum && (region || !holds) {
+        let refutation = chain_search::Refutation {
+            system: &system,
+            timed: &timed,
+            claim,
+            route,
+            limits: &limits,
+            document_limits,
+            work: &work,
+            cancel,
+            subject,
+            required: !holds,
+            tamper: tamper_chain,
+        };
+        if let Some(report) = chain_search::refute(&refutation) {
+            return report;
+        }
+    }
     if !holds {
         return not_yet();
     }
@@ -1451,7 +1507,7 @@ fn stop_issue(stop: ProductStop) -> ExactProbBuildIssue {
 }
 
 pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) -> EngineReport {
-    run(request, cancel, None, None)
+    run(request, cancel, None, None, None)
 }
 
 /// The report of an `over` claim with no admitted instance, by the one
@@ -1487,6 +1543,7 @@ fn run(
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
     if let Some(report) = region_not_built(&request, cancel) {
         return report;
@@ -1517,7 +1574,7 @@ fn run(
         return measure::run(request, cancel, tamper, tamper_witness);
     }
     if matches!(&request.claim.form, ProbForm::MeanTime { .. }) {
-        return run_timed_mean(request, cancel, tamper);
+        return run_timed_mean(request, cancel, tamper, tamper_chain);
     }
     if matches!(
         &request.claim.form,
@@ -4439,7 +4496,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, None, Some(&tamper)),
+        move |cancel| run(request, cancel, None, Some(&tamper), None),
     )
 }
 

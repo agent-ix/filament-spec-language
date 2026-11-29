@@ -294,3 +294,115 @@ fn limits() -> fsl_replay::ProbabilityDocumentLimits {
         accounting: fsl_replay::AccountingLimits::default().0,
     }
 }
+
+// --- The analyzer's verdict over a refuting chain (FR-922-AC-6, AC-7) --------
+
+use super::routes::{self, Verdict};
+
+fn refuted(verdict: &Verdict) -> bool {
+    matches!(verdict, Verdict::Refuted(_))
+}
+
+fn proved(verdict: &Verdict) -> bool {
+    matches!(verdict, Verdict::Proved(_))
+}
+
+/// The H4 retry loop over every scheduler: one attempt delay `t` in (1, 2) ms,
+/// a half chance of delivery, so a run's expected time is `2t` ms (infimum 2,
+/// supremum 4, neither attained). `t = 49/25` gives 98/25 ms, above 3.9 ms.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_at_most_3_9_refuted_with_chain() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let answer = routes::exact(&world, "Late");
+    assert!(refuted(&answer.verdict), "{answer:?}");
+}
+
+/// The mirror: `t = 21/20` gives 2.1 ms exactly, so `t = 1.02` gives 2.04 ms,
+/// below 2.1 ms.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_at_least_2_1_refuted_with_chain() {
+    let world = models::retry_loop(&claim(">= 2.1 ms"));
+    let answer = routes::exact(&world, "Late");
+    assert!(refuted(&answer.verdict), "{answer:?}");
+}
+
+/// The supremum 4 ms and the infimum 2 ms are not attained, so no chain
+/// crosses them and the value route decides.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_at_the_unattained_bounds_is_not_refuted_by_a_chain() {
+    for bound in ["<= 4 ms", ">= 2 ms"] {
+        let world = models::retry_loop(&claim(bound));
+        let answer = routes::exact(&world, "Late");
+        assert!(proved(&answer.verdict), "{bound}: {answer:?}");
+    }
+}
+
+/// FR-922-AC-7 through the analyzer: a stated value of 3.9 or 4, or a delay of
+/// 2 ms that the strict invariant forbids, never settles `refuted`.
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_h4_retry_loop_tampered_chain_value_refused() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    for stated in [ratio(39, 10), ratio(4, 1)] {
+        let label = format!("{stated:?}");
+        let stated = stated.clone();
+        let answer = routes::exact_chain_tampered(&world, "Late", move |chain| {
+            chain.value = stated.clone();
+        });
+        assert!(
+            matches!(answer.verdict, Verdict::Broken(_)),
+            "{label}: {answer:?}"
+        );
+    }
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_h4_retry_loop_delay_outside_the_invariant_fails_replay() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let answer = routes::exact_chain_tampered(&world, "Late", |chain| {
+        chain.states[0].delay = ratio(2, 1);
+        chain.value = ratio(4, 1);
+    });
+    assert!(matches!(answer.verdict, Verdict::Broken(_)), "{answer:?}");
+}
+
+/// FR-922-AC-5 subject B (`forced_third`): `first` runs at `t1` in (0, 1) ms,
+/// `third` at `T` in (1, t1 + 1), so every run's elapsed time is `T` in
+/// (1, 2) ms: infimum 1, supremum 2, neither attained. A run is a
+/// one-branch chain with no cycle.
+fn subject_b(bound: &str) -> World {
+    models::forced_third("self.x < 1 ms", "self.x < 1 ms", &claim(bound))
+}
+
+/// A run of value `T` in (1, 2) beats "at most 1" and "at least 2".
+#[trace("FR-922-AC-5", "FR-922-AC-6")]
+#[test]
+fn row_3469_h3_at_most_1_and_at_least_2_refuted_by_any_run() {
+    for bound in ["<= 1 ms", ">= 2 ms"] {
+        let answer = routes::exact(&subject_b(bound), "Late");
+        assert!(refuted(&answer.verdict), "{bound}: {answer:?}");
+    }
+}
+
+/// Inside (1, 2): `T = 1.9` exceeds 1.5 and `T = 1.1` is below it.
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_3469_h3_inside_the_open_interval_refuted_with_vector() {
+    for bound in ["<= 1.5 ms", ">= 1.5 ms"] {
+        let answer = routes::exact(&subject_b(bound), "Late");
+        assert!(refuted(&answer.verdict), "{bound}: {answer:?}");
+    }
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_3469_h3_tampered_stated_value_refused() {
+    let answer = routes::exact_chain_tampered(&subject_b("<= 1.5 ms"), "Late", |chain| {
+        chain.value = chain.value.add(&ratio(1, 100));
+    });
+    assert!(matches!(answer.verdict, Verdict::Broken(_)), "{answer:?}");
+}

@@ -103,7 +103,8 @@ pub(crate) use derived_item::{derived_target, NoLetters};
 pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
 #[cfg(feature = "test-support")]
 pub use exact::{
-    exact_probabilistic_item_tampered, exact_probabilistic_item_witness_tampered,
+    exact_probabilistic_item_chain_tampered, exact_probabilistic_item_tampered,
+    exact_probabilistic_item_witness_tampered,
     exact_work_checkpoints, reset_exact_work_checkpoints, settle_exact_engine_report,
     ExactWorkCheckpoint, ExactWorkPhase,
 };

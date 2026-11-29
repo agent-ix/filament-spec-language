@@ -2403,6 +2403,25 @@ pub fn check_timed_chain_refutation(
     timed::check_chain_refutation(system, claims, item, bytes, limits, cancel, work)
 }
 
+/// [`check_timed_chain_refutation`], returning the checker's acceptance as the
+/// token a `refuted` record is built from.
+///
+/// # Errors
+/// As [`check_timed_chain_refutation`].
+#[implements("FR-922-AC-6", "FR-922-AC-7")]
+pub fn reproduce_timed_chain_refutation(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ReproducedTimedChain, ProbabilityDocumentError> {
+    check_timed_chain_refutation(system, claims, item, bytes, limits, cancel, work)
+        .map(|value| ReproducedTimedChain::new(item.clone(), value))
+}
+
 /// Observe actual cyclic reward stages while retaining the caller's real control.
 #[cfg(feature = "test-support")]
 #[allow(clippy::too_many_arguments)]

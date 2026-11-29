@@ -44,7 +44,9 @@ mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
 mod timed_chain;
-pub use timed_chain::{ChainRefusal, TimedChain, TimedChainBranch, TimedChainState};
+pub use timed_chain::{
+    ChainRefusal, ReproducedTimedChain, TimedChain, TimedChainBranch, TimedChainState,
+};
 
 /// A complete canonical product-state key, encoded by the checker.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]

@@ -2135,6 +2135,18 @@ impl TerminalRecord {
             .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
     }
 
+    /// FR-922-AC-6: settle an expected-elapsed refutation only from the
+    /// checker's own acceptance of the refuting chain.
+    pub fn refuted_by_timed_chain(
+        request_index: RequestIndex,
+        backend: BackendId,
+        item: &crate::ObligationIdentity,
+        reproduced: &crate::ReproducedTimedChain,
+    ) -> Option<Self> {
+        (item == reproduced.item())
+            .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
+    }
+
     /// FSpec FR-483: a `refuted` record whose `contract-counterexample` the
     /// native replay reproduced. The token is the only evidence accepted.
     pub fn refuted_by_contract(
