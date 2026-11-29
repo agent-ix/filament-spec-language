@@ -104,8 +104,12 @@ the sidecar, otherwise refusal carrying the reader's typed refusal or the
   read back; a compile refusal writes no directory.
 - `verify` SHALL read only the directory's files.
 - `verify` SHALL read `checked-package.json` with the strict reader bound to a
-  definition catalog that holds no extension definition (FR-110-AC-16), under
-  a finite read budget.
+  definition catalog that holds no extension definition (FR-110-AC-16). These
+  allowances are finite: 1 MiB of input; the reader's bounded ceilings on
+  nodes (10,000), edges (100,000), occurrences (100,000), diagnostics (10,000)
+  and work (1,000,000); and a shared budget of 1,000,000 work and 2^24
+  native-join storage units. The budget's read-storage allowance is not
+  limited.
 - If the reader refuses `checked-package.json`, or the admitted package departs
   from `selection.json`, then `verify` SHALL refuse with the typed refusal the
   reader or `Selection::check` gives.
