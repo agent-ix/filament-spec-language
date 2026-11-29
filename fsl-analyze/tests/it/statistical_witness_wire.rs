@@ -126,6 +126,11 @@ fn a_verdict_writes_its_retained_witnesses() {
         threshold: ratio(2, 1),
         level: Some(ratio(19, 20)),
     };
+    assert_valid(
+        &provider_definition("StatisticalVerdict"),
+        verdict,
+        "the written verdict",
+    );
     let read = read_statistical_verdict(verdict, &bound).expect("the strict reader admits it");
     assert_eq!(read.decision(), Decision::Rejected);
 
