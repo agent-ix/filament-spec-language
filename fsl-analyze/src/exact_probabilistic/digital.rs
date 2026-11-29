@@ -4079,7 +4079,8 @@ impl<'c> Builder<'_, '_, 'c> {
     /// for `mean of (fraction ...)` it is `Accept` when its value is its sums'
     /// `t/T` (kept in its key) and `Reject` when the time-lock makes it 0. A
     /// zero-weight window has no value: the timed route has no undefined path
-    /// yet, so the build stops typed (FSpec FR-421 "pending QSL-3683").
+    /// yet, so the build stops [`ProductRefusal::ZeroWeightWindow`] (FSpec
+    /// FR-421 "pending QSL-3683").
     #[implements("FR-204-AC-27", "FSpec-FR-407-AC-27")]
     fn finish_window(
         self,
@@ -4116,7 +4117,7 @@ impl<'c> Builder<'_, '_, 'c> {
             let value = match payoff {
                 WindowPayoff::Value(value) => value,
                 WindowPayoff::Undefined => {
-                    return Err(ProductRefusal::NotStochastic {
+                    return Err(ProductRefusal::ZeroWeightWindow {
                         state: Box::new(node.key.clone()),
                     });
                 }

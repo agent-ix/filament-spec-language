@@ -2167,6 +2167,18 @@ enum RewardValues {
     StrictUpper,
 }
 
+/// How [`check_exact_terminal_rewards`] establishes that its equations have
+/// one solution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TerminalOrder {
+    /// The graph must be acyclic; a cycle is an error.
+    Topological,
+    /// The caller has established that every state reaches a terminal state
+    /// with positive probability under every choice (an absorbing chain), so
+    /// Bellman equality at every state pins the values on a cyclic graph too.
+    Absorbing,
+}
+
 /// Check the values of an expected terminal reward on an acyclic
 /// checker-owned graph: a terminal state's value is its reward (zero when it
 /// has none), every other state's value is the best choice's expectation.
@@ -2184,6 +2196,7 @@ fn check_exact_terminal_rewards(
     reading: RewardValues,
     side: ProbabilityBoundSide,
     activated: &BTreeSet<ProbabilityProductKey>,
+    order: TerminalOrder,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
@@ -2196,7 +2209,9 @@ fn check_exact_terminal_rewards(
             return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
         }
     };
-    topological_order(graph, cancel)?;
+    if order == TerminalOrder::Topological {
+        topological_order(graph, cancel)?;
+    }
     let zero = rational(0);
     let one = rational(1);
     for (key, state) in &graph.states {
@@ -3619,6 +3634,7 @@ mod tests {
                 RewardValues::StrictUpper,
                 ProbabilityBoundSide::AtLeast,
                 &activated.iter().copied().map(key).collect(),
+                TerminalOrder::Topological,
                 &Cancel::new(),
             )
             .expect("the check settles")

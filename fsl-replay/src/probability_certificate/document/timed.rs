@@ -6165,8 +6165,15 @@ fn certificate_scale(
         .ok_or(ProbabilityDocumentError::Unsupported)
 }
 
-/// FSpec FR-413's subsystem replay of a refuted `mean of (fraction ...)`
-/// time-window measure (FR-204 "Time-window measures").
+/// Whether `claim` is a time-window measure (FR-204 "Time-window measures").
+pub(in crate::probability_certificate) fn is_window_claim(
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    window::claim_measure(claim).is_some()
+}
+
+/// FSpec FR-413's subsystem replay of a refuted time-window measure (FR-204
+/// "Time-window measures").
 pub(in crate::probability_certificate) fn replay_window_subsystem(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

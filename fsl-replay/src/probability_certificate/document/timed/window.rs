@@ -22,7 +22,6 @@
 //! and a positive-time closed class would be made a time-lock, valued, and
 //! then pass the absorption search. The absorption search does not make up
 //! for that reading; the `timed_axes` window-slot unit tests guard it.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -799,6 +798,46 @@ fn lock_closed_zero_time_classes(
     Ok(())
 }
 
+/// Whether every state of `graph` reaches a terminal state with positive
+/// probability under every one of its choices: the least set holding the
+/// terminals and every state each of whose choices has a positive edge into
+/// it (an attractor). One pass per round over the states, charged to the
+/// cancellation. With every choice proper, Bellman equality at each state
+/// has one solution on a cyclic graph too (QSL-3672 R4.1).
+fn absorbing(graph: &CheckerGraph, cancel: &Cancel) -> Result<bool, ProbabilityDocumentError> {
+    let mut absorbed: BTreeSet<&ProbabilityProductKey> = graph
+        .states
+        .iter()
+        .filter(|(_, state)| state.terminal.is_some())
+        .map(|(key, _)| key)
+        .collect();
+    loop {
+        if let Some(cause) = cancel.tripped() {
+            return Err(ProbabilityDocumentError::Cancelled(cause));
+        }
+        let before = absorbed.len();
+        for (key, state) in &graph.states {
+            if absorbed.contains(key) || state.choices.is_empty() {
+                continue;
+            }
+            let reaches = state.choices.iter().all(|choice| {
+                choice
+                    .iter()
+                    .any(|edge| edge.probability > int(0) && absorbed.contains(&edge.target))
+            });
+            if reaches {
+                absorbed.insert(key);
+            }
+        }
+        if absorbed.len() == graph.states.len() {
+            return Ok(true);
+        }
+        if absorbed.len() == before {
+            return Ok(false);
+        }
+    }
+}
+
 /// A graph-check refusal the window check reports as typed `unsupported`
 /// (FR-204's known gaps), never as an engine fault.
 fn unsupported_graph(error: ExactProbabilityGraphError) -> ProbabilityDocumentError {
@@ -911,6 +950,11 @@ pub(super) fn check_with(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let bound = bound.unwrap_or(&measure.bound);
+    // QSL-3672 R4.1 step 1: the graph left after the lock pre-pass must be
+    // absorbing; a closed class with no terminal is refused, never accepted.
+    if !absorbing(&graph, cancel)? {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
     let certificate = ExactProbabilityCertificate {
         values: document.values,
     };
@@ -937,6 +981,7 @@ pub(super) fn check_with(
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
             &BTreeSet::new(),
+            crate::probability_certificate::TerminalOrder::Absorbing,
             cancel,
         )
     } else {
@@ -1062,8 +1107,9 @@ pub(in crate::probability_certificate) fn replay(
     )))
 }
 
-/// FSpec FR-413 "Subsystem certificate" for a refuted `mean of (fraction
-/// ...)` window measure under its workload: the witness carries the
+/// FSpec FR-413 "Subsystem certificate" for a refuted window measure (a
+/// `mean of (fraction ...)`, or an event over a cyclic chain) under its
+/// workload: the witness carries the
 /// `time-window-measure` document of the chain the workload induces (its
 /// residual choices optimised for the bound, as the claim's value is). The
 /// checker checks the document against its own rebuild and reproduces the
@@ -1123,11 +1169,12 @@ pub(in crate::probability_certificate) fn replay_subsystem(
     if binding != witness.binding {
         return Err(Error::Refused);
     }
-    let Some((_, _, _, bound, true)) = claim_measure(claim) else {
+    let Some((_, _, _, bound, _)) = claim_measure(claim) else {
         return Err(Error::Refused);
     };
-    // The certified value itself is wanted: every value of a fraction meets
-    // `>= 0`, so only the document's own equations decide acceptance.
+    // The certified value itself is wanted: every value of a fraction or a
+    // probability meets `>= 0`, so only the document's own equations decide
+    // acceptance.
     let neutral = Bound::AtLeast(int(0));
     let checked = match check_with(
         system,

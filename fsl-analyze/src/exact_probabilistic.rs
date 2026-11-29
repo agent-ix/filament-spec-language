@@ -125,8 +125,8 @@ pub use build::{
     BudgetedProductError,
 };
 pub(crate) use digital::model_constraints;
-pub(crate) use digital::{is_window_claim, is_window_mean};
 pub(crate) use digital::ELAPSED_REWARD;
+pub(crate) use digital::{is_window_claim, is_window_mean};
 pub(crate) use fair::bottom_components;
 pub(crate) use fair::decide_fair_reachability_with_meter;
 pub use fair::{
@@ -774,6 +774,16 @@ pub enum ProductRefusal {
     /// (ADR-026 SD-4, ADR-028 TA-1a).
     #[error("not stochastic at a digital timed state")]
     NotStochastic {
+        /// The product key of the state.
+        state: Box<ProbKey>,
+    },
+    /// A time-window fraction whose complete window weighs 0 in total, at a
+    /// reachable state: it has no value (FSpec FR-407-AC-28), and the timed
+    /// route has no undefined path yet, so the item stops `unsupported`,
+    /// `not-yet-implemented` (FSpec FR-421 "Time-window measures", pending
+    /// QSL-3683).
+    #[error("a time-window fraction weighs 0 in total")]
+    ZeroWeightWindow {
         /// The product key of the state.
         state: Box<ProbKey>,
     },

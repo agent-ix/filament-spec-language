@@ -5067,42 +5067,78 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
 /// exactly over the digital timed product, under `Even`.
 mod time_window_exact {
     use super::*;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine as _;
+    use fsl_analyze::analyze::AnalyzeRecord;
+    use fsl_replay::{
+        ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ProbabilityCertificateRule,
+        ProbabilityDocumentError,
+    };
+    use serde_json::{json, Value as Json};
 
-    const W1: &str =
-        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25";
+    const W1: &str = "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25";
+    const STEPS_5: &str =
+        "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
 
-    /// The exact route's outcome word for `Probe` and its exact value, when
-    /// the record carries one.
-    fn exact_settled(world: &crate::timed_world::World) -> (String, Option<Rational>) {
-        let item = fsl_analyze::analyze::exact_probabilistic_item(
-            fsl_foundation::RequestIndex::new(0),
-            fsl_analyze::exact_probabilistic::ProductRequest {
-                subject: ModelSubject {
-                    simulation: world.request(),
-                    proof_bounds: Vec::new(),
-                },
-                claim: world
-                    .package
-                    .graph()
-                    .probabilistic_model()
-                    .claim("Probe")
-                    .expect("the claim checks"),
-                limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+    fn request(world: &crate::timed_world::World) -> fsl_analyze::exact_probabilistic::ProductRequest<'_> {
+        fsl_analyze::exact_probabilistic::ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
             },
-        );
+            claim: world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claim("Probe")
+                .expect("the claim checks"),
+            limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        }
+    }
+
+    fn analyze(item: fsl_analyze::analyze::AnalyzeItem<'_>) -> AnalyzeRecord {
         let engines =
             fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
-        let record = fsl_analyze::analyze::analyze_items(
+        fsl_analyze::analyze::analyze_items(
             &engines,
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
         )
-        .remove(0);
-        let value = record
-            .exact_probabilistic
-            .as_ref()
-            .map(|evidence| evidence.value.clone());
+        .remove(0)
+    }
+
+    fn settle(world: &crate::timed_world::World) -> AnalyzeRecord {
+        analyze(fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            request(world),
+        ))
+    }
+
+    /// The initial value a refuting `time-window-measure` subsystem document
+    /// certifies (FSpec FR-413 "Subsystem certificate").
+    fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
+        let witness = record.probabilistic_counterexample.as_ref()?;
+        let evidence = witness.evidence();
+        let document: Json =
+            serde_json::from_slice(evidence.subsystem.as_ref()?.as_bytes()).ok()?;
+        let initial = URL_SAFE_NO_PAD.encode(evidence.initial_key.as_bytes());
+        let row = document["values"]
+            .as_array()?
+            .iter()
+            .find(|row| row["state"] == initial)?;
+        let part = |name: &str| -> Option<Integer> {
+            Some(Integer::from(row["value"][name].as_str()?.parse::<i64>().ok()?))
+        };
+        Rational::new(part("numerator")?, part("denominator")?).ok()
+    }
+
+    /// The exact route's outcome word for `Probe` and the value it settles
+    /// with: a proof's certified value, a refuted mean's subsystem value, or
+    /// for a refuted `>= θ` event `1 - m`, `m` the mass of the replayed
+    /// violating paths (each row's paths carry the whole violating mass).
+    fn exact_settled(world: &crate::timed_world::World) -> (String, Option<Rational>) {
+        let record = settle(world);
         let Some(terminal) = record.terminal() else {
             // A typed stop settles no terminal record (FR-203-AC-22).
             let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
@@ -5113,32 +5149,39 @@ mod time_window_exact {
                 .as_ref()
                 .map(|diagnostic| diagnostic.code.cause().to_owned())
                 .unwrap_or_default();
-            return (format!("{:?}/{cause}", disposed.kind).to_lowercase(), value);
+            return (format!("{:?}/{cause}", disposed.kind).to_lowercase(), None);
         };
         let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
             .expect("the outcome serializes");
-        (
-            outcome["result"]
-                .as_str()
-                .expect("a result word")
-                .to_owned(),
-            value,
-        )
+        let word = outcome["result"].as_str().expect("a result word").to_owned();
+        let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
+            Some(evidence.value.clone())
+        } else if let Some(value) = subsystem_value(&record) {
+            Some(value)
+        } else {
+            record
+                .probabilistic_counterexample
+                .as_ref()
+                .map(|witness| ratio(1, 1).sub(witness.mass()))
+        };
+        (word, value)
+    }
+
+    fn proved(value: Rational) -> (String, Option<Rational>) {
+        ("proved".to_owned(), Some(value))
+    }
+
+    fn refuted(value: Rational) -> (String, Option<Rational>) {
+        ("refuted".to_owned(), Some(value))
     }
 
     fn send(reply_ms: u32, rewards: &str, claim: &str) -> crate::timed_world::World {
         window_world(2, Some(reply_ms), rewards, claim)
     }
 
-    /// The `retry` variants of FR-204-AC-28: `retry` (pre and post `phase =
-    /// 1`) given `retry_ms`, `reply` given `reply_ms`, `retry` at cost
-    /// `retry_cost`.
-    fn retried(
-        retry_ms: u32,
-        reply_ms: u32,
-        retry_cost: u32,
-        claim: &str,
-    ) -> crate::timed_world::World {
+    /// FR-204-AC-28's `retry` variants: `retry` (pre and post `phase = 1`)
+    /// given `0 ms` at cost `retry_cost`, `reply` given `reply`.
+    fn retried(reply: &str, retry_cost: u32, claim: &str) -> crate::timed_world::World {
         timed_world_with(
             &[("send", &["phase"]), ("reply", &["phase"]), ("retry", &["phase"])],
             &format!(
@@ -5147,10 +5190,10 @@ mod time_window_exact {
                  delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
                  pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
                  post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
-                 delay M::Call::reply ~ discrete {{ {reply_ms} ms: 1 }};\n\
+                 delay M::Call::reply ~ discrete {{ {reply} }};\n\
                  pre Retry using v on M::Call::retry {{ self.phase = 1 }}\n\
                  post Retried using v on M::Call::retry {{ self.phase = 1 }}\n\
-                 delay M::Call::retry ~ discrete {{ {retry_ms} ms: 1 }};\n\
+                 delay M::Call::retry ~ discrete {{ 0 ms: 1 }};\n\
                  {COSTS}reward cost on M::Call::retry = {retry_cost};\n\
                  workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
                  weight Call::retry = 1; }}\n\
@@ -5160,30 +5203,27 @@ mod time_window_exact {
         )
     }
 
-    /// FSpec FR-421-AC-15 and FR-204-AC-27's weighted fractions: `[0, 5]`
-    /// refutes at `3/4`, `[0, 1]` proves 0, and with `reply` at 3 ms the
-    /// position stamped 5 ms weighs 0, refuting at `3/4` again.
+    /// FSpec FR-421-AC-15 and FR-204-AC-27: `[0, 5]` reads positions 0 and
+    /// 2 ms, weighing 1 (P false) and 3 (P true, `reply` landing at 12 ms):
+    /// `3/4`; `[0, 1]` reads position 0 only: `0/1`; with `reply` at 3 ms the
+    /// position at 5 ms is in the window and weighs 0: `3/(1 + 3 + 0)`.
     #[trace("TC-709", "FR-204-AC-27", "FSpec-FR-421-AC-15")]
     #[test]
     fn exact_weighted_window_fractions() {
-        assert_eq!(
-            exact_settled(&send(10, COSTS, W1)).0,
-            "refuted",
-            "[0, 5]: 3/(1 + 3)"
-        );
+        assert_eq!(exact_settled(&send(10, COSTS, W1)), refuted(ratio(3, 4)));
         assert_eq!(
             exact_settled(&send(
                 10,
                 COSTS,
                 "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25"
             )),
-            ("proved".to_owned(), Some(ratio(0, 1)))
+            proved(ratio(0, 1))
         );
-        assert_eq!(exact_settled(&send(3, COSTS, W1)).0, "refuted", "reply at 3 ms");
+        assert_eq!(exact_settled(&send(3, COSTS, W1)), refuted(ratio(3, 4)));
     }
 
-    /// FSpec FR-421-AC-16 and FR-204-AC-27: `steps` and `accumulate` within
-    /// 12 ms prove 1.
+    /// FSpec FR-421-AC-16 and FR-204-AC-27: `a` at 0, `b` at 12 ms, 2 steps
+    /// and cost `1 + 3`: both prove 1.
     #[trace("TC-709", "FR-204-AC-27", "FSpec-FR-421-AC-16")]
     #[test]
     fn exact_steps_and_accumulate_within_twelve() {
@@ -5191,15 +5231,13 @@ mod time_window_exact {
             "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
             "probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 4]",
         ] {
-            assert_eq!(
-                exact_settled(&send(10, COSTS, claim)),
-                ("proved".to_owned(), Some(ratio(1, 1))),
-                "{claim}"
-            );
+            assert_eq!(exact_settled(&send(10, COSTS, claim)), proved(ratio(1, 1)), "{claim}");
         }
     }
 
-    /// FSpec FR-421-AC-17 and FR-204-AC-27: censored windows refute.
+    /// FSpec FR-421-AC-17 and FR-204-AC-27: within 11 ms the position at
+    /// 12 ms is outside, so each measure is censored and `<= 5` holds on no
+    /// run: value 0.
     #[trace("TC-709", "FR-204-AC-27", "FSpec-FR-421-AC-17")]
     #[test]
     fn exact_censored_windows_refute() {
@@ -5208,87 +5246,242 @@ mod time_window_exact {
             "probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]",
             "probability >= 0.5 [accumulate cost from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]",
         ] {
-            assert_eq!(exact_settled(&send(10, COSTS, claim)).0, "refuted", "{claim}");
+            assert_eq!(exact_settled(&send(10, COSTS, claim)), refuted(ratio(0, 1)), "{claim}");
         }
     }
 
     /// The window clock at its cap: with `reply` at 3 ms the fraction is still
     /// collecting at `w = H + 1`, where `x` (cap 10 from the invariant) still
     /// takes delays; the checker offers them as the producer does, so the
-    /// honest document is accepted and the item refutes at `3/4`.
+    /// honest document is accepted: `3/4`.
     #[trace("TC-709", "FR-204-AC-27")]
     #[test]
     fn exact_window_at_its_cap_keeps_the_admissible_delays() {
         let rewards = format!(
             "{COSTS}time invariant Early when {{ self.phase = 0 }} {{ self.x <= 9 ms }}\n"
         );
-        assert_eq!(exact_settled(&send(3, &rewards, W1)).0, "refuted");
+        assert_eq!(exact_settled(&send(3, &rewards, W1)), refuted(ratio(3, 4)));
     }
 
-    /// FR-204-AC-28: the Zeno `retry` is a time-lock at window clock 2.
+    /// FR-204-AC-28: `retry` at 0 ms always beats `reply` at 10 ms, a time-lock
+    /// at window clock 2: `[0, 5]` locks before completing (0), `[0, 1]`
+    /// completes when `send` lands at 2 (`1/1`), and the active steps measure
+    /// is censored (0).
     #[trace("TC-709", "FR-204-AC-28")]
     #[test]
     fn exact_zeno_retry_is_a_time_lock() {
+        let zeno = |claim| retried("10 ms: 1", 0, claim);
         assert_eq!(
-            exact_settled(&retried(
-                0,
-                10,
-                0,
+            exact_settled(&zeno(
                 "mean of (fraction holds(c.phase = 0) over [0, 5 ms] weighted by cost) <= 0.25"
             )),
-            ("proved".to_owned(), Some(ratio(0, 1)))
+            proved(ratio(0, 1))
         );
         assert_eq!(
-            exact_settled(&retried(
-                0,
-                10,
-                0,
+            exact_settled(&zeno(
                 "mean of (fraction holds(c.phase = 0) over [0, 1 ms] weighted by cost) <= 0.25"
-            ))
-            .0,
-            "refuted"
+            )),
+            refuted(ratio(1, 1))
         );
-        assert_eq!(
-            exact_settled(&retried(
-                0,
-                10,
-                0,
-                "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]"
-            ))
-            .0,
-            "refuted"
-        );
+        assert_eq!(exact_settled(&zeno(STEPS_5)), refuted(ratio(0, 1)));
     }
 
     /// FR-204-AC-28: `retry` and `reply` tie at 2 ms and fire once in each
-    /// order; each tied step weighs the position it leaves with its own cost.
+    /// order, each tied step weighing the position it leaves with its own
+    /// cost: `3/4` in both orders; steps 2 or 3, so `<= 2` w.p. `1/2`; with
+    /// `retry` at cost 1 the second order weighs `4/5`: `(3/4 + 4/5)/2`.
     #[trace("TC-709", "FR-204-AC-28")]
     #[test]
     fn exact_tied_rows_read_each_step() {
-        assert_eq!(exact_settled(&retried(0, 0, 0, W1)).0, "refuted");
+        assert_eq!(exact_settled(&retried("0 ms: 1", 0, W1)), refuted(ratio(3, 4)));
+        assert_eq!(exact_settled(&retried("0 ms: 1", 0, STEPS_5)), proved(ratio(1, 2)));
+        assert_eq!(exact_settled(&retried("0 ms: 1", 1, W1)), refuted(ratio(31, 40)));
+    }
+
+    /// A leaky zero-delay cycle under `Even`: `reply` draws 0 or 1 ms, and on
+    /// 1 ms `retry` wins alone at 2 ms and the race is drawn again, so `p1`
+    /// returns to itself w.p. `1/2` (weighing 0); on 0 ms the two tie and end
+    /// at `phase = 2`. The fraction is `3/(1 + 3)` on every run. Steps: `1 +
+    /// k` retries, then 1 (`reply` first) or 2: `<= 2` only for `k = 0` and
+    /// `reply` first, `1/2 · 1/2 = 1/4`.
+    #[trace("TC-709", "FR-204-AC-28")]
+    #[test]
+    fn exact_leaky_zero_delay_cycle() {
+        let leaky = |claim| retried("0 ms: 1, 1 ms: 1", 0, claim);
+        assert_eq!(exact_settled(&leaky(W1)), refuted(ratio(3, 4)));
         assert_eq!(
-            exact_settled(&retried(
-                0,
-                0,
-                0,
-                "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]"
+            exact_settled(&leaky(
+                "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.8"
             )),
-            ("proved".to_owned(), Some(ratio(1, 2)))
+            proved(ratio(3, 4))
         );
-        assert_eq!(exact_settled(&retried(0, 0, 1, W1)).0, "refuted");
+        assert_eq!(
+            exact_settled(&leaky(
+                "probability >= 0.2 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]"
+            )),
+            proved(ratio(1, 4))
+        );
+        assert_eq!(exact_settled(&leaky(STEPS_5)), refuted(ratio(1, 4)));
     }
 
     /// FR-204-AC-28: a window of total weight 0 has no value, and the item
-    /// settles neither `proved` nor a value (pending QSL-3683).
+    /// settles `unsupported`, `not-yet-implemented`, with no value (pending
+    /// QSL-3683).
     #[trace("TC-709", "FR-204-AC-28")]
     #[test]
     fn exact_zero_weight_window_is_not_decided() {
-        let (word, value) = exact_settled(&send(
-            10,
-            "reward cost on M::Call::reply = 3;\n",
-            "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
+        assert_eq!(
+            exact_settled(&send(
+                10,
+                "reward cost on M::Call::reply = 3;\n",
+                "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
+            )),
+            ("unsupported/not-yet-implemented".to_owned(), None)
+        );
+    }
+
+    // --- FR-921-AC-8 (TC-2490) ------------------------------------------------
+
+    fn check(
+        world: &crate::timed_world::World,
+        document: &Json,
+    ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+        let claims = world.package.graph().probabilistic_model();
+        let identity = fsl_replay::probabilistic_claim_identity(
+            claims.claim("Probe").expect("the claim checks"),
+        )
+        .expect("an identity");
+        fsl_replay::check_probability_certificate_document(
+            &world.system(),
+            claims.claims(),
+            &identity,
+            &serde_json::to_vec(document).expect("serializes"),
+            fsl_replay::ProbabilityDocumentLimits {
+                states: 4096,
+                edges: 65_536,
+                ..crate::long_run_support::limits()
+            },
+            &Cancel::new(),
+        )
+    }
+
+    fn rejected(world: &crate::timed_world::World, document: &Json) -> ProbabilityCertificateRule {
+        match check(world, document) {
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) => rejection.rule,
+            other => panic!("expected a rejection, got {other:?}"),
+        }
+    }
+
+    /// The document of a refuted mean (its subsystem) or of a proof.
+    fn document_of(record: &AnalyzeRecord) -> Json {
+        let bytes = match record.probabilistic_counterexample.as_ref() {
+            Some(witness) => witness
+                .evidence()
+                .subsystem
+                .as_ref()
+                .expect("a mean refutation carries its document")
+                .as_bytes()
+                .to_vec(),
+            None => record
+                .terminal()
+                .and_then(|terminal| terminal.exact_certificate_document())
+                .expect("a proof retains its document")
+                .to_vec(),
+        };
+        let document: Json = serde_json::from_slice(&bytes).expect("a JSON document");
+        assert_eq!(document["objective"]["timed"]["form"], "time-window-measure");
+        document
+    }
+
+    /// `document` with the first value row's key changed by `edit`.
+    fn with_key(document: &Json, edit: impl Fn(&mut Json) -> bool) -> Json {
+        let mut altered = document.clone();
+        let rows = altered["values"].as_array_mut().expect("value rows");
+        for row in rows {
+            let bytes = URL_SAFE_NO_PAD
+                .decode(row["state"].as_str().expect("a key"))
+                .expect("a base64 key");
+            let mut key: Json = serde_json::from_slice(&bytes).expect("a JSON key");
+            if edit(&mut key) {
+                row["state"] =
+                    json!(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&key).expect("serializes")));
+                return altered;
+            }
+        }
+        panic!("no key to edit");
+    }
+
+    /// FR-921-AC-8: AC-27's mean document with its values set to `1/2` is
+    /// rejected `InequalityFails`; with one key's window clock raised by 1,
+    /// and the `steps ... within 12 ms <= 2` document with a `complete` phase
+    /// made `censored`, each is rejected `Malformed`; with `form` `deadline`
+    /// or `elapsed-quantile` it is refused `ObjectiveMismatch`, and with
+    /// `optimization` `minimum` `OptimizationMismatch`.
+    #[trace("TC-2490", "FR-921-AC-8")]
+    #[test]
+    fn tampered_window_documents_are_rejected() {
+        let world = send(10, COSTS, W1);
+        let tampered = analyze(fsl_analyze::analyze::exact_probabilistic_item_tampered(
+            fsl_foundation::RequestIndex::new(0),
+            request(&world),
+            |certificate: &mut ExactProbabilityCertificate| {
+                for entry in &mut certificate.values {
+                    entry.value = ratio(1, 2);
+                }
+            },
         ));
-        assert_eq!(word, "unsupported/not-yet-implemented");
-        assert_eq!(value, None);
+        assert!(
+            matches!(
+                tampered.terminal().map(|terminal| terminal.value()),
+                Some(TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CertificateRejected {
+                        rule: fsl_replay::CertificateRule::InequalityFails,
+                        ..
+                    }
+                ))
+            ),
+            "{tampered:#?}"
+        );
+        let mean = document_of(&settle(&world));
+        let raised = with_key(&mean, |key| {
+            let slot = &mut key[4][1][5];
+            let Some(w) = slot[2].as_str().and_then(|w| w.parse::<u64>().ok()) else {
+                return false;
+            };
+            if w >= 5 {
+                return false;
+            }
+            slot[2] = json!((w + 1).to_string());
+            true
+        });
+        assert_eq!(rejected(&world, &raised), ProbabilityCertificateRule::Malformed);
+        let steps_world = send(
+            10,
+            COSTS,
+            "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
+        );
+        let steps = document_of(&settle(&steps_world));
+        let censored = with_key(&steps, |key| {
+            if key[5][2] != json!("complete") {
+                return false;
+            }
+            key[5][2] = json!("censored");
+            true
+        });
+        assert_eq!(rejected(&steps_world, &censored), ProbabilityCertificateRule::Malformed);
+        for form in ["deadline", "elapsed-quantile"] {
+            let mut renamed = mean.clone();
+            renamed["objective"]["timed"]["form"] = json!(form);
+            assert!(
+                matches!(check(&world, &renamed), Err(ProbabilityDocumentError::ObjectiveMismatch)),
+                "{form}"
+            );
+        }
+        let mut minimum = mean.clone();
+        minimum["objective"]["optimization"] = json!("minimum");
+        assert!(matches!(
+            check(&world, &minimum),
+            Err(ProbabilityDocumentError::OptimizationMismatch)
+        ));
     }
 }

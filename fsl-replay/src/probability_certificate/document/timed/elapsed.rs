@@ -134,6 +134,7 @@ pub(super) fn check(
             ProbabilityBoundSide::AtMost
         },
         &activated,
+        super::super::super::TerminalOrder::Topological,
         cancel,
     )
     .map_err(ProbabilityDocumentError::Graph)?;

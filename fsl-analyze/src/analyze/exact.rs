@@ -925,13 +925,33 @@ fn run_timed(
         if interval.is_some() {
             return rational_bits_limit(&limits, subject);
         }
-        if mean {
-            return refute_window_mean(
+        // A mean, and an event over a product with a zero-delay cycle (whose
+        // path set has no finite price), refute by their subsystem document.
+        if mean || (window && has_cycle(&product)) {
+            let mut targets = if mean {
+                Vec::new()
+            } else {
+                product
+                    .decided
+                    .iter()
+                    .filter(|(_, verdict)| {
+                        *verdict == crate::exact_probabilistic::MonitorVerdict::Accept
+                    })
+                    .filter_map(|(state, _)| {
+                        product.states[state.index()].certificate_state.clone()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            targets.sort();
+            targets.dedup();
+            return refute_window_subsystem(
                 &system,
                 claim,
                 &identity,
                 &product,
                 *start,
+                bound,
+                targets,
                 binding.as_ref().map(|binding| &binding.reference),
                 &values,
                 TimedProbabilityObjective {
@@ -1141,18 +1161,56 @@ fn run_timed(
     )
 }
 
-/// FSpec FR-413 "Subsystem certificate": refute a `mean of (fraction ...)`
-/// time-window measure by its `time-window-measure` document, whose initial
-/// value is past the bound, under the objective the checker's rebuild names
+/// Whether `product` has a cycle of positive-probability edges.
+fn has_cycle(product: &ProbProduct) -> bool {
+    let ids: Vec<_> = product.ids().collect();
+    let count = ids.len();
+    let mut colour = vec![0_u8; count];
+    for root in 0..count {
+        if colour[root] != 0 {
+            continue;
+        }
+        let mut stack = vec![(root, false)];
+        while let Some((state, done)) = stack.pop() {
+            if done {
+                colour[state] = 2;
+                continue;
+            }
+            if colour[state] != 0 {
+                continue;
+            }
+            colour[state] = 1;
+            stack.push((state, true));
+            for edge in product.outgoing(ids[state]) {
+                if edge.probability.is_zero() {
+                    continue;
+                }
+                match colour[edge.to.index()] {
+                    1 => return true,
+                    0 => stack.push((edge.to.index(), false)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    false
+}
+
+/// FSpec FR-413 "Subsystem certificate": refute a time-window measure (a
+/// `mean of (fraction ...)`, or an event whose product has a zero-delay
+/// cycle) by its `time-window-measure` document, whose initial value is past
+/// the bound, under the objective the checker's rebuild names
 /// (a chain, or the workload's residual choices optimised for the bound).
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-27")]
-fn refute_window_mean(
+fn refute_window_subsystem(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     identity: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
+    bound: &Bound,
+    targets: Vec<fsl_replay::ProbabilityProductKey>,
     binding: Option<&ObjectReference>,
     values: &[ExtRational],
     objective: TimedProbabilityObjective,
@@ -1187,12 +1245,9 @@ fn refute_window_mean(
     else {
         return broken();
     };
-    let residual = match &claim.form {
-        ProbForm::MeanOfFraction {
-            bound: Bound::AtLeast(_),
-            ..
-        } => ProbabilityObjective::WorkloadMinimum,
-        _ => ProbabilityObjective::WorkloadMaximum,
+    let residual = match bound {
+        Bound::AtLeast(_) => ProbabilityObjective::WorkloadMinimum,
+        Bound::AtMost(_) => ProbabilityObjective::WorkloadMaximum,
     };
     let candidates = if product.kind == crate::exact_probabilistic::ProductKind::Dtmc {
         [ProbabilityObjective::Workload, residual]
@@ -1205,7 +1260,7 @@ fn refute_window_mean(
         let document = ProbabilityCertificateDocument {
             cyclic_dtmc: false,
             identity: identity.clone(),
-            targets: Vec::new(),
+            targets: targets.clone(),
             event: None,
             failures: Vec::new(),
             reward: None,
@@ -3574,7 +3629,11 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
         }
-        Err(ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => not_yet(),
+        Err(
+            ProductRefusal::NotStochastic { .. }
+            | ProductRefusal::RegionTie { .. }
+            | ProductRefusal::ZeroWeightWindow { .. },
+        ) => not_yet(),
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }

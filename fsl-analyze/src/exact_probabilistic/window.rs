@@ -14,7 +14,6 @@
 //! delay in scaled units, idle-tail entry and the valuation of a time-locked
 //! state. The checker has its own monitor (FR-921 item 6); the two share no
 //! code, so a defect here is not certified.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};

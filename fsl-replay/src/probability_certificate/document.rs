@@ -70,7 +70,9 @@ pub use refutation::SubsystemBoundKind;
 mod timed;
 pub(crate) use crate::timed::clock_constraints;
 pub use timed::{digital_key_clocks, timed_certificate_route};
-pub(super) use timed::{is_timed_witness_claim, replay_timed_witness, replay_window_subsystem};
+pub(super) use timed::{
+    is_timed_witness_claim, is_window_claim, replay_timed_witness, replay_window_subsystem,
+};
 mod unit;
 mod value_bounds;
 pub use value_bounds::{
