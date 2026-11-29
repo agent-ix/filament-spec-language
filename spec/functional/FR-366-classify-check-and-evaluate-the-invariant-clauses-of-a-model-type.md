@@ -223,7 +223,7 @@ Evaluation rules:
   `ordering.result-retain`, in that order, as `filament-exact` states.
 - A type none of whose values the observation reaches has no result. A
   well-formed invariant of such a type is checked and reports nothing.
-- A `Guard` and an `Unevaluated` clause have no result.
+- A `Guard`, a `Contract` and an `Unevaluated` clause have no result.
 - The evaluation SHALL be deterministic: the same package, observations and
   meter budget give the same results and the same charge log.
 

@@ -107,9 +107,11 @@ pub(crate) fn lifecycle_document_with(
             "Consistent",
             "not (self.placed and self.cancelled)",
         ));
+    // The model's contract clauses have their own names, apart from the unit's
+    // `PlaceRequires` and `PlaceEnsures` the tests evaluate by name.
     for (name, text) in [
-        ("PlaceRequires", requires),
-        ("PlaceEnsures", "self.placed and not self.cancelled"),
+        ("ModelRequires", requires),
+        ("ModelEnsures", "self.placed and not self.cancelled"),
     ] {
         lifecycle["clauses"]
             .as_array_mut()
@@ -122,8 +124,8 @@ pub(crate) fn lifecycle_document_with(
         .iter_mut()
         .find(|operation| operation["identity"] == crate::tc235_k2::id("OrderLifecycle/place"))
         .expect("K2 OrderLifecycle/place operation");
-    place["pre"] = serde_json::json!(["PlaceRequires"]);
-    place["post"] = serde_json::json!(["PlaceEnsures"]);
+    place["pre"] = serde_json::json!(["ModelRequires"]);
+    place["post"] = serde_json::json!(["ModelEnsures"]);
     // FR-106 check 11 refuses a change outside `modifies` as
     // `frame_violation`/`unauthorized-change` (FR-106-AC-5) before any clause
     // is evaluated. `cancelled` is added to the frame so the run reaches its
@@ -1185,7 +1187,7 @@ fn lifecycle_with_contract(
         .find(|ty| ty["identity"] == crate::tc235_k2::id("OrderLifecycle"))
         .expect("K2 OrderLifecycle declaration");
     // These contracts replace the two `lifecycle_document` declares.
-    let replaced = ["PlaceRequires", "PlaceEnsures"];
+    let replaced = ["ModelRequires", "ModelEnsures"];
     let declared = lifecycle["clauses"]
         .as_array_mut()
         .expect("K2 OrderLifecycle clauses");
