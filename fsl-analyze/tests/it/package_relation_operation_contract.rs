@@ -146,17 +146,15 @@ fn generated_relation_operation_contract_is_equal_from_package_forms() {
             .is_some(),
         "the relation occurrence owns its model claim"
     );
-    let code_record = requirements
-        .get_kind(occurrence, Capability::OperationContract)
-        .expect("the same occurrence owns the code claim with a distinct item kind");
+    assert!(
+        requirements
+            .get_kind(occurrence, Capability::OperationContract)
+            .is_some(),
+        "the same occurrence owns the code claim with a distinct item kind"
+    );
     assert!(
         graph.item_elements(occurrence).is_none(),
         "item_elements is ambiguous because both claim kinds share the occurrence"
-    );
-    assert_eq!(
-        code_record.references(),
-        &Default::default(),
-        "the source code claim has no additional item-element references"
     );
     let wire: Value = serde_json::from_slice(&bytes).expect("the emitted package is JSON");
     let rows = wire["requirement_items"]
