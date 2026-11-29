@@ -72,24 +72,6 @@ impl Family {
     }
 }
 
-/// FR-1047 "The export entry's selected member": the members a `native-run/1`
-/// run reading carries and the export readings do not read. A request that
-/// lacks its export member is a run request, so they are not unknown members.
-const RUN_ONLY: [&str; 12] = [
-    "call",
-    "clause",
-    "items",
-    "limits",
-    "requirements",
-    "sources",
-    "require_certified",
-    "tl_lowering",
-    "synthesis",
-    "verification_plan",
-    "model_based_test",
-    "refinement_transfer",
-];
-
 /// The request formats `request_example` knows, in FR-1047's order.
 const EXAMPLE_FORMATS: [WireFormat; 5] = [
     WireFormat::RunRequest,
@@ -647,8 +629,9 @@ fn another_defect(
 }
 
 /// What the typed reader of `family` and `format` says of `request`. An
-/// export entry's selected member is not its to read, and a request that
-/// lacks it has its [`RUN_ONLY`] members left unread.
+/// export entry's selected member is not its to read. A request that lacks
+/// it is read as a run request, so every member a run reading carries is
+/// known; one the export entry's compile reading takes has no defect either.
 fn reading_error(
     family: Family,
     format: WireFormat,
@@ -662,21 +645,17 @@ fn reading_error(
         members.remove("export");
         members.remove("export_evidence");
     }
-    if lacks_export_member {
-        members.retain(|name, _| !RUN_ONLY.contains(&name.as_str()));
-    }
     let text = serde_json::to_string(&members).ok()?;
+    let run = || serde_json::from_str::<Object<wire::Request>>(&text).err();
+    let compile = || serde_json::from_str::<Object<wire::CompileRequest>>(&text).err();
     match (format, family) {
-        (WireFormat::RunRequest, Family::Export(_)) if members.contains_key("package") => {
-            serde_json::from_str::<Object<wire::Request>>(&text).err()
+        (WireFormat::RunRequest, Family::Export(_)) if lacks_export_member => {
+            run().filter(|_| compile().is_some_and(|error| !is_missing_member(&error)))
         }
-        (WireFormat::RunRequest, Family::Export(_)) => {
-            serde_json::from_str::<Object<wire::CompileRequest>>(&text).err()
-        }
-        (WireFormat::RunRequest, _) => serde_json::from_str::<Object<wire::Request>>(&text).err(),
-        (WireFormat::CompileRequest, _) => {
-            serde_json::from_str::<Object<wire::CompileRequest>>(&text).err()
-        }
+        (WireFormat::RunRequest, Family::Export(_)) if members.contains_key("package") => run(),
+        (WireFormat::RunRequest, Family::Export(_)) => compile(),
+        (WireFormat::RunRequest, _) => run(),
+        (WireFormat::CompileRequest, _) => compile(),
         (WireFormat::AnalyzeRequest, _) => {
             serde_json::from_str::<Object<wire::AnalyzeRequest>>(&text).err()
         }
@@ -688,8 +667,8 @@ fn reading_error(
 }
 
 /// FR-1047-AC-17: the refusal of a request that lacks the selected export
-/// member and that [`admit`] left to its own defect. No run member is named
-/// or read. `None` when the envelope itself cannot be read this way.
+/// member and that [`admit`] left to its own defect. `None` when the envelope
+/// itself cannot be read this way.
 #[implements("FR-1047-AC-17")]
 pub(super) fn lacking_export_member_defect(
     selection: ExportSelection,
@@ -865,43 +844,7 @@ const NODE_OBLIGATION: &str = "{\"model\":null,\"node_id\":{\"ordinal\":0,\"pack
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
-    use ix_trace_rs::trace;
-
-    use super::super::wire;
-    use super::{is_missing_member, RUN_ONLY};
-
-    /// The members a `deny_unknown_fields` reader names when it refuses one
-    /// it does not carry.
-    fn fields<T: serde::de::DeserializeOwned>() -> BTreeSet<String> {
-        let message = serde_json::from_str::<T>(r#"{"zz_probe":0}"#)
-            .err()
-            .expect("the reader denies unknown fields")
-            .to_string();
-        let (_, expected) = message
-            .split_once("expected")
-            .expect("the refusal lists the fields");
-        expected
-            .split('`')
-            .skip(1)
-            .step_by(2)
-            .map(str::to_owned)
-            .collect()
-    }
-
-    #[trace("TC-3170", "FR-1047-AC-17")]
-    #[test]
-    fn the_run_only_members_are_those_the_compile_reader_does_not_carry() {
-        let run = fields::<wire::Request>();
-        let compile = fields::<wire::CompileRequest>();
-        let only: BTreeSet<&str> = run.difference(&compile).map(String::as_str).collect();
-        // `export_evidence` is the other export member, stripped on its own,
-        // and `package` selects the run reader.
-        let mut expected = BTreeSet::from(RUN_ONLY);
-        expected.extend(["export_evidence", "package"]);
-        assert_eq!(only, expected);
-    }
+    use super::is_missing_member;
 
     /// Serde words an absent required member as `missing field`; this pins
     /// the wording `is_missing_member` classifies on.

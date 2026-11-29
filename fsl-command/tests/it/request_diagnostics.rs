@@ -324,7 +324,7 @@ fn a_run_request_given_to_export_lacks_the_export_member() {
     let run_members = [
         ("call", json!({"function": "Ready", "arguments": []})),
         ("clause", json!({})),
-        ("items", json!([])),
+        ("items", json!({})),
         ("limits", json!({})),
         ("requirements", json!({})),
         ("sources", json!([])),
@@ -350,22 +350,35 @@ fn a_run_request_given_to_export_lacks_the_export_member() {
         "call",
         json!({"function": "Ready", "arguments": []}),
     );
+    // A member a run or export reading carries, at any depth, is never
+    // unknown: the request only lacks the export member.
+    let law = json!([{"identity": "l", "integer_division": "x",
+        "source": {"authority": "a", "identity": "i", "document": "D",
+            "formal_revision": 1, "file": "l.fsl"}}]);
+    let carried = [
+        with(program_request(), "libraries", law.clone()),
+        with(call.clone(), "libraries", law),
+        with(program_request(), "check_mode", json!("kernel")),
+    ];
+    #[cfg(feature = "quire-extraction")]
+    let carried = {
+        let mut clauses = program_request();
+        clauses["request"]["program"]["clauses"] = json!([{"clause": "c", "package": "p"}]);
+        carried.into_iter().chain([clauses])
+    };
+    for document in carried {
+        for (selection, message, details) in &selections {
+            assert_refusal(Entry::Export(*selection), &document, message, details);
+        }
+    }
     // Both sides of `call` and `sources` in member-name order.
     let sources = with(program_request(), "sources", json!([]));
-    let law = with(
-        call.clone(),
-        "libraries",
-        json!([{"identity": "l", "integer_division": "x",
-            "source": {"authority": "a", "identity": "i", "document": "D",
-                "formal_revision": 1, "file": "l.fsl"}}]),
-    );
     for (selection, _, _) in &selections {
         for (document, defect) in [
             (with(call.clone(), "bogus", json!(1)), "bogus"),
             (with(call.clone(), "zzz", json!(1)), "zzz"),
             (with(sources.clone(), "bogus", json!(1)), "bogus"),
             (with(sources.clone(), "zzz", json!(1)), "zzz"),
-            (law.clone(), "integer_division"),
         ] {
             let (value, exit) = refusal(Entry::Export(*selection), &document);
             assert_eq!(exit, 20, "{value}");
