@@ -90,8 +90,13 @@ Classes are by file, except the two items of checker code inside the producer fi
 - Settling code settles an engine record on a check entry's verdict; it is
   neither checker nor producer code.
 - A checker subject is a type of checker code that holds a `ModelSystem` the
-  checker built itself from the checked package or the package route's
-  `BarePackage` (never one the producer supplies). A subject constructor is
+  checker built itself from the checked package or, on the package route,
+  from the `PackageModelInput` that the shared package admission
+  (`PackageModelInput::of` and its forms in `fsl_eval`) builds from the
+  `BarePackage` alone (never a `ModelSystem` the producer supplies). The
+  `PackageModelInput` is the package route's form of the checked package: it
+  holds the `BarePackage` and the tables read from its nodes, and no value
+  the producer derived. A subject constructor is
   a public function of checker code that returns a checker subject. It takes
   as evidence only what the first bullet of "No producer objects" allows
   (never a producer-built value), and it belongs to at least one route. The
@@ -335,7 +340,7 @@ item a row already records raises the count and fails the check (AC-23).
 | S-2 | Shared semantics | `fsl_eval::probabilistic` (`advance_nested_timed_deadline`) | The nested timed deadline step of `fsl-analyze` digital stepping and the timed-product checker; FR-921 item 7 already forbids it | QSL-3324 |
 | S-3 | Shared semantics | `fsl_eval::probabilistic`, `fsl_eval::probabilistic::key` (everything outside S-2) | The measure and monitor step: measure plans, payoffs, accumulators, monitor and deadline state, measure and reward keys | QSL-3501 |
 | S-4 | Shared semantics | `fsl_eval::fairness` | The fairness graph analysis, used by the zone, SCC, refinement and counterexample-replay checkers and by `fsl-analyze` | QSL-3501 |
-| S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key and first undefined reading, and the claim's instance tuples, are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659) | QSL-3501 |
+| S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-3501 |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-3501 |
 | S-7 | Shared semantics | `fsl_eval::smt`; `refinement_query.rs` (the refinement certificate request and step rows) | The SMT query encoders, used by the query producers and re-run by the SMT proof checker; and the refinement certificate request and step-row count, built by the same code for the encoder and `check_smt_proof` | QSL-3501 |
 | S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-3501 |
@@ -346,7 +351,7 @@ item a row already records raises the count and fails the check (AC-23).
 | S-13 | Shared semantics | `model_check/counterexample.rs` | Counterexample positions and loop (the trace position, the closure loop, step-site pointers) and the choice of the first undefined finding, derived by the same functions for the producer's writers and for counterexample replay | QSL-3501 |
 | S-14 | Shared semantics | `model_check/identity.rs` | Clause, state-graph and hyper identity derivation (`ClauseIdentity::of_admitted`, `StateGraphIdentity::resolve`, `HyperIdentity::resolve`), named by counterexample and graph replay and by `fsl-analyze` and settling code | QSL-3501 |
 | S-15 | Shared semantics | `timed.rs` | The clock-constraint walk (`clock_constraints`, `follow_carries`) named by the zone, EN-5 timed and graph-replay checkers, and the clock-constant ceiling (`model_constants`), derived by the same function for digital state-graph exploration and timed counterexample replay; recorded 2026-11-28 | QSL-3656 |
-| P-2 | Producer call into checker | `probability_certificate.rs`, `probability_certificate/key_admission.rs`, `probability_certificate/document/timed.rs` | Timed product-key encoding (digital and region keys), digital clock decoding and key accounting, called by `fsl-analyze` digital analysis; the untimed key builders were removed by QSL-3501, and `fsl-analyze` encodes untimed keys itself | QSL-3656 (timed items) |
+| P-2 | Producer call into checker | `probability_certificate.rs`, `probability_certificate/key_admission.rs`, `probability_certificate/document/timed.rs` | Timed product-key encoding (digital keys), digital clock decoding and key accounting, called by `fsl-analyze` digital analysis; the untimed key builders were removed by QSL-3501, and `fsl-analyze` encodes untimed keys itself | QSL-3656 (timed items) |
 | P-6 | Producer call into checker | `refinement/**`, `refinement.rs` | The refinement step judge, subject admission and system opening, the abstract protocol system (stepping, keys, fairness), the protocol step view and the refinement liveness check and abstract classes, called by `fsl-analyze` refinement, contract and protocol analysis | QSL-3501 |
 | P-7 | Producer call into checker | `model_check/replay.rs` | The protocol and model trace evaluators and the behaviour valuations of counterexample replay, called by `fsl-analyze` finite protocol replay to decide and by the spine's clause evaluation (`spine/clause/**`) | QSL-3501 |
 | P-8 | Producer call into checker | `certificate/closed_form/task_set.rs` | Closed-form subject admission and priority order, used by `fsl-analyze` schedulability analysis | QSL-3501 |
@@ -556,7 +561,8 @@ The first QSL-3501 group is built: P-1, P-2's untimed key builders, P-3, P-4,
 P-5, O-1 and O-7 (66 entries) are removed, and the rows P-1, P-3, P-4, P-5,
 O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
 S-5's post-spec growth (five entries) is removed (QSL-3659). P-2 keeps its
-three timed items and S-1 its 27 entries, with their counts. The
+two timed items (the region key builder left P-2 with QSL-3495) and S-1
+its 27 entries, with their counts. The
 restructuring that removes S-1 and S-3 to S-14, P-6 to P-14, O-2 to O-6, O-8
 and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts"),
 the removal of P-2's timed items and of S-15 (QSL-3656) and the separate
