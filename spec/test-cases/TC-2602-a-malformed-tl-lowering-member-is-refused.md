@@ -18,9 +18,12 @@ Run `Low` with, in turn: `"correspondence": "mltl.closed-trace/v2"`; `"correspon
 
 Test: `tests/it/request_surface_s1_16.rs` `a_malformed_tl_lowering_member_is_refused`.
 
+Test: `fsl-command/src/command/output.rs` `every_buildable_run_cause_writes_a_readable_command_error` writes the command error of each cause FR-267-AC-36 names and reads it with `read_native_run_result`.
+
 ## Expected Results
 
 - The unknown identity refuses `unknown_profile`/`unsupported-selection` naming `tl_lowering.correspondence` and `mltl.closed-trace/v2`, exit 20.
 - Each malformed member refuses `invalid-request` at stage `request`, exit 20, naming the member.
 - `Nothing` refuses `missing_declaration`/`missing-name` naming `tl_lowering.clause`.
+- The unknown identity's `details` are `{"member": "tl_lowering.correspondence", "value": "mltl.closed-trace/v2"}` and `Nothing`'s are `{"member": "tl_lowering.clause", "name": "Nothing"}`; `read_native_run_result` and `read_tl_lowering_result` each read both as a command error (FR-267-AC-36).
 - No refusal writes a result document.

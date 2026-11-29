@@ -2367,7 +2367,7 @@ fn a_step_for_step_refinement_transfers_previous_and_interval_clauses_proved() {
 /// returns the record each wrote, the command error of a refused request,
 /// and refuses a transfer `result` that is not a `filament.planner-result/v1`.
 #[test]
-#[trace("TC-2920", "FR-1030-AC-12")]
+#[trace("TC-2920", "FR-1030-AC-12", "TC-2921", "FR-1031-AC-2", "FR-267-AC-36")]
 fn a_refinement_transfer_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
     use fsl_command::command::{read_refinement_transfer_result, RefinementTransferDocument};
@@ -2442,8 +2442,37 @@ fn a_refinement_transfer_result_is_written_and_strictly_read() {
         })
     );
 
-    // The stage `select` refusal writes `details: null`, which the `/2` reader
-    // refuses (QSL-3655); the command-error arm is covered by the shared helper.
+    // FR-1031-AC-2 and FR-267: a refinement naming no declaration refuses at
+    // stage `select` with `details` naming the locus, and both readers read it
+    // as a command error.
+    let (exit, refused) = transfer_run_over(
+        &[(
+            "refinement_transfer",
+            transfer_member("NoSuchRefinement", ("Spec", "Impl"), &["PrevSafe"]),
+        )],
+        true,
+        true,
+    );
+    assert_eq!(exit, 20, "{refused}");
+    assert_eq!(refused["stage"], "select", "{refused}");
+    assert_eq!(refused["code"], "missing_declaration", "{refused}");
+    assert_eq!(
+        refused["details"],
+        json!({"path": "/refinement_transfer/refinement"}),
+        "{refused}"
+    );
+    let bytes = canonical(&refused);
+    assert!(
+        fsl_replay::spine::read_native_run_result(&bytes).is_ok(),
+        "the /2 reader reads {refused}"
+    );
+    assert!(
+        matches!(
+            read_refinement_transfer_result(&bytes, NativeRunLimits::UNBOUNDED),
+            Ok(fsl_command::command::RouteResult::CommandError(_))
+        ),
+        "the route reader gives the command-error form of {refused}"
+    );
 }
 
 /// FR-1030-AC-2, AC-5, FR-1020-AC-2: a step-for-step refinement decides its

@@ -814,7 +814,7 @@ fn an_export_request_that_is_not_an_object_is_refused_naming_the_request() {
             Entry::Export(ExportSelection::Ordinary),
             &json!({"format": RUN, "request": request}),
             "invalid clause request member /request: expected an object",
-            &Value::Null,
+            &json!({}),
         );
     }
 }

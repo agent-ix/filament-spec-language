@@ -118,6 +118,14 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-1"],
     ),
     (
+        "fsl_replay::probability_certificate::document::check_timed_chain_refutation",
+        &["R-17", "R-18"],
+    ),
+    (
+        "fsl_replay::probability_certificate::document::reproduce_timed_chain_refutation",
+        &["R-17", "R-18"],
+    ),
+    (
         "fsl_replay::probability_certificate::document::check_cyclic_reward_probability_certificate_observing",
         &["R-9"],
     ),

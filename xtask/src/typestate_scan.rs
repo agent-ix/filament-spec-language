@@ -1055,7 +1055,7 @@ mod tests {
     /// The raw wire views allowed a bare string type field, as (file, type,
     /// field). Each holds raw document identities or source names until a
     /// checked declaration resolves them by lookup; none is a model field type.
-    const RAW_WIRE_TYPE_FIELDS: [(&str, &str, &str); 9] = [
+    const RAW_WIRE_TYPE_FIELDS: [(&str, &str, &str); 10] = [
         // The public raw view of a `record` member.
         (
             "fsl-semantics/src/model/observation.rs",
@@ -1068,7 +1068,13 @@ mod tests {
             "RawVariant",
             "type_identity",
         ),
-        // The arena node that view reads.
+        // The public raw view of a `tuple` member.
+        (
+            "fsl-semantics/src/model/observation.rs",
+            "RawTuple",
+            "type_identity",
+        ),
+        // The arena node those views read.
         (
             "fsl-semantics/src/model/observation.rs",
             "RawNode",
