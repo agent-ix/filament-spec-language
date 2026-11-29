@@ -682,9 +682,7 @@ impl CheckedPackage {
         bindings: &[AuthoredBinding],
         sites: Vec<filament_semantic_value::location::ExpressionLocation>,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        // A shared graph is copied before it is bound, so a graph another
-        // package already shares is unchanged.
-        Arc::make_mut(&mut self.graph).bind_abstraction(bindings, sites)?;
+        CheckedGraph::bind_abstraction(&mut self.graph, bindings, sites)?;
         #[cfg(feature = "std")]
         {
             self.emission = RwLock::new(None);

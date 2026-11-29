@@ -8956,27 +8956,28 @@ impl CheckedGraph {
         Ok(())
     }
 
-    /// Check `bindings` against this graph ([`Self::check_abstraction`]) and
-    /// make the relation they give, declared at `sites`, this graph's
+    /// Check `bindings` against `shared` ([`Self::check_abstraction`]) and
+    /// make the relation they give, declared at `sites`, its
     /// abstraction relation: everything checking derives from the relation
     /// (each guarantee's item refusal and relation node, each step
     /// relation's claim node, occurrences and requirement records) is derived
     /// again, by the functions checking uses. The relation is only ever one
     /// checked against this graph, and no new graph is handed out (FR-087
-    /// R-10).
+    /// R-10). The graph is copied once: the copy replaces `shared`, so
+    /// another holder of the earlier graph keeps it unchanged.
     ///
     /// # Errors
     ///
     /// Every refusal of the bindings, or an [`AbstractionRefusal`] when a
-    /// derivation refuses; a refusal leaves the graph as it was.
+    /// derivation refuses; a refusal leaves `shared` as it was.
     #[implements("FR-306-AC-5")]
     pub fn bind_abstraction(
-        &mut self,
+        shared: &mut std::sync::Arc<Self>,
         bindings: &[AuthoredBinding],
         sites: Vec<Location>,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        let relation = self.check_abstraction(bindings)?.with_sites(sites);
-        let mut graph = self.clone();
+        let relation = shared.check_abstraction(bindings)?.with_sites(sites);
+        let mut graph = Self::clone(shared);
         graph.abstraction = Some(relation);
         graph.derive_guarantees().map_err(|found| {
             found
@@ -9002,7 +9003,7 @@ impl CheckedGraph {
                 .collect::<Vec<_>>()
         })?;
         graph.occurrences_by_location = occurrences_by_location(&graph.occurrences);
-        *self = graph;
+        *shared = std::sync::Arc::new(graph);
         Ok(())
     }
 
