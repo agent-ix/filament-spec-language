@@ -4841,6 +4841,12 @@ pub(crate) fn parameter_name(term: &CheckedTerm) -> Option<&str> {
     })
 }
 
+/// Whether a parameter node's body names the `self` parameter.
+#[ix_trace_rs::string_edge]
+pub(crate) fn is_self_parameter(term: &CheckedTerm) -> bool {
+    parameter_name(term) == Some("self")
+}
+
 /// The `level` binding of a parameter node's body.
 ///
 /// `#[string_edge]`: `name` is an admitted binding key in the parameter wire

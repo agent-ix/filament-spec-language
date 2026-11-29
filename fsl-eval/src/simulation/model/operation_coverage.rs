@@ -55,6 +55,7 @@ impl Serialize for ModelOperationCoverageLimit {
 }
 
 impl<'de> Deserialize<'de> for ModelOperationCoverageLimit {
+    #[ix_trace_rs::string_edge]
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -178,15 +179,6 @@ enum EntryStatus {
     Uncovered,
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum EntryReason {
-    Unreachable,
-    UnreachableWithinBound,
-    NotGenerated,
-    Undetermined,
-}
-
 /// The members of one coverage entry, each omitted when the entry's form has
 /// no use for it.
 #[derive(Deserialize)]
@@ -203,7 +195,7 @@ struct EntryWire {
         default,
         deserialize_with = "fsl_foundation::serde_object::omitted_not_null"
     )]
-    reason: Option<EntryReason>,
+    reason: Option<ModelOperationCoverageReasonKind>,
     #[serde(
         default,
         deserialize_with = "fsl_foundation::serde_object::omitted_not_null"
@@ -277,23 +269,23 @@ impl<'de> Deserialize<'de> for ModelOperationCoverageEntry {
                     Ok(())
                 };
                 let reason = match reason {
-                    EntryReason::Unreachable => {
+                    ModelOperationCoverageReasonKind::Unreachable => {
                         only(&[])?;
                         ModelOperationCoverageReason::Unreachable
                     }
-                    EntryReason::UnreachableWithinBound => {
+                    ModelOperationCoverageReasonKind::UnreachableWithinBound => {
                         only(&["bounds"])?;
                         ModelOperationCoverageReason::UnreachableWithinBound {
                             bounds: wire.bounds.ok_or_else(|| missing("bounds"))?,
                         }
                     }
-                    EntryReason::NotGenerated => {
+                    ModelOperationCoverageReasonKind::NotGenerated => {
                         only(&["enabled_at"])?;
                         ModelOperationCoverageReason::NotGenerated {
                             enabled_at: wire.enabled_at.ok_or_else(|| missing("enabled_at"))?,
                         }
                     }
-                    EntryReason::Undetermined => {
+                    ModelOperationCoverageReasonKind::Undetermined => {
                         only(&["limit", "value", "setting"])?;
                         let limit = wire.limit.ok_or_else(|| missing("limit"))?;
                         let value = wire.value.ok_or_else(|| missing("value"))?;
@@ -342,7 +334,8 @@ pub struct ModelOperationCoverage {
 }
 
 /// Stable grouping key for uncovered-operation summary counts.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ModelOperationCoverageReasonKind {
     /// Reachability was exhaustively disproved.
     Unreachable,
@@ -352,38 +345,6 @@ pub enum ModelOperationCoverageReasonKind {
     NotGenerated,
     /// Reachability exploration stopped before deciding.
     Undetermined,
-}
-
-impl Serialize for ModelOperationCoverageReasonKind {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(match self {
-            Self::Unreachable => "unreachable",
-            Self::UnreachableWithinBound => "unreachable-within-bound",
-            Self::NotGenerated => "not-generated",
-            Self::Undetermined => "undetermined",
-        })
-    }
-}
-
-impl<'de> Deserialize<'de> for ModelOperationCoverageReasonKind {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let name = String::deserialize(deserializer)?;
-        match name.as_str() {
-            "unreachable" => Ok(Self::Unreachable),
-            "unreachable-within-bound" => Ok(Self::UnreachableWithinBound),
-            "not-generated" => Ok(Self::NotGenerated),
-            "undetermined" => Ok(Self::Undetermined),
-            other => Err(serde::de::Error::custom(format!(
-                "unknown uncovered reason `{other}`"
-            ))),
-        }
-    }
 }
 
 /// Whether all declared operations were covered by evaluated cases.

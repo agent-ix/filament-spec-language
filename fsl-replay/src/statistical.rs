@@ -336,7 +336,8 @@ pub enum Decision {
 }
 
 /// Why a completed test is undecided (FR-189).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
 pub enum UndecidedCause {
     /// The interval straddles the threshold: the true value lies within the
     /// indifference region.

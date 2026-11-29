@@ -559,8 +559,7 @@ impl BarePackage<'_> {
                             .nodes
                             .iter()
                             .find(|node| node.node_id == id)?;
-                        let name = group_member(&node.body, "name").and_then(text)?;
-                        if name != "self" {
+                        if !crate::reader_protocol_projection::is_self_parameter(&node.body) {
                             return None;
                         }
                         let parameter_type = self.protocol_parameter_type(&id).ok()?;
