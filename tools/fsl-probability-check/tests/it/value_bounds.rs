@@ -1904,3 +1904,59 @@ fn a_false_claim_past_a_target_is_still_rejected() {
     });
     rejected(&extra, "malformed", at_member("values"));
 }
+
+/// FR-1042-AC-32: a true `>= c` quantile settled by bounds takes the `upper`
+/// document of its shifted payoff as the claim side.
+#[trace("TC-3212", "FR-1042-AC-32")]
+#[test]
+fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_claim() {
+    let limits = ExactProbLimits {
+        max_rational_bits: 1,
+        precision_bits: 4,
+        max_precision_bits: 16,
+        ..ExactProbLimits::default()
+    };
+    let source = likely(
+        "ev",
+        "every scheduler",
+        "quantile 0.9 of (steps from holds(true) until holds(m.delivered) within 4) >= 2",
+    );
+    let (requests, settlement) =
+        requests_with_mode(&source, SNAPSHOT, limits, domain().as_bytes(), false);
+    let Settlement::Terminal(record) = &settlement else {
+        panic!("a terminal settlement: {settlement:?}");
+    };
+    let TerminalValue::Proved {
+        basis:
+            ProofBasis::ValueBounds {
+                lower,
+                upper: ExactBound::Finite(upper),
+                ..
+            },
+        ..
+    } = record.value()
+    else {
+        panic!("proved by bounds: {:?}", record.value());
+    };
+    let exact = Rational::new(Integer::from(-17_i64), Integer::from(30_i64)).unwrap();
+    let zero = Rational::from_integer(Integer::from(0_i64));
+    assert!(lower.value() <= &exact && &exact <= upper.value());
+    assert!(upper.value() < &zero, "{upper:?}");
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let kind = if request["claim_side"] == true {
+            "upper"
+        } else {
+            "lower"
+        };
+        assert_eq!(document(request)["kind"], kind);
+        assert_eq!(run(request).0, 0);
+    }
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request["claim_side"] == true)
+            .count(),
+        1
+    );
+}
