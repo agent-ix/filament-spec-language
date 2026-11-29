@@ -17,6 +17,7 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use filament_exact::{Integer, Rational};
+use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};
 use fsl_semantics::check::Bound;
 use ix_trace_rs::implements;
 
@@ -360,17 +361,43 @@ impl WindowMeasure {
     /// before its window completes (`w < H`), and otherwise the window
     /// completes at the time-lock with its sums, the locked position
     /// weighing 0 when reward-weighted.
+    ///
+    /// The value of an open measure is looked up in B-10's
+    /// [`LOCKED_WINDOW_MEASURE`], not derived here.
     #[implements("FSpec-FR-407-AC-27")]
     pub(crate) fn locked_payoff(&self, state: &WindowState) -> WindowPayoff {
+        let lock = match &state.control {
+            WindowControl::Interval {
+                phase: IntervalPhase::Inactive,
+                ..
+            } => Some(WindowLock::Inactive),
+            WindowControl::Interval {
+                phase: IntervalPhase::Active,
+                ..
+            } => Some(WindowLock::Active),
+            WindowControl::Fraction {
+                phase: FractionPhase::Collecting,
+                ..
+            } if state.clock < state.horizon => Some(WindowLock::CollectingBeforeEnd),
+            WindowControl::Interval { .. } | WindowControl::Fraction { .. } => None,
+        };
+        let value = lock.and_then(|lock| {
+            LOCKED_WINDOW_MEASURE
+                .iter()
+                .find(|(entry, _)| *entry == lock)
+                .map(|(_, value)| *value)
+        });
         let mut locked = state.clone();
-        match &mut locked.control {
-            WindowControl::Interval { phase, .. } => *phase = ended(*phase),
-            WindowControl::Fraction { phase, .. } => {
-                if *phase == FractionPhase::Collecting && state.clock < state.horizon {
-                    return self.fraction_payoff(&zero());
-                }
-                *phase = FractionPhase::Complete;
+        match (value, &mut locked.control) {
+            (Some(WindowLockValue::Zero), _) => return self.fraction_payoff(&zero()),
+            (Some(WindowLockValue::Unactivated), WindowControl::Interval { phase, .. }) => {
+                *phase = IntervalPhase::Unactivated;
             }
+            (Some(WindowLockValue::Censored), WindowControl::Interval { phase, .. }) => {
+                *phase = IntervalPhase::Censored;
+            }
+            (_, WindowControl::Fraction { phase, .. }) => *phase = FractionPhase::Complete,
+            (None, WindowControl::Interval { .. }) => {}
         }
         self.settled(&locked)
     }
@@ -970,6 +997,38 @@ mod tests {
             &[Move::Delay(2), Move::Step(1, p(false))],
         );
         assert_eq!(measure.locked_payoff(&early), WindowPayoff::Value(n(1)));
+    }
+
+    /// FR-921-AC-5's hand check of B-10's locked-window entries: an inactive
+    /// steps measure locked pays 0 (not activated), an active one pays
+    /// `[+infinity <= 5] = 0` and `[+infinity >= 5] = 1` (censored), and a
+    /// fraction collecting below its horizon pays 0; each is the value the
+    /// table names, written here by hand.
+    #[test]
+    #[trace("FR-921-AC-5")]
+    fn each_locked_window_entry_reads_as_stated_by_hand() {
+        assert_eq!(LOCKED_WINDOW_MEASURE.len(), 3);
+        let at_most = steps_at_most(5);
+        let at_least = WindowMeasure::Steps {
+            bound: Bound::AtLeast(n(5)),
+        };
+        let inactive = at_most.start(5, ab(false, false));
+        assert_eq!(at_most.locked_payoff(&inactive), WindowPayoff::Value(n(0)));
+        assert_eq!(at_least.locked_payoff(&inactive), WindowPayoff::Value(n(0)));
+        let active = at_most.start(5, ab(true, false));
+        assert_eq!(at_most.locked_payoff(&active), WindowPayoff::Value(n(0)));
+        assert_eq!(at_least.locked_payoff(&active), WindowPayoff::Value(n(1)));
+        let fraction = mean(FractionWeight::Reward);
+        let collecting = walk(
+            &fraction,
+            5,
+            p(true),
+            &[Move::Delay(2), Move::Step(1, p(true))],
+        );
+        assert_eq!(
+            fraction.locked_payoff(&collecting),
+            WindowPayoff::Value(n(0))
+        );
     }
 
     /// The window clock is capped at `H + 1` and frozen once decided.
