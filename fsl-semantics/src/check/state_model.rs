@@ -26,6 +26,9 @@ use crate::family::{CheckContext, CheckOutcome, FamilyContract, FamilyKind};
 pub struct StateModelRefusal {
     /// The original static question's typed cause, retaining its raw vocabulary.
     pub cause: CheckCause,
+    /// An absent dereferenced model field is classified as a missing name;
+    /// other unknown model members are typing mismatches.
+    pub absent_dereferenced_model_field: bool,
     /// For a call that found no dispatch operation: the receiver's static
     /// type, which the missing operation's family is looked up by (FR-302).
     pub receiver: Option<filament_exact::EffectiveId>,
@@ -37,16 +40,35 @@ impl StateModelRefusal {
         FamilyKind::StateModel
     }
 
+    /// The diagnostic code for the wrapped cause and its owning model field.
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
+    pub fn code(&self) -> fsl_foundation::diagnostic::Code {
+        match (&self.cause, self.absent_dereferenced_model_field) {
+            (CheckCause::UnknownField { .. }, true) => {
+                fsl_foundation::diagnostic::Code::MissingDeclaration
+            }
+            (CheckCause::UnknownField { .. }, false) => {
+                fsl_foundation::diagnostic::Code::IllTyped
+            }
+            (cause, _) => cause.code(),
+        }
+    }
+
+    /// The diagnostic cause tag, when this refusal has one.
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
+    pub fn cause_tag(&self) -> Option<&'static str> {
+        match (&self.cause, self.absent_dereferenced_model_field) {
+            (CheckCause::UnknownField { .. }, true) => Some("missing-name"),
+            (CheckCause::UnknownField { .. }, false) => Some("type-mismatch"),
+            (cause, _) => cause.cause(),
+        }
+    }
+
     /// The published code and cause, attributed only when rendered.
-    #[implements("FR-363-AC-9")]
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     pub fn catalog_code(&self) -> Option<CatalogCode> {
-        let (code, cause) = match &self.cause {
-            CheckCause::UnknownField { .. } => (
-                fsl_foundation::diagnostic::Code::MissingDeclaration,
-                "missing-name",
-            ),
-            cause => (cause.code(), cause.cause()?),
-        };
+        let code = self.code();
+        let cause = self.cause_tag()?;
         Some(
             CatalogCode::new(code.as_str(), cause).with_prefix(self.family().catalog_code_prefix()),
         )
@@ -233,7 +255,7 @@ impl FamilyContract for StateModelFamily {
     type Claim = ();
 
     #[deny(clippy::wildcard_enum_match_arm)]
-    #[implements("FR-363-AC-9")]
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     fn check<'a>(
         request: &Request,
         cx: &mut CheckContext<'a, Scope>,
@@ -245,8 +267,19 @@ impl FamilyContract for StateModelFamily {
             location: at.clone(),
             cause: Box::new(CheckCause::StateModel(Box::new(StateModelRefusal {
                 cause,
+                absent_dereferenced_model_field: false,
                 receiver: None,
             }))),
+        };
+        let refuse_absent_dereferenced_model_field = |at: &Location, cause| {
+            SemanticCheckRefusal {
+                location: at.clone(),
+                cause: Box::new(CheckCause::StateModel(Box::new(StateModelRefusal {
+                    cause,
+                    absent_dereferenced_model_field: true,
+                    receiver: None,
+                }))),
+            }
         };
         let mismatch =
             |at: &Location| refuse(at, CheckCause::IllTyped(IllTypedCause::TypeMismatch));
@@ -321,14 +354,18 @@ impl FamilyContract for StateModelFamily {
                             let owner = scope
                                 .object_type_name(source_owner.as_ref(), object)
                                 .ok_or_else(|| fault(location))?;
-                            return Err(refuse(
-                                location,
-                                CheckCause::UnknownField {
-                                    owner: owner.into(),
-                                    field: field.as_str().into(),
-                                    span: *member_span,
-                                },
-                            ));
+                            let unknown_field = CheckCause::UnknownField {
+                                owner: owner.into(),
+                                field: field.as_str().into(),
+                                span: *member_span,
+                            };
+                            if *derefed && !scope.relationships().declares_role(field) {
+                                return Err(refuse_absent_dereferenced_model_field(
+                                    location,
+                                    unknown_field,
+                                ));
+                            }
+                            return Err(refuse(location, unknown_field));
                         }
                         (Some(_), []) if !*field_reads => return Err(mismatch(location)),
                         (Some(attribute), []) => {

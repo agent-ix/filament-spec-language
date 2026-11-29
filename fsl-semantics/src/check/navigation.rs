@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::EffectiveId;
 use filament_semantic_value::declaration::TypeEnvironment;
+use ix_trace_rs::implements;
 
 use crate::model::domain_package::{Multiplicity, RelationshipDirection};
 use filament_checked::key::DeclarationKey;
@@ -113,6 +114,13 @@ impl Relationships {
             }
         }
         Self { declared, by_role }
+    }
+
+    /// Whether any declared relationship end uses `role`, regardless of
+    /// whether that end is navigable from a particular receiver type.
+    #[implements("FR-363-AC-5")]
+    pub(crate) fn declares_role(&self, role: &str) -> bool {
+        self.by_role.contains_key(role)
     }
 
     /// The object type the end on `side` of the relationship `key` names.

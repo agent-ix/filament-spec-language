@@ -817,6 +817,7 @@ fn state_model_refusal(refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
         cause: Box::new(CheckCause::StateModel(Box::new(
             super::state_model::StateModelRefusal {
                 cause: *refusal.cause,
+                absent_dereferenced_model_field: false,
                 receiver: None,
             },
         ))),
