@@ -5263,6 +5263,7 @@ fn write_run(
                     .producer(targets.get(&index))
                     .map(|backend| backend.as_str().to_owned()),
                 disposed,
+                smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
         );
         hold_item(&mut item, &outcome.graphs, echo)?;
@@ -5435,6 +5436,33 @@ struct ItemMembers {
     producer: Option<String>,
     /// Whether a disposition settled the record.
     disposed: bool,
+    /// The solver parity evidence not representable on an FR-331
+    /// `certificate-rejected` record.
+    smt_cross_check_disagreement: Option<Value>,
+}
+
+/// FR-621's note for the cvc5 proof claim and a disagreeing Z3 result when the
+/// certificate checker rejection remains the item's one terminal cause.
+#[implements("FR-621-AC-29")]
+fn smt_cross_check_disagreement_note(record: &TerminalRecord) -> Option<Value> {
+    if !matches!(
+        record.value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+    ) {
+        return None;
+    }
+    let cross_check = record.cross_check()?;
+    if cross_check.verdict == fsl_replay::CrossCheckVerdict::Proved {
+        return None;
+    }
+    Some(json!({
+        "code": "smt-cross-check-disagreement",
+        "details": {
+            "tool": cross_check.tool,
+            "primary": "proved",
+            "cross_check": cross_check.verdict,
+        }
+    }))
 }
 
 /// FSpec FR-323's replay target member object for the reproduced
@@ -5602,6 +5630,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         axes,
         producer,
         disposed,
+        smt_cross_check_disagreement,
     } = members;
     let Value::Object(mut record) = written else {
         return written;
@@ -5620,6 +5649,9 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     );
     item.insert("request".to_owned(), request.unwrap_or(Value::Null));
     item.insert("category".to_owned(), category);
+    if let Some(note) = smt_cross_check_disagreement {
+        item.insert("notes".to_owned(), Value::Array(vec![note]));
+    }
     let task_search_identity = identity.clone();
     if record.get("result").and_then(Value::as_str) == Some("measured") {
         if let Some(identity) = task_search_identity.clone() {
