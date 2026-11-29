@@ -140,7 +140,7 @@ pub fn entry_within_coverage(
                 pending.push(function.body);
             }
         }
-        pending.extend(node.children());
+        pending.extend(node.children_iter());
     }
     Ok(true)
 }
