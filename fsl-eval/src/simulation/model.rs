@@ -247,10 +247,11 @@ pub use timed::{
     BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, GuardedStep,
     GuardedSteps, MoveRefusal, PlaceConstraint, ScheduledWindow, TaskArrivalKind,
     TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition,
-    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleDisagreement,
-    TimedSampleEnd, TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop,
-    TimedSubjectRefusal, TimedSystem, TimedTerminalClass, UndecidedReading, DEFAULT_MAX_CLOCKS,
+    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleStop,
+    TimedSchedulerChoice, TimedSite, TimedState, TimedStop, TimedSubjectRefusal, TimedSystem,
+    TimedTerminalClass, UndecidedReading, DEFAULT_MAX_CLOCKS,
 };
+pub(crate) use timed::{tick_actions, time_locked, workload_weight};
 pub(crate) use walk::{Applied, CandidateCount};
 
 /// A non-empty, canonically ordered set of admitted claim instances.
@@ -270,6 +271,55 @@ impl ClaimInstances {
     /// All instances in canonical order.
     pub fn as_slice(&self) -> &[ModelInstance] {
         &self.0
+    }
+}
+
+/// FR-125 "Instancing": why a claim over a simulable subject has no instance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EmptyClaim {
+    /// The subject has no initial state.
+    NoInitialState,
+    /// No initial record admits a key in the overlapping populations.
+    NoInstance,
+}
+
+/// The `over` instances of a claim for a route that settles the empty case
+/// itself, at the point its own order of outcomes puts it (FR-125-AC-13).
+///
+/// The empty case is a typed [`EmptyClaim`], not an empty list: a route that
+/// reads [`Self::instances`] still sees the empty slice, and one that settles
+/// reads [`Self::empty`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClaimBindings {
+    /// At least one instance, in the canonical order.
+    Instances(ClaimInstances),
+    /// No instance, and why.
+    Empty(EmptyClaim),
+}
+
+impl ClaimBindings {
+    /// The instances in canonical order; none for an empty claim.
+    pub fn instances(&self) -> &[ModelInstance] {
+        match self {
+            Self::Instances(instances) => instances.as_slice(),
+            Self::Empty(_) => &[],
+        }
+    }
+
+    /// The instances in canonical order; none for an empty claim.
+    pub fn into_instances(self) -> Vec<ModelInstance> {
+        match self {
+            Self::Instances(instances) => instances.0,
+            Self::Empty(_) => Vec::new(),
+        }
+    }
+
+    /// Why the claim has no instance, or `None` when it has one.
+    pub fn empty(&self) -> Option<EmptyClaim> {
+        match self {
+            Self::Instances(_) => None,
+            Self::Empty(empty) => Some(*empty),
+        }
     }
 }
 
@@ -2121,6 +2171,31 @@ impl<'a> ModelSystem<'a> {
         encode::bounded::pending_bytes(scheduled, random, self.typing(), identity, budget, cancel)
     }
 
+    /// FR-196's canonical `schedule` `[operation,receiver,arguments]` of
+    /// `scheduled`: the schedule member of its drawn pending form.
+    ///
+    /// # Errors
+    /// The identity owner's encoding failure.
+    pub fn schedule_value(
+        &self,
+        scheduled: &ScheduledIdentity,
+    ) -> Result<serde_json::Value, ModelKeyError> {
+        let bytes = encode::bounded::pending_bytes(
+            scheduled,
+            &[],
+            self.typing(),
+            IdentityLimits::default(),
+            &mut UnmeteredModelKeyBudget,
+            &filament_exact::Cancel::default(),
+        )?;
+        let drawn: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|_| ModelKeyError::Unsupported("schedule"))?;
+        drawn
+            .get(1)
+            .cloned()
+            .ok_or(ModelKeyError::Unsupported("schedule"))
+    }
+
     /// The operation text a transition of `operation` carries (FR-181): the
     /// declaration identity text of the operation `name` that `declaring`
     /// declares, which [`ModelTransition::operation`] returns for each of its
@@ -2739,6 +2814,26 @@ impl<'a> ModelSystem<'a> {
             return Err(NoClaimInstances::NoInstance);
         }
         Ok(ClaimInstances(instances))
+    }
+
+    /// The `over` instances of a claim, from [`Self::claim_instances`], for a
+    /// caller that settles the two instancing outcomes itself: a subject with
+    /// no initial state or no instance is the typed [`ClaimBindings::Empty`],
+    /// never an empty list.
+    ///
+    /// # Errors
+    ///
+    /// The [`NotSimulated`] of [`Self::claim_instances`].
+    #[implements("FR-125-AC-13")]
+    pub fn claim_bindings(&self, over: &ValueType) -> Result<ClaimBindings, NotSimulated> {
+        match self.claim_instances(over) {
+            Ok(instances) => Ok(ClaimBindings::Instances(instances)),
+            Err(NoClaimInstances::NotSimulated(error)) => Err(error),
+            Err(NoClaimInstances::NoInitialState) => {
+                Ok(ClaimBindings::Empty(EmptyClaim::NoInitialState))
+            }
+            Err(NoClaimInstances::NoInstance) => Ok(ClaimBindings::Empty(EmptyClaim::NoInstance)),
+        }
     }
 
     /// The first of FR-125's outcomes a parameter of object type `object`

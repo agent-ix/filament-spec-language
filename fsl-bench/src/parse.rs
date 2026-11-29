@@ -2,9 +2,9 @@
 //! S1 parser inputs: complete-V1 source text for `fsl_cst::parse`, and the
 //! classification of what one parse returned.
 
-use ix_trace_rs::implements;
 use fsl_cst::{Limits, ParsedSource, ParserContext};
 use fsl_foundation::SourceIdentity;
+use ix_trace_rs::implements;
 
 /// The two-line prelude every generated source starts with: the language
 /// line and the `Complete` profile selection every `function ... using
@@ -94,7 +94,10 @@ pub fn volume_source(functions: usize) -> String {
 
 /// Parse text at the default limits, reusing the caller-owned session.
 #[implements("NFR-141-AC-10")]
-pub fn parse(session: &ParseSession, text: &str) -> Result<ParsedSource, Box<fsl_cst::CompleteDiagnostic>> {
+pub fn parse(
+    session: &ParseSession,
+    text: &str,
+) -> Result<ParsedSource, Box<fsl_cst::CompleteDiagnostic>> {
     session.parse(text)
 }
 
@@ -107,7 +110,6 @@ pub fn parse_with(
 ) -> Result<ParsedSource, Box<fsl_cst::CompleteDiagnostic>> {
     session.parse_with(text, limits)
 }
-
 
 /// What one parse returned, reduced to benchmark outcome metadata.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -193,7 +195,10 @@ mod tests {
     fn smallest_inputs_parse() {
         let session = ParseSession::new();
         for text in [nested_source(0), volume_source(1)] {
-            assert!(ParseOutcome::of(&session.parse(&text)).is_admitted(), "{text}");
+            assert!(
+                ParseOutcome::of(&session.parse(&text)).is_admitted(),
+                "{text}"
+            );
         }
     }
 
@@ -209,5 +214,4 @@ mod tests {
             );
         }
     }
-
 }

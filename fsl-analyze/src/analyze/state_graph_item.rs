@@ -1171,12 +1171,21 @@ fn digital_closed_refusal(timed: &TimedSystem<'_, '_>) -> Option<Refusal> {
                 fsl_semantics::check::ClockOp::Less | fsl_semantics::check::ClockOp::Greater
             )
         })?;
-    let span = constraint.span();
     let mut detail = serde_json::Map::new();
-    detail.insert(
-        "strict_constraint".to_owned(),
-        serde_json::json!({"start": span.start, "end": span.end}),
-    );
+    match constraint.site() {
+        fsl_semantics::check::TimedSite::Source(span) => {
+            detail.insert(
+                "strict_constraint".to_owned(),
+                serde_json::json!({"start": span.start, "end": span.end}),
+            );
+        }
+        fsl_semantics::check::TimedSite::PackageOrigin(node) => {
+            detail.insert(
+                "strict_constraint".to_owned(),
+                serde_json::json!({"package_node": node.to_string()}),
+            );
+        }
+    }
     Some(Refusal::declined_with_detail(
         fsl_replay::ProofRefusalCause::InvalidInput,
         fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
@@ -1450,7 +1459,6 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             end: None,
             undefined,
         };
-        let selected_instance = item_instance(&record, read.claim, instance.as_ref());
         let certificate_document = serde_json::json!({
             "state_graph": {
                 "form": form.as_str(),
@@ -1460,6 +1468,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                     .map_or_else(Vec::new, |part| part.ef_nodes.clone())
             }
         });
+        let selected_instance = item_instance(&record, read.claim, instance.as_ref());
         let report = GraphReport {
             record,
             instance: selected_instance,

@@ -311,7 +311,11 @@ fn try_world_of(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&fsl_cst::ParserContext::new(), text, fsl_cst::Limits::default())
+        fsl_forms::parse_clause_text(
+            &fsl_cst::ParserContext::new(),
+            text,
+            fsl_cst::Limits::default(),
+        )
     })
     .expect("the kept operation clauses parse");
     let graph = PackageDeclarations::assemble(
@@ -660,7 +664,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
     .expect("timed sample within horizon");
     assert!(timed_sample.steps.iter().all(|step| step.delay.is_some()));
     assert!(!timed_sample.steps.is_empty());
-    assert!(timed_sample.stamp <= exact(3, 1));
+    assert!(*timed_sample.run.last().stamp() <= exact(3, 1));
 
     let mut replied = TimedBehaviour::new(timed.initial().remove(0));
     let send = transition(&timed, &replied, "send");

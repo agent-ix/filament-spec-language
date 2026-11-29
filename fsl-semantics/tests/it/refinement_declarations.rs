@@ -537,7 +537,8 @@ pub(crate) fn assemble(
 ) -> (String, Result<PackageDeclarations, AssemblyRefusal>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (text, packages) = unit_text(profiles, models, body);
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-540"),
         "unit.native",
         text.as_bytes(),

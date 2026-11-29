@@ -31,8 +31,8 @@ pub(crate) struct UnitDefinitions {
 }
 
 impl UnitDefinitions {
-    /// Read the authentic closure for a source-owned base Time dimension
-    /// and a direct non-affine unit. Derived units remain unsupported here.
+    /// Read a source-owned base Time dimension and one direct non-affine unit.
+    #[implements("FR-940-AC-39")]
     pub(crate) fn direct_time_nodes(
         &self,
         package: &CheckedPackageV2,
@@ -53,8 +53,8 @@ impl UnitDefinitions {
         let (unit_definition, _) = self.units.iter().find(|(_, key)| key == unit)?;
         let payload = UnitPayload::of(unit_definition)?;
         if payload.dimension() != dimension
-            || payload.target().is_some()
             || payload.offset().numerator() != &Integer::from(0_i64)
+            || payload.target().is_some()
         {
             return None;
         }
@@ -106,6 +106,7 @@ impl UnitDefinitions {
                 dimension_definition,
             ))),
         };
+        let payload = UnitPayload::of(unit_definition)?;
         let unit_node = TimeNominalNode {
             key: unit.clone(),
             form: TimeNominalForm::Unit,

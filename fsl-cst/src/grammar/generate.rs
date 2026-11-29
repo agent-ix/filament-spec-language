@@ -4,11 +4,10 @@
 //! This module is available only with `test-support`. It derives complete
 //! units directly from the parser's rule table; no parallel grammar is kept.
 
-
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use super::{Grammar, Rule, Terminal, complete_v1};
+use super::{complete_v1, Grammar, Rule, Terminal};
 use crate::Production;
 
 const INFINITE: usize = usize::MAX / 4;

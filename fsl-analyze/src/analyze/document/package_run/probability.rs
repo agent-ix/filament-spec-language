@@ -37,7 +37,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                         index,
                         Some(name),
                         "unknown-kind",
-                    )))
+                    )));
                 }
             },
             None => Capability::ProbabilisticSatisfaction,
@@ -61,7 +61,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                         index,
                         name,
                         "probabilistic",
-                    )))
+                    )));
                 }
             };
         if probability.evidence == EvidenceKind::Statistical {

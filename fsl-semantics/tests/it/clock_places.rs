@@ -4669,7 +4669,8 @@ fn native_target_constraint_refusals_name_the_keyword() {
 fn a_model_unit_emits_a_clock_reference_definition() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = "language \"ix:native\" edition \"1-draft\"; domain \"acme/rpc\"; object Call { x: Clock; r: Reference<Clock>; }";
-    let parsed = fsl_forms::cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_forms::cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "clock-reference"),
         "model.fsl",
         source.as_bytes(),
@@ -4706,7 +4707,8 @@ fn a_model_unit_emits_a_clock_reference_definition() {
     let packages =
         fsl_semantics::model::intake::package_input([compiled.bytes()]).expect("package input");
     let selection = "language \"ix:native\" edition \"1-draft\"; model Rpc = \"acme/rpc\";";
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "rpc-selection"),
         "select.fsl",
         selection.as_bytes(),
@@ -5270,4 +5272,84 @@ fn a_clock_guard_binder_in_the_reserved_slot_form_is_refused() {
         (refusal.cause.code(), refusal.cause.cause()),
         (Code::AmbiguousDeclaration, Some("ambiguous-name"))
     );
+}
+
+/// FSpec FR-420 "Windows on an idle tail": a clock read in a claim predicate
+/// reaches the typed `unsupported_construct`/`not-yet-implemented` refusal
+/// however the clock is named: directly, below a record field, as a whole
+/// clock-bearing value, or through a reference. The refusal is at the read.
+/// The same claim over data fields checks.
+#[trace("TC-709")]
+#[test]
+fn a_clock_in_a_claim_predicate_refuses_typed_through_every_path() {
+    use crate::model_operations::admit_and_assemble_with_profiles;
+    use fsl_semantics::check::{CheckCause, TimedConstruct};
+    let profiles = format!(
+        "{}profile ev = \"filament.temporal.timed/v1\";\n",
+        crate::timed_model::TEMPORAL
+    );
+    let checked = |document: &[u8], event: &str| {
+        let body = format!(
+            "{UNITS}{DENSE}probabilistic C using ev on Config over (c: Config::Call) \
+             under every scheduler on origin with alpha 0.1, beta 0.1, indifference 0.005 \
+             {{ probability >= 0.5 [{event}] }}\n"
+        );
+        admit_and_assemble_with_profiles(document, &profiles, &body)
+            .expect("S2 builds the claim")
+            .with_unwritten_timed_members()
+            .check(
+                CheckMode::Linked,
+                filament_semantic_value::checking::CheckingLimits::default(),
+                &crate::reward_evaluator::ZeroRewardEvaluator,
+            )
+            .map(|_| ())
+            .map_err(|refusals| (refusals, body))
+    };
+    let document = with_peers(&timer_document(|_| {}));
+    for (read, text) in [
+        ("c.x >= 1 ms", "c.x"),
+        ("c.t.x >= 1 ms", "c.t.x"),
+        ("c.t = c.u", "c.t"),
+        ("c.peer.x >= 1 ms", "c.peer.x"),
+    ] {
+        let event = format!("elapsed from holds({read}) until holds(c.late) within 4 ms <= 1 ms");
+        let (refusals, body) = checked(&document, &event).expect_err(read);
+        let found = refusals
+            .iter()
+            .find_map(|refusal| match refusal.cause.as_ref() {
+                CheckCause::TimedNotChecked {
+                    construct: TimedConstruct::ClockReadingPredicate,
+                    span,
+                } => Some(*span),
+                _ => None,
+            });
+        let span = found.unwrap_or_else(|| panic!("{read}: {refusals:?}"));
+        let (unit, _) =
+            crate::model_operations::config_unit_with_profiles(&document, &profiles, &body);
+        assert!(
+            unit[span.start..span.end].starts_with(text),
+            "{read}: {:?}",
+            &unit[span.start..span.end]
+        );
+        assert!(
+            refusals.iter().all(|refusal| matches!(
+                refusal.cause.as_ref(),
+                CheckCause::TimedNotChecked { .. }
+            )),
+            "{read}: {refusals:?}"
+        );
+    }
+    let data = "elapsed from holds(c.t.n = 1) until holds(c.late) within 4 ms <= 1 ms";
+    if let Err((refusals, _)) = checked(&document, data) {
+        assert!(
+            !refusals.iter().any(|refusal| matches!(
+                refusal.cause.as_ref(),
+                CheckCause::TimedNotChecked {
+                    construct: TimedConstruct::ClockReadingPredicate,
+                    ..
+                }
+            )),
+            "a data read is no clock read: {refusals:?}"
+        );
+    }
 }

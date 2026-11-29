@@ -24,10 +24,10 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{
-    PackageInput, SelectedModels, admit_unit, meaning, package_input,
+    admit_unit, meaning, package_input, PackageInput, SelectedModels,
 };
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 
 /// The native Boolean type reference.
 pub const BOOLEAN: &str = "ix://filament/native/Boolean";

@@ -1136,6 +1136,7 @@ fn same_mean_time_choice(
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
+#[implements("FR-940-AC-39")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -1154,9 +1155,7 @@ fn run_timed_mean(
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let Some(source_package) = simulation.source_package() else {
-        return not_yet();
-    };
+    let claims = simulation.input.probabilistic.claims();
     let limits = request.limits;
     let meter = simulation.meter;
     let subject = SubjectLimits {
@@ -1247,7 +1246,9 @@ fn run_timed_mean(
                 subject,
             );
         }
-        Err(UnboundedError::MaxWorkingBytes) => return working_bytes_limit(&limits, subject),
+        Err(UnboundedError::MaxWorkingBytes) => {
+            return working_bytes_limit(&limits, subject);
+        }
         Err(UnboundedError::Cancelled(cause)) => {
             return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
         }
@@ -1360,7 +1361,7 @@ fn run_timed_mean(
         let bytes = if fair {
             fsl_replay::write_timed_fair_probability_certificate(
                 &system,
-                source_package.graph().probabilistic_model().claims(),
+                claims,
                 &identity,
                 &document,
                 document_limits,
@@ -1371,7 +1372,7 @@ fn run_timed_mean(
         };
         fsl_replay::check_probability_certificate_document_as_with_work_scope(
             &system,
-            source_package.graph().probabilistic_model().claims(),
+            claims,
             &identity,
             &bytes,
             fsl_replay::CertificateRole::Claim,
@@ -1402,7 +1403,8 @@ fn run_timed_mean(
     "FSpec-FR-421-AC-8",
     "FSpec-FR-421-AC-10",
     "FSpec-FR-421-AC-12",
-    "FSpec-FR-421-AC-13"
+    "FSpec-FR-421-AC-13",
+    "FR-940-AC-39"
 )]
 fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
@@ -1417,7 +1419,6 @@ fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Eng
         expansion: simulation.expansion,
         meter: &meter,
     };
-    simulation.source_package()?;
     let system = ModelSystem::new_with_cancel(simulation, cancel).ok()?;
     let timed = TimedSystem::new(&system, &request.claim.subject.alias).ok()?;
     let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel)? {
@@ -3241,7 +3242,7 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
         }
-        Err(ProductRefusal::NotStochastic { .. }) => not_yet(),
+        Err(ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => not_yet(),
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }

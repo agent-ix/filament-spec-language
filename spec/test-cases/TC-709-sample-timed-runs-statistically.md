@@ -5,6 +5,8 @@ type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-254
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-193
+    type: verifies
 ---
 # TC-709: Timed runs sample with exact rational delays, measure timed events and replay
 
@@ -12,7 +14,7 @@ relationships:
 
 Verify timed statistical measurement, exact delays on the `2^-q` grid, witness replay with draw recomputation, latency measures, regeneration, the exact route and time windows.
 
-Scope: FR-254-AC-1 to FR-254-AC-9.
+Scope: FR-254-AC-1 to FR-254-AC-13 and FR-193-AC-7.
 
 ## Test Procedure
 
@@ -23,8 +25,12 @@ Fixtures: the stochastic `Rpc` variant and its `uniform` reply variant; a model 
 3. Measure the latency, run the regenerative method on the non-regenerating model, and request `exact` evidence over the strict-guard variant; measure `RareLate` over the free-`timeout` variant; measure `RareLate` with `max_sample_steps` 1.
 4. Sample the stochastic `Lock` variant.
 5. Measure the claims of FR-254-AC-5 to FR-254-AC-9 with Okamoto, `alpha 0.4, beta 0.4, indifference 0.05` (`N = 184`) and seed 7, over these fixtures (one object `c: Call` with `phase: Int[0, 2]`, initially 0; `send` moves `phase` 0 to 1; each claim over `(c: M::Call)` on origin): `Send`, dense, `send` `discrete { 2 ms: 1 }`, `reply` moving 1 to 2 with `discrete { 10 ms: 1 }`, weight 1 each, and its variant with `reply` `discrete { 1 ms: 1 }`; `Idle`, `Send` without `reply`, and its variant with `send` at 5 ms; `Tick`, `time tick` on an operation `tick` (pre and post `phase = 2`) with period 2 ms, no `delay` declaration, weight 1 on `send` and `tick`.
+6. Keep a witness of a claim over a one-object model whose one operation delays by `uniform[0 ms, 4 ms]`, sampled at `q` 2 with seed 424242, and replay it from its recorded draws; change its recorded delay to `3 ms` and replay; replay it with seed 424243; repeat at `q` 0.
+7. Keep a witness over a timed subject whose step races two identities, replay it from its recorded draws, then change one recorded delay, and separately one recorded choice index, and replay each; replay a race tied across two taken steps, and one whose middle tied pick is no longer enabled.
 
-Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`.
+8. Measure the claims of FR-254-AC-11, FR-254-AC-12 and FR-254-AC-13 with step 5's method, settings and seed over `Wake`: `time Wake dense unit ms;`, one object `c: Call { phase: Int[0, 1], x: Clock }`, initially `phase = 0` and `x = 0`, `x` never reset, no time invariant; `go` moves `phase` 0 to 1 with `discrete { 1 ms: 1 }`, weight 1; each claim over `(c: M::Call)` on origin unless it states `on each` (FSpec TC-374 ST-20, ST-21, ST-22). Inspect the end of any run of trace 0 the sampler records, and check that record.
+
+Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`, and step 7's `#[trace("TC-709", "FR-193-AC-7")]`. A step 8 test also carries the FSpec criterion it asserts, `#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]`, or the AC-12 and AC-21 pair, or the AC-13 and AC-22 pair.
 
 ## Expected Results
 
@@ -33,3 +39,6 @@ Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`.
 - Step 3: per-sample time-stamp differences; `incomplete`, `limit-reached` naming `statistical.max_cycle_steps`; `unsupported`; `unsupported`, `NotStochastic` naming the state after `send` and `timeout`; `Incomplete(LimitReached{limit, value, setting})` naming `max_sample_steps` and 1.
 - Step 4: the `eventually` claim has estimate 1 and settles `Rejected`; the mean of the fraction counts the locked run as 0: estimate 0, settles `Accepted`, no `time-locked-sample` result (FSpec FR-420-AC-19).
 - Step 5: the estimates, decisions and `NotStochasticIdleTail` states FR-254-AC-5 to FR-254-AC-9 state.
+- Step 6: the step records the delay `2 ms` (`k = 2`, `u = 1/2`) and replays `Reproduced` with no sampler run; the `3 ms` copy and the seed-424243 replay (recomputed `k = 0`, delay `0 ms`) each settle `Inconclusive(ReplayParity)`; at `q` 0 the recomputed delay is `0 ms` with no choice index, and the replay settles `Inconclusive(ReplayParity)`.
+- Step 7: the step records both racers' delay draws at consecutive choice indices; the recorded witness replays `Reproduced`; each changed copy settles `Inconclusive(ReplayParity)`. A tied race records every delay and tie-break draw on its first taken step and none on the later tied steps, including when a middle pick is not taken, and replays `Reproduced`.
+- Step 8: by hand, the positions are stamped 0 (`x = 0`) and 1 ms (`x = 1 ms`, the idle tail's first), and `x >= 2 ms` holds only at stutter positions stamped 2 ms or later. The `elapsed` claim is a quantile, conditioned on activation: the empty completion is not counted, and a completion with a stutter position at 2 ms is counted and censored. Each FR-254-AC-11 claim settles at trace 0 with one typed stop, `Unsupported(NotStochasticIdleTail{state})` or `Incomplete(IdleTailUndecided{state, reason: ClockPredicate})`, `state` the timed state just after `go`; the test asserts the stop EN-4 takes, by its typed cause. None settles `measured`, and no sample is read as a window that never starts. A recorded run of trace 0 ends `idle-tail`, never `complete`, since `x >= 2 ms` can still start its window at a stutter position of the idle tail, and the record checker reads it so (FSpec FR-410 "Sampled witness"). The FR-254-AC-12 claims settle `Accepted`, estimates 1 and 0; the `elapsed` claim's witnesses end `idle-tail`. The FR-254-AC-13 `on each` claim is refused at checking `unsupported_construct`/`not-yet-implemented` (`TimedNotChecked{ClockReadingPredicate}`) at the read `k.x`, never `UnknownField`; the unit emits no package, so no sample is drawn and no item settles. Note (not an expected result; sampling it is tracked in QSL-3703): by hand, the empty completion is not activated, and one with a stutter position at 2 ms is activated with its event false.

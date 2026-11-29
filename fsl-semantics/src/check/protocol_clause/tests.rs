@@ -46,7 +46,8 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
 fn assemble_with(header: &str, declarations: &str) -> (String, PackageDeclarations) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{header}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -177,7 +178,8 @@ fn checks(declarations: &str) -> CheckedGraph {
 fn assembly_errors(declarations: &str) -> Vec<crate::check::AssemblyError> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

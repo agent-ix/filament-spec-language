@@ -21,7 +21,8 @@ fn reader_names(body: &str) -> (Vec<String>, Vec<String>, Vec<Vec<Vec<String>>>)
          union Shape {{ Circle(Integer), Rect(Integer, Integer), Empty }}\n\
          function f using v(s: Shape): Boolean pure {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

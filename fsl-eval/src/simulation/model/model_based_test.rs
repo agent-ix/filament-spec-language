@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-752 model-based run results and native state-invariant execution.
 
-use std::cell::Cell;
 use ix_trace_rs::implements;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
@@ -33,7 +33,9 @@ use super::{
     ModelSampleError, ModelShrinkError, ModelSimState, ModelSimulationRequest, ModelSystem,
     ModelTrace,
 };
-use super::{AdmissionFailure, ClauseOutcome, ContractClause, ContractClauseKind};
+use super::{
+    AdmissionFailure, ClauseOutcome, ContractClause, ContractClauseKind, NoClaimInstances,
+};
 use crate::simulation::choice::ChoicePoint;
 use crate::simulation::trace::SampleProvenance;
 use crate::value::{CheckedPackageEvaluation, QualifiedName};
@@ -1687,11 +1689,11 @@ fn run_model_based_value_function(
         let mut assignment = domains
             .iter()
             .map(|domain| {
-                domain
-                    .nth_with_cache(0, &mut text_cache)
-                    .ok_or_else(|| ModelBasedTestError::ValueDomain {
+                domain.nth_with_cache(0, &mut text_cache).ok_or_else(|| {
+                    ModelBasedTestError::ValueDomain {
                         parameter: parameter.clone(),
-                    })
+                    }
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
         let partition_value = if refusal {
@@ -1978,8 +1980,7 @@ fn shrink_value_assignment(
     loop {
         let mut changed = false;
         for (parameter, domain) in domains.iter().enumerate() {
-            while let Some(current) =
-                domain.index_of_with_cache(&minimized[parameter], text_cache)
+            while let Some(current) = domain.index_of_with_cache(&minimized[parameter], text_cache)
             {
                 if current == 0 {
                     break;
@@ -3852,13 +3853,17 @@ fn temporal_result(
             ModelShrinkError::NotCounterexample,
         ));
     };
-    let instances = system.instances(&node.clause().over().1)?;
-    if instances.is_empty() {
-        return Err(ModelBasedTestError::ClauseUndetermined {
-            clause: node.clause().name().to_owned(),
-            outcome: "temporal clause has no model instances".to_owned(),
-        });
-    }
+    // FR-125-AC-13: the typed empty claim names its outcome.
+    let instances = match system.claim_instances(&node.clause().over().1) {
+        Ok(instances) => instances.as_slice().to_vec(),
+        Err(NoClaimInstances::NotSimulated(error)) => return Err(error.into()),
+        Err(empty) => {
+            return Err(ModelBasedTestError::ClauseUndetermined {
+                clause: node.clause().name().to_owned(),
+                outcome: empty.to_string(),
+            })
+        }
+    };
     let len = u64::try_from(states.len()).map_err(|_| ModelBasedTestError::ClauseUndetermined {
         clause: node.clause().name().to_owned(),
         outcome: "trace length exceeds u64".to_owned(),

@@ -1834,7 +1834,10 @@ fn inspect_handoff_verifies_and_refuses_an_altered_copy() {
     let refusal = fsl_command::checked_handoff::verify(&directory.path().join("handoff"))
         .expect_err("a package differing from the in-process emission is refused");
     assert!(
-        matches!(refusal, fsl_command::checked_handoff::Error::ReadBackDiffers { .. }),
+        matches!(
+            refusal,
+            fsl_command::checked_handoff::Error::ReadBackDiffers { .. }
+        ),
         "{refusal:?}"
     );
 }

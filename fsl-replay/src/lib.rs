@@ -75,6 +75,8 @@ mod limits;
 mod model_check;
 mod replay_model_input;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
+mod solver_status;
+pub use solver_status::SolverStatus;
 mod task_transition;
 pub use model_check::digital_state_graph::{
     explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
@@ -466,7 +468,10 @@ pub use filament_semantic_value::declaration::EqualityOperator;
 pub use axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};
-pub use instance_records::{combine_instance_records, InstanceRecord};
+pub use instance_records::{
+    combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceVerdict, Step,
+    UnfinishedFold,
+};
 pub use not_digitisable::{NotDigitisable, NotDigitisableRule};
 pub use outcome::undefined_reason;
 pub use outcome::StateGraphInstance;
@@ -475,9 +480,8 @@ pub use outcome::{
     claim_locus_wire, graph_evidence_wire, hyper_counterexample_wire, omitted_witnesses,
     probabilistic_undefined_wire, probabilistic_wire, protocol_temporal_wire,
     read_outcome_diagnostics, read_outcome_document, read_task_temporal_counterexample,
-    read_task_temporal_document,
-    read_temporal_counterexample, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    read_task_temporal_document, read_temporal_counterexample, replay_model_trace_document,
+    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
     task_transition_wire, temporal_wire, ClauseRunNotAnItem, ConformanceClosureOutput,
     ConformanceGlobalOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
@@ -485,9 +489,9 @@ pub use outcome::{
     ConformanceReplayOutput, CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel,
     OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument,
     OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeReadError,
-    OutcomeStage, OutcomeWriteError, ParityReason,
-    ProbabilisticValueSchema, ProtocolConformanceOutput, ProtocolWire, ReadCounterexample,
-    ResultLimit, ResultValue, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
+    ProtocolConformanceOutput, ProtocolWire, ReadCounterexample, ResultLimit, ResultValue,
+    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessOmission, OUTCOME_FORMAT,
 };
 pub use planner::{
@@ -533,8 +537,7 @@ pub use probability_certificate::{
     replay_probabilistic_undefined_with_work_scope, replay_probabilistic_witness,
     replay_probabilistic_witness_from_package,
     replay_probabilistic_witness_from_package_with_work_scope,
-    replay_probabilistic_witness_with_work_scope,
-    vacuous_measure_probability_certificate_document,
+    replay_probabilistic_witness_with_work_scope, vacuous_measure_probability_certificate_document,
     vacuous_measure_probability_certificate_document_with_work_scope,
     weighted_long_run_probability_certificate_document,
     weighted_long_run_probability_certificate_document_with_work_scope,
@@ -548,8 +551,8 @@ pub use probability_certificate::{
     DigitalProductKeyInput, DigitalTail, ExactProbabilityAcceptance, ExactProbabilityCertificate,
     ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ExactProbabilityValue,
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
-    LongRunProbabilityDocument, MeasurePayoffKind, MeasureProbabilityDocument, OnEachOutcome,
-    ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
+    LongRunProbabilityDocument, MeasurePayoffKind, MeasureProbabilityDocument, OnEachInstances,
+    OnEachOutcome, ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityBoundSide,
     ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
     ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityDocumentError,
     ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,

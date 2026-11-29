@@ -132,7 +132,8 @@ fn evaluate(
          profile v = \"filament.value.complete/v1\";\n\
          function f using v({params}): {result} pure {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -1245,7 +1246,8 @@ fn ordering_over_a_cross_width_argument_is_refused_at_the_call() {
          profile v = \"filament.value.complete/v1\";\n\
          function f using v({params}): Boolean pure {{ a <= b }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

@@ -1654,10 +1654,11 @@ fn read_object(
                 }));
             }
             "operation" if tokens.get(index + 1).is_some_and(|next| next.text != ":") => {
-                let (operation, links, next) =
+                let (operation, links, operation_clauses, next) =
                     read_operation(tokens, index, &name, package, parsed)?;
                 operation_links.push(links);
                 operations.push(operation);
+                clauses.extend(operation_clauses);
                 index = next;
             }
             "occurs" => {
@@ -2996,7 +2997,7 @@ fn read_operation(
     owner: &str,
     package: &str,
     parsed: &FormsSource,
-) -> Option<(Value, OperationLink, usize)> {
+) -> Option<(Value, OperationLink, Vec<Value>, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
     let name = tokens.get(index)?.text.clone();
@@ -3101,6 +3102,7 @@ fn read_operation(
     }
     let mut preconditions = Vec::new();
     let mut postconditions = Vec::new();
+    let mut clauses = Vec::new();
     if tokens.get(index)?.text == ";" {
         index += 1;
     } else {
@@ -3114,11 +3116,13 @@ fn read_operation(
                 return None;
             }
             let (clause, next) =
-                read_clause_declaration(tokens, index, &name, package, parsed, false)?;
+                read_clause_declaration(tokens, index, owner, package, parsed, true)?;
+            let clause_id = clause["clauseId"].as_str()?.to_owned();
+            clauses.push(clause);
             if member == "pre" {
-                preconditions.push(clause);
+                preconditions.push(json!(clause_id));
             } else {
-                postconditions.push(clause);
+                postconditions.push(json!(clause_id));
             }
             index = next;
         }
@@ -3141,6 +3145,7 @@ fn read_operation(
             redefines,
             receiver_fields,
         },
+        clauses,
         index,
     ))
 }

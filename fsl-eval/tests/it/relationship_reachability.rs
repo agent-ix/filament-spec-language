@@ -217,7 +217,8 @@ fn orders_package(shape: Shape, declarations: &str) -> CheckedPackage {
         ModelNormalizationLimits::UNLIMITED,
     )
     .expect("the model admits");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-1048"),
         "unit.native",
         unit.as_bytes(),

@@ -10,11 +10,11 @@ use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_forms::{AccessOrdering, BinaryOperator};
+use fsl_foundation::diagnostic::Code;
+use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::MemoryModelName;
 use fsl_foundation::Setting;
 use fsl_foundation::Span;
-use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
 
 /// FR-113: why a protocol's `ProtocolClause` checker refused one scoped
@@ -1074,6 +1074,10 @@ pub enum TimedConstruct {
     /// A clock of an object other than the receiver, reached through a
     /// reference (FR-230 "Parameters").
     ReferencedClock,
+    /// A claim predicate, `when` guard or `elapsed` measure's `A` that reads
+    /// a clock (FSpec FR-420 "Windows on an idle tail"): the sampled route
+    /// reads the discrete state only.
+    ClockReadingPredicate,
 }
 
 impl TimedConstruct {
@@ -1091,6 +1095,7 @@ impl TimedConstruct {
             Self::Release => "a `release` declaration",
             Self::ModeSwitch => "a `mode` switch declaration",
             Self::ReferencedClock => "a clock of another object",
+            Self::ClockReadingPredicate => "a claim predicate or guard that reads a clock",
         }
     }
 }

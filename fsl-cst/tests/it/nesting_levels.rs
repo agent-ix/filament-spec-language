@@ -34,7 +34,8 @@ fn temporal(formula: &str) -> String {
 
 fn parse(text: &str) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    fsl_cst::parse(&qsl3309_parser_context,
+    fsl_cst::parse(
+        &qsl3309_parser_context,
         identity("nesting"),
         "nesting.native",
         text.as_bytes(),
@@ -171,7 +172,8 @@ fn deepest_options(limits: Limits) -> usize {
     while low + 1 < high {
         let middle = (low + high) / 2;
         let text = nested_options(middle);
-        if fsl_cst::parse(&qsl3309_parser_context,
+        if fsl_cst::parse(
+            &qsl3309_parser_context,
             identity("options"),
             "options.native",
             text.as_bytes(),
@@ -210,7 +212,8 @@ fn ten_thousand_nested_brackets_parse_at_the_default_limits() {
         }
     );
     let text = nested_options(3);
-    let starved = fsl_cst::parse(&qsl3309_parser_context,
+    let starved = fsl_cst::parse(
+        &qsl3309_parser_context,
         identity("options"),
         "options.native",
         text.as_bytes(),
@@ -241,7 +244,8 @@ fn brackets_nest_to_the_default_token_ceiling() {
         let limits = Limits::default().with_nodes(200_000);
         let deepest = deepest_options(limits);
         let text = nested_options(deepest);
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             identity("options"),
             "options.native",
             text.as_bytes(),
@@ -249,7 +253,8 @@ fn brackets_nest_to_the_default_token_ceiling() {
         )
         .expect("the deepest nest within the token ceiling parses");
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-        let error = fsl_cst::parse(&qsl3309_parser_context,
+        let error = fsl_cst::parse(
+            &qsl3309_parser_context,
             identity("options"),
             "options.native",
             nested_options(deepest + 1).as_bytes(),
@@ -336,7 +341,8 @@ fn a_work_budget_refusal_names_the_work_limit() {
         assert!(parse(&text)
             .expect("valid under default limits")
             .is_admissible());
-        let error = fsl_cst::parse(&qsl3309_parser_context,
+        let error = fsl_cst::parse(
+            &qsl3309_parser_context,
             identity("work-limit"),
             "work-limit.native",
             text.as_bytes(),
@@ -359,7 +365,8 @@ fn exhausting_the_node_ceiling_names_the_node_ceiling() {
         nodes: 20,
         ..Limits::default()
     };
-    let error = fsl_cst::parse(&qsl3309_parser_context,
+    let error = fsl_cst::parse(
+        &qsl3309_parser_context,
         identity("nodes"),
         "nodes.native",
         function("x + x + x + x").as_bytes(),
@@ -377,7 +384,8 @@ fn exhausting_the_token_ceiling_names_the_token_ceiling() {
         tokens: 40,
         ..Limits::default()
     };
-    let error = fsl_cst::parse(&qsl3309_parser_context,
+    let error = fsl_cst::parse(
+        &qsl3309_parser_context,
         identity("tokens"),
         "tokens.native",
         function("x + x + x + x").as_bytes(),

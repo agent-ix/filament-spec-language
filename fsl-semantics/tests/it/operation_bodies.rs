@@ -24,6 +24,8 @@ use super::model_operations::{
 /// A domain operation `name` on `owner`, returning an `Integer`, whose
 /// `requires` and `ensures` are the one `quire` clause `false`.
 fn domain_operation(owner: &str, name: &str) -> Value {
+    let requires_id = format!("{name}_requires");
+    let ensures_id = format!("{name}_ensures");
     let mut value = operation(
         name,
         json!([]),
@@ -31,14 +33,39 @@ fn domain_operation(owner: &str, name: &str) -> Value {
         empty_frame(),
     );
     value["identity"] = json!(format!("ix://{PACKAGE_IDENTITY}/{owner}/{name}"));
-    let false_clause = json!({
-        "language": "quire",
-        "text": "false",
-        "origin": value["origin"].clone(),
-    });
-    value["pre"] = json!([false_clause.clone()]);
-    value["post"] = json!([false_clause]);
+    value["pre"] = json!([requires_id]);
+    value["post"] = json!([ensures_id]);
     value
+}
+
+fn operation_clause(owner: &str, name: &str, kind: &str) -> Value {
+    let clause_id = format!("{name}_{kind}");
+    let identity = format!("ix://{PACKAGE_IDENTITY}/{owner}/{clause_id}");
+    let operation = format!("ix://{PACKAGE_IDENTITY}/{owner}/{name}");
+    json!({
+        "identity": identity.clone(),
+        "language": "quire",
+        "clauseId": clause_id,
+        "text": "false",
+        "origin": {"generated": {
+            "generatorIdentity": identity,
+            "generatorVersion": "1.0.0",
+            "inputIdentities": [operation],
+        }},
+    })
+}
+
+fn operation_clauses(owner: &str, operations: &[Value]) -> Vec<Value> {
+    operations
+        .iter()
+        .flat_map(|operation| {
+            let name = operation["name"].as_str().expect("operation name");
+            [
+                operation_clause(owner, name, "requires"),
+                operation_clause(owner, name, "ensures"),
+            ]
+        })
+        .collect()
 }
 
 /// `ConfigVersion` (`A`) declaring `size` and each of `extra`, and `Sub`
@@ -48,14 +75,37 @@ fn document(extra: &[&str]) -> Vec<u8> {
         .chain(extra.iter().copied())
         .map(|name| domain_operation("ConfigVersion", name))
         .collect();
-    let document = add_sub_type(config_version_document_with_operations(operations), &[]);
-    let mut envelope: Value = serde_json::from_slice(&document).expect("valid JSON");
+    let mut document: Value = serde_json::from_slice(&add_sub_type(
+        config_version_document_with_operations(operations),
+        &[],
+    ))
+    .expect("valid JSON");
+    let config_version = document["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|node| node["identity"] == format!("ix://{PACKAGE_IDENTITY}/ConfigVersion"))
+        .expect("ConfigVersion is declared");
+    let config_clauses = operation_clauses(
+        "ConfigVersion",
+        config_version["operations"].as_array().expect("operations"),
+    );
+    config_version["clauses"] = json!(config_clauses);
+    let mut envelope = document;
     envelope["types"]
         .as_array_mut()
         .expect("types")
         .iter_mut()
         .find(|node| node["identity"] == format!("ix://{PACKAGE_IDENTITY}/Sub"))
         .expect("Sub is declared")["operations"] = json!([domain_operation("Sub", "size")]);
+    let sub = envelope["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|node| node["identity"] == format!("ix://{PACKAGE_IDENTITY}/Sub"))
+        .expect("Sub is declared");
+    let sub_clauses = operation_clauses("Sub", sub["operations"].as_array().expect("operations"));
+    sub["clauses"] = json!(sub_clauses);
     serde_json::to_vec(&envelope).expect("valid JSON")
 }
 
@@ -472,6 +522,9 @@ fn an_operation_inherited_from_two_ancestors_refuses_as_ambiguous() {
     other["displayName"] = json!(other_identity);
     other["supertypes"] = json!([]);
     other["operations"] = json!([domain_operation("Other", "size")]);
+    let other_clauses =
+        operation_clauses("Other", other["operations"].as_array().expect("operations"));
+    other["clauses"] = json!(other_clauses);
     let mut both = sub;
     let both_identity = format!("ix://{PACKAGE_IDENTITY}/Both");
     both["identity"] = json!(both_identity);
@@ -481,6 +534,7 @@ fn an_operation_inherited_from_two_ancestors_refuses_as_ambiguous() {
         other_identity
     ]);
     both["operations"] = json!([]);
+    both["clauses"] = json!([]);
     types.push(other);
     types.push(both);
     let document = serde_json::to_vec(&envelope).expect("valid JSON");

@@ -20,6 +20,7 @@ pub use application_observation::{
 use application_observation::{ApplicationObserver, OperationCapture};
 mod bare;
 pub(crate) use bare::evaluate_model_relation_tuple;
+pub(crate) use bare::evaluate_state_clause_with_types;
 mod causes;
 mod clause_set;
 mod closure;
@@ -39,7 +40,8 @@ pub(crate) use bare::evaluate_generated_package_protocol_slot;
 pub use bare::evaluate_selected_protocol_slot as bare_evaluate_selected_protocol_slot;
 pub(crate) use bare::post_targets as bare_post_targets;
 pub use bare::{
-    evaluate_bare_expression, evaluate_bare_refinement_row, evaluate_bare_source_operation_clause,
+    evaluate_bare_expression, evaluate_bare_refinement_row,
+    evaluate_bare_refinement_row_with_types, evaluate_bare_source_operation_clause,
     BareSourceOperationEvaluationFailure,
 };
 pub use bare::{evaluate_frame as bare_evaluate_frame, PackageOperations, ProjectedReward};
@@ -71,7 +73,7 @@ use s6a::{ReferenceEvaluation, S6aFamilyKind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-pub(crate) use clause_set::evaluate_with_meter_factory as evaluate_clause_set_with_meter_factory;
+pub(crate) use clause_set::evaluate_with_meter_factory as evaluate_clause_set;
 pub use clause_set::{ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome};
 pub use closure::{PackageClosure, PackageTask};
 pub use evaluate::{convert_text_value, refusal_record};
@@ -671,6 +673,34 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_checked_state_predicate(
+        package,
+        predicate.body(),
+        predicate.slots(),
+        current,
+        over.map(Value::Reference)
+            .into_iter()
+            .chain(further)
+            .collect(),
+        reference_bindings,
+        meter,
+    )
+}
+
+/// The evaluation behind [`evaluate_state_predicate_with_reference_bindings`].
+/// It is not generic, so the evaluator it runs is compiled once, here and
+/// with this crate's optimisation, instead of in every crate that names a
+/// predicate type. An unoptimised copy of the evaluator needs several
+/// hundred KiB of stack per call.
+fn evaluate_checked_state_predicate(
+    package: &CheckedPackage,
+    body: Option<CheckedNode<'_>>,
+    slots: usize,
+    current: &ObjectEnvironment,
+    arguments: Vec<Value>,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
         package.graph().scope(),
@@ -686,14 +716,9 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
         None => machine,
     };
     machine.run(
-        predicate
-            .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?,
-        predicate.slots(),
-        over.map(Value::Reference)
-            .into_iter()
-            .chain(further)
-            .collect(),
+        body.ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?,
+        slots,
+        arguments,
     )
 }
 
@@ -3136,7 +3161,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         )],
         limits: filament_exact::ScalarLimits,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        clause_set::evaluate(self, clauses, limits)
+        clause_set::evaluate(self, clauses, limits, self.graph().scope().types())
     }
 
     fn evaluate_value_invariants(

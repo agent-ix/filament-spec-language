@@ -76,7 +76,8 @@ fn assemble_under(header: &str, declarations: &str) -> (String, PackageDeclarati
     };
     let header = header.replacen("model M", &format!("{profile}model M"), 1);
     let text = format!("{header}{declarations}");
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -527,7 +528,8 @@ fn three_units_bind_a_predicate_a_clause_and_a_protocol_across_units() {
         header("profile p = \"filament.protocol.finite-global/v1\";\n")
     );
     let parsed = |identity: &str, text: &str| {
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("repo", identity),
             "unit.native",
             text.as_bytes(),

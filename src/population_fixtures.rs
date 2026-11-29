@@ -32,15 +32,15 @@ use std::{
 };
 
 use filament_contract_model::{
-    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef,
-    CheckedPackageV2, CheckedPackageV2ReadResult, CheckedSemanticGraphV2, CheckedSemanticNodeV2,
-    CheckedTerm, encode_checked_package_v2,
+    encode_checked_package_v2, BoundedDomainForm, CheckedNodeId, CheckedNodeKind,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageSidecarsRef,
+    CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm, TypeFormHead};
-use fsl_foundation::{Span, source::provenance::SourceRegion};
-use fsl_package::{AdmittedPackages, CheckedPackage, V2ReadLimits, read_import_view};
+use fsl_foundation::{source::provenance::SourceRegion, Span};
+use fsl_package::{read_import_view, AdmittedPackages, CheckedPackage, V2ReadLimits};
 use fsl_semantics::{
     check::{PackageDeclarations, RewardEvaluator},
     library::LibraryName,

@@ -55,6 +55,7 @@ mod observation_mapping;
 mod package_enum;
 mod package_loop_invariant;
 mod package_model_relation;
+mod package_model_rule_manifest_admission;
 mod package_recommendation_bridge;
 mod package_refusal_route;
 mod package_simulation;
