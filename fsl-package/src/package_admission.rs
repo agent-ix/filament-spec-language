@@ -14,7 +14,7 @@ use filament_contract_model::{
 #[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
 use fsl_foundation::diagnostic::{Code, StageFailure};
-use fsl_semantics::value::DefinitionRole;
+use fsl_semantics::value::{DefinitionRole, ModelRole};
 use ix_trace_rs::implements;
 
 use crate::checked_v2::{ImportViewRefusal, V2ReadLimits, V2ReadRefusal};
@@ -267,6 +267,19 @@ fn checked_package_definition_catalog(
         catalog.insert_selection(CheckedArtifactRef {
             authority: "agent-ix".into(),
             identity: role.identity().into(),
+        });
+    }
+    // The model header emits this closed role set as lock selections.
+    for identity in ModelRole::ALL.into_iter().map(ModelRole::identity) {
+        if fsl_semantics::value::layer::HeaderLayer::ALL
+            .into_iter()
+            .any(|layer| layer.identity() == identity)
+        {
+            continue;
+        }
+        catalog.insert_selection(CheckedArtifactRef {
+            authority: "agent-ix".into(),
+            identity: identity.into(),
         });
     }
     for definition in extensions.iter() {
