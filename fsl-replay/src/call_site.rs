@@ -1182,7 +1182,9 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
-    use super::{call_site, CallSite, CallSiteRefusal, FunctionSite};
+    use super::{
+        call_site, call_site_with_default_context, CallSite, CallSiteRefusal, FunctionSite,
+    };
     use crate::identity::QualifiedName;
     use crate::request::{ReplayRequestWire, StateEnvironment};
     use crate::spine::DependencyInput;
@@ -1220,6 +1222,25 @@ mod tests {
             &crate::RequestClocks::default(),
             &name(function),
         )
+    }
+
+    #[trace("NFR-141-AC-10")]
+    #[test]
+    fn default_context_call_site_matches_explicit_default_parser() {
+        let bytes = UNIT.as_bytes();
+        let explicit = function_site(bytes, "f").expect("explicit default parser succeeds");
+        let defaulted = call_site_with_default_context(
+            SourceIdentity::new("a", "u"),
+            crate::CallSiteUnit::new("fixture", "unit.native", bytes),
+            [],
+            &DependencyInput::default(),
+            &crate::RequestClocks::default(),
+            &name("f"),
+        )
+        .expect("default-context facade succeeds");
+
+        assert_eq!(defaulted.package, explicit.package);
+        assert_eq!(defaulted.site, explicit.site);
     }
 
     fn scalar_limits(seed: u64) -> ScalarLimits {
