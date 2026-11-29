@@ -17,10 +17,13 @@ use crate::model::clause_observation::Observation;
 use crate::model::observation::{OutOfRange, RelationshipExtents};
 use crate::model::population::PopulationBinding;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, NodeKey, ObjectReference, PopulationId, UniverseId, Value};
+use filament_exact::{
+    EffectiveId, FieldValue, NodeKey, ObjectReference, PopulationId, UniverseId, Value,
+};
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use filament_semantic_value::object_closure::ObjectClosure;
+use ix_trace_rs::implements;
 
 /// The explicitly selected population of one reference occurrence. These
 /// facts accompany values; constructing this record does not authenticate it.
@@ -402,6 +405,8 @@ impl PopulationProvenance {
 pub struct ObjectEnvironment {
     /// Immutable admitted object data, shared by cloned observations.
     objects: Arc<ObjectClosure>,
+    /// Candidate field slots layered over `objects`, shared by post views.
+    field_overrides: Arc<BTreeMap<ObjectReference, BTreeMap<String, FieldValue>>>,
     populations: BTreeMap<PopulationId, Arc<PopulationBinding>>,
     /// The post-state integers FR-106 check 6.5's witnessing admitted
     /// outside their declared range; empty for every other environment.
@@ -461,6 +466,7 @@ impl ObjectEnvironment {
     pub fn new(objects: ObjectClosure) -> Self {
         Self {
             objects: Arc::new(objects),
+            field_overrides: Arc::new(BTreeMap::new()),
             populations: BTreeMap::new(),
             out_of_range: Arc::new(Vec::new()),
             unresolved_references: false,
@@ -483,6 +489,45 @@ impl ObjectEnvironment {
     /// may read (FR-230 "Presence is derived").
     pub fn set_place_presence(&mut self, presence: PlacePresences) {
         self.place_presence = presence;
+    }
+
+    /// Add candidate field slots over this environment while sharing its
+    /// immutable admitted object closure.
+    pub fn with_field_overrides(
+        mut self,
+        overrides: impl IntoIterator<Item = (ObjectReference, String, FieldValue)>,
+    ) -> Self {
+        let mut fields = (*self.field_overrides).clone();
+        for (reference, field, value) in overrides {
+            fields.entry(reference).or_default().insert(field, value);
+        }
+        self.field_overrides = Arc::new(fields);
+        self
+    }
+
+    /// The admitted field slot for `reference`, with a candidate override
+    /// taking precedence over the immutable base closure.
+    #[implements("FR-120-AC-29")]
+    pub fn attribute(
+        &self,
+        types: &TypeEnvironment,
+        reference: &ObjectReference,
+        field: &FieldRef,
+    ) -> Option<&FieldValue> {
+        let name = types
+            .attributes(reference.object_type().clone())?
+            .iter()
+            .find(|attribute| attribute.stands_for(field))?
+            .field()
+            .name();
+        self.field_override(reference, name)
+            .or_else(|| self.objects.object(reference)?.get(name))
+    }
+
+    fn field_override(&self, reference: &ObjectReference, field: &str) -> Option<&FieldValue> {
+        self.field_overrides
+            .get(reference)?
+            .get(field)
     }
 
     /// Whether the guarded clock place `field` (its union case `case`) of
@@ -951,5 +996,48 @@ impl ReadLog {
             .iter()
             .cloned()
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod candidate_override_tests {
+    use super::*;
+    use filament_exact::{
+        EffectiveId, FieldValue, Integer, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment,
+        UniverseId, Value,
+    };
+    use ix_trace_rs::trace;
+
+    /// FR-120-AC-29: a candidate field override reads its post value while
+    /// cloned observations continue to share the immutable pre-state closure.
+    #[trace("FR-120-AC-29")]
+    #[test]
+    fn candidate_field_overrides_share_the_pre_environment() {
+        let node = NodeKey::new("fixture", vec![PathSegment::Text("Cell".into())], 0)
+            .expect("valid fixture node");
+        let reference = ObjectReference::new(
+            UniverseId::new(node),
+            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Cell")),
+            ObjectId::new("cell").expect("valid object id"),
+        );
+        let before = ObjectEnvironment::new(ObjectClosure::default());
+        let value = FieldValue::Present(Value::Integer(Integer::from(4_i64)));
+
+        let candidate = before.clone().with_field_overrides([(
+            reference.clone(),
+            "level".to_owned(),
+            value.clone(),
+        )]);
+        let shared = candidate.clone();
+
+        assert!(matches!(
+            candidate.field_override(&reference, "level"),
+            Some(FieldValue::Present(Value::Integer(found))) if found == &Integer::from(4_i64)
+        ));
+        assert!(before.field_override(&reference, "level").is_none());
+        assert!(Arc::ptr_eq(
+            &candidate.field_overrides,
+            &shared.field_overrides
+        ));
     }
 }
