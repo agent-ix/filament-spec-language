@@ -4377,10 +4377,18 @@ mod tests {
             "identity": "c",
         });
         let reference_text = serde_json::to_string(&reference).expect("reference JSON");
+        let unicode_reference = json!({"type": "reference",
+            "universe": reference["universe"],
+            "object_type": reference["object_type"],
+            "identity": "é",
+        });
         let transition = filament_semantic_value::model_transition::ModelTransition::new(
             r#""inc""#.to_owned(),
             Some(reference_text.clone()),
-            vec![reference_text],
+            vec![
+                reference_text,
+                serde_json::to_string(&unicode_reference).expect("unicode reference JSON"),
+            ],
             quire_canonical::Limits::new(u64::MAX),
         )
         .expect("valid canonical model transition");
@@ -4389,6 +4397,7 @@ mod tests {
 
         assert_eq!(wire["receiver"]["identity"], "63");
         assert_eq!(wire["arguments"][0]["identity"], "63");
+        assert_eq!(wire["arguments"][1]["identity"], "c3a9");
         assert_eq!(
             wire["receiver"]["object_type"],
             json!({
