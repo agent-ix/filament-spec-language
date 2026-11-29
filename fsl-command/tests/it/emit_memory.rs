@@ -370,7 +370,23 @@ fn measure_redefinition(links: usize) {
         command::compile_outcome_with_probe(&path, RunLimits::default(), &overrides, &mut probe)
             .expect("the redefinition fixture emits under the 4 GiB output bound");
     let output_bytes = outcome.package_bytes().len();
-    assert!(output_bytes > 0, "the package has output bytes");
+    assert!(
+        output_bytes > 0 && output_bytes <= (1 << 30),
+        "the emitted package fits the unchanged 1 GiB AC-15 output budget: {output_bytes}"
+    );
+    assert!(
+        stats.operand_node_buffer_bytes
+            <= u64::try_from(links)
+                .expect("fixture link count fits u64")
+                .saturating_mul(700),
+        "operand-slot buffers stay bounded by link count: {} bytes for {links} links",
+        stats.operand_node_buffer_bytes
+    );
+    assert!(
+        stats.operand_node_buffer_max <= 2 * 1024,
+        "no operand-slot buffer exceeds 2 KiB: {} bytes",
+        stats.operand_node_buffer_max
+    );
     let node_bytes = node_kind_byte_histogram(outcome.package_bytes());
     let correspondence_bytes = correspondence_member_wire_bytes(outcome.package_bytes());
     let peak_rss = peak_rss_kib();

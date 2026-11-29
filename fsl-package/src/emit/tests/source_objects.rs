@@ -176,6 +176,12 @@ fn correspondence_fixture(diamond: bool) -> (Emission, Vec<u8>) {
 /// The unit of `declarations` emitted against the TC-195 domain package, and
 /// that package's document.
 fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>) {
+    let (package, document) = checked_correspondence_unit(diamond, declarations);
+    let emission = emit_checked(&package).expect("the package emits");
+    (emission, document)
+}
+
+fn checked_correspondence_unit(diamond: bool, declarations: &str) -> (CheckedPackage, Vec<u8>) {
     use correspondence_fixture::{construct, declaration, domain_document, field, id};
 
     let mut types = vec![
@@ -251,8 +257,23 @@ fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>)
         )
         .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
     let package = CheckedPackage::link(graph);
-    let emission = emit_checked(&package).expect("the package emits");
-    (emission, document)
+    (package, document)
+}
+
+#[trace("FSpec-FR-322-AC-553", "FR-400-AC-14")]
+#[test]
+fn model_correspondence_emission_is_byte_deterministic() {
+    let declarations = "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n";
+    let (first_package, _) = checked_correspondence_unit(false, declarations);
+    let (second_package, _) = checked_correspondence_unit(false, declarations);
+    let first = emit_checked(&first_package).expect("the first package emits");
+    let second = emit_checked(&second_package).expect("the second package emits");
+
+    assert_eq!(
+        first.package().bytes(),
+        second.package().bytes(),
+        "repeated model-correspondence emission has identical canonical bytes"
+    );
 }
 
 pub(super) fn read_correspondence(
