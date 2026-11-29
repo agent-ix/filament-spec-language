@@ -496,12 +496,15 @@ fn instance_of_clause(
                 (quantifier.alias == parameter.alias).then_some(*system)
             })
             .ok_or_else(|| fault("a-parameter-alias-has-a-trace"))?;
-        let listed = system
-            .instances(&filament_exact::ValueType::Reference(
-                parameter.object.clone(),
-            ))
-            .map_err(|refusal| refused(ModelTraceRefusal::NotSimulated(Box::new(refusal))))?;
-        if !listed.iter().any(|instance| instance.key == *key) {
+        let listed = super::replay::claim_instances_for_replay(
+            system,
+            &filament_exact::ValueType::Reference(parameter.object.clone()),
+        )?;
+        if !listed
+            .as_slice()
+            .iter()
+            .any(|instance| instance.key == *key)
+        {
             return Err(shape_error(
                 "binds a parameter to a key that is not one of its instances",
             ));

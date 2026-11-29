@@ -509,6 +509,34 @@ fn smt_counterexample_instance_must_match_the_outcome_identity() {
     );
 }
 
+/// A recorded instance over no initial state is refused as an instance
+/// binding, rather than surfacing as an internal replay fault.
+#[trace("TC-1190", "FR-182-AC-12")]
+#[test]
+fn smt_counterexample_over_no_initial_state_is_replay_refused() {
+    let world = World::new(&["v"], false, &non_interference("", "")).without_initial_states();
+    let counterexample = fsl_replay::HyperCounterexample {
+        kind: fsl_replay::HyperCounterexampleKind::Lockstep { loop_entry: 0 },
+        instance: instance("v"),
+        traces: Vec::new(),
+        trace_position: 0,
+    };
+    let record = settle(
+        &world,
+        "v",
+        "v",
+        HyperSmtResult::Violated {
+            counterexample: Box::new(counterexample),
+            method: SmtMethod::KInduction,
+        },
+    )
+    .expect("the outcome answers the item");
+    assert!(matches!(
+        record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
+    ));
+}
+
 /// FR-182-AC-10: the supplied witness is replayed against this clause and
 /// instance, and an accepted matched fair tuple makes induction decisive.
 #[trace("TC-607", "FR-182-AC-10")]

@@ -28,7 +28,7 @@ use crate::model_check::hyper_replay::{
 use crate::model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult};
 use crate::model_check::hyper_smt_query::{HyperProductIdentity, HyperQueryRequest};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
-use crate::model_check::replay::ModelTraceSettlement;
+use crate::model_check::replay::{refused, ModelTraceRefusal, ModelTraceSettlement};
 use crate::model_check::settle::{Execution, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION};
 use crate::witness::FamilyPayload;
 use filament_exact::Cancel;
@@ -808,16 +808,18 @@ fn with_hyper_replay<T>(
                 invariant,
             ))
         };
-        let instance = systems_by_alias
+        let system = systems_by_alias
             .get(alias_index)
-            .ok_or_else(|| fault("each-parameter-alias-has-a-subject"))?
-            .instances(&filament_exact::ValueType::Reference(
-                parameter.object.clone(),
-            ))
-            .map_err(|_| fault("a-population-domain-has-a-subject-population"))?
-            .into_iter()
-            .find(|instance| &instance.key == key)
-            .ok_or_else(|| fault("an-instance-is-a-key-of-its-population"))?;
+            .ok_or_else(|| fault("each-parameter-alias-has-a-subject"))?;
+        let instance = super::replay::claim_instances_for_replay(
+            system,
+            &filament_exact::ValueType::Reference(parameter.object.clone()),
+        )?
+        .as_slice()
+        .iter()
+        .find(|instance| &instance.key == key)
+        .cloned()
+        .ok_or_else(|| refused(ModelTraceRefusal::OverBinding))?;
         bindings.push(ParameterBinding {
             parameter: parameter.name.clone(),
             instance,
