@@ -438,7 +438,8 @@ pub struct ItemDiagnostic {
 pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
-    /// A `bounded-search-incomplete` or `idle-tail-undecided` cause's reason.
+    /// A `bounded-search-incomplete`, `idle-tail-undecided` or
+    /// `route-unavailable` cause's reason.
     #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
     search_reason: Option<&'static str>,
     #[serde(rename = "where", skip_serializing_if = "Option::is_none")]
@@ -1379,6 +1380,7 @@ impl OutcomeItem {
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
     #[implements("FR-290-AC-16")]
+    #[implements("FSpec-FR-331-AC-74")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1500,6 +1502,9 @@ impl OutcomeItem {
                     }
                     IncompleteCause::CertificateUnchecked => {
                         item.search_reason = Some("certificate-unchecked");
+                    }
+                    IncompleteCause::RouteUnavailableRegionMdp => {
+                        item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
                 }
@@ -5927,6 +5932,7 @@ mod tests {
     /// Each terminal cause is written in its FR-331 spelling, with its
     /// payload.
     #[trace("TC-770", "FR-286-AC-3", "FR-357-AC-12", "FR-127-AC-18", "FR-149-AC-4")]
+    #[trace("FSpec-FR-331-AC-74")]
     #[test]
     fn terminal_causes_use_their_own_spellings() {
         let parity = DisagreementCause::Verdicts {
@@ -5950,6 +5956,10 @@ mod tests {
             (
                 TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
                 json!({"result": "incomplete", "cause": {"kind": "limit-reached"}, "category": "incomplete"}),
+            ),
+            (
+                TerminalValue::Incomplete(IncompleteCause::RouteUnavailableRegionMdp),
+                json!({"result": "incomplete", "cause": {"kind": "route-unavailable", "reason": "region-mdp"}, "category": "incomplete"}),
             ),
             (
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
