@@ -7647,7 +7647,7 @@ fn replace_term_data_node(
 /// Replace producer-local temporary timed identities with their structural
 /// identities. Timed graph edges are acyclic, so each pass resolves another
 /// level of references until every node and source-map entry agrees.
-#[implements("FR-531-AC-68")]
+#[implements("FR-531-AC-68", "FSpec-FR-322-AC-120")]
 fn rekey_timed_model_nodes(
     ids: &StructuralIds,
     nodes: &mut [CheckedSemanticNodeV2],
