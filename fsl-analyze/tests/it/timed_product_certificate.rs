@@ -3305,6 +3305,15 @@ fn a_tie_on_the_region_route_is_not_yet_decided() {
         " and self.x > 1 ms",
         &tie_claim("Late", ">= 0.4", "c.phase = 2"),
     );
+    let built =
+        fsl_analyze::exact_probabilistic::build_product(request(&world, "Late"), &Cancel::new());
+    assert!(
+        matches!(
+            built,
+            Err(fsl_analyze::exact_probabilistic::ProductRefusal::RegionTie { .. })
+        ),
+        "the region product refuses the tie itself: {built:?}"
+    );
     let record = settle(&world, "Late");
     assert_eq!(unsupported_cause(&record), "not-yet-implemented");
     assert!(record.terminal().is_none());
