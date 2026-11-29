@@ -2,8 +2,7 @@
 //! FR-400-AC-2's source guard for the evaluator's checker dependency.
 
 use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ix_trace_rs::implements;
 use proc_macro2::Span;
@@ -12,7 +11,8 @@ use syn::visit::Visit;
 use syn::UseTree;
 
 use crate::definition_scan::has_cfg_test;
-use crate::error::{Error, Result};
+use crate::error::Result;
+use crate::typestate_scan::shipped_files;
 
 const ALLOWED_CHECK_ITEMS: [&str; 2] = ["ValueFunctionFamily", "ProtocolClauseFamily"];
 
@@ -40,23 +40,8 @@ impl fmt::Display for Finding {
 /// Scan shipped `fsl-eval/src` Rust files for checker paths outside the two-family surface.
 #[implements("FR-400-AC-2")]
 pub fn scan(root: &Path) -> Result<Vec<Finding>> {
-    let source_root = root.join("fsl-eval/src");
-    let mut files = Vec::new();
-    collect_rust_files(&source_root, &mut files)?;
-    files.sort();
-
     let mut findings = Vec::new();
-    for path in files {
-        let source = fs::read_to_string(&path).map_err(|source| Error::io(&path, source))?;
-        let parsed = syn::parse_file(&source).map_err(|source| Error::ImportGraphParse {
-            path: path.clone(),
-            source,
-        })?;
-        let file = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
+    for (file, parsed) in shipped_files(root, &["fsl-eval/src"])? {
         let mut visitor = ImportVisitor {
             file,
             findings: Vec::new(),
@@ -71,25 +56,6 @@ pub fn scan(root: &Path) -> Result<Vec<Finding>> {
     Ok(findings)
 }
 
-fn collect_rust_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(directory).map_err(|source| Error::Io {
-        path: directory.to_path_buf(),
-        source,
-    })? {
-        let entry = entry.map_err(|source| Error::Io {
-            path: directory.to_path_buf(),
-            source,
-        })?;
-        let path = entry.path();
-        if path.is_dir() {
-            collect_rust_files(&path, files)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            files.push(path);
-        }
-    }
-    Ok(())
-}
-
 struct ImportVisitor {
     file: String,
     findings: Vec<Finding>,
@@ -101,7 +67,9 @@ impl ImportVisitor {
             .first()
             .is_some_and(|segment| segment == "fsl_semantics")
             && path.get(1).is_some_and(|segment| segment == "check")
-            && !(path.len() == 3 && ALLOWED_CHECK_ITEMS.contains(&path[2].as_str()))
+            && !path
+                .get(2)
+                .is_some_and(|item| ALLOWED_CHECK_ITEMS.contains(&item.as_str()))
         {
             self.findings.push(Finding {
                 file: self.file.clone(),
