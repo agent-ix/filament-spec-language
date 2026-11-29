@@ -3,9 +3,12 @@
 //!
 //! The forms crate owns access to layer-1 parsing for downstream layers. These
 //! wrappers expose only the source, token and diagnostic facts model intake
-//! needs; no layer-1 CST type appears in this module's public API.
+//! needs, and return no layer-1 type. Layer 3 parses through
+//! [`ParserContext`]'s methods. The free [`parse`] and [`parse_source`] take
+//! layer 1's `fsl_cst::ParserContext`, for callers that already depend on
+//! layer 1 and hold one.
 
-use fsl_cst::ParserContext;
+use crate::{ClauseTextRefusal, TypeForm};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::{Code, Phase, Source, SourceIdentity, SourceLabel, Span};
@@ -263,10 +266,53 @@ pub enum TokenClass {
     Other,
 }
 
+/// Caller-owned parser tables for a layer above this one: layer 1's
+/// context, held privately, so that layer 3 owns and passes one without
+/// depending on layer 1 (ADR-011 §6.1).
+#[derive(Default)]
+pub struct ParserContext(fsl_cst::ParserContext);
+
+impl ParserContext {
+    /// Construct one complete-V1 grammar context.
+    #[must_use]
+    #[implements("NFR-141-AC-10")]
+    pub fn new() -> Self {
+        Self(fsl_cst::ParserContext::new())
+    }
+
+    /// [`parse`] with these tables.
+    #[implements("NFR-141-AC-10")]
+    pub fn parse(
+        &self,
+        identity: SourceIdentity,
+        path: impl Into<String>,
+        bytes: &[u8],
+        limits: Limits,
+    ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
+        parse(&self.0, identity, path, bytes, limits)
+    }
+
+    /// [`parse_source`] with these tables.
+    #[implements("NFR-141-AC-10")]
+    pub fn parse_source(
+        &self,
+        source: Source,
+        limits: Limits,
+    ) -> Result<FormsSource, Box<CompleteDiagnostic>> {
+        parse_source(&self.0, source, limits)
+    }
+
+    /// [`crate::parse_type_text`] with these tables and the default limits.
+    #[implements("NFR-141-AC-10")]
+    pub fn parse_type_text(&self, text: &str) -> Result<TypeForm, ClauseTextRefusal> {
+        crate::parse_type_text(&self.0, text)
+    }
+}
+
 /// Parse a source identity and byte buffer, retaining its lossless parse.
 #[implements("NFR-141-AC-10")]
 pub fn parse(
-    context: &ParserContext,
+    context: &fsl_cst::ParserContext,
     identity: SourceIdentity,
     path: impl Into<String>,
     bytes: &[u8],
@@ -280,7 +326,7 @@ pub fn parse(
 /// Parse an already-labelled source.
 #[implements("NFR-141-AC-10")]
 pub fn parse_source(
-    context: &ParserContext,
+    context: &fsl_cst::ParserContext,
     source: Source,
     limits: Limits,
 ) -> Result<FormsSource, Box<CompleteDiagnostic>> {

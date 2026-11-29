@@ -618,6 +618,10 @@ impl Exploration<'_, '_, '_> {
     #[implements("FR-126-AC-26")]
     fn deadlock(&self, walk: &Walk) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let graph = &walk.graph;
+        #[allow(
+            clippy::needless_update,
+            reason = "fsl-replay may be built with its test-support counts while this crate is not"
+        )]
         let stats = RunStats {
             #[cfg(feature = "test-support")]
             generated_model_initial_states: graph.stats.generated_model_initial_states,
@@ -631,6 +635,7 @@ impl Exploration<'_, '_, '_> {
             bound_limited: 0,
             message_bound_limited: 0,
             instance_limited: 0,
+            ..RunStats::default()
         };
         Ok(match &walk.deadlock {
             Some(DeadlockEvent::Violated(kind, at)) => ModelCheckOutcome::Violated {
