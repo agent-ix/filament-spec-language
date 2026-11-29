@@ -47,7 +47,7 @@ mod plugin_replay;
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    RecordedWarning,
+    RecordedWarning, SmtCrossCheckTool,
 };
 pub use plugin::{read_plugin_cause_kind, FslOnlyCause, PluginResultRefusal, ValueFault};
 pub(crate) use plugin_read::{child, first_undefined, name_order};

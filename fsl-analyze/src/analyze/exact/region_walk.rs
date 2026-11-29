@@ -46,6 +46,13 @@ fn place(integer: u64, cap: u64, class: u64) -> Option<ClockPlace> {
     }
 }
 
+/// Whether a product key's timed model component carries the region tag
+/// `RegionKey` writes.
+#[ix_trace_rs::string_edge]
+fn is_region_model(model: &JsonValue) -> bool {
+    model.get(0).and_then(JsonValue::as_str) == Some("region")
+}
+
 /// Whether `key` is a region key.
 pub(super) fn is_region_key(key: &fsl_replay::ProbabilityProductKey) -> bool {
     serde_json::from_slice::<JsonValue>(key.as_bytes())
@@ -53,9 +60,7 @@ pub(super) fn is_region_key(key: &fsl_replay::ProbabilityProductKey) -> bool {
         .is_some_and(|root| {
             root.get(4)
                 .and_then(|state| state.get(1))
-                .and_then(|model| model.get(0))
-                .and_then(JsonValue::as_str)
-                == Some("region")
+                .is_some_and(is_region_model)
         })
 }
 
@@ -68,7 +73,7 @@ pub(super) fn region_key_places(
 ) -> Option<KeyPlaces> {
     let root: JsonValue = serde_json::from_slice(key.as_bytes()).ok()?;
     let keyed = root.get(4)?.get(1)?;
-    if keyed.get(0)?.as_str()? != "region" {
+    if !is_region_model(keyed) {
         return None;
     }
     let scale = number(keyed.get(3)?)?;

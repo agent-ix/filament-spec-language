@@ -24,11 +24,15 @@ use std::ops::ControlFlow;
 use super::check::SourceScope;
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use filament_exact::{
-    CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType, DecimalType,
-    EffectiveId, FloatType, IeeeWidth, IllTypedCause, Integer, IntegerInterval, MapType,
-    QuantityCarrier, RationalDomain, RoundingMode, TextProfile, TextType, UnitId, ValueType,
+    BoundedQuantityType, CardinalityBound, CarriedQuantityType, CollectionKind, CollectionType,
+    DecimalType, EffectiveId, FloatType, IeeeWidth, IllTypedCause, Integer, IntegerInterval,
+    MapType, Quantity, QuantityCarrier, RationalDomain, RoundingMode, TextProfile, TextType,
+    UnitId, ValueType,
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::quantity::{
+    convert_quantity, ConvertedValue, QuantityTarget, UnitTable,
+};
 use fsl_forms::{BuiltinType, NameForm, TypeForm, TypeFormHead};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
@@ -431,6 +435,7 @@ enum Step<'f> {
     },
 }
 
+#[implements("FR-650-AC-10")]
 fn resolve_builtin<'f>(
     names: &impl TypeNames,
     builtin: BuiltinType,
@@ -520,7 +525,24 @@ fn resolve_builtin<'f>(
             };
             let unit = quantity_unit(names, target)?;
             match carrier {
-                None => Ok(ValueType::Quantity(unit)),
+                None => match &form.quantity_bounds {
+                    None => Ok(ValueType::Quantity(unit)),
+                    Some(bounds) => {
+                        let target_unit = names
+                            .unit_value(unit.clone())
+                            .ok_or_else(|| malformed(form))?;
+                        let (minimum, maximum) = bounds.as_ref();
+                        let minimum = quantity_bound(names, minimum, &unit, &target_unit)?;
+                        let maximum = quantity_bound(names, maximum, &unit, &target_unit)?;
+                        if minimum.magnitude() > maximum.magnitude() {
+                            return Err(fault(form, TypeFormFault::Malformed));
+                        }
+                        let bounded = BoundedQuantityType::new(unit, Some(minimum), Some(maximum))
+                            .map_err(|_| fault(form, TypeFormFault::Malformed))?;
+                        Ok(ValueType::BoundedQuantity(std::sync::Arc::new(bounded)))
+                    }
+                },
+                Some(_) if form.quantity_bounds.is_some() => Err(malformed(form)),
                 Some(carrier) => {
                     carried_quantity_type(names, unit, carrier).map(ValueType::carried_quantity)
                 }
@@ -528,6 +550,75 @@ fn resolve_builtin<'f>(
         }
     };
     leaf.map(Step::Leaf)
+}
+
+/// Read one authored quantity bound and express it in the declared unit.
+#[implements("FR-650-AC-10")]
+fn quantity_bound(
+    names: &impl TypeNames,
+    bound: &fsl_forms::QuantityForm,
+    target_id: &UnitId,
+    target_unit: &filament_semantic_value::quantity::QuantityUnit,
+) -> Result<Quantity, TypeFormError> {
+    let source_id = names.unit_named(&bound.unit.name).ok_or_else(|| {
+        let fault = if bound.unit.is_qualified() {
+            TypeFormFault::MissingQualifiedName(bound.unit.clone())
+        } else {
+            TypeFormFault::UnresolvedUnitName {
+                name: bound.unit.name.clone(),
+                packages: names.unit_packages(&bound.unit.name),
+            }
+        };
+        TypeFormError {
+            fault,
+            span: bound.unit.span,
+        }
+    })?;
+    let source_unit = names
+        .unit_value(source_id.clone())
+        .ok_or_else(|| malformed(&TypeForm::name(bound.unit.name.clone(), bound.unit.span)))?;
+    let magnitude =
+        super::probabilistic::exact_value(&bound.magnitude, 65_536).map_err(|_| TypeFormError {
+            fault: TypeFormFault::Malformed,
+            span: bound.magnitude.span,
+        })?;
+    let source_quantity = Quantity::new(magnitude, source_id);
+    let mut units = UnitTable::default();
+    units.insert(source_unit).map_err(|cause| TypeFormError {
+        fault: TypeFormFault::UnitIdentity(cause),
+        span: bound.unit.span,
+    })?;
+    units
+        .insert(target_unit.clone())
+        .map_err(|cause| TypeFormError {
+            fault: TypeFormFault::UnitIdentity(cause),
+            span: bound.unit.span,
+        })?;
+    let source = units
+        .resolve(&source_quantity)
+        .ok_or_else(|| malformed(&TypeForm::name(bound.unit.name.clone(), bound.unit.span)))?;
+    let converted = convert_quantity(
+        source,
+        target_unit,
+        &QuantityTarget::Exact,
+        &mut filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED),
+    )
+    .map_err(|_| TypeFormError {
+        fault: TypeFormFault::Malformed,
+        span: bound.span,
+    })?
+    .completed()
+    .ok_or_else(|| TypeFormError {
+        fault: TypeFormFault::Malformed,
+        span: bound.span,
+    })?;
+    let ConvertedValue::Exact(magnitude) = converted.value() else {
+        return Err(TypeFormError {
+            fault: TypeFormFault::Malformed,
+            span: bound.span,
+        });
+    };
+    Ok(Quantity::new(magnitude.clone(), target_id.clone()))
 }
 
 /// Whether `form` spells the native `Clock` type. A `Clock` nested in
