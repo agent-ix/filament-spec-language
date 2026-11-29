@@ -65,7 +65,7 @@ pub(super) struct Diagnostic<'a> {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Details<'a> {
-    None,
+    Empty {},
     /// FR-960: the claim of a `call.requirements` entry naming no item of
     /// the call.
     Claim {
