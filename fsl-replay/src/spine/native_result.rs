@@ -1534,7 +1534,8 @@ fn validate_command_details(
             if document.stage != "profile" || document.cause.is_some() {
                 return Err(invalid("cause", "unknown_edition has no cause at profile"));
             }
-            if string("phase") != Some("profile")
+            if len != 3
+                || string("phase") != Some("profile")
                 || string("code") != Some("unknown_edition")
                 || string("path").is_none()
             {
