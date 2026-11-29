@@ -493,6 +493,7 @@ impl ObjectEnvironment {
 
     /// Add candidate field slots over this environment while sharing its
     /// immutable admitted object closure.
+    #[implements("FR-120-AC-29")]
     pub fn with_field_overrides(
         mut self,
         overrides: impl IntoIterator<Item = (ObjectReference, String, FieldValue)>,
@@ -514,6 +515,7 @@ impl ObjectEnvironment {
         reference: &ObjectReference,
         field: &FieldRef,
     ) -> Option<&FieldValue> {
+        let object = self.objects.object(reference)?;
         let name = types
             .attributes(reference.object_type().clone())?
             .iter()
@@ -521,13 +523,12 @@ impl ObjectEnvironment {
             .field()
             .name();
         self.field_override(reference, name)
-            .or_else(|| self.objects.object(reference)?.get(name))
+            .or_else(|| object.get(name))
     }
 
+    #[implements("FR-120-AC-29")]
     fn field_override(&self, reference: &ObjectReference, field: &str) -> Option<&FieldValue> {
-        self.field_overrides
-            .get(reference)?
-            .get(field)
+        self.field_overrides.get(reference)?.get(field)
     }
 
     /// Whether the guarded clock place `field` (its union case `case`) of
@@ -1039,5 +1040,42 @@ mod candidate_override_tests {
             &candidate.field_overrides,
             &shared.field_overrides
         ));
+    }
+
+    /// An override does not make a reference a member of the admitted closure.
+    #[trace("FR-120-AC-29")]
+    #[test]
+    fn candidate_override_for_nonmember_is_not_an_admitted_attribute() {
+        let node = NodeKey::new("fixture", vec![PathSegment::Text("Cell".into())], 0)
+            .expect("valid fixture node");
+        let reference = ObjectReference::new(
+            UniverseId::new(node),
+            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Cell")),
+            ObjectId::new("cell").expect("valid object id"),
+        );
+        let environment =
+            ObjectEnvironment::new(ObjectClosure::default()).with_field_overrides([(
+                reference.clone(),
+                "level".to_owned(),
+                FieldValue::Present(Value::Integer(Integer::from(4_i64))),
+            )]);
+        let types = TypeEnvironment::new(
+            [],
+            [
+                filament_semantic_value::declaration::ObjectTypeDeclaration::new(
+                    reference.object_type().clone(),
+                    "Cell",
+                    vec![filament_semantic_value::declaration::FieldDeclaration::new(
+                        "level",
+                        filament_exact::ValueType::Integer,
+                        filament_exact::Presence::Required,
+                    )],
+                ),
+            ],
+        )
+        .expect("valid admitted type");
+        let field = FieldRef::new(reference.object_type().clone(), "level");
+
+        assert!(environment.attribute(&types, &reference, &field).is_none());
     }
 }
