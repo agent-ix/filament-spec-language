@@ -1719,6 +1719,12 @@ fn arrangements(base: u128, length: u128) -> u128 {
 #[inline(always)]
 fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
     let pool = if repeat {
+        if base == 0 {
+            return u128::from(count == 0);
+        }
+        if base == 1 {
+            return 1;
+        }
         if base > u128::MAX - count {
             return u128::MAX;
         }
@@ -2643,6 +2649,15 @@ mod tests {
     #[test]
     fn a_multiset_count_near_the_type_limit_saturates() {
         assert_eq!(combinations(u128::MAX, 2, true), u128::MAX);
+    }
+
+    /// FR-120-AC-26 / TC-1270: a one-value domain has exactly one multiset at
+    /// every cardinality, including when forming the stars-and-bars pool
+    /// would overflow `u128`.
+    #[trace("TC-1270", "FR-120-AC-26")]
+    #[test]
+    fn a_single_value_multiset_count_does_not_overflow() {
+        assert_eq!(combinations(1, u128::MAX, true), 1);
     }
 
     /// FR-120-AC-26 / TC-1270: division before multiplication avoids

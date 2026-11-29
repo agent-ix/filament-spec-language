@@ -33,4 +33,5 @@ fn combinations_saturate_at_the_type_limit() {
     assert_eq!(combinations(u128::MAX, 2, false), u128::MAX);
     assert_eq!(combinations(u128::MAX - 1, 2, false), u128::MAX);
     assert_eq!(combinations(u128::MAX, 2, true), u128::MAX);
+    assert_eq!(combinations(1, u128::MAX, true), 1);
 }
