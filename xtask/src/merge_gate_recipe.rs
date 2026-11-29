@@ -1783,7 +1783,6 @@ fn plan_paths(workspace_root: &Path, paths: &[String]) -> Result<Recipe> {
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("NFR-142-AC-11", "NFR-142-AC-12")]
 fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<()> {
     if path == "Cargo.toml" || path == "Cargo.lock" {
         apply_manifest_rule(workspace_root, recipe)?;
@@ -1949,7 +1948,6 @@ fn add_shared_file_readers(workspace_root: &Path, recipe: &mut Recipe, path: &st
     Ok(declared || referenced)
 }
 
-#[implements("NFR-142-AC-11", "NFR-142-AC-12")]
 #[ix_trace_rs::string_edge]
 fn plan_test_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<()> {
     if path.starts_with("xtask/tests/") {
@@ -2166,7 +2164,6 @@ fn apply_it_filters(
     Ok(())
 }
 
-#[implements("NFR-142-AC-12")]
 #[ix_trace_rs::string_edge]
 fn integration_roots(package: &str) -> Vec<(String, String)> {
     if package == "fsl-analyze" {
@@ -2832,7 +2829,6 @@ fn add_unfiltered_target(recipe: &mut Recipe, package: &str, target: &str) {
     );
 }
 
-#[implements("NFR-142-AC-12")]
 fn add_all_library_tests(recipe: &mut Recipe, package: &str) {
     add_target_filter(
         recipe,
@@ -4583,7 +4579,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn a_root_shared_file_runs_every_module_of_each_binary_that_declares_it() {
         let workspace = tempfile::tempdir().expect("a temporary workspace");
         write_files(
@@ -4648,7 +4643,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn a_root_shared_file_included_by_a_library_test_does_not_fall_back_to_root_only() {
         let workspace = tempfile::tempdir().expect("a temporary workspace");
         write_files(
@@ -4676,7 +4670,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn analyzer_library_test_helpers_select_the_library_target() {
         let recipe = plan(workspace_root(), &["fsl-analyze/tests/it/counter.rs"]);
 
@@ -4686,7 +4679,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn semantics_support_helpers_select_cross_crate_declaring_binaries() {
         let recipe = plan(
             workspace_root(),
@@ -5033,7 +5025,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn fsl_bench_integration_root_uses_its_declared_target_and_feature() {
         let recipe = plan(workspace_root(), &["fsl-bench/tests/it/main.rs"]);
 
@@ -5069,7 +5060,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-11")]
     fn qualification_adapter_tests_run_as_one_bounded_target() {
         let workspace = tempfile::tempdir().expect("a temporary workspace");
         write_files(
@@ -5104,7 +5094,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-11")]
     fn qualification_adapter_recipe_enables_test_support() {
         let path = "xtask/tests/qualification_adapters.rs";
         let recipe = plan(workspace_root(), &[path]);
@@ -5139,7 +5128,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn xtask_fixture_changes_select_library_tests_without_parsing_fixtures_as_rust() {
         for path in [
             "xtask/tests/fixtures/backend-agreement-native-refuted.json",
@@ -5157,7 +5145,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-142-AC-12")]
     fn a_live_root_support_file_selects_declaring_binaries_across_packages() {
         let recipe = plan(workspace_root(), &["tests/support/refinement_aux.rs"]);
         for (package, target) in [
