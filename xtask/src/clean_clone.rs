@@ -578,13 +578,11 @@ mod tests {
     }
 
     fn assert_tmpdir_empty(path: &Path) {
-        assert_eq!(
+        assert!(
             std::fs::read_dir(path)
                 .expect("gate temp root")
                 .next()
-                .transpose()
-                .expect("read temp root"),
-            None,
+                .is_none(),
             "gate left entries under {}",
             path.display()
         );
