@@ -1821,7 +1821,7 @@ fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<(
     }
     if path.starts_with("xtask/tests/fixtures/") {
         add_all_library_tests(recipe, "xtask");
-        return Ok(());
+        return add_xtask_fixture_readers(workspace_root, recipe, path);
     }
     if path.starts_with("xtask/tests/") {
         return plan_test_path(workspace_root, path, recipe);
@@ -1839,7 +1839,7 @@ fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<(
     }
     if path.contains("/tests/fixtures/") || path.contains("/tests/support/") {
         let package = path.split('/').next().unwrap_or_default();
-        return add_changed_module(workspace_root, recipe, package, path);
+        return add_crate_shared_file(workspace_root, recipe, package, path);
     }
     if is_test_path(path) {
         return plan_test_path(workspace_root, path, recipe);
@@ -1897,64 +1897,69 @@ fn is_root_shared_test_path(path: &str) -> bool {
     path.starts_with("tests/support/") || path.starts_with("tests/fixtures/")
 }
 
-/// The packages whose test targets can declare a root shared file: the root
-/// package, the probability checker, and every `fsl-` crate directory.
-#[ix_trace_rs::string_edge]
-fn integration_packages(workspace_root: &Path) -> Result<BTreeSet<String>> {
-    let unlisted = |error: std::io::Error| {
-        Error::MergeGateRecipe(format!(
-            "cannot list workspace root {}: {error}",
-            workspace_root.display()
-        ))
-    };
-    let mut packages = BTreeSet::from([
-        "filament-spec-language".to_owned(),
-        "fsl-probability-check".to_owned(),
-    ]);
-    for entry in fs::read_dir(workspace_root).map_err(unlisted)? {
-        let name = entry.map_err(unlisted)?.file_name();
-        if let Some(name) = name.to_str().filter(|name| name.starts_with("fsl-")) {
-            packages.insert(name.to_owned());
-        }
-    }
-    Ok(packages)
-}
-
-/// Selects every integration module or library test target that declares the
-/// changed root shared file. An unattributed file fails closed so the recipe
-/// cannot print a partial command set.
+/// Selects every test of each library or test target that declares the changed
+/// root shared file. An unattributed file fails closed so the recipe cannot
+/// print a partial command set.
 #[implements("NFR-142-AC-12")]
 fn plan_root_shared_test_file(
     workspace_root: &Path,
     path: &str,
     recipe: &mut Recipe,
 ) -> Result<()> {
-    let changed = normalize_components(&workspace_root.join(path));
-    let mut declared = false;
-    for package in integration_packages(workspace_root)? {
-        for (target, root) in integration_roots(&package) {
-            if !workspace_root.join(&root).is_file() {
-                continue;
-            }
-            if integration_module_files(workspace_root, &root)?
-                .iter()
-                .any(|module| module.path == changed)
-            {
-                declared = true;
-                add_target_modules(workspace_root, recipe, &package, &target, &root)?;
-            }
-        }
-        if library_module_declares(workspace_root, &package, &changed)? {
-            declared = true;
-            add_all_library_tests(recipe, &package);
-        }
-    }
-    if declared {
+    if add_declaring_targets(workspace_root, recipe, path)? {
         return Ok(());
     }
     Err(Error::MergeGateRecipe(format!(
         "no test target declares changed root shared file {path:?}; refusing to print a partial recipe"
     )))
+}
+
+/// Selects the readers of a crate's `tests/fixtures/**` or `tests/support/**`
+/// file. A module file runs where its targets declare it; data, an `include!`d
+/// file or any other file no target declares as a module runs every
+/// integration module of its crate.
+#[implements("NFR-142-AC-12")]
+fn add_crate_shared_file(
+    workspace_root: &Path,
+    recipe: &mut Recipe,
+    package: &str,
+    path: &str,
+) -> Result<()> {
+    if add_declaring_targets(workspace_root, recipe, path)? {
+        return Ok(());
+    }
+    recipe.notes.insert(format!(
+        "no test target declares {path} as a module; running every {package} integration module"
+    ));
+    add_all_it_modules(workspace_root, package, recipe)
+}
+
+/// Selects, besides the xtask library tests, every xtask integration target
+/// whose module files name the changed fixture file.
+#[implements("NFR-142-AC-12")]
+fn add_xtask_fixture_readers(workspace_root: &Path, recipe: &mut Recipe, path: &str) -> Result<()> {
+    let Some(name) = path.rsplit('/').next().filter(|name| !name.is_empty()) else {
+        return Ok(());
+    };
+    for target in workspace_targets(workspace_root)?.iter() {
+        let (TestTarget::Integration(test), true) = (&target.target, target.package == "xtask")
+        else {
+            continue;
+        };
+        let walk = root_walk(workspace_root, &target.root)?;
+        let mut files = vec![normalize_components(&workspace_root.join(&target.root))];
+        files.extend(walk.files.iter().map(|module| module.path.clone()));
+        for file in files {
+            let source = fs::read_to_string(&file).map_err(|error| {
+                Error::MergeGateRecipe(format!("cannot read {}: {error}", file.display()))
+            })?;
+            if source.contains(name) {
+                add_unfiltered_target(recipe, &target.package, test);
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[implements("NFR-142-AC-11", "NFR-142-AC-12")]
@@ -2018,7 +2023,7 @@ fn plan_test_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Res
         return Ok(());
     }
     if path.contains("/tests/support/") {
-        return add_changed_module(workspace_root, recipe, crate_name(path).unwrap_or(""), path);
+        return add_crate_shared_file(workspace_root, recipe, crate_name(path).unwrap_or(""), path);
     }
     if let Some(package) = crate_name(path) {
         if path.starts_with("xtask/tests/") {
@@ -2245,17 +2250,30 @@ fn normalize_components(path: &Path) -> PathBuf {
     normal
 }
 
+/// The module tree of one target root.
+struct RootWalk {
+    /// Every out-of-line module file, in declaration order.
+    files: Arc<[ModuleFile]>,
+    /// Every test of the target, wherever it is declared.
+    tests: Vec<String>,
+}
+
 /// One root's cache slot: empty until a walk of that root succeeds.
-type WalkSlot = Arc<Mutex<Option<Arc<[ModuleFile]>>>>;
+type WalkSlot = Arc<Mutex<Option<Arc<RootWalk>>>>;
 
 /// The walks this process has made, keyed by the root file's full path, so that
 /// workspaces never share one. A recipe run does not write sources, so a walk
 /// stays current for the life of the process.
 static MODULE_WALKS: Mutex<BTreeMap<PathBuf, WalkSlot>> = Mutex::new(BTreeMap::new());
 
-/// Every module file of the integration binary rooted at `root`, parsed on the
-/// first request for it. A failed walk is not kept.
+/// Every module file of the integration binary rooted at `root`.
 fn integration_module_files(workspace_root: &Path, root: &str) -> Result<Arc<[ModuleFile]>> {
+    Ok(Arc::clone(&root_walk(workspace_root, root)?.files))
+}
+
+/// The module tree of the target rooted at `root`, parsed on the first request
+/// for it. A failed walk is not kept.
+fn root_walk(workspace_root: &Path, root: &str) -> Result<Arc<RootWalk>> {
     let path = workspace_root.join(root);
     let slot = Arc::clone(
         MODULE_WALKS
@@ -2273,10 +2291,86 @@ fn integration_module_files(workspace_root: &Path, root: &str) -> Result<Arc<[Mo
     let syntax = parse_integration_file(&path)?;
     let directory = path.parent().unwrap_or(workspace_root);
     let mut walk = ModuleWalk::default();
-    walk.items(&syntax.items, directory, directory)?;
-    let files: Arc<[ModuleFile]> = walk.files.into();
-    *cached = Some(Arc::clone(&files));
-    Ok(files)
+    let tests = walk.items(&syntax.items, directory, directory)?;
+    let root_walk = Arc::new(RootWalk {
+        files: walk.files.into(),
+        tests,
+    });
+    *cached = Some(Arc::clone(&root_walk));
+    Ok(root_walk)
+}
+
+/// A library or test target of a workspace package, by its root file relative
+/// to the workspace root.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct TargetRoot {
+    package: String,
+    target: TestTarget,
+    root: String,
+}
+
+/// The test targets of each workspace this process has planned for, keyed by
+/// the workspace root as given. A recipe run does not change manifests.
+static WORKSPACE_TARGETS: Mutex<BTreeMap<PathBuf, Arc<[TargetRoot]>>> = Mutex::new(BTreeMap::new());
+
+/// Every library and test target Cargo builds for the workspace, read from
+/// `cargo metadata` on the first request. Holding the lock while Cargo runs
+/// makes concurrent requests wait for one read.
+fn workspace_targets(workspace_root: &Path) -> Result<Arc<[TargetRoot]>> {
+    let mut known = WORKSPACE_TARGETS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(targets) = known.get(workspace_root) {
+        return Ok(Arc::clone(targets));
+    }
+    let metadata = cargo_metadata(workspace_root, &SystemCommandRunner)?;
+    let targets: Arc<[TargetRoot]> = target_roots(&metadata)?.into();
+    known.insert(workspace_root.to_path_buf(), Arc::clone(&targets));
+    Ok(targets)
+}
+
+/// The library and test targets in `metadata`, each root relative to the
+/// metadata's workspace root. A library is a target rooted at `lib.rs`.
+#[implements("NFR-142-AC-12")]
+fn target_roots(metadata: &driver::Metadata) -> Result<Vec<TargetRoot>> {
+    let workspace_root = metadata.workspace_root.as_deref().ok_or_else(|| {
+        Error::MergeGateRecipe("cargo metadata names no workspace root".to_owned())
+    })?;
+    let mut targets = Vec::new();
+    for package in &metadata.packages {
+        for target in &package.targets {
+            let kind = if target.kind.contains(&driver::TargetKind::Test) {
+                TestTarget::Integration(target.name.clone())
+            } else if target
+                .src_path
+                .file_name()
+                .is_some_and(|name| name == "lib.rs")
+            {
+                TestTarget::Library
+            } else {
+                continue;
+            };
+            let root = target
+                .src_path
+                .strip_prefix(workspace_root)
+                .ok()
+                .and_then(Path::to_str)
+                .ok_or_else(|| {
+                    Error::MergeGateRecipe(format!(
+                        "target {} of {} is outside workspace root {}",
+                        target.src_path.display(),
+                        package.name,
+                        workspace_root.display()
+                    ))
+                })?;
+            targets.push(TargetRoot {
+                package: package.name.clone(),
+                target: kind,
+                root: root.to_owned(),
+            });
+        }
+    }
+    Ok(targets)
 }
 
 /// A walk of one binary's module tree, in declaration order.
@@ -2391,10 +2485,8 @@ fn add_target_modules(
     Ok(())
 }
 
-/// Selects what a changed integration module file can affect in every binary
-/// that declares it: the module itself, or, when neither the file nor its child
-/// files hold a test, every module of the binary. A file no test target declares
-/// fails closed.
+/// Selects what a changed integration module file can affect in every target
+/// that declares it. A file no test target declares fails closed.
 #[implements("NFR-142-AC-12")]
 fn add_changed_module(
     workspace_root: &Path,
@@ -2402,33 +2494,7 @@ fn add_changed_module(
     package: &str,
     path: &str,
 ) -> Result<()> {
-    let changed = normalize_components(&workspace_root.join(path));
-    let mut declared = false;
-    for reader_package in integration_packages(workspace_root)? {
-        for (target, root) in integration_roots(&reader_package) {
-            if !workspace_root.join(&root).is_file() {
-                continue;
-            }
-            for module in integration_module_files(workspace_root, &root)?.iter() {
-                if module.path != changed {
-                    continue;
-                }
-                declared = true;
-                if module.tests.is_empty() {
-                    add_target_modules(workspace_root, recipe, &reader_package, &target, &root)?;
-                } else {
-                    add_integration_target(recipe, &reader_package, &target, &module.name);
-                }
-            }
-        }
-    }
-    for reader_package in integration_packages(workspace_root)? {
-        if library_module_declares(workspace_root, &reader_package, &changed)? {
-            declared = true;
-            add_all_library_tests(recipe, &reader_package);
-        }
-    }
-    if declared {
+    if add_declaring_targets(workspace_root, recipe, path)? {
         Ok(())
     } else {
         Err(Error::MergeGateRecipe(format!(
@@ -2437,19 +2503,71 @@ fn add_changed_module(
     }
 }
 
+/// Selects the tests that can read the module file at `path`, in every library
+/// and test target of the workspace: in a test target, the declared module, or
+/// the whole target when neither the file nor its child files hold a test; in
+/// a library, every library test. Returns whether any target declares it.
 #[implements("NFR-142-AC-12")]
-fn library_module_declares(workspace_root: &Path, package: &str, changed: &Path) -> Result<bool> {
-    let root = if package == "filament-spec-language" {
-        "src/lib.rs".to_owned()
-    } else {
-        format!("{package}/src/lib.rs")
-    };
-    if !workspace_root.join(&root).is_file() {
-        return Ok(false);
+fn add_declaring_targets(workspace_root: &Path, recipe: &mut Recipe, path: &str) -> Result<bool> {
+    let changed = normalize_components(&workspace_root.join(path));
+    let mut declared = false;
+    for target in workspace_targets(workspace_root)?.iter() {
+        let walk = root_walk(workspace_root, &target.root)?;
+        for module in walk.files.iter().filter(|module| module.path == changed) {
+            declared = true;
+            match &target.target {
+                TestTarget::Library => add_all_library_tests(recipe, &target.package),
+                TestTarget::Integration(test) if module.tests.is_empty() => {
+                    add_whole_target(workspace_root, recipe, &target.package, test, &target.root)?
+                }
+                TestTarget::Integration(test) => {
+                    add_integration_target(recipe, &target.package, test, &module.name)
+                }
+            }
+        }
     }
-    Ok(integration_module_files(workspace_root, &root)?
+    Ok(declared)
+}
+
+/// Selects every test of the target rooted at `root`: one filter per top-level
+/// module when those modules hold all of its tests, else the unfiltered target.
+fn add_whole_target(
+    workspace_root: &Path,
+    recipe: &mut Recipe,
+    package: &str,
+    target: &str,
+    root: &str,
+) -> Result<()> {
+    let walk = root_walk(workspace_root, root)?;
+    let in_modules = walk
+        .files
         .iter()
-        .any(|module| module.path == changed))
+        .filter(|module| !module.name.contains("::"))
+        .map(|module| module.tests.len())
+        .sum::<usize>();
+    if in_modules > 0 && in_modules == walk.tests.len() {
+        add_target_modules(workspace_root, recipe, package, target, root)
+    } else {
+        add_unfiltered_target(recipe, package, target);
+        Ok(())
+    }
+}
+
+fn add_unfiltered_target(recipe: &mut Recipe, package: &str, target: &str) {
+    add_target_filter(
+        recipe,
+        TestSelector {
+            package: package.to_owned(),
+            target: TestTarget::Integration(target.to_owned()),
+            filter: None,
+            exact: false,
+            skip: Vec::new(),
+            timed: false,
+            threads: None,
+            no_match_is_note: false,
+            features: Vec::new(),
+        },
+    );
 }
 
 #[implements("NFR-142-AC-12")]
@@ -2849,20 +2967,7 @@ fn apply_required_features(
     if recipe.selectors.is_empty() {
         return Ok(());
     }
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
-    let arguments = os_args(&["metadata", "--no-deps", "--format-version", "1"]);
-    let output = runner
-        .run(workspace_root, &cargo, &arguments)
-        .map_err(|error| Error::MergeGateRecipe(format!("cannot run cargo metadata: {error}")))?;
-    if !output.success {
-        return Err(Error::MergeGateRecipe(format!(
-            "cargo metadata failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )));
-    }
-    let metadata = serde_json::from_slice::<driver::Metadata>(&output.stdout).map_err(|error| {
-        Error::MergeGateRecipe(format!("cargo metadata is not readable: {error}"))
-    })?;
+    let metadata = cargo_metadata(workspace_root, runner)?;
     let mut package_features = BTreeMap::<String, BTreeSet<String>>::new();
     for selector in &recipe.selectors {
         package_features
@@ -2885,6 +2990,23 @@ fn apply_required_features(
         })
         .collect();
     Ok(())
+}
+
+/// The workspace's own packages, as `cargo metadata --no-deps` reports them.
+fn cargo_metadata(workspace_root: &Path, runner: &dyn CommandRunner) -> Result<driver::Metadata> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let arguments = os_args(&["metadata", "--no-deps", "--format-version", "1"]);
+    let output = runner
+        .run(workspace_root, &cargo, &arguments)
+        .map_err(|error| Error::MergeGateRecipe(format!("cannot run cargo metadata: {error}")))?;
+    if !output.success {
+        return Err(Error::MergeGateRecipe(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    serde_json::from_slice::<driver::Metadata>(&output.stdout)
+        .map_err(|error| Error::MergeGateRecipe(format!("cargo metadata is not readable: {error}")))
 }
 
 fn no_run_command(target: &(String, TestTarget), features: &[String]) -> String {
@@ -3680,7 +3802,62 @@ mod tests {
         }
     }
 
+    /// Records `targets` as the test targets of the fixture workspace `root`,
+    /// unless they are already recorded.
+    fn seed_targets(root: &Path, targets: Vec<TargetRoot>) {
+        WORKSPACE_TARGETS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(root.to_path_buf())
+            .or_insert_with(|| targets.into());
+    }
+
+    /// Records, for a fixture workspace with no Cargo manifest, the targets
+    /// Cargo would build from its files: each package's existing integration
+    /// roots and library root.
+    fn seed_fixture_targets(root: &Path) {
+        let mut packages = vec![
+            "filament-spec-language".to_owned(),
+            "fsl-probability-check".to_owned(),
+            "xtask".to_owned(),
+        ];
+        for entry in fs::read_dir(root).expect("a fixture workspace") {
+            let name = entry.expect("an entry").file_name();
+            if let Some(name) = name.to_str().filter(|name| name.starts_with("fsl-")) {
+                packages.push(name.to_owned());
+            }
+        }
+        let mut targets = Vec::new();
+        for package in packages {
+            for (target, test_root) in integration_roots(&package) {
+                if root.join(&test_root).is_file() {
+                    targets.push(TargetRoot {
+                        package: package.clone(),
+                        target: TestTarget::Integration(target),
+                        root: test_root,
+                    });
+                }
+            }
+            let library = match package.as_str() {
+                "filament-spec-language" => "src/lib.rs".to_owned(),
+                "fsl-probability-check" => "tools/fsl-probability-check/src/lib.rs".to_owned(),
+                _ => format!("{package}/src/lib.rs"),
+            };
+            if root.join(&library).is_file() {
+                targets.push(TargetRoot {
+                    package,
+                    target: TestTarget::Library,
+                    root: library,
+                });
+            }
+        }
+        seed_targets(root, targets);
+    }
+
     fn plan(root: &Path, paths: &[&str]) -> Recipe {
+        if !root.join("Cargo.toml").is_file() {
+            seed_fixture_targets(root);
+        }
         plan_paths(
             root,
             &paths
@@ -4281,6 +4458,194 @@ mod tests {
 
     #[test]
     #[trace("NFR-142-AC-12")]
+    fn a_shared_module_selects_every_cargo_test_target_that_declares_it() {
+        let workspace = tempfile::tempdir().expect("a temporary workspace");
+        write_files(
+            workspace.path(),
+            &[
+                ("fsl-b/tests/support/helper.rs", "pub(crate) fn fixture() {}\n"),
+                ("fsl-a/tests/it/main.rs", "mod walked;\n"),
+                (
+                    "fsl-a/tests/it/walked.rs",
+                    "#[path = \"../../../fsl-b/tests/support/helper.rs\"]\nmod helper;\n#[test]\nfn walked() {}\n",
+                ),
+                (
+                    "fsl-a/tests/rows.rs",
+                    "#[path = \"../../fsl-b/tests/support/helper.rs\"]\nmod helper;\n#[test]\nfn row() {}\n",
+                ),
+                (
+                    "fsl-a/tests/grouped.rs",
+                    "#[path = \"../../fsl-b/tests/support/helper.rs\"]\nmod helper;\nmod cases;\n",
+                ),
+                ("fsl-a/tests/cases.rs", "#[test]\nfn case() {}\n"),
+                ("fsl-a/tests/unrelated.rs", "#[test]\nfn unrelated() {}\n"),
+                (
+                    "tools/checker/src/lib.rs",
+                    "#[cfg(test)]\n#[path = \"../../../fsl-b/tests/support/helper.rs\"]\nmod helper;\n",
+                ),
+            ],
+        );
+        let target = |package: &str, target: TestTarget, root: &str| TargetRoot {
+            package: package.to_owned(),
+            target,
+            root: root.to_owned(),
+        };
+        let integration = |name: &str| TestTarget::Integration(name.to_owned());
+        seed_targets(
+            workspace.path(),
+            vec![
+                target("fsl-a", integration("it"), "fsl-a/tests/it/main.rs"),
+                target("fsl-a", integration("rows"), "fsl-a/tests/rows.rs"),
+                target("fsl-a", integration("grouped"), "fsl-a/tests/grouped.rs"),
+                target("fsl-a", integration("cases"), "fsl-a/tests/cases.rs"),
+                target(
+                    "fsl-a",
+                    integration("unrelated"),
+                    "fsl-a/tests/unrelated.rs",
+                ),
+                target("checker", TestTarget::Library, "tools/checker/src/lib.rs"),
+            ],
+        );
+
+        let recipe = plan(workspace.path(), &["fsl-b/tests/support/helper.rs"]);
+
+        assert_eq!(
+            displays(&recipe),
+            [
+                "cargo test --locked -p checker --lib",
+                "cargo test --locked -p fsl-a --test grouped -- cases",
+                "cargo test --locked -p fsl-a --test it -- walked",
+                "cargo test --locked -p fsl-a --test rows",
+            ]
+        );
+        assert!(recipe.notes.is_empty(), "{:?}", recipe.notes);
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-12")]
+    fn cargo_metadata_lists_library_and_test_target_roots_relative_to_the_workspace() {
+        let metadata: driver::Metadata = serde_json::from_value(serde_json::json!({
+            "workspace_root": "/workspace",
+            "packages": [
+                {
+                    "name": "fsl-package",
+                    "manifest_path": "/workspace/fsl-package/Cargo.toml",
+                    "dependencies": [],
+                    "targets": [
+                        {"name": "fsl_package", "kind": ["lib"], "src_path": "/workspace/fsl-package/src/lib.rs"},
+                        {"name": "it", "kind": ["test"], "src_path": "/workspace/fsl-package/tests/it/main.rs"},
+                        {"name": "checked_term_protocol_rows", "kind": ["test"], "src_path": "/workspace/fsl-package/tests/checked_term_protocol_rows.rs"}
+                    ]
+                },
+                {
+                    "name": "fsl-probability-check",
+                    "manifest_path": "/workspace/tools/fsl-probability-check/Cargo.toml",
+                    "dependencies": [],
+                    "targets": [
+                        {"name": "fsl_probability_check", "kind": ["lib"], "src_path": "/workspace/tools/fsl-probability-check/src/lib.rs"},
+                        {"name": "fsl-probability-check", "kind": ["bin"], "src_path": "/workspace/tools/fsl-probability-check/src/main.rs"}
+                    ]
+                }
+            ]
+        }))
+        .expect("Cargo metadata fixture");
+
+        let roots = target_roots(&metadata).expect("target roots");
+
+        let target = |package: &str, target: TestTarget, root: &str| TargetRoot {
+            package: package.to_owned(),
+            target,
+            root: root.to_owned(),
+        };
+        assert_eq!(
+            roots,
+            [
+                target("fsl-package", TestTarget::Library, "fsl-package/src/lib.rs"),
+                target(
+                    "fsl-package",
+                    TestTarget::Integration("it".to_owned()),
+                    "fsl-package/tests/it/main.rs"
+                ),
+                target(
+                    "fsl-package",
+                    TestTarget::Integration("checked_term_protocol_rows".to_owned()),
+                    "fsl-package/tests/checked_term_protocol_rows.rs"
+                ),
+                target(
+                    "fsl-probability-check",
+                    TestTarget::Library,
+                    "tools/fsl-probability-check/src/lib.rs"
+                ),
+            ]
+        );
+
+        let outside: driver::Metadata = serde_json::from_value(serde_json::json!({
+            "workspace_root": "/workspace",
+            "packages": [{
+                "name": "elsewhere",
+                "manifest_path": "/elsewhere/Cargo.toml",
+                "dependencies": [],
+                "targets": [{"name": "elsewhere", "kind": ["lib"], "src_path": "/elsewhere/src/lib.rs"}]
+            }]
+        }))
+        .expect("Cargo metadata fixture");
+        assert!(target_roots(&outside).is_err());
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-12")]
+    fn an_xtask_fixture_also_selects_each_xtask_integration_target_that_names_it() {
+        let workspace = tempfile::tempdir().expect("a temporary workspace");
+        write_files(
+            workspace.path(),
+            &[
+                ("xtask/tests/fixtures/report.json", "{}\n"),
+                ("xtask/tests/fixtures/other.json", "{}\n"),
+                (
+                    "xtask/tests/reads.rs",
+                    "mod cases;\n",
+                ),
+                (
+                    "xtask/tests/cases.rs",
+                    "#[test]\nfn reads() {\n    let _ = include_bytes!(\"fixtures/report.json\");\n}\n",
+                ),
+                ("xtask/tests/ignores.rs", "#[test]\nfn ignores() {}\n"),
+            ],
+        );
+        let integration = |name: &str, root: &str| TargetRoot {
+            package: "xtask".to_owned(),
+            target: TestTarget::Integration(name.to_owned()),
+            root: root.to_owned(),
+        };
+        seed_targets(
+            workspace.path(),
+            vec![
+                integration("reads", "xtask/tests/reads.rs"),
+                integration("ignores", "xtask/tests/ignores.rs"),
+            ],
+        );
+
+        assert_eq!(
+            displays(&plan(
+                workspace.path(),
+                &["xtask/tests/fixtures/report.json"]
+            )),
+            [
+                "cargo test --locked -p xtask --lib",
+                "cargo test --locked -p xtask --test reads",
+            ]
+        );
+        assert_eq!(
+            displays(&plan(
+                workspace.path(),
+                &["xtask/tests/fixtures/other.json"]
+            )),
+            ["cargo test --locked -p xtask --lib"]
+        );
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-12")]
     fn a_crate_fixture_that_is_no_module_runs_every_integration_module_of_its_crate() {
         let workspace = tempfile::tempdir().expect("a temporary workspace");
         write_files(
@@ -4572,6 +4937,7 @@ mod tests {
                 ("tests/it/helper.rs", "pub(crate) fn fixture() {}\n"),
             ],
         );
+        seed_fixture_targets(workspace.path());
         let helper = plan_paths(workspace.path(), &["tests/it/helper.rs".to_owned()]);
         assert!(
             helper.is_err(),

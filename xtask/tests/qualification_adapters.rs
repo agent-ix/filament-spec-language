@@ -94,23 +94,19 @@ impl Fixture {
     }
 }
 
-/// Qualification as the command runs it. With `test-support` the generated
-/// parity units are few, because these tests assert nothing about them.
+/// Qualification as the command runs it, with few generated parity units,
+/// because these tests assert nothing about them.
 fn qualify(
     fspec: &Path,
     operands: Vec<OsString>,
 ) -> xtask::error::Result<xtask::qualification::Execution> {
-    #[cfg(feature = "test-support")]
-    let execution = xtask::qualify::execute(&xtask::qualify::QualifyInputs {
+    xtask::qualify::execute(&xtask::qualify::QualifyInputs {
         fspec: fspec.to_path_buf(),
         operands,
         matrix: None,
         parity: None,
         parity_count: Some(8),
-    });
-    #[cfg(not(feature = "test-support"))]
-    let execution = xtask::qualification::execute_with_fspec(fspec, &operands);
-    execution
+    })
 }
 
 fn report(execution: &xtask::qualification::Execution) -> Value {
