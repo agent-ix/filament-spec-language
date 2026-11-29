@@ -68,8 +68,13 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
     is read on either reached limit. Repeat the request without `target` and
     confirm neither preparation counter is charged (FR-644-AC-15, AC-18,
     AC-19; FR-255-AC-24).
+13. For each setting FR-255-AC-49 names, set it on `analyze`'s caller limits
+    and read the bound each resolved item that reads it carries; run the
+    `model_check.max_states` 1 request through `analyze`; and repeat with an
+    item that states the same bound, once over an untimed and once over a
+    timed model.
 
-Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`.
+Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 13 is tagged `#[trace("TC-721", "FR-255-AC-49")]`.
 
 ## Expected Results
 
@@ -108,3 +113,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   one-short bound refuses before reading records with `stage_limit_exceeded`
   and its `kind`, `bound`, `actual` and setting fields, naming the corresponding
   setting as FR-255 Behavior 1 states.
+- Step 13: each item carries the caller's bound, the run stops naming the
+  limit and setting, the twice-stated bound refuses naming item and setting,
+  and the timed item's `max_states` does not conflict with
+  `model_check.max_states`.

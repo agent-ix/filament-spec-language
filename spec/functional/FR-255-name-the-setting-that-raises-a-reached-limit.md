@@ -351,7 +351,7 @@ accepted only when that operation exposes the bound; an unavailable setting
 is refused before work starts. The lists name bounds each operation constructs
 or consumes, not every registered setting or default.
 
-When an item states an engine limit in its own member (a `simulation` item's `max_steps`, a probabilistic item's `limits` or `timed_sampling.max_sample_steps`) and the caller passes the setting that names the same bound, the request SHALL be refused `invalid-request` naming the item and the setting before any item runs, as FR-312 and FR-1015 refuse a bound stated twice; no run depends on which of the two bounds is larger. `certificate_check.max_rank` is accepted by `analyze` and `monitor` and carried with the caller's engine bounds; no item member states it.
+When an item states an engine limit in its own member (a `simulation` item's `max_steps`, a probabilistic item's `limits` or `timed_sampling.max_sample_steps`, a hybrid item's `hybrid.limits`, an explicit-state item's `temporal.limits` or `temporal.witness_samples`) and the caller passes the setting that names the same bound, the request SHALL be refused `invalid-request` naming the item and the setting before any item runs, as FR-312 and FR-1015 refuse a bound stated twice; no run depends on which of the two bounds is larger. `certificate_check.max_rank` is accepted by `analyze` and `monitor` and carried with the caller's engine bounds; no item member states it.
 
 `analyze` SHALL accept these source, package, normalization, admission,
 observation, identity, I2-read and accounting settings:
@@ -376,10 +376,7 @@ items: `emit.output_bytes`, `expansion.max_candidates`, `simulation.max_steps`,
 all ten `model_check.*` settings, all twelve `exact_prob.*` settings, all four
 `statistical.*` settings, all five `zone_check.*` settings,
 `analysis.retained_bytes`, `schedule.max_demand_points`, `hybrid.max_solver_steps`,
-`hybrid.max_solver_time`, `smt_encoding.max_constants`,
-`smt_encoding.max_applications`, `smt_encoding.max_monitor_atoms`,
-`smt_encoding.max_monitor_states`, `smt_encoding.max_candidates`,
-`smt_encoding.max_script_bytes`,
+`hybrid.max_solver_time`,
 `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes`,
 `certificate_check.max_working_bytes` and `certificate_check.max_rank` when
@@ -388,7 +385,7 @@ the corresponding analysis items are selected. Analyze does not consume
 `evaluation.live_occurrences`, `monitor.*`, `temporal_evidence.*` or
 `plan_search.*`.
 
-`smt.max_solver_steps` and `smt.max_solver_time` are not accepted by `analyze` or `monitor` and are refused as unavailable settings, because no engine reads a caller's bound for them. Accepting them, as an `analyze` and `monitor` caller limit when SMT items are selected, remains required and is pending an SMT consumer (QSL-2946); they stay accepted by the settings operation (FR-255-AC-14). FR-255-AC-24 enumerates the accepted settings and so excludes them until then.
+`smt.max_solver_steps`, `smt.max_solver_time` and the six `smt_encoding.*` settings are not accepted by `analyze` or `monitor` and are refused as unavailable settings, because neither operation encodes an SMT query or runs a solver, so nothing would read a caller's bound. Accepting them, as `analyze` and `monitor` caller limits when SMT items are selected, remains required and is pending an SMT consumer; they stay accepted by the settings operation (FR-255-AC-14). FR-255-AC-24 enumerates the accepted settings and so excludes them until then.
 
 `monitor` SHALL accept the source, package, admission and evidence settings
 it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnostics`,
@@ -419,8 +416,7 @@ a target they bound plan preparation. If `items` requests provider-routed analys
 monitor also accepts all ten `model_check.*`, all twelve `exact_prob.*`, all
 four `statistical.*`, all five `zone_check.*`, `analysis.retained_bytes`,
 `schedule.max_demand_points`,
-`hybrid.max_solver_steps`, `hybrid.max_solver_time`, all six
-`smt_encoding.*`,
+`hybrid.max_solver_steps`, `hybrid.max_solver_time`,
 `expansion.max_candidates`, `simulation.max_steps`, and the four applicable
 certificate-check settings `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes`,
@@ -491,7 +487,10 @@ item runs.
 `temporal_evidence.result_bytes`, and `temporal_evidence.member_bytes`. The
 ten `model_check.*` settings are the ten rows in the engine table. For every
 accepted setting, the implementation SHALL map the name to exactly that
-bound and preserve all omitted bounds at their operation defaults.
+bound and preserve all omitted bounds at their operation defaults. The
+listing of the settings `analyze` and `monitor` accept names every one of
+them, `expansion.max_candidates` included, at its published default until
+the caller sets it.
 
 The operation lists' grouped names expand to these exact `--limit` spellings:
 
@@ -859,6 +858,7 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-46 | A package of 1,011 declaration records run with `model.declaration_records` 1,010 refuses a denied charge with `actual` 1011 and `next_charge` 1011, not 2021; a 1,000-link chain normalized with `model.derivation_facts` 1,504,501 refuses with `actual` 1504502; a cumulative counter reports its prior usage plus the denied amount (usage 8 and amount 3 give 11). | Test |
 | FR-255-AC-47 | A protocol system whose replay retained bytes are bounded to 1 (`bound_replay_retained`), checked directly by `check_protocol_initial`, stops at its first closure path with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}` and stores none; a protocol system nobody bounded takes `model_check.max_transitions` 100000000 and `analysis.retained_bytes` 4294967296 for its replay, and the value-check `evaluate` and `replay` of one assignment take `max_cases` 1048576; a value evaluation that passes its case budget returns `CaseLimit`, which the backend-agreement recheck refuses as `resource_exhausted` naming `value_check.max_cases`. The `analysis.retained_bytes` allowance of one refinement item is one allowance for its check and for the replay of its counterexample (`replay_refinement_trace_retained` charges the item's allowance, not a fresh one): bounded one byte under what the two retain together, the check holds and the replay's closure stops at that bound. The assumption-witness replay charges its roots and each closure path it queues, by the formula of the step check's closure paths, and counts every successor an expansion yields against `max_transitions`; with a non-empty internal initial closure, an allowance of the root's bytes stops it at the first successor with `LimitReached{limit: retained_bytes, value: <that allowance>}`. | Test |
 | FR-255-AC-48 | `cargo xtask limit-literals` exits nonzero, listing the file, the kind and the counts, when a production file holds more findings of a kind than its row of `xtask/limit-literals.allow` allows, or fewer; and exits zero over the workspace at the allowlist. The failure prints each failing key's sites as `path:line: kind` and says to bound the site with the budget or to name an exception with a reason and ticket for review; it does not invite adding a row. Every row's reason names a ticket, and a baseline row (`baseline N at QSL-3573`) raised above N fails unless its reason names a ticket other than QSL-3573. | Test |
+| FR-255-AC-49 | `analyze`'s caller limits, and `monitor`'s beside routed items, accept the ten `model_check.*` settings, `hybrid.max_solver_steps`, `hybrid.max_solver_time`, `certificate_check.max_certificate_edges`, `certificate_check.max_certificate_bytes` and `certificate_check.max_working_bytes`, refuse the six `smt_encoding.*` settings as unavailable, and list `expansion.max_candidates` among the accepted settings. Each accepted bound reaches the item that reads it: a `temporal-satisfaction` item over a model runs under a caller's `model_check.max_states` 1 and stops naming that limit and setting; a hybrid item silent on `hybrid.limits` carries the caller's bounds; a certificate checker runs under the caller's edge and byte bounds, and a probability item's document under its byte and working-byte bounds. An item that states the same bound itself is refused `invalid-request` naming the item and the setting before any item runs; an item over a timed model that states `temporal.limits.max_states` states `zone_check.max_symbolic_states` and does not conflict with a caller's `model_check.max_states`. | Test (TC-721) |
 
 ## Status
 
