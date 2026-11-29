@@ -354,13 +354,6 @@ impl<'a> PackageHyperSubject<'a> {
             };
             return super::instance_records::undecided(cause, &method, budgets.witness_samples);
         }
-        let records: Vec<_> = reports.iter().map(|report| report.record.clone()).collect();
-        match reports
-            .into_iter()
-            .nth(super::instance_records::decisive(&records))
-        {
-            Some(report) => EngineReport::StateGraph(Box::new(report)),
-            None => EngineReport::Refused(Refusal::Failed(BROKEN)),
-        }
+        super::instance_records::single_existential_item(reports)
     }
 }

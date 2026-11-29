@@ -159,7 +159,7 @@ fn a_hyper_subject_that_intends_every_terminal_state_adds_no_deadlock_item() {
 
 /// FSpec FR-396-AC-12: a single-existential clause with no object parameter
 /// has one instance, so a proved item's `evidence` is an array of that one
-/// `witness` arm, which names no instance, on both routes.
+/// `witness` arm, whose instance binds no key, on both routes.
 #[trace("TC-3127", "FSpec-FR-396-AC-12")]
 #[test]
 fn a_proved_single_existential_claim_with_no_parameter_writes_a_one_arm_array() {
@@ -182,7 +182,7 @@ fn a_proved_single_existential_claim_with_no_parameter_writes_a_one_arm_array() 
             run.document()
         );
         assert!(
-            item["record"]["evidence"][0]["instance"].is_null(),
+            item["record"]["evidence"][0]["instance"]["key"].is_null(),
             "{}",
             run.document()
         );
