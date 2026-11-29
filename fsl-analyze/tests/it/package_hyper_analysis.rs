@@ -157,6 +157,38 @@ fn a_hyper_subject_that_intends_every_terminal_state_adds_no_deadlock_item() {
     }
 }
 
+/// FSpec FR-396-AC-12: a single-existential clause with no object parameter
+/// has one instance, so a proved item's `evidence` is an array of that one
+/// `witness` arm, which names no instance, on both routes.
+#[trace("TC-3127", "FSpec-FR-396-AC-12")]
+#[test]
+fn a_proved_single_existential_claim_with_no_parameter_writes_a_one_arm_array() {
+    let body = "hyper CanStay using t0 over behaviours \
+        exists trace b of M { always holds(true) }";
+    let (source, package) = on_both_routes(
+        "package-hyper-single-existential-no-parameter",
+        body,
+        json!([{"claim": "CanStay"}]),
+    );
+    for run in [source, package] {
+        let item = run.item(0);
+        assert_eq!(item["record"]["result"], "proved", "{}", run.document());
+        let arms = item["record"]["evidence"].as_array();
+        assert_eq!(arms.map(Vec::len), Some(1), "{}", run.document());
+        assert_eq!(
+            item["record"]["evidence"][0]["arm"],
+            "witness",
+            "{}",
+            run.document()
+        );
+        assert!(
+            item["record"]["evidence"][0]["instance"].is_null(),
+            "{}",
+            run.document()
+        );
+    }
+}
+
 /// FR-940-AC-17 and FR-181-AC-10: a package-selected HP-5 claim with an
 /// object parameter is unsupported, while the source route retains its result.
 #[trace("TC-3219", "FR-940-AC-17", "FR-181-AC-10")]
