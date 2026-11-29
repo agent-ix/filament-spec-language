@@ -379,7 +379,7 @@ fn check_patch_paths(
     Ok(())
 }
 
-#[implements("NFR-017-AC-3")]
+#[implements("NFR-017-AC-2", "NFR-017-AC-3")]
 fn run_examples(clone: &Path, home: &Path, target: &Path) -> Result<String, String> {
     let temp = clone
         .parent()
@@ -804,5 +804,49 @@ mod tests {
             result.stdout
         );
         assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1398", "NFR-017-AC-2")]
+    fn run_examples_checks_documented_commands_and_artifacts() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("workspace root");
+        let clone = root.path().join("clone");
+        std::os::unix::fs::symlink(repository, &clone).expect("clean source snapshot");
+        let home = root.path().join("cargo-home");
+        let target = root.path().join("target");
+        std::fs::create_dir(&home).expect("empty Cargo home");
+        std::fs::create_dir(&target).expect("empty Cargo target");
+
+        let report = run_examples(&clone, &home, &target).expect("documented examples pass");
+
+        assert!(
+            report.contains("passed (fixtures, requests, emitted package"),
+            "{report}"
+        );
+        assert!(report.contains("admitted by the FSL I2 reader"), "{report}");
+        assert!(
+            report.contains("walkthrough run exit codes 0, 10, 20, 22, 10"),
+            "{report}"
+        );
+        let config = root.path().join("config-version");
+        for case in [
+            "healthy-parent",
+            "violating-parent",
+            "dangling-parent",
+            "incomplete-population",
+            "cycle",
+        ] {
+            assert!(config.join(case).is_dir(), "missing documented case {case}");
+        }
+        for output in ["run.json", "compile.json"] {
+            assert!(
+                config.join("healthy-parent").join(output).is_file(),
+                "requests.sh did not write {output}"
+            );
+        }
+        assert!(root.path().join("package.json").is_file());
     }
 }
