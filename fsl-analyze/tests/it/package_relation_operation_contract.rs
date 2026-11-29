@@ -16,8 +16,18 @@ const BOUND_RELATION: &str = "abstraction A using v {\n\
     operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
 }\n";
 
+const INTEGER_PARAMETER_BOUND_RELATION: &str = "abstraction A using v {\n\
+    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
+    population Config::config_history to \"store::history\";\n\
+    operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" (delta to \"delta\");\n\
+}\n";
+
 const RELATION: &str = "relation Det using t over (x: Config::ConfigVersion::attemptUpdate, y: Config::ConfigVersion::attemptUpdate) {\n\
     pre(x.self.versionNumber) = pre(y.self.versionNumber) implies x.self.versionNumber = y.self.versionNumber\n\
+}\n";
+
+const INTEGER_PARAMETER_RELATION: &str = "relation Det using t over (x: Config::ConfigVersion::attemptUpdate, y: Config::ConfigVersion::attemptUpdate) {\n\
+    x.delta = y.delta and pre(x.self.versionNumber) = pre(y.self.versionNumber) implies x.self.versionNumber = y.self.versionNumber\n\
 }\n";
 
 fn config_snapshot(value: i64) -> Vec<u8> {
@@ -59,6 +69,55 @@ fn relation_request_with_binding(ws: &Workspace, bound: bool) -> std::path::Path
         ws,
         &unit,
         &config_version().document(),
+        &[config_snapshot(0)],
+        json!({"items": [
+            {"claim": "Det", "kind": "temporal-satisfaction"},
+            {"claim": "Det", "kind": "operation-contract"},
+        ]}),
+    )
+}
+
+fn relation_request_with_unbounded_integer_parameter(ws: &Workspace) -> std::path::PathBuf {
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile m = \"filament.model.complete/v1\";\n\
+         profile t = \"filament.temporal.infinite-trace/v1\";\n\
+         model Config = \"test/config\";\n\
+         {CONFIG_CONTRACT}{INTEGER_PARAMETER_BOUND_RELATION}{INTEGER_PARAMETER_RELATION}"
+    );
+    let mut model: Value =
+        serde_json::from_slice(&config_version().document()).expect("the model document is JSON");
+    let operation = model["types"]
+        .as_array_mut()
+        .expect("model types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == "ix://test/config/ConfigVersion")
+        .expect("ConfigVersion type")["operations"]
+        .as_array_mut()
+        .expect("ConfigVersion operations")
+        .iter_mut()
+        .find(|operation| operation["name"] == "attemptUpdate")
+        .expect("attemptUpdate operation");
+    let parameter_identity = "ix://test/config/ConfigVersion/attemptUpdate/delta";
+    operation["params"] = json!([{
+        "identity": parameter_identity,
+        "name": "delta",
+        "typeRef": "ix://filament/native/Integer",
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"generated": {
+            "generatorIdentity": parameter_identity,
+            "generatorVersion": "1.0.0",
+            "inputIdentities": [parameter_identity]
+        }}
+    }]);
+    request_over(
+        ws,
+        &unit,
+        &serde_json::to_vec(&model).expect("the parameterized model encodes"),
         &[config_snapshot(0)],
         json!({"items": [
             {"claim": "Det", "kind": "temporal-satisfaction"},
@@ -191,6 +250,58 @@ fn generated_relation_operation_contract_is_equal_from_package_forms() {
         package.stdout, source.stdout,
         "the full package result matches"
     );
+}
+
+/// An unbounded Integer operation parameter makes the relation's generated
+/// operation-contract item require a bound on both routes.
+#[trace("FR-940-AC-53", "FSpec-FR-397-AC-4", "FSpec-FR-485-AC-8")]
+#[test]
+fn relation_operation_contract_parameter_extent_matches_package_route() {
+    let ws = Workspace::new("relation-operation-contract-unbounded-parameter");
+    let path = relation_request_with_unbounded_integer_parameter(&ws);
+    let source = analyze(&path);
+    let source_contract = source.item(1);
+    assert_eq!(
+        source_contract["request"]["extent"]["classification"], "unbounded",
+        "the source extent includes the operation's unconstrained Integer parameter: {}",
+        source.document()
+    );
+    assert_eq!(label(source_contract), "unsupported", "{}", source.document());
+    assert_eq!(
+        source_contract["record"]["diagnostic"]["cause"], "requires-bound",
+        "the source route refuses unbounded relation operation work: {}",
+        source.document()
+    );
+
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the source request is written"))
+            .expect("the source request is JSON");
+    let (members, _) = package_selection(&ws, &request["request"]);
+    std::fs::remove_file(ws.path("program.fsl")).expect("the source file is removed");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("the handoff sources are removed");
+    let package = analyze(
+        &ws.write(
+            "package-analyze.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    let package_contract = package.item(1);
+    assert_eq!(
+        package_contract["request"]["extent"]["classification"],
+        source_contract["request"]["extent"]["classification"],
+        "package extent matches source: {}",
+        package.document()
+    );
+    assert_eq!(
+        package_contract["record"], source_contract["record"],
+        "package operation-contract result matches source; package: {}",
+        package.document()
+    );
+    assert_eq!(package.exit, source.exit);
+    assert_eq!(package.stdout, source.stdout);
 }
 
 /// An unbound execution has no generated operation-contract obligation on either route.
