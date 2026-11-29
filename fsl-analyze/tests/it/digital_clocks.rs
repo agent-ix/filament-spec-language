@@ -2403,10 +2403,7 @@ fn over_claim_builds_one_root_per_population_instance() {
         if let Err(ProductRefusal::NotMarkov(cause)) = &built {
             panic!(
                 "NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
-                cause.transition,
-                cause.drawn_transition,
-                cause.random,
-                cause.post_states,
+                cause.transition, cause.drawn_transition, cause.random, cause.post_states,
             );
         }
         panic!("expected a product, got a refusal");
