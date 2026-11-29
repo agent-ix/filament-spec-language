@@ -1819,6 +1819,10 @@ fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<(
         }
         return Ok(());
     }
+    if path.starts_with("xtask/tests/fixtures/") {
+        add_all_library_tests(recipe, "xtask");
+        return Ok(());
+    }
     if path.starts_with("xtask/tests/") {
         return plan_test_path(workspace_root, path, recipe);
     }
@@ -4317,6 +4321,24 @@ mod tests {
             selector.command(false).join(" "),
             "test --locked -p xtask --test qualification_adapters -- --test-threads=2"
         );
+    }
+
+    #[test]
+    #[trace("NFR-142-AC-12")]
+    fn xtask_fixture_changes_select_library_tests_without_parsing_fixtures_as_rust() {
+        for path in [
+            "xtask/tests/fixtures/backend-agreement-native-refuted.json",
+            "xtask/tests/fixtures/ci_conformance_cargo_double.rs",
+        ] {
+            let recipe = plan(workspace_root(), &[path]);
+
+            assert!(
+                recipe.selectors.iter().any(|selector| {
+                    selector.package == "xtask" && selector.target == TestTarget::Library
+                }),
+                "the xtask library tests consume this fixture: {path}"
+            );
+        }
     }
 
     #[test]
