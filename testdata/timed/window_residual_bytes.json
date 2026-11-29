@@ -26,12 +26,13 @@
     {"name": "byte order, not numeric order: 10 before 9", "formula": "BIG", "model_classes": [], "input": ["and", ["eventually", "1", "9", "0"], ["eventually", "1", "10", "0"]], "bytes": "[\"and\",[\"eventually\",\"1\",\"10\",\"0\"],[\"eventually\",\"1\",\"9\",\"0\"]]", "model_classes_after": []},
     {"name": "interleaved classes: obligation class 1 below a model class 2 (FND-010)", "formula": "AE", "model_classes": [2], "input": ["eventually", "1", "0", "1"], "bytes": "[\"eventually\",\"1\",\"0\",\"1\"]", "model_classes_after": [2]},
     {"name": "interleaved classes: obligation class 2 between model classes 1 and 3 (FND-010)", "formula": "AE", "model_classes": [1, 3], "input": ["and", ["always", "0", "1", "2"], ["eventually", "1", "1", "2"]], "bytes": "[\"and\",[\"always\",\"0\",\"1\",\"2\"],[\"eventually\",\"1\",\"1\",\"2\"]]", "model_classes_after": [1, 3]},
-    {"name": "a class gap left by a dropped obligation is compacted over model and obligation clocks together", "formula": "AE", "model_classes": [3], "input": ["and", ["accept"], ["eventually", "1", "0", "1"]], "bytes": "[\"eventually\",\"1\",\"0\",\"1\"]", "model_classes_after": [2]},
+    {"name": "a class gap already in the input (model 3, obligation 1) is compacted over model and obligation clocks together", "formula": "AE", "model_classes": [3], "input": ["and", ["accept"], ["eventually", "1", "0", "1"]], "bytes": "[\"eventually\",\"1\",\"0\",\"1\"]", "model_classes_after": [2]},
     {"name": "release", "formula": "NU", "model_classes": [], "input": ["release", "0", "1", "0"], "bytes": "[\"release\",\"0\",\"1\",\"0\"]", "model_classes_after": []}
   ],
   "refuse": [
     {"name": "unsorted operands", "formula": "AE", "model_classes": [], "wire": "[\"and\",[\"eventually\",\"1\",\"0\",\"0\"],[\"always\",\"0\",\"0\",\"0\"]]", "reason": "order"},
     {"name": "duplicate operands", "formula": "AE", "model_classes": [], "wire": "[\"and\",[\"eventually\",\"1\",\"0\",\"0\"],[\"eventually\",\"1\",\"0\",\"0\"]]", "reason": "order"},
+    {"name": "numeric order is not byte order: 9 before 10 is out of order", "formula": "BIG", "model_classes": [], "wire": "[\"and\",[\"eventually\",\"1\",\"9\",\"0\"],[\"eventually\",\"1\",\"10\",\"0\"]]", "reason": "order"},
     {"name": "a constant inside a connective", "formula": "AE", "model_classes": [], "wire": "[\"and\",[\"accept\"],[\"eventually\",\"1\",\"0\",\"0\"]]", "reason": "constant operand"},
     {"name": "a one-operand connective", "formula": "AE", "model_classes": [], "wire": "[\"or\",[\"always\",\"0\",\"0\",\"0\"]]", "reason": "arity"},
     {"name": "an empty connective", "formula": "AE", "model_classes": [], "wire": "[\"and\"]", "reason": "arity"},

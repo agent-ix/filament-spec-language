@@ -242,6 +242,18 @@
       "derivation": "Atom 0 carries a clock atom, so it has no tail truth and nothing folds; it is false at every tail position. L_0: idle-ready i0, idle-delayed o0.1, i1, o1.1, i2 and the idle-delayed reject: 6 keys. L_1: each stutter at a pending idle-delayed state reads atom 0 false and leaves the obligation: idle-ready o0.1, i1, o1.1, i2, 4 new keys, whose delays reach only L_0 keys. L_2 is empty, as L_1 holds no idle-delayed state: stop (b), the maximum's other value 0, count 6 + 4 = 10."
     },
     {
+      "name": "outside F, the limit equal to the count",
+      "formula": {"op": "eventually", "interval": [0, 2], "body": {"atom": 0}},
+      "model": [],
+      "letter": [false],
+      "clocked": [0],
+      "residual": "[\"eventually\",\"0\",\"0\",\"0\"]",
+      "optimization": "maximum",
+      "limit": 10,
+      "expect": {"value": 0, "layer": 1, "stop": "b", "count": 10},
+      "derivation": "The same search counts 10 keys, which does not exceed a limit of 10 (item 6 stops only when the count exceeds it), so (b) decides as above: value 0, count 10. With the limit 9 beside it, this pins the boundary as AC-19 does with N-1 and N."
+    },
+    {
       "name": "outside F, stopped by the limit",
       "formula": {"op": "eventually", "interval": [0, 2], "body": {"atom": 0}},
       "model": [],
