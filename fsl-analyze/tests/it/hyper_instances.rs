@@ -1189,14 +1189,14 @@ fn a_two_parameter_hp5_item_reports_its_refuting_tuple() {
     assert_eq!(
         item["counterexample"]["instance"],
         json!([
-            {"parameter": "v", "key": thing_reference("k", "Lamp")},
-            {"parameter": "w", "key": thing_reference("l", "Lamp")},
+            {"parameter": "v", "key": thing_reference("l", "Lamp")},
+            {"parameter": "w", "key": thing_reference("k", "Lamp")},
         ]),
         "{text}"
     );
     assert_eq!(
         counterexample_keys(&item),
-        keys(&[("v", "k"), ("w", "l")]),
+        keys(&[("v", "l"), ("w", "k")]),
         "{text}"
     );
 }
