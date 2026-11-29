@@ -347,6 +347,8 @@ impl TimedSystem<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use ix_trace_rs::trace;
+
     use super::*;
 
     fn ms(value: i64) -> Rational {
@@ -381,6 +383,7 @@ mod tests {
     /// FR-230 "Clock constraints and guards" over a stutter position: at
     /// `x = 1 ms`, `x >= 2 ms` holds after `[1 ms, inf)`, `x > 1 ms` after
     /// every delay, and `x <= 1/2 ms` after none.
+    #[trace("TC-709")]
     #[test]
     fn a_clock_constraint_holds_after_the_delays_its_bound_cuts() {
         let at = ClockValuation::new(vec![ms(1)]);
@@ -413,6 +416,7 @@ mod tests {
     }
 
     /// Two parts that touch are one interval; two that do not stay two.
+    #[trace("TC-709")]
     #[test]
     fn the_parts_of_a_clock_predicate_are_one_union() {
         let at = ClockValuation::new(vec![ms(0)]);
@@ -441,6 +445,7 @@ mod tests {
     /// its delays `(0, 3 ms]`: `x > 1 ms` is true on all of them, `x >= 2 ms`
     /// only from 1 ms, and `x <= 1/2 ms` on none. The open end at 0 keeps the
     /// tail's first position out: `x > 1 ms` is false there and true after.
+    #[trace("TC-709")]
     #[test]
     fn a_clock_predicate_is_constant_on_a_tail_only_where_no_bound_cuts_it() {
         let at = ClockValuation::new(vec![ms(1)]);
@@ -468,6 +473,7 @@ mod tests {
     }
 
     /// A predicate over the discrete state holds after every delay or none.
+    #[trace("TC-709")]
     #[test]
     fn a_discrete_reading_is_constant_at_every_delay() {
         let at = ClockValuation::new(vec![ms(1)]);

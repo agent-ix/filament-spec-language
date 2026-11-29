@@ -14,11 +14,11 @@
 
 use filament_exact::{Cancel, Integer, ObjectReference, Rational, ValueType};
 use fsl_eval::simulation::model::{
-    PlaceConstraint, PredicateReading, TimedReading, TimedSample, TimedState, TimedSystem,
-    WindowStart, sample_timed_from,
+    sample_timed_from, PlaceConstraint, PredicateReading, TimedReading, TimedSample, TimedState,
+    TimedSystem, WindowStart,
 };
 use fsl_eval::simulation::{
-    ChoicePoint, SampleEnd, SampledDisagreement, TimedRecord, TimedReplay, replay_timed_record,
+    replay_timed_record, ChoicePoint, SampleEnd, SampledDisagreement, TimedRecord, TimedReplay,
 };
 use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::check::{
@@ -34,7 +34,7 @@ use crate::timed_world::{self, DENSE};
 /// 1 ms; the clock `x` is never reset, so it equals the model time. Over the
 /// sampled run the only stamps are the initial state at 0 ms, the post-state
 /// of `go` at 1 ms and the idle tail from 1 ms on.
-fn body(claims: &str) -> String {
+pub(super) fn body(claims: &str) -> String {
     format!(
         "{DENSE}pre Go using v on M::Call::go {{ self.phase = 0 }}\n\
          post Went using v on M::Call::go {{ self.phase = 1 }}\n\
@@ -44,7 +44,7 @@ fn body(claims: &str) -> String {
     )
 }
 
-fn document() -> Vec<u8> {
+pub(super) fn document() -> Vec<u8> {
     timed_world::document(&["x"], &[("go", &["phase"])])
 }
 
@@ -197,36 +197,41 @@ fn a_clock_reading_claim_never_reaches_the_sampler() {
 /// FR-230 "Clock constraints and guards": a clock in a measure's threshold
 /// is no predicate or guard, and no atomic clock constraint: it is read as a
 /// value the measure is compared with, so it refuses
-/// `invalid_timed_model`/`clock-read-outside-constraint` at the read `c.x`.
+/// `invalid_timed_model`/`clock-read-outside-constraint` at the read, through
+/// the `over` binder (`c.x`) and through the `on each` binder (`k.x`) alike.
 #[trace("TC-709")]
 #[test]
 fn a_clock_in_a_threshold_is_read_outside_a_constraint() {
-    let claim = claim_on(
-        "on origin",
-        "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.phase = 1) \
-         within 2 ms <= c.x]",
-    );
-    let body = body(&claim);
-    let refusals = timed_world::refusals(&document(), PROFILES, &body);
-    let [refusal] = refusals.as_slice() else {
-        panic!("one refusal: {refusals:?}");
-    };
-    assert_eq!(
-        (refusal.cause.code(), refusal.cause.cause()),
-        (
-            fsl_foundation::diagnostic::Code::InvalidTimedModel,
-            Some("clock-read-outside-constraint")
-        ),
-        "{refusal:?}"
-    );
-    let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
-        panic!("a timed-model refusal: {refusal:?}");
-    };
-    let TemporalCause::ClockReadOutsideConstraint { span } = cause.as_ref() else {
-        panic!("a read outside a constraint: {cause:?}");
-    };
-    let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &body);
-    assert_eq!(&unit[span.start..span.end], "c.x");
+    for (on, binder) in [("on origin", "c"), ("on each (k: M::Call)", "k")] {
+        let claim = claim_on(
+            on,
+            &format!(
+                "probability >= 0.5 [elapsed from holds({binder}.phase = 0) \
+                 until holds({binder}.phase = 1) within 2 ms <= {binder}.x]"
+            ),
+        );
+        let body = body(&claim);
+        let refusals = timed_world::refusals(&document(), PROFILES, &body);
+        let [refusal] = refusals.as_slice() else {
+            panic!("{on}: one refusal: {refusals:?}");
+        };
+        assert_eq!(
+            (refusal.cause.code(), refusal.cause.cause()),
+            (
+                fsl_foundation::diagnostic::Code::InvalidTimedModel,
+                Some("clock-read-outside-constraint")
+            ),
+            "{on}: {refusal:?}"
+        );
+        let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
+            panic!("{on}: a timed-model refusal: {refusal:?}");
+        };
+        let TemporalCause::ClockReadOutsideConstraint { span } = cause.as_ref() else {
+            panic!("{on}: a read outside a constraint: {cause:?}");
+        };
+        let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &body);
+        assert_eq!(&unit[span.start..span.end], format!("{binder}.x"), "{on}");
+    }
 }
 
 /// FR-254-AC-13: the `on each` claim whose `when` guard reads `k.x` is

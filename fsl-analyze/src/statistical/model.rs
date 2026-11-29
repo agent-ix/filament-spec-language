@@ -67,7 +67,7 @@ use crate::model_check::admit;
 use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
 
-mod idle_clock;
+pub(crate) mod idle_clock;
 mod window;
 
 use window::{ReplayHalt, Replayed};

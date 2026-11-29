@@ -177,7 +177,15 @@ impl ClaimClockPart {
 #[derive(Debug)]
 enum PredicateBody {
     Source(CheckedBody),
-    Package { claim: OccurrenceKey, node: NodeKey },
+    Package {
+        claim: OccurrenceKey,
+        node: NodeKey,
+    },
+    /// A clock-reading predicate, read only through its clock parts. Only
+    /// test support builds one until a claim predicate that reads a clock
+    /// has a package form.
+    #[cfg(feature = "test-support")]
+    Clocked,
 }
 
 impl CheckedPredicate {
@@ -186,6 +194,8 @@ impl CheckedPredicate {
         match &self.body {
             PredicateBody::Source(body) => Some(body.root()),
             PredicateBody::Package { .. } => None,
+            #[cfg(feature = "test-support")]
+            PredicateBody::Clocked => None,
         }
     }
 
@@ -194,6 +204,8 @@ impl CheckedPredicate {
         match &self.body {
             PredicateBody::Package { node, .. } => Some(node),
             PredicateBody::Source(_) => None,
+            #[cfg(feature = "test-support")]
+            PredicateBody::Clocked => None,
         }
     }
 
@@ -202,6 +214,8 @@ impl CheckedPredicate {
         match &self.body {
             PredicateBody::Package { claim, .. } => Some(claim),
             PredicateBody::Source(_) => None,
+            #[cfg(feature = "test-support")]
+            PredicateBody::Clocked => None,
         }
     }
 
@@ -234,6 +248,106 @@ impl CheckedPredicate {
         self.normal_form
             .clone()
             .ok_or_else(|| broken("a-package-predicate-has-no-source-normal-form"))
+    }
+}
+
+/// Test support for the sampled route's clock-reading readers (FSpec FR-420
+/// "Windows on an idle tail"), which no checked claim reaches until a claim
+/// predicate that reads a clock has a package form: copies of checked
+/// claims, and clock-reading predicates built from checked data predicates
+/// and FR-230 clock constraints. No production route builds one.
+#[cfg(feature = "test-support")]
+impl CheckedPredicate {
+    /// A copy of a source-checked predicate; `None` for a package or a
+    /// clock-reading one.
+    pub fn copied(&self) -> Option<Self> {
+        let PredicateBody::Source(body) = &self.body else {
+            return None;
+        };
+        Some(Self {
+            body: PredicateBody::Source(body.clone()),
+            slots: self.slots,
+            slot_names: self.slot_names.clone(),
+            normal_form: self.normal_form.clone(),
+            clock: None,
+        })
+    }
+
+    /// The clock-reading predicate whose convex parts are `parts`, each a
+    /// data predicate over the claim's `over` parameter (`None` for `true`)
+    /// and atomic clock constraints over the `over` object's clocks.
+    pub fn clocked(
+        slots: usize,
+        parts: Vec<(
+            Option<CheckedPredicate>,
+            Vec<super::super::timed_model::ClockConstraint>,
+        )>,
+    ) -> Self {
+        Self {
+            body: PredicateBody::Clocked,
+            slots,
+            slot_names: Vec::new(),
+            normal_form: None,
+            clock: Some(
+                parts
+                    .into_iter()
+                    .map(|(data, clocks)| ClaimClockPart {
+                        data: data.map(Box::new),
+                        clocks,
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl CheckedTemporalFormula {
+    /// The formula with the `holds` atom at each arena index of `conditions`
+    /// read by that predicate, every other atom by its own.
+    pub fn with_conditions(&self, mut conditions: BTreeMap<usize, CheckedPredicate>) -> Self {
+        let conditions = self
+            .conditions
+            .iter()
+            .filter_map(|(node, own)| {
+                Some((*node, conditions.remove(node).or_else(|| own.copied())?))
+            })
+            .collect();
+        Self {
+            formula: self.formula.clone(),
+            conditions,
+            normal_form: self.normal_form.clone(),
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl CheckedProbabilisticClaim {
+    /// The `on origin` claim with `form` in place of its own; `None` for an
+    /// `on each` claim.
+    pub fn with_form(&self, form: ProbForm) -> Option<Self> {
+        let ClaimActivation::Origin = self.activation else {
+            return None;
+        };
+        Some(Self {
+            name: self.name.clone(),
+            span: self.span,
+            subject: self.subject.clone(),
+            profile: self.profile.clone(),
+            scheduler: self.scheduler.clone(),
+            fairness: self.fairness.clone(),
+            fairness_declaring: self.fairness_declaring.clone(),
+            activation: ClaimActivation::Origin,
+            form,
+            confidence: self.confidence.clone(),
+            over: self.over.clone(),
+            normal_form: self.normal_form.clone(),
+            declared: self.declared,
+            content: self.content.clone(),
+            occurrence: self.occurrence.clone(),
+            time_unit: self.time_unit.clone(),
+            statement: self.statement.clone(),
+        })
     }
 }
 
@@ -1382,20 +1496,26 @@ impl Pass<'_, '_> {
             });
         // FR-230 "Clock constraints and guards": a threshold is a value the
         // measure is compared with, never an atomic clock constraint, so a
-        // clock read there is a read outside a constraint.
+        // clock read there, through any binder a predicate reads one by, is
+        // a read outside a constraint.
         predicate.or_else(|| {
             thresholds.iter().find_map(|threshold| {
-                let span = binders.iter().find_map(|(binder, object)| {
+                let read = |binder: Option<&str>, object: &EffectiveId| {
                     super::super::timed_model::first_clock_read_of_binder(
                         threshold,
-                        Some(binder),
+                        binder,
                         model,
                         self.input.models,
                         self.input.clock_reading,
                         self.input.scope,
                         object,
                     )
-                })?;
+                };
+                let span = binders
+                    .iter()
+                    .chain(guard_binder.as_ref())
+                    .find_map(|(binder, object)| read(Some(binder), object))
+                    .or_else(|| read(None, population.as_ref()?))?;
                 Some(SemanticCheckRefusal {
                     location: claim.location(threshold).ok()?,
                     cause: Box::new(CheckCause::Temporal(Box::new(

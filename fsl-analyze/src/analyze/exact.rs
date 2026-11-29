@@ -51,7 +51,7 @@ use num_bigint::BigInt;
 
 use region_walk::initial_walk;
 
-use super::items::{BROKEN, InstanceStop, NOT_YET, admission, instance_stop};
+use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{

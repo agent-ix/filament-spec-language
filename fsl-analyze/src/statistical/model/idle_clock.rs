@@ -44,7 +44,7 @@ pub(super) fn settled_over(judge: &MeasureJudge, activated: Sample) -> Option<Sa
 /// Which way a formula's truth can move as positions are appended to a
 /// trace whose earlier positions are unchanged.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Monotone {
+pub enum Monotone {
     /// Every temporal operator is a bounded `eventually`, under `and` and
     /// `or` only: a later position can only add a witness, so a formula
     /// that holds keeps holding.
@@ -57,7 +57,7 @@ pub(super) enum Monotone {
 
 /// The direction `formula`'s truth moves in as positions are appended, or
 /// `None` where it can move both ways, or holds no temporal operator.
-pub(super) fn monotone(formula: &CheckedFormula) -> Option<Monotone> {
+pub fn monotone(formula: &CheckedFormula) -> Option<Monotone> {
     direction(formula, formula.root()).ok().flatten()
 }
 
@@ -106,6 +106,8 @@ fn direction(formula: &CheckedFormula, id: FormulaNodeId) -> Result<Option<Monot
 
 #[cfg(test)]
 mod tests {
+    use ix_trace_rs::trace;
+
     use fsl_semantics::check::Bound;
 
     use super::*;
@@ -134,6 +136,7 @@ mod tests {
     /// FR-254-AC-11's quantile on `Wake`: `x >= 2 ms` can start the window
     /// on the tail and `phase = 0` is false there. The empty completion is
     /// not counted; an activated one is counted and censored. They differ.
+    #[trace("TC-709")]
     #[test]
     fn a_quantile_activated_on_the_tail_is_not_stochastic() {
         let judge = quantile();
@@ -151,6 +154,7 @@ mod tests {
     /// 2 ms) until holds(c.phase = 0) within 2 ms <= 1 ms]`: a comparison
     /// that never activates counts against a `>=` bound, false, and the
     /// censored completion is false too, so every sample reads false.
+    #[trace("TC-709")]
     #[test]
     fn an_unconditioned_comparison_activated_and_censored_reads_false_on_every_completion() {
         let judge = compare(Comparison::AtLeast);
@@ -164,6 +168,7 @@ mod tests {
     /// begins and `phase = 1` holds there, so an activated completion reads
     /// elapsed 0, true; the empty one reads false under `>=` and true under
     /// `<=`.
+    #[trace("TC-709")]
     #[test]
     fn an_activated_value_decides_only_where_it_matches_the_unactivated_side() {
         let at_least = compare(Comparison::AtLeast);
