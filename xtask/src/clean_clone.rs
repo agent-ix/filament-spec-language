@@ -55,9 +55,24 @@ pub fn run_at(repo: &std::ffi::OsStr, rev: &str, include_examples: bool) -> Outc
                 None,
             )?;
             require_success("git clone", &output)?;
+            let revision = format!("{rev}^{{commit}}");
             let output = command(
                 "git",
-                ["-C", clone_text.as_ref(), "checkout", "--detach", rev],
+                [
+                    "-C",
+                    clone_text.as_ref(),
+                    "rev-parse",
+                    "--verify",
+                    "--end-of-options",
+                    &revision,
+                ],
+                None,
+            )?;
+            let revision = require_success("git rev-parse", &output)?;
+            let revision = revision.trim();
+            let output = command(
+                "git",
+                ["-C", clone_text.as_ref(), "checkout", "--detach", revision],
                 None,
             )?;
             require_success("git checkout", &output)?;
@@ -240,6 +255,7 @@ fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
         .canonicalize()
         .map_err(|error| format!("cannot canonicalize clone: {error}"))?;
     let mut checked = 0usize;
+    let mut anonymously_checked = std::collections::BTreeSet::new();
     for package in packages {
         let name = package["name"]
             .as_str()
@@ -278,22 +294,24 @@ fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
                 "package {name} uses non-agent-ix git source {git_url}"
             ));
         }
-        let revision = source
-            .rsplit_once('#')
-            .map(|(_, revision)| revision)
-            .unwrap_or("unknown revision");
-        let output = Command::new("git")
-            .args(["-c", "credential.helper=", "ls-remote", git_url, "HEAD"])
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| format!("cannot check anonymous source {git_url}: {error}"))?;
-        if !output.status.success() || output.stdout.is_empty() {
-            return Err(format!(
-                "package {name} revision {revision} is not anonymously readable at {git_url}"
-            ));
+        if anonymously_checked.insert(git_url.to_owned()) {
+            let revision = source
+                .rsplit_once('#')
+                .map(|(_, revision)| revision)
+                .unwrap_or("unknown revision");
+            let output = Command::new("git")
+                .args(["-c", "credential.helper=", "ls-remote", git_url, "HEAD"])
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|error| format!("cannot check anonymous source {git_url}: {error}"))?;
+            if !output.status.success() || output.stdout.is_empty() {
+                return Err(format!(
+                    "package {name} revision {revision} is not anonymously readable at {git_url}"
+                ));
+            }
         }
         checked += 1;
     }
