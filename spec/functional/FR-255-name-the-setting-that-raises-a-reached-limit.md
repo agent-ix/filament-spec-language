@@ -493,6 +493,14 @@ ten `model_check.*` settings are the ten rows in the engine table. For every
 accepted setting, the implementation SHALL map the name to exactly that
 bound and preserve all omitted bounds at their operation defaults.
 
+`exact_prob.max_iterations` bounds EN-5's iterative sweeps and, in one meter
+shared by every grid refinement, the search for the refuting chain of an
+expected-elapsed claim (FR-922): one unit for each state the search visits,
+one for each delay it tries, one for each cell of the equation row a new state
+adds (the state's width), and one for each row its elimination rewrites. A
+search that reaches the bound where the claim is not already held settles
+`incomplete` naming the setting.
+
 The operation lists' grouped names expand to these exact `--limit` spellings:
 
 - The ten `model_check.*` names are `model_check.max_states`,

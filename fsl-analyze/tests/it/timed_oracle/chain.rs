@@ -9,12 +9,17 @@
 //! gives `98/25` ms, above 3.9 ms; `t = 3/2` gives 3 ms, below it.
 
 use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
+use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::TimedSystem;
+use fsl_foundation::RequestIndex;
 use fsl_replay::{
     check_timed_chain_refutation, write_probability_certificate, ChainRefusal,
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityObjective, TimedChain,
     TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
 };
+use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use ix_trace_rs::trace;
 
 use super::models::{self, every};
@@ -618,5 +623,57 @@ fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
     assert!(
         matches!(&answer.verdict, Verdict::Declined(text) if text == "incomplete:LimitReached"),
         "{answer:?}"
+    );
+}
+
+/// The supremum of the retry loop is 4 ms, not attained, so some scheduler's
+/// run is above 3.999 ms and `<= 3.999 ms` does not hold.
+#[trace("FR-922-AC-5", "FR-922-AC-6")]
+#[test]
+#[ignore = "region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
+fn row_h4_retry_loop_at_most_3_999_is_not_proved() {
+    let world = models::retry_loop(&claim("<= 3.999 ms"));
+    let answer = routes::exact(&world, "Late");
+    assert!(!proved(&answer.verdict), "{answer:?}");
+}
+
+/// A refuting-chain search stopped by `exact_prob.max_iterations` leaves
+/// `<= 3.9 ms` undecided: the record is `incomplete` naming that setting.
+#[trace("FR-922-AC-6")]
+#[test]
+#[ignore = "region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
+fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let mut limits = ExactProbLimits::default();
+    limits.max_iterations = 100;
+    let request = ProductRequest {
+        subject: ModelSubject {
+            simulation: world.request(),
+            proof_bounds: Vec::new(),
+        },
+        claim: world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Late")
+            .expect("the claim checks"),
+        limits,
+    };
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        record.terminal().expect("a terminal record").value(),
+        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxIterations,
+            value: 100,
+            required: None,
+        }),
+        "{record:#?}"
     );
 }

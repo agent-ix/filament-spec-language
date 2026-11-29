@@ -137,12 +137,12 @@ mod tests {
         }
     }
 
-    /// The retry loop of row H4 (design 5a): `S0 --49/25--> S1`, then half to
-    /// the goal and half back to `S0`; `E = t + E/2`, `E = 2t = 98/25`.
     fn unmetered(_: u64) -> Result<(), ChainRefusal> {
         Ok(())
     }
 
+    /// The retry loop of row H4 (design 5a): `S0 --49/25--> S1`, then half to
+    /// the goal and half back to `S0`; `E = t + E/2`, `E = 2t = 98/25`.
     fn retry_loop(delay: Rational) -> Vec<ChainState> {
         vec![
             state(delay, vec![(1, integer(1))]),
@@ -156,6 +156,29 @@ mod tests {
     fn the_retry_loop_chain_solves_to_98_over_25() {
         let value = expected_elapsed(&retry_loop(ratio(49, 25)), 0, unmetered).expect("solves");
         assert_eq!(value, ratio(98, 25));
+    }
+
+    /// The retry loop's solve is 10 units: two rows of width 3, two row
+    /// rewrites and two pivot columns. One under that, the checker's meter
+    /// stops the solve with its accounting limit.
+    #[trace("FR-922-AC-6")]
+    #[test]
+    fn the_chain_solve_stops_at_the_accounting_work_limit() {
+        let solve = |work_units: u64| {
+            let mut scalar = crate::AccountingLimits::default().0;
+            scalar.work_units = work_units;
+            let mut meter = filament_exact::Meter::new(scalar);
+            let cancel = filament_exact::Cancel::new();
+            expected_elapsed(&retry_loop(ratio(49, 25)), 0, |units| {
+                super::super::charge_work(&mut meter, &cancel, units)
+            })
+        };
+        assert!(matches!(solve(10), Ok(value) if value == ratio(98, 25)));
+        let stopped = solve(9);
+        assert!(
+            matches!(stopped, Err(crate::ProbabilityDocumentError::Accounting(_))),
+            "{stopped:?}"
+        );
     }
 
     #[trace("FR-922-AC-6")]
