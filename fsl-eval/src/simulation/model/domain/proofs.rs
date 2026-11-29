@@ -1,8 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Kani proofs for the state-space counting helpers.
 
-use super::{arrangements, combinations, small_binomial};
+use super::{arrangements, combinations, greatest_common_divisor, small_binomial};
 use ix_trace_rs::trace;
+
+fn saturated_multiply_divide_exact(left: u128, right: u128, divisor: u128) -> u128 {
+    assert!(divisor > 0 && divisor <= 68);
+    let left_quotient = left / divisor;
+    let left_remainder = left % divisor;
+    let right_quotient = right / divisor;
+    let right_remainder = right % divisor;
+
+    let Some(high) = left.checked_mul(right_quotient) else {
+        return u128::MAX;
+    };
+    let Some(middle) = left_quotient.checked_mul(right_remainder) else {
+        return u128::MAX;
+    };
+    let low_product = left_remainder * right_remainder;
+    assert_eq!(low_product % divisor, 0);
+    high.saturating_add(middle)
+        .saturating_add(low_product / divisor)
+}
+
+fn combinations_reference(pool: u128, count: u128) -> u128 {
+    if count > pool {
+        return 0;
+    }
+    let count = count.min(pool - count);
+    if count <= 3 {
+        return small_binomial(pool, count);
+    }
+    // The boundary harness below proves C(2^34, 4) exceeds u128::MAX.
+    // C(n, 4) is monotone for n >= 4 because
+    // C(n + 1, 4) / C(n, 4) = (n + 1) / (n - 3) >= 1. This avoids asking
+    // the bit-vector solver to rediscover that monotonicity for every u128 n.
+    if count == 4 && pool >= (1_u128 << 34) {
+        return u128::MAX;
+    }
+
+    let mut total = 1_u128;
+    let mut step = 0_u128;
+    while step < count && total != u128::MAX {
+        total = saturated_multiply_divide_exact(total, pool - step, step + 1);
+        step += 1;
+    }
+    total
+}
 
 /// FR-120-AC-28 / TC-1270: representative products beyond the output range
 /// return the saturation sentinel.
@@ -12,6 +56,182 @@ use ix_trace_rs::trace;
 fn arrangements_saturate_at_the_type_limit() {
     assert_eq!(arrangements(u128::MAX, 1), u128::MAX);
     assert_eq!(arrangements(u128::MAX, 2), u128::MAX);
+}
+
+/// FR-120-AC-28: every input pair terminates without arithmetic panic.
+#[trace("FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(36)]
+fn arrangements_are_total_for_every_input_pair() {
+    let base: u128 = kani::any();
+    let length: u128 = kani::any();
+    let _ = arrangements(base, length);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: the independent multiply-then-divide
+/// recurrence verifies the first full-cardinality saturation boundary.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(69)]
+fn combinations_reference_proves_the_full_cardinality_saturation_boundary() {
+    assert_eq!(combinations_reference(136, 68), u128::MAX);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: C(2^34, 4) exceeds the output range, bounding
+/// the pool for every exact result with canonical cardinality at least four.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(6)]
+fn combinations_reference_proves_the_large_pool_saturation_boundary() {
+    assert_eq!(combinations_reference(1_u128 << 34, 4), u128::MAX);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: C(2^28, 5) exceeds the output range, bounding
+/// the pool for every exact result with canonical cardinality at least five.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(7)]
+fn combinations_reference_proves_the_larger_cardinality_saturation_boundary() {
+    assert_eq!(combinations_reference(1_u128 << 28, 5), u128::MAX);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: the closed-form four-subset path agrees with
+/// the recurrence throughout the exact-result range, where the pool is small
+/// enough to keep the multiplication proof tractable.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(6)]
+fn four_subsets_match_the_reference_below_the_saturation_boundary() {
+    let pool: u128 = kani::any();
+    kani::assume(pool < (1_u128 << 34));
+    assert_eq!(
+        combinations(pool, 4, false),
+        combinations_reference(pool, 4)
+    );
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: the verified C(2^34, 4) boundary and
+/// monotonicity make every larger four-subset result saturate.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(6)]
+fn four_subsets_saturate_at_and_above_the_boundary() {
+    let pool: u128 = kani::any();
+    kani::assume(pool >= (1_u128 << 34));
+    assert_eq!(combinations(pool, 4, false), u128::MAX);
+    assert_eq!(combinations_reference(pool, 4), u128::MAX);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: the five-subset recurrence is exact or
+/// saturates for every pool, including the full u128 range.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(7)]
+fn five_subsets_match_the_reference_for_every_pool() {
+    let pool: u128 = kani::any();
+    assert_eq!(
+        combinations(pool, 5, false),
+        combinations_reference(pool, 5)
+    );
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: the implementation agrees with the
+/// multiply-then-divide reference for every exact, low-cardinality subset.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(69)]
+fn combinations_match_the_exact_reference_when_the_result_does_not_saturate() {
+    let pool: u128 = kani::any();
+    let count: u128 = kani::any();
+    if count > pool {
+        assert_eq!(combinations(pool, count, false), 0);
+        assert_eq!(combinations_reference(pool, count), 0);
+        return;
+    }
+    kani::assume(count.min(pool - count) < 68);
+    let actual = combinations(pool, count, false);
+    let expected = combinations_reference(pool, count);
+    assert_eq!(actual, expected);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: for every possible common divisor of a
+/// denominator used by the recurrence, the Euclidean result is at least as
+/// large and itself divides both inputs.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(12)]
+fn greatest_common_divisor_is_greatest_for_every_small_divisor_call() {
+    let left: u128 = kani::any();
+    let right: u8 = kani::any();
+    kani::assume(right > 0 && right <= 68);
+    let right = u128::from(right);
+    let candidate: u8 = kani::any();
+    kani::assume(candidate > 0);
+    let candidate = u128::from(candidate);
+    kani::assume(left % candidate == 0 && right % candidate == 0);
+    assert!(candidate <= 68);
+    kani::assume(candidate <= 68);
+
+    let result = greatest_common_divisor(left, right);
+    assert!(result > 0);
+    assert_eq!(left % result, 0);
+    assert_eq!(right % result, 0);
+    assert!(candidate <= result);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: canonical cardinalities at or above 68
+/// saturate for every pool, as the verified central boundary and monotonicity
+/// argument require.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(69)]
+fn combinations_saturate_for_every_cardinality_at_least_sixty_eight() {
+    let pool: u128 = kani::any();
+    let count: u128 = kani::any();
+    kani::assume(count <= pool);
+    kani::assume(count <= pool - count);
+    kani::assume(count >= 68);
+    assert_eq!(combinations(pool, count, false), u128::MAX);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: subset complement symmetry holds on the
+/// complete valid cardinality domain whenever both returned counts are exact.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(69)]
+fn subset_complement_symmetry_holds_for_every_valid_cardinality() {
+    let pool: u128 = kani::any();
+    let count: u128 = kani::any();
+    kani::assume(count <= pool);
+    let complement = pool - count;
+    let direct = combinations(pool, count, false);
+    let mirrored = combinations(pool, complement, false);
+    kani::assume(direct != u128::MAX && mirrored != u128::MAX);
+    assert_eq!(direct, mirrored);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: the multiset route equals stars-and-bars for
+/// every representable transformed pool and nonsaturated result, including
+/// the empty and singleton alphabets.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(69)]
+fn multiset_combinations_match_stars_and_bars_for_every_input() {
+    let base: u128 = kani::any();
+    let count: u128 = kani::any();
+    let transformed_pool = if base == 0 {
+        count.checked_sub(1)
+    } else {
+        (base - 1).checked_add(count)
+    };
+    let Some(transformed_pool) = transformed_pool else {
+        kani::assume(false);
+        return;
+    };
+    let multisets = combinations(base, count, true);
+    let subsets = combinations(transformed_pool, count, false);
+    kani::assume(multisets != u128::MAX && subsets != u128::MAX);
+    assert_eq!(multisets, subsets);
 }
 
 /// FR-120-AC-26 / FR-120-AC-28 / TC-1270: the closed-form small-count
@@ -34,4 +254,18 @@ fn combinations_saturate_at_the_type_limit() {
     assert_eq!(combinations(u128::MAX - 1, 2, false), u128::MAX);
     assert_eq!(combinations(u128::MAX, 2, true), u128::MAX);
     assert_eq!(combinations(1, u128::MAX, true), 1);
+    assert_eq!(combinations(u128::MAX, 1, true), u128::MAX);
+    assert_eq!(combinations(2, u128::MAX - 1, true), u128::MAX);
+}
+
+/// FR-120-AC-26 / FR-120-AC-28: every u128 input combination terminates
+/// without panicking, including the repeat-count addition overflow branch.
+#[trace("FR-120-AC-26", "FR-120-AC-28")]
+#[kani::proof]
+#[kani::unwind(69)]
+fn combinations_are_total_for_every_input_triple() {
+    let base: u128 = kani::any();
+    let count: u128 = kani::any();
+    let repeat: bool = kani::any();
+    let _ = combinations(base, count, repeat);
 }

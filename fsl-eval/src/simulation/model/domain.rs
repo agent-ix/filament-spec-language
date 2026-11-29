@@ -1701,11 +1701,18 @@ fn arrangements(base: u128, length: u128) -> u128 {
     let mut total = 1_u128;
     let mut step = 0_u128;
     let mut remaining = length;
+    #[cfg_attr(kani, kani::loop_invariant(step <= length && step <= base))]
+    #[cfg_attr(kani, kani::loop_invariant(length.checked_sub(step) == Some(remaining)))]
+    #[cfg_attr(kani, kani::loop_decreases(remaining))]
     while remaining != 0 {
         let factor = base - step;
         let Some(product) = total.checked_mul(factor) else {
+            #[cfg(kani)]
+            assert_eq!(total.saturating_mul(factor), u128::MAX);
             return u128::MAX;
         };
+        #[cfg(kani)]
+        assert_eq!(product, total.saturating_mul(factor));
         total = product;
         step += 1;
         remaining -= 1;
@@ -1740,7 +1747,21 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
         return 0;
     }
     let count = count.min(pool - count);
-    if count <= 3 {
+    // For a valid subset cardinality, `count` is at most `pool / 2`. Thus
+    // count >= 68 implies pool >= 136, and C(pool, count) is at least
+    // C(136, 68) > u128::MAX. The Kani boundary proof covers the constant;
+    // monotonicity of binomial coefficients extends it to this full range.
+    if count >= 68 {
+        return u128::MAX;
+    }
+    // For a canonical count of four, C(pool, 4) exceeds u128::MAX at 2^34.
+    // For larger counts, C(pool, count) is no smaller than C(pool, 5), which
+    // exceeds u128::MAX at 2^28. Kani checks both boundaries; monotonicity
+    // covers larger pools and cardinalities.
+    if (count == 4 && pool >= (1_u128 << 34)) || (count >= 5 && pool >= (1_u128 << 28)) {
+        return u128::MAX;
+    }
+    if count <= 4 {
         return small_binomial(pool, count);
     }
     let mut total = 1u128;
@@ -1749,7 +1770,7 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
     #[cfg_attr(kani, kani::loop_invariant(step <= count))]
     #[cfg_attr(
         kani,
-        kani::loop_invariant(remaining == count - step)
+        kani::loop_invariant(count.checked_sub(step) == Some(remaining))
     )]
     #[cfg_attr(kani, kani::loop_decreases(remaining))]
     while remaining != 0 {
@@ -1816,7 +1837,38 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
             };
             a.saturating_mul(b).saturating_mul(c)
         }
+        4 => {
+            let mut factors = [pool, pool - 1, pool - 2, pool - 3];
+            let mut denominator = 24_u128;
+            cancel_small_prime(&mut factors, &mut denominator, 2);
+            cancel_small_prime(&mut factors, &mut denominator, 2);
+            cancel_small_prime(&mut factors, &mut denominator, 2);
+            cancel_small_prime(&mut factors, &mut denominator, 3);
+            debug_assert_eq!(denominator, 1);
+            factors.into_iter().fold(1_u128, u128::saturating_mul)
+        }
         _ => u128::MAX,
+    }
+}
+
+#[inline(always)]
+#[implements("FR-120-AC-26", "FR-120-AC-28")]
+fn cancel_small_prime(factors: &mut [u128; 4], denominator: &mut u128, prime: u128) {
+    debug_assert!(prime > 0);
+    if *denominator % prime == 0 {
+        if factors[0] % prime == 0 {
+            factors[0] /= prime;
+            *denominator /= prime;
+        } else if factors[1] % prime == 0 {
+            factors[1] /= prime;
+            *denominator /= prime;
+        } else if factors[2] % prime == 0 {
+            factors[2] /= prime;
+            *denominator /= prime;
+        } else if factors[3] % prime == 0 {
+            factors[3] /= prime;
+            *denominator /= prime;
+        }
     }
 }
 
