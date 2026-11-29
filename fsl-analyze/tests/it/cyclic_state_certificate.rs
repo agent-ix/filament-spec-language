@@ -5,6 +5,7 @@ use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
+use fsl_analyze::analyze::{acyclic_model_graph, claim_identity};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_until, ProbBuild, UnboundedError, UnboundedObjective,
@@ -12,11 +13,10 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_cyclic_mdp_probability_certificate_observing, check_probability_certificate_document,
-    probabilistic_claim_identity, read_probability_proof_document,
-    write_probability_proof_document, BoundsMethod, CyclicMdpProbabilityPhase as P, ExactBound,
-    ExactProbabilityCertificateCheck as Check, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProbabilityBoundSide, ProbabilityCertificateLocus as Locus, ProbabilityCertificateRule as Rule,
+    read_probability_proof_document, write_probability_proof_document, BoundsMethod,
+    CyclicMdpProbabilityPhase as P, ExactBound, ExactProbabilityCertificateCheck as Check,
+    IncompleteCause, ModelCheckLimit, ModelCheckLimits, PhaseProbe, ProbabilityBoundSide,
+    ProbabilityCertificateLocus as Locus, ProbabilityCertificateRule as Rule,
     ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityObjective,
     ProbabilityStateEvent, ProofBasis, TerminalValue,
 };
@@ -97,10 +97,9 @@ fn check_with(
     bytes: &[u8],
     bound: fsl_replay::ProbabilityDocumentLimits,
 ) -> Result<Check, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = probabilistic_claim_identity(world.claim(name)).unwrap();
-    check_probability_certificate_document(
-        &system,
+    let subject = world.checker();
+    let item = claim_identity(world.claim(name)).unwrap();
+    subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &item,
         bytes,
@@ -122,7 +121,7 @@ fn offered(
 ) -> Vec<u8> {
     let mut document = read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
     let inner = document.document_mut();
-    inner.identity = probabilistic_claim_identity(world.claim(name)).unwrap();
+    inner.identity = claim_identity(world.claim(name)).unwrap();
     edit(inner);
     write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap()
 }
@@ -817,21 +816,14 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
     ] {
         let world = World::new(&model(with_b, &claim("Likely", bound, event)));
         let bytes = produce(&world, "Likely", ModelCheckLimits::default());
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
-        let item = probabilistic_claim_identity(world.claim("Likely")).unwrap();
+        let subject = world.checker();
+        let item = claim_identity(world.claim("Likely")).unwrap();
         let claims = world.package.graph().probabilistic_model().claims();
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
             assert_eq!(
-                check_probability_certificate_document(
-                    &system,
-                    claims,
-                    &item,
-                    &bytes,
-                    limits(),
-                    &cancel
-                ),
+                subject.check_document(claims, &item, &bytes, limits(), &cancel),
                 Err(ProbabilityDocumentError::Cancelled(cause))
             );
             if !with_b {
@@ -847,22 +839,16 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
                 P::Progress,
             ] {
                 let cancel = Cancel::new();
-                let mut reached = false;
-                let result = check_cyclic_mdp_probability_certificate_observing(
-                    &system,
+                let mut probe = PhaseProbe::stopping_at(phase, cause);
+                let result = subject.check_cyclic_mdp_observing(
                     claims,
                     &item,
                     &bytes,
                     limits(),
                     &cancel,
-                    &mut |actual| {
-                        if actual == phase {
-                            reached = true;
-                            cancel.cancel(cause);
-                        }
-                    },
+                    &mut probe,
                 );
-                assert!(reached, "{phase:?}");
+                assert!(probe.has_reached(phase), "{phase:?}");
                 assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
             }
         }
@@ -928,14 +914,15 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
             CheckMode::Kernel,
         );
         let system = ModelSystem::new(undefined.subject().simulation).unwrap();
-        let item = probabilistic_claim_identity(undefined.claim("Likely")).unwrap();
-        let result = fsl_replay::probability_proof_document(
+        let item = claim_identity(undefined.claim("Likely")).unwrap();
+        let result = fsl_analyze::analyze::probability_proof_document(
             &system,
-            undefined.package.graph().probabilistic_model().claims(),
+            undefined.claim("Likely"),
             &item,
             &certificate,
             limits(),
             &Cancel::new(),
+            None,
         );
         assert!(
             matches!(result, Err(ProbabilityDocumentError::UndefinedPredicate(_))),
@@ -1720,8 +1707,7 @@ fn every_mutation_of_a_cyclic_document_keeps_its_existing_rule_and_locus() {
         let other = |bytes: &[u8]| {
             let mut document =
                 read_probability_proof_document(bytes, limits(), &Cancel::new()).unwrap();
-            document.document_mut().identity =
-                probabilistic_claim_identity(world.claim("Other")).unwrap();
+            document.document_mut().identity = claim_identity(world.claim("Other")).unwrap();
             write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap()
         };
         let kind = |kind: &str| {
@@ -1863,19 +1849,18 @@ fn run_with(
     if !mdp {
         return (check_with(world, "Ge", bytes, bound), None);
     }
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = probabilistic_claim_identity(world.claim("Ge")).unwrap();
-    let mut last = None;
-    let result = check_cyclic_mdp_probability_certificate_observing(
-        &system,
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Ge")).unwrap();
+    let mut probe = PhaseProbe::watching();
+    let result = subject.check_cyclic_mdp_observing(
         world.package.graph().probabilistic_model().claims(),
         &item,
         bytes,
         bound,
         &Cancel::new(),
-        &mut |phase| last = Some(phase),
+        &mut probe,
     );
-    (result, last)
+    (result, probe.reached().last().copied())
 }
 
 fn stages_of(world: &World, mdp: bool) -> Vec<(&'static str, Vec<String>)> {
@@ -2100,14 +2085,15 @@ fn a_timed_subject_issues_no_proof_in_the_cyclic_state_predicate_profiles() {
         let world = crate::timed_world::world(&document, profiles, &body);
         let system = world.system();
         let model = world.package.graph().probabilistic_model();
-        let item = probabilistic_claim_identity(model.claim("V").unwrap()).unwrap();
-        let result = fsl_replay::probability_proof_document(
+        let item = claim_identity(model.claim("V").unwrap()).unwrap();
+        let result = fsl_analyze::analyze::probability_proof_document(
             &system,
-            model.claims(),
+            model.claim("V").unwrap(),
             &item,
             &fsl_replay::ExactProbabilityCertificate { values: Vec::new() },
             limits(),
             &Cancel::new(),
+            None,
         );
         assert!(
             matches!(&result, Err(ProbabilityDocumentError::Unsupported)),
@@ -2241,14 +2227,8 @@ fn one_short_of_the_build_and_the_cyclic_check(world: &World, name: &str) -> u64
         let mut request = world.request(name, ModelCheckLimits::default());
         request.subject.simulation.meter.work_units = work_units;
         let limits = request.limits;
-        ModelSystem::new(request.subject.simulation).is_ok_and(|system| {
-            fsl_replay::admit_acyclic_probabilistic_refutation_subject(
-                &system,
-                &limits,
-                &Cancel::new(),
-            )
-            .is_ok()
-        })
+        ModelSystem::new(request.subject.simulation)
+            .is_ok_and(|system| acyclic_model_graph(&system, &limits, &Cancel::new()).is_ok())
     });
     build + check - 1
 }

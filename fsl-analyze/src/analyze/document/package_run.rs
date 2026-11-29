@@ -1629,11 +1629,9 @@ fn resolve_names<'s>(
                 selection,
                 ..
             } if selection.kind.as_deref() == Some(Capability::OperationContract.to_wire()) => {
-                let occurrences = fsl_replay::package_operation_contract_simulation_occurrences(
-                    view,
-                    &declaration,
-                )
-                .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+                let occurrences =
+                    super::package_operation_contract_simulation_occurrences(view, &declaration)
+                        .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
                 for occurrence in occurrences {
                     let index = RequestIndex::new(named.len());
                     named.push(Named::RefinementOperationContract {

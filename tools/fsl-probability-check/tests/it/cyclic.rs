@@ -466,7 +466,7 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
             emit: spine.package.emit(),
         })
         .unwrap();
-        fsl_replay::admit_acyclic_probabilistic_refutation_subject(&system, &exact, cancel)
+        fsl_analyze::analyze::acyclic_model_graph(&system, &exact, cancel)
     };
     let source = claim(
         &model(false),

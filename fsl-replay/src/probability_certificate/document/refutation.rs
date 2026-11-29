@@ -117,7 +117,6 @@ struct Subject {
     undecided_accepts: bool,
     /// The claim's bound object, which every complete key carries.
     reference: Option<ObjectReference>,
-    identity: Value,
     base: Value,
     fairness: Vec<filament_semantic_value::fairness::FairnessConstraint>,
 }
@@ -429,10 +428,6 @@ fn subject(
     )?;
     let mut written: Value =
         serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let identity = written
-        .get_mut("identity")
-        .map(Value::take)
-        .ok_or(ProbabilityDocumentError::Malformed)?;
     let base = written
         .get_mut("objective")
         .map(Value::take)
@@ -444,20 +439,21 @@ fn subject(
         workload: workload.is_some(),
         undecided_accepts,
         reference: reference.cloned(),
-        identity,
         base,
         fairness: claim.fairness.clone(),
     })
 }
 
-/// Write a counterexample-role certificate whose base objective is derived
-/// from the checked subject. This grants no acceptance.
+/// Write a counterexample-role certificate over the base objective `base`
+/// its caller derived: `base` supplies the identity, targets, event,
+/// failures, reward and optimization, and the cyclic chain or MDP spelling
+/// those members select; its values, ranking and policy are not read. The
+/// checker compares the base with its own derivation; this grants no
+/// acceptance.
 #[implements("FR-203-AC-29")]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::probability_certificate) fn write(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
+    base: &ProbabilityCertificateDocument,
     kind: SubsystemBoundKind,
     values: &[ExactProbabilityValue],
     ranking: Option<&[(ProbabilityProductKey, u64)]>,
@@ -466,16 +462,26 @@ pub(in crate::probability_certificate) fn write(
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let mut storage = 0;
-    let subject = subject(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
+    let members = ProbabilityCertificateDocument {
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+        ..base.clone()
+    };
+    // The every-scheduler spelling is the one a base with neither the chain
+    // flag nor a state event takes.
+    let cyclic_mdp = !base.cyclic_dtmc && base.event.is_none() && base.timed.is_none();
+    let written = writer::encode_fair_profile(&members, limits, cancel, cyclic_mdp, false, &[])?;
+    let mut written: Value =
+        serde_json::from_slice(&written).map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let identity = written
+        .get_mut("identity")
+        .map(Value::take)
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let base = written
+        .get_mut("objective")
+        .map(Value::take)
+        .ok_or(ProbabilityDocumentError::Malformed)?;
     let mut rows = Vec::new();
     for row in values {
         poll(cancel)?;
@@ -488,10 +494,10 @@ pub(in crate::probability_certificate) fn write(
         }));
     }
     let mut document = serde_json::Map::new();
-    document.insert("identity".into(), subject.identity);
+    document.insert("identity".into(), identity);
     document.insert(
         "objective".into(),
-        json!({"profile": super::measure::bounds::PROFILE, "base": subject.base}),
+        json!({"profile": super::measure::bounds::PROFILE, "base": base}),
     );
     document.insert("kind".into(), Value::from(kind.as_str()));
     document.insert("values".into(), Value::Array(rows));

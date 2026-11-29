@@ -16,6 +16,7 @@ use ix_trace_rs::implements;
 pub(crate) mod data;
 mod index;
 mod scan;
+mod subject;
 
 #[cfg(test)]
 mod spec;
@@ -103,6 +104,29 @@ pub(crate) struct Entry {
     pub(crate) count: usize,
 }
 
+/// A rule over what checker code may name of a row's recorded functions
+/// (FR-1051 "Removal order": the S-1 data rule).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NamedFrom {
+    /// The row whose recorded functions and methods the rule covers.
+    pub(crate) row: &'static str,
+    /// The checker files the rule governs, as the class lists write them.
+    pub(crate) files: &'static [&'static str],
+    /// The recorded items still allowed, each with the ticket that removes
+    /// it.
+    pub(crate) allowed: &'static [(&'static str, &'static str)],
+}
+
+/// A checker subject (FR-1051 "No producer objects"): a type of checker
+/// code that holds a `ModelSystem` the checker built itself.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Subject {
+    /// The canonical type.
+    pub(crate) item: &'static str,
+    /// Each subject constructor with the routes it serves.
+    pub(crate) constructors: &'static [(&'static str, &'static [&'static str])],
+}
+
 /// The classes of code (FR-1051 "Classes of code"). A crate is named by its
 /// package name or its directory (`dir/**` for every crate under it); a file
 /// of the by-file package relative to its `src`.
@@ -136,6 +160,10 @@ pub(crate) struct Policy {
     pub(crate) codec: &'static [(&'static str, &'static str)],
     pub(crate) codec_classes: &'static [&'static str],
     pub(crate) entries: &'static [Entry],
+    /// The checker subjects.
+    pub(crate) subjects: &'static [Subject],
+    /// Rules over the functions a row records.
+    pub(crate) named_from: &'static [NamedFrom],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -473,11 +501,17 @@ impl Check<'_> {
             }
         }
         for route in policy.routes {
-            if !policy
+            let served = policy
                 .check_entries
                 .iter()
                 .any(|(_, routes)| routes.contains(route))
-            {
+                || policy.subjects.iter().any(|subject| {
+                    subject
+                        .constructors
+                        .iter()
+                        .any(|(_, routes)| routes.contains(route))
+                });
+            if !served {
                 errors.push(format!("route {route} has no check entry"));
             }
         }
@@ -585,10 +619,17 @@ impl Check<'_> {
             && self.item_class(&record.item) != Some(Class::Checker);
         if producer(name) || implementation {
             walk.hit(name, at);
+        } else if self.is_subject(&record.item.path) {
+            // The subject's holding fields are checked by its guards.
         } else if walk.seen.insert(id) {
-            for (field, inner) in &record.fields {
+            for field in &record.fields {
                 let saved = walk.self_type.replace(id);
-                self.taken(walk, inner, record.item.module, &format!("{at}.{field}"));
+                self.taken(
+                    walk,
+                    &field.ty,
+                    record.item.module,
+                    &format!("{at}.{}", field.name),
+                );
                 walk.self_type = saved;
             }
         }
@@ -718,6 +759,9 @@ impl Check<'_> {
             ..Outcome::default()
         };
         outcome.errors.extend(self.data_errors());
+        let (guards, subject_errors) = self.subject_results();
+        outcome.findings.extend(guards);
+        outcome.errors.extend(subject_errors);
 
         // Each item's distinct sites (file and line) in checker, producer and
         // settling code.
@@ -780,7 +824,7 @@ impl Check<'_> {
                 .and_then(|item| self.item_class(item));
             let function = record.named.kind == Some(Kind::Function);
             let codec = self.codec.contains(path.as_str());
-            let entry = self.entries.contains(path.as_str());
+            let entry = self.entries.contains(path.as_str()) || self.is_subject_entry(path);
             if class == Some(Class::Checker) {
                 let value = matches!(record.named.kind, Some(Kind::Function | Kind::Const));
                 if !value || codec || entry {
@@ -835,6 +879,9 @@ impl Check<'_> {
                 ));
             }
         }
+        for rule in self.policy.named_from {
+            self.named_from(rule, &sites, &mut outcome);
+        }
         for (check_entry, takes, at) in self.objects() {
             if cover(
                 Rule::ProducerObject,
@@ -879,6 +926,72 @@ impl Check<'_> {
             }
         }
         outcome
+    }
+}
+
+impl Check<'_> {
+    /// Fail for each function recorded under `rule.row` that checker code in
+    /// `rule.files` names and the rule does not allow; fail an allowed item
+    /// that is not recorded under the row, or no longer named from the files.
+    #[implements("FR-1051-AC-7")]
+    fn named_from(&self, rule: &NamedFrom, sites: &BTreeMap<String, Sites>, outcome: &mut Outcome) {
+        let source = format!("{}/src/", self.policy.classes.by_file);
+        let recorded = |path: &str| {
+            self.policy.entries.iter().any(|entry| {
+                entry.row == rule.row && entry.rule == Rule::SharedSemantics && entry.item == path
+            })
+        };
+        let governed = |site: &str| {
+            let file = site.rsplit_once(':').map_or(site, |(file, _)| file);
+            file.strip_prefix(source.as_str()).is_some_and(|relative| {
+                rule.files
+                    .iter()
+                    .any(|pattern| matches_file(pattern, relative))
+            })
+        };
+        let mut named_allowed = BTreeSet::new();
+        for (path, record) in sites {
+            if record.named.kind != Some(Kind::Function) || !recorded(path) {
+                continue;
+            }
+            let here: BTreeSet<String> = record
+                .checker
+                .iter()
+                .filter(|site| governed(site))
+                .cloned()
+                .collect();
+            if here.is_empty() {
+                continue;
+            }
+            if rule.allowed.iter().any(|(item, _)| item == path) {
+                named_allowed.insert(path.as_str());
+                continue;
+            }
+            let first = here.iter().next().cloned().unwrap_or_default();
+            outcome.findings.push(format!(
+                "checker code names {path}, recorded under {}, from {}: {first}{}",
+                rule.row,
+                rule.files.join(", "),
+                match here.len() {
+                    1 => String::new(),
+                    more => format!(" (+{} more)", more - 1),
+                }
+            ));
+        }
+        for (item, ticket) in rule.allowed {
+            if !recorded(item) {
+                outcome.errors.push(format!(
+                    "row {} allowed item {item}: not a function recorded under the row",
+                    rule.row
+                ));
+            } else if !named_allowed.contains(item) {
+                outcome.errors.push(format!(
+                    "row {} allowed item {item} ({ticket}): no longer named from {}; delete it from the allow-list",
+                    rule.row,
+                    rule.files.join(", ")
+                ));
+            }
+        }
     }
 }
 
