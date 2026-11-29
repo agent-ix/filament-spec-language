@@ -7,14 +7,14 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_contract_model::{
-    CheckedArtifactRef, CheckedPackageEvidence, CheckedPackageRefusal,
-    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
-};
 #[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
+use filament_contract_model::{
+    CheckedArtifactRef, CheckedPackageEvidence, CheckedPackageRefusal, CheckedPackageRefusalCause,
+    CheckedPackageRefusalCode, CheckedPackageV2,
+};
 use fsl_foundation::diagnostic::{Code, StageFailure};
-use fsl_semantics::value::DefinitionRole;
+use fsl_semantics::value::{DefinitionRole, ModelRole, TemporalRole};
 use ix_trace_rs::implements;
 
 use crate::checked_v2::{ImportViewRefusal, V2ReadLimits, V2ReadRefusal};
@@ -247,6 +247,7 @@ pub fn admit_checked_package_with_catalog(
 }
 
 #[implements("FR-110-AC-16")]
+#[implements("FR-940-AC-39")]
 fn checked_package_definition_catalog(
     extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
 ) -> filament_contract_model::DefinitionCatalog {
@@ -267,6 +268,32 @@ fn checked_package_definition_catalog(
         catalog.insert_selection(CheckedArtifactRef {
             authority: "agent-ix".into(),
             identity: role.identity().into(),
+        });
+    }
+    // The model header emits this closed role set as lock selections.
+    for identity in ModelRole::ALL.into_iter().map(ModelRole::identity) {
+        if fsl_semantics::value::layer::HeaderLayer::ALL
+            .into_iter()
+            .any(|layer| layer.identity() == identity)
+        {
+            continue;
+        }
+        catalog.insert_selection(CheckedArtifactRef {
+            authority: "agent-ix".into(),
+            identity: identity.into(),
+        });
+    }
+    // Temporal headers emit this separate closed role set as lock selections.
+    for identity in TemporalRole::ALL.into_iter().map(TemporalRole::identity) {
+        if fsl_semantics::value::layer::HeaderLayer::ALL
+            .into_iter()
+            .any(|layer| layer.identity() == identity)
+        {
+            continue;
+        }
+        catalog.insert_selection(CheckedArtifactRef {
+            authority: "agent-ix".into(),
+            identity: identity.into(),
         });
     }
     for definition in extensions.iter() {

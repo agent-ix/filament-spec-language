@@ -55,14 +55,12 @@ zone checker both translate a clause with `fsl-eval`'s position automaton and
 window claim, a reading of the formula and not of the clocks. The requirement
 that declares each certificate checker's trusted base decides it.
 
-**Wire change RL-6 needs** (not specified here; QSL-3493 specifies it in FSpec
-FR-331, FR-410, FR-420 and FSL FR-193). A sampled-witness step carries
-`scheduled`, `random` and `delay`, and the delay is the winning one. RL-6
-needs, for each step, the identity, drawn delay and choice index of every
-identity that raced, and the step's rewards; and, on the witness, how the run
-ended (the step that crosses the horizon, whose reward a weighted fraction
-reads as in FSL FR-254-AC-5; the idle tail; or a time-lock) with its time
-stamp, a race that advances time and takes no step included.
+**RL-6 wire form.** The record RL-6 replays from is FSpec FR-410 "Sampled
+witness": each step's draws in consumption order (every racing identity's
+delay draw, the losers included, with its choice index), its rewards, and the
+run's end: a crossing step, a time-lock with its state and time stamp, a dense
+idle tail, or `complete`. FSL FR-193 and FR-254
+"Replay of draws" state how replay checks it.
 
 **Zeno trap.** A Zeno trap with no exit is a time-lock (FSpec FR-416
 "Time-locks"; FSpec FR-421 and FR-753 treat an end component with no exit so).

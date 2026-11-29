@@ -62,9 +62,10 @@ pub mod admission;
 mod race;
 pub use race::{
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, TimedAdvance,
-    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleDisagreement,
-    TimedSampleEnd, TimedSampleStop, TimedSchedulerChoice,
+    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleStop,
+    TimedSchedulerChoice,
 };
+pub(crate) use race::{tick_actions, time_locked, workload_weight};
 
 /// One clock of the subject: a clock field of one object of its universe.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -3288,7 +3289,8 @@ impl TimedPosition {
         &self.stamp
     }
 
-    /// The step that reached the position; `None` at position 0.
+    /// The step that reached the position; `None` at position 0 and at a
+    /// tick source's stutter position.
     pub fn step(&self) -> Option<&GuardedStep> {
         self.step.as_ref()
     }
@@ -3342,6 +3344,13 @@ impl TimedBehaviour {
         self.positions
             .last()
             .expect("a behaviour always holds its initial position")
+    }
+
+    /// Append the position `state` stamped `stamp`, reached by `step`, or by
+    /// no step for a tick source's stutter position. The caller has taken
+    /// the move, so no admissibility is checked here.
+    pub(crate) fn push(&mut self, state: TimedState, stamp: Rational, step: Option<GuardedStep>) {
+        self.positions.push(TimedPosition { state, stamp, step });
     }
 
     /// Delay by `delay`, then take the step `transition`.
