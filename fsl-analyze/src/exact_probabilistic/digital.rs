@@ -2629,6 +2629,20 @@ impl<'c> Builder<'_, '_, 'c> {
                 });
                 continue;
             }
+            // A draw with one winner is an edge of the race's one choice
+            // (FR-204 "The every-scheduler race"); only a tie gives the
+            // scheduler a pick.
+            if let [winner] = tied.as_slice() {
+                let winner = winner.clone();
+                self.chain_edges(
+                    at,
+                    &start,
+                    std::slice::from_ref(&winner),
+                    (probability.clone(), least == 0, least, &representative),
+                    Edges { planned, scope: 0 },
+                )?;
+                continue;
+            }
             for first in 0..tied.len() {
                 let chosen = tied[first].clone();
                 let mut order = Vec::with_capacity(tied.len());

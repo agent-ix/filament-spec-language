@@ -3001,3 +3001,106 @@ fn a_region_subject_at_the_clock_scale_builds() {
         },
     );
 }
+
+// --- FR-204 "The every-scheduler race" (TC-639) -----------------------------
+
+/// FR-204-AC-29's race world: TC-709's `Send` (`send` 0 to 1 given 2 ms,
+/// `reply` 1 to 2) with `reply` given `{1 ms: 1, 3 ms: 1}` and `retry`
+/// (1 to 1) given `{2 ms: 1}`, no clock, `claims` appended.
+fn race_world(claims: &str) -> World {
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+         post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+         delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+         pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+         post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+         delay M::Call::reply ~ discrete {{ 1 ms: 1, 3 ms: 1 }};\n\
+         pre Retry using v on M::Call::retry {{ self.phase = 1 }}\n\
+         post Retried using v on M::Call::retry {{ self.phase = 1 }}\n\
+         delay M::Call::retry ~ discrete {{ 2 ms: 1 }};\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    timed_world::world(
+        &timed_world::document(
+            &[],
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                ("retry", &["phase"]),
+            ],
+        ),
+        PROFILES,
+        &body,
+    )
+}
+
+fn race_claim(name: &str, bound: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability {bound} [ eventually[0 ms, 5 ms] holds(c.phase = 2) ] }}\n"
+    )
+}
+
+/// FR-204-AC-29, by hand from "The every-scheduler race": `send` alone
+/// races at stamp 0 and lands at 2 ms. There `reply` (1 or 3 ms, 1/2 each)
+/// races `retry` (2 ms); the draws never tie (1 < 2 < 3), so the state has one
+/// race choice whose two edges carry 1/2 each. `reply` drawing 1 fires at
+/// 3 ms <= 5 ms, `phase = 2`: accepted, 1/2. Otherwise `retry` wins alone at
+/// 4 ms, back to `phase = 1`, and the race is drawn again: `reply` drawing 1
+/// fires at 5 ms <= 5 ms (1/4 in all); `retry` winning again takes the clock
+/// to 6 ms, past the window (1/4). So the value is 1/2 + 1/4 = 3/4 under every
+/// scheduler, with no choice left to the scheduler: `>= 0.5` is proved with
+/// 3/4 and `>= 0.8` is refuted (the rejecting mass 1/4 exceeds 1 - 0.8).
+#[trace("TC-639", "FR-204-AC-29")]
+#[test]
+fn an_every_scheduler_race_without_ties_is_one_choice() {
+    let world = race_world(&format!(
+        "{}{}",
+        race_claim("Race", ">= 0.5"),
+        race_claim("RaceHigh", ">= 0.8")
+    ));
+    let built = match fsl_analyze::exact_probabilistic::build_product(
+        request(&world, "Race"),
+        &Cancel::new(),
+    ) {
+        Ok(fsl_analyze::exact_probabilistic::ProbBuild::Built(product)) => product,
+        other => panic!("expected a product, got {other:?}"),
+    };
+    // Every state's edges that share a label sum to one: one choice per label.
+    let mut mass: std::collections::BTreeMap<(usize, String), Rational> =
+        std::collections::BTreeMap::new();
+    for edge in &built.edges {
+        let total = mass
+            .entry((edge.from.index(), format!("{:?}", edge.choice)))
+            .or_insert_with(|| ratio(0, 1));
+        *total = total.add(&edge.probability);
+    }
+    for (choice, total) in &mass {
+        assert_eq!(*total, ratio(1, 1), "{choice:?}");
+    }
+    // The two race states (stamps 2 ms and 4 ms) each have one choice of
+    // two edges.
+    let two_edged = mass
+        .keys()
+        .filter(|(from, _)| {
+            built
+                .edges
+                .iter()
+                .filter(|edge| edge.from.index() == *from)
+                .count()
+                == 2
+        })
+        .count();
+    assert_eq!(two_edged, 2, "{mass:?}");
+
+    let record = settle(&world, "Race");
+    assert_eq!(proved_value(&record), ratio(3, 4));
+    let doc = document(&record);
+    assert_eq!(doc["objective"]["optimization"], "minimum");
+    assert!(accepted(&world, "Race", &doc));
+
+    let refuted = settle(&world, "RaceHigh");
+    assert!(is_refuted(&refuted), "{refuted:#?}");
+}

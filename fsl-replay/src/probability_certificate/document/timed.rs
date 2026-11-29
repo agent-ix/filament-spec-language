@@ -2430,18 +2430,71 @@ fn enumerate_digital_deadline(
             .delay(&current.timed, &delta)
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
             .is_some();
-        let mut given_choices = Vec::with_capacity(actions.len());
+        let mut given_draws = Vec::with_capacity(actions.len());
         for action in &actions {
-            if let Some(support) = discrete_delay(system, &action.identity.operation) {
+            given_draws.push(match discrete_delay(system, &action.identity.operation) {
+                Some(support) => Some(digital_given_draws(
+                    system, timed, claim, watch, binding, &current, action, support, &caps,
+                    key_scale, deadline, cancel,
+                )?),
+                None => None,
+            });
+        }
+        let racing = given_draws
+            .iter()
+            .filter(|draws| draws.as_ref().is_some_and(|draws| !draws.is_empty()))
+            .count();
+        let mut race = None;
+        let mut given_choices = Vec::with_capacity(actions.len());
+        if racing > 1 {
+            let racers: Vec<_> = actions
+                .iter()
+                .zip(&given_draws)
+                .filter_map(|(action, draws)| {
+                    draws
+                        .as_ref()
+                        .filter(|draws| !draws.is_empty())
+                        .map(|draws| (action.identity.clone(), draws.clone()))
+                })
+                .collect();
+            let (choice, admitted_edges) = digital_every_scheduler_race(
+                system,
+                timed,
+                claim,
+                watch,
+                binding,
+                &racers,
+                &caps,
+                key_scale,
+                deadline,
+                limits,
+                cancel,
+                meter,
+                storage,
+                &mut reached,
+                &mut pending,
+            )?;
+            edges = edges.saturating_add(admitted_edges);
+            race = Some(choice);
+            given_choices.extend(
+                given_draws
+                    .iter()
+                    .map(|draws| draws.as_ref().map(|_| Vec::new())),
+            );
+        } else {
+            for (action, draws) in actions.iter().zip(given_draws) {
+                let Some(draws) = draws else {
+                    given_choices.push(None);
+                    continue;
+                };
                 let (choice, admitted_edges) = digital_discrete_delay_choice(
                     system,
                     timed,
                     claim,
                     watch,
                     binding,
-                    &current,
                     action,
-                    support,
+                    draws,
                     &caps,
                     key_scale,
                     deadline,
@@ -2454,8 +2507,6 @@ fn enumerate_digital_deadline(
                 )?;
                 edges = edges.saturating_add(admitted_edges);
                 given_choices.push(Some(choice));
-            } else {
-                given_choices.push(None);
             }
         }
         let given_actions = given_choices
@@ -2465,7 +2516,8 @@ fn enumerate_digital_deadline(
                     .as_ref()
                     .is_some_and(|rows| rows.iter().any(|edges| !edges.is_empty()))
             })
-            .count();
+            .count()
+            + usize::from(race.as_ref().is_some_and(|choice| !choice.is_empty()));
         let has_free_action = enabled
             .iter()
             .any(|action| discrete_delay(system, &action.identity.operation).is_none());
@@ -2486,10 +2538,10 @@ fn enumerate_digital_deadline(
             )?;
             continue;
         }
-        if given_actions > 1 {
-            return Err(ProbabilityDocumentError::Unsupported);
-        }
         let mut choices = Vec::new();
+        if let Some(choice) = race.filter(|choice| !choice.is_empty()) {
+            choices.push(choice);
+        }
         if given_actions == 0 {
             for (_, choice) in digital_time_choices(
                 system,
@@ -3895,8 +3947,11 @@ fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rati
         })
 }
 
+/// The drawn delays of one given identity at `current`, each with its
+/// probability conditioned on the identity's window and the state the delay
+/// reaches. Empty when no drawn delay lies in the window.
 #[allow(clippy::too_many_arguments)]
-fn digital_discrete_delay_choice(
+fn digital_given_draws(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
@@ -3908,13 +3963,8 @@ fn digital_discrete_delay_choice(
     caps: &[u64],
     scale: u64,
     deadline: u64,
-    limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-    reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
-    pending: &mut VecDeque<ProbabilityProductKey>,
-) -> Result<(Vec<Vec<ProbabilityEdge>>, u64), ProbabilityDocumentError> {
+) -> Result<Vec<(u64, Rational, RegionState)>, ProbabilityDocumentError> {
     let mut draws = Vec::new();
     for (delay, weight) in support {
         poll(cancel)?;
@@ -3928,13 +3978,36 @@ fn digital_discrete_delay_choice(
         draws.push((ticks, weight, state));
     }
     // The delay is drawn conditioned on its window, as under a workload.
-    let outcomes = condition_on_window(draws, |_, state| {
+    condition_on_window(draws, |_, state| {
         Ok(
             digital_enabled_actions(system, timed, &state.timed, claim, cancel)?
                 .iter()
                 .any(|candidate| candidate.identity == action.identity),
         )
-    })?;
+    })
+}
+
+/// The choices of one given identity racing alone at `current`, from its
+/// conditioned draws `outcomes`.
+#[allow(clippy::too_many_arguments)]
+fn digital_discrete_delay_choice(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    watch: &Watch<'_>,
+    binding: Option<&filament_exact::ObjectReference>,
+    action: &fsl_eval::simulation::model::Action,
+    outcomes: Vec<(u64, Rational, RegionState)>,
+    caps: &[u64],
+    scale: u64,
+    deadline: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
+    pending: &mut VecDeque<ProbabilityProductKey>,
+) -> Result<(Vec<Vec<ProbabilityEdge>>, u64), ProbabilityDocumentError> {
     if outcomes.is_empty() {
         return Ok((Vec::new(), 0));
     }
@@ -4005,6 +4078,142 @@ fn digital_discrete_delay_choice(
         }
     }
     Ok((choices.into_iter().map(|(_, edges)| edges).collect(), edges))
+}
+
+/// A given identity racing at a state, with its conditioned draws: each
+/// delay in scaled units, its probability and the state it reaches.
+type GivenRacer = (
+    fsl_eval::simulation::model::ScheduledIdentity,
+    Vec<(u64, Rational, RegionState)>,
+);
+
+/// The one choice of a race among two or more given identities under every
+/// scheduler (FR-204 "The every-scheduler race"): every combination of the
+/// racers' conditioned draws is an edge of it with the product of their
+/// probabilities, and the one racer drawing the least delay fires after that
+/// delay. A combination whose least delay two or more identities draw is a
+/// tie, whose decision states this checker does not build yet; it refuses.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-29")]
+fn digital_every_scheduler_race(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    watch: &Watch<'_>,
+    binding: Option<&filament_exact::ObjectReference>,
+    racers: &[GivenRacer],
+    caps: &[u64],
+    scale: u64,
+    deadline: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
+    pending: &mut VecDeque<ProbabilityProductKey>,
+) -> Result<(Vec<ProbabilityEdge>, u64), ProbabilityDocumentError> {
+    let mut choice: Vec<ProbabilityEdge> = Vec::new();
+    let mut edges = 0_u64;
+    let add = |choice: &mut Vec<ProbabilityEdge>,
+               state: RegionState,
+               probability: Rational,
+               reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
+               pending: &mut VecDeque<ProbabilityProductKey>,
+               storage: &mut u64|
+     -> Result<(), ProbabilityDocumentError> {
+        let target = digital_key(system, timed, binding, &state, caps, scale, deadline)?;
+        admit_region_state(target.clone(), state, reached, pending, limits, storage)?;
+        if let Some(edge) = choice.iter_mut().find(|edge| edge.target == target) {
+            edge.probability = edge.probability.add(&probability);
+        } else {
+            choice.push(ProbabilityEdge {
+                target,
+                probability,
+            });
+        }
+        Ok(())
+    };
+    // One index per racer into its draws, advanced like a counter.
+    let mut draw = vec![0_usize; racers.len()];
+    loop {
+        charge_work(meter, cancel, 1)?;
+        let mut probability = one();
+        let mut least: Option<(u64, usize)> = None;
+        let mut tied = false;
+        for (racer, (_, draws)) in racers.iter().enumerate() {
+            let (ticks, weight, _) = draws
+                .get(draw[racer])
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            probability = probability.mul(weight);
+            match least {
+                Some((best, _)) if *ticks > best => {}
+                Some((best, _)) if *ticks == best => tied = true,
+                _ => {
+                    least = Some((*ticks, racer));
+                    tied = false;
+                }
+            }
+        }
+        let (_, winner) = least.ok_or(ProbabilityDocumentError::Malformed)?;
+        if tied {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        let (identity, draws) = &racers[winner];
+        let (_, _, delayed) = &draws[draw[winner]];
+        if delayed.phase.decided() {
+            add(
+                &mut choice,
+                delayed.clone(),
+                probability,
+                reached,
+                pending,
+                storage,
+            )?;
+            edges = edges.saturating_add(1);
+        } else {
+            let free_enabled =
+                digital_enabled_actions(system, timed, &delayed.timed, claim, cancel)?
+                    .iter()
+                    .any(|candidate| {
+                        candidate.identity != *identity
+                            && discrete_delay(system, &candidate.identity.operation).is_none()
+                    });
+            if free_enabled {
+                return Err(ProbabilityDocumentError::Unsupported);
+            }
+            for (branch, state) in digital_fire_chain(
+                system,
+                timed,
+                claim,
+                watch,
+                binding,
+                delayed,
+                std::slice::from_ref(identity),
+                caps,
+                scale,
+                deadline,
+                cancel,
+            )? {
+                add(
+                    &mut choice,
+                    state,
+                    probability.mul(&branch),
+                    reached,
+                    pending,
+                    storage,
+                )?;
+                edges = edges.saturating_add(1);
+            }
+        }
+        let Some(position) =
+            (0..racers.len()).find(|racer| draw[*racer].saturating_add(1) < racers[*racer].1.len())
+        else {
+            break;
+        };
+        draw[position] += 1;
+        draw[..position].iter_mut().for_each(|index| *index = 0);
+    }
+    Ok((choice, edges))
 }
 
 /// Fire `order` one identity after another from `start`: each one that is
