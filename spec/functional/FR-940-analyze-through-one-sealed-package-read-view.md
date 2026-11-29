@@ -847,16 +847,18 @@ Selecting a named refinement with the operation-contract kind selects every gene
   typed input to the shared contract checker. A relation with an unbound
   execution SHALL have no generated code-claim item.
 - For a model-refinement `refinement` node, the package route SHALL resolve
-  each generated simulation item by the refinement occurrence and
-  occurrence role `generated`: ordinal 0 selects the initial-state rule and
-  ordinal `k + 1` selects the step row at position `k` (FSpec FR-375,
-  FR-377 and FR-485). The input SHALL be read from the admitted refinement
-  form and its selected concrete and abstract package subjects, including
-  the selected mapping, concrete invariants and operation contract facts
-  required by FR-485. A generated simulation item over a refinement with a
-  hidden field, history field or any row SHALL settle unsupported with reason
-  no-contract-level-reading exactly as source analysis does (FSpec
-  FR-485-AC-14).
+  each generated simulation item of a proof-eligible refinement by the
+  refinement occurrence and occurrence role `generated`: ordinal 0 selects
+  the initial-state rule and ordinal `k + 1` selects the step row at position
+  `k` (FSpec FR-375, FR-377 and FR-485). The input SHALL be read from the
+  admitted refinement form and its selected concrete and abstract package
+  subjects, including the selected mapping, concrete invariants and operation
+  contract facts required by FR-485. For a refinement that is not
+  proof-eligible because it has a hidden field, history field or `any` row,
+  an `operation-contract` selection SHALL resolve at the refinement's
+  `declaration` occurrence and SHALL return the typed not-step-simulatable
+  result; it SHALL NOT add a `generated` occurrence or a StepSimulationRecord
+  (FSpec FR-322-AC-91, FR-485-AC-14 and FR-146-AC-2).
 - Both generated forms SHALL enter the same typed operation-contract
   selection and checker path used by source analysis; the route SHALL adapt
   the owner's typed package form, not decode a `requirement_items` row or
@@ -988,6 +990,7 @@ step.
 | FR-940-AC-54 | For a valid model-refinement package, the initial-state operation-contract item resolves to the refinement's generated occurrence ordinal 0, and each step simulation item resolves to ordinal `k + 1` for step row `k`. The package route reads the refinement form and concrete/abstract subjects, settles the same results and evidence as source analysis, and uses no `requirement_items` row or `claim`/`operation_contract` node for those generated items. | Test |
 | FR-940-AC-55 | Selecting `operation-contract` on a refinement with a hidden field, history field or `any` row resolves one item at that refinement's declaration occurrence. Source and package routes settle the item `unsupported` with reason `no-contract-level-reading`, run no check and record no counterexample, with equal results. The package retains only the declaration occurrence and emits no generated occurrence or FR-146 `StepSimulationRecord` for that refinement (FSpec FR-485-AC-14, FR-146-AC-2). | Test |
 | FR-940-AC-56 | After the source file and package handoff `sources/` are removed, relation and refinement generated operation-contract package requests still settle with their source-route outcomes and process exits. Removing a required owner fact or presenting a malformed owner form yields a typed package refusal before the checker, never a source fallback or runtime-invariant fault. | Test |
+| FR-940-AC-57 | For each ineligible refinement form in FR-940-AC-55 (hidden field, history field and `any` row), source and package selections resolve the same declaration occurrence and settle the same typed not-step-simulatable result, `unsupported` with reason `no-contract-level-reading`, without running a check or recording a counterexample; the package node has only its declaration occurrence and no StepSimulationRecord. | Test |
 
 ## Dependencies
 
