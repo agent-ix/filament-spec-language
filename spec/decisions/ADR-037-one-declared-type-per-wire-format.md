@@ -23,6 +23,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-contract-ir/FR-070
     type: depends_on
+  - target: ix://agent-ix/filament-contract-ir/FR-019
+    type: depends_on
 ---
 # ADR-037: One declared type for each shared wire format
 
@@ -107,7 +109,7 @@ as the bare name. FR-120 owns this operation-identity rule.
 | Task-product certificate | FSpec FR-418-AC-11..14; certificate envelope and rejection vocabulary in FSpec FR-331; transition identities use FSpec FR-181 | FSL wire module |
 | Hybrid certificate | FSpec FR-331 | FSL wire module |
 | Probability certificate document | FSpec FR-412; certificate-member vocabulary is FSpec FR-331 and Contract IR FR-070; FSL FR-201 implements the checker | FSL `fsl-replay` probability-certificate document module |
-| `filament.checked-package/v2` node forms and protocol-location ordinals | FSpec FR-322 and FR-375; in particular FR-322-AC-291 and FR-375-AC-36 | `filament-contract-model::checked_package::v2` (implementation home) |
+| `filament.checked-package/v2` node forms, including the compact model-correspondence body (`literal_types` and `{type_ref, value}` members), and protocol-location ordinals | FSpec FR-322 and FR-375; in particular FR-322-AC-291, FR-322-AC-553 and FR-375-AC-36 | `filament-contract-model::checked_package::v2` (implementation home; FR-019) |
 | Certificate-member vocabulary | FSpec FR-331; Contract IR FR-070 | `filament-contract-model` |
 | `native-run-result/2` | FSpec FR-352 `Members`, `Outcome axes`, `Temporal disposition` and `Protocol-analysis result` sections, plus AC-1–26; FSpec FR-351 owns witness members; FSL FR-267 implements the FSL boundary | FSL `fsl-replay` wire module |
 | `native-model-based-test-result/1` | FSL FR-752 (record shape owner FSpec FR-190; its differences are QSL-3637) | `fsl_command::command::ModelBasedTestDocument` |
