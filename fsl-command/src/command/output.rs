@@ -465,12 +465,16 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         }
         RunCause::ReplayOutput { .. } => (types::Stage::Output, types::Details::Empty {}),
         RunCause::Replay(failure) => (
-            match &failure.refusal {
+            if replay_unknown_edition_details(&failure.refusal).is_some() {
+                types::Stage::Native(fsl_foundation::Phase::Profile)
+            } else {
+                match &failure.refusal {
                 fsl_replay::ReplayRefusal::Recompile { refusal, .. }
                 | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } => {
                     types::Stage::Spine(refusal.stage())
                 }
                 _ => types::Stage::Request,
+                }
             },
             replay_unknown_edition_details(&failure.refusal)
                 .map_or(types::Details::Empty {}, |(phase, code, path)| {
@@ -1816,6 +1820,14 @@ mod tests {
                     "the strict reader rejects a non-FR-331 claim occurrence"
                 );
             }
+            let mut malformed_cause = document.clone();
+            malformed_cause["cause"] = serde_json::json!("unexpected-cause");
+            let bytes = serde_json::to_vec(&malformed_cause)
+                .expect("malformed cause JSON encodes");
+            assert!(
+                fsl_replay::spine::read_native_run_result(&bytes).is_err(),
+                "{label}: the strict reader rejects a mismatched cause"
+            );
             let mut malformed = document;
             malformed["details"]["extra"] = serde_json::json!(true);
             let bytes = serde_json::to_vec(&malformed).expect("malformed JSON encodes");
