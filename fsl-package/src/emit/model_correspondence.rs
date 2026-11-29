@@ -4,7 +4,7 @@
 
 use filament_contract_model::{
     CheckedModelCorrespondenceMember, CheckedOccurrence, CheckedOccurrenceRole,
-    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm, LiteralKind,
+    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm,
 };
 use filament_exact::{EffectiveId, PathSegment};
 use fsl_foundation::source::provenance::SourceRegion;
@@ -260,7 +260,6 @@ fn push_integer(
 ) -> Result<(), EmitRefusal> {
     members.push(CheckedModelCorrespondenceMember {
         type_ref,
-        value_kind: LiteralKind::Integer,
         value: checked_literal_json(&value)?,
     });
     Ok(())
@@ -271,7 +270,6 @@ fn text(type_ref: u32, value: &str) -> CheckedModelCorrespondenceMember {
     // literals; encoding failures are impossible for JSON strings.
     CheckedModelCorrespondenceMember {
         type_ref,
-        value_kind: LiteralKind::Text,
         value: checked_literal_json(&value)
             .expect("structural identity text serializes as checked JSON"),
     }
@@ -288,8 +286,6 @@ impl quire_canonical::Encode for MeteredMember<'_> {
         writer.begin_object()?;
         writer.name("type_ref")?;
         writer.integer(i128::from(self.0.type_ref))?;
-        writer.name("value_kind")?;
-        writer.serialize(&self.0.value_kind)?;
         writer.name("value")?;
         self.0.value.encode_into(writer)?;
         writer.end_object()

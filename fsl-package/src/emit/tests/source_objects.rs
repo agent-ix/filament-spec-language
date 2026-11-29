@@ -612,7 +612,7 @@ fn a_source_object_package_reads_back_only_the_selected_models_rows() {
         .as_array()
         .unwrap()
         .iter()
-        .all(|member| member["type_ref"].is_u64() && member["value_kind"].is_string()));
+        .all(|member| member["type_ref"].is_u64() && member["value"].is_string()));
     assert_eq!(
         identity_nodes(&read_correspondence(&mixed, &document)),
         n01_identity_nodes()

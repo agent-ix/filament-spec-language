@@ -2,8 +2,8 @@
 //! Typed projection of FR-081 model-correspondence flat terms (FR-400-AC-14).
 
 use filament_contract_model::{
-    CheckedModelCorrespondenceMember, CheckedNodeId, CheckedNodeTag, CheckedPackageV2, CheckedTerm,
-    LiteralKind,
+    CheckedModelCorrespondenceMember, CheckedNodeId, CheckedNodeKind, CheckedNodeTag,
+    CheckedPackageV2, CheckedTerm, LiteralKind, ScalarTypeForm,
 };
 use filament_exact::{EffectiveId, OriginalDeclarationKey};
 use fsl_semantics::model::key::{
@@ -11,10 +11,12 @@ use fsl_semantics::model::key::{
 };
 use fsl_semantics::model::links::Links;
 use fsl_semantics::model::normalize::ViewEntry;
+use ix_trace_rs::implements;
 
 /// Read the admitted `correspondence/model_correspondence` compact literal
 /// table. Each body starts with a row count, followed by the closed preimage
 /// grammar documented by the writer.
+#[implements("FR-400-AC-14")]
 #[ix_trace_rs::string_edge]
 pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclarationPreimage>, ()> {
     let mut rows = Vec::new();
@@ -32,6 +34,7 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
             return Err(());
         };
         let mut cursor = Cursor {
+            package,
             literal_types,
             members,
             at: 0,
@@ -71,31 +74,37 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
 }
 
 struct Cursor<'a> {
+    package: &'a CheckedPackageV2,
     literal_types: &'a [CheckedNodeId],
     members: &'a [CheckedModelCorrespondenceMember],
     at: usize,
 }
 
 impl Cursor<'_> {
-    fn next(&mut self) -> Result<&CheckedModelCorrespondenceMember, ()> {
+    fn next(&mut self) -> Result<(&CheckedModelCorrespondenceMember, LiteralKind), ()> {
         let member = self.members.get(self.at).ok_or(())?;
         self.at += 1;
         let type_ref = usize::try_from(member.type_ref).map_err(|_| ())?;
-        self.literal_types.get(type_ref).ok_or(())?;
-        Ok(member)
+        let type_id = self.literal_types.get(type_ref).ok_or(())?;
+        let kind = match self.package.node_kind(type_id).ok_or(())? {
+            CheckedNodeKind::ScalarType(ScalarTypeForm::Text) => LiteralKind::Text,
+            CheckedNodeKind::ScalarType(ScalarTypeForm::Integer) => LiteralKind::Integer,
+            _ => return Err(()),
+        };
+        Ok((member, kind))
     }
 
     fn text(&mut self) -> Result<String, ()> {
-        let member = self.next()?;
-        if member.value_kind != LiteralKind::Text {
+        let (member, kind) = self.next()?;
+        if kind != LiteralKind::Text {
             return Err(());
         }
         member.value.as_str().map(str::to_owned).ok_or(())
     }
 
     fn integer(&mut self) -> Result<usize, ()> {
-        let member = self.next()?;
-        if member.value_kind != LiteralKind::Integer {
+        let (member, kind) = self.next()?;
+        if kind != LiteralKind::Integer {
             return Err(());
         }
         member
