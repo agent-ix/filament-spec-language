@@ -933,7 +933,9 @@ impl<'a> Reader<'a> {
                         }));
                     }
                 }
-                NodeKind::Local(slot) if scope.binds_result && *slot == 1 => {
+                NodeKind::Local(slot)
+                    if bindings.is_empty() && scope.binds_result && *slot == 1 =>
+                {
                     let mut targets = Vec::new();
                     referenced_types(node.value_type(), &mut targets);
                     for target in targets {
