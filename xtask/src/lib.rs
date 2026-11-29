@@ -17,6 +17,7 @@ pub mod conformance;
 pub mod consumer_facades;
 pub mod definition_scan;
 pub mod error;
+pub mod evaluator_imports;
 pub mod examples_check;
 pub mod facade_tests;
 pub mod feature_scope;
