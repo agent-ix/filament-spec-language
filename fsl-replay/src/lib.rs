@@ -501,10 +501,7 @@ pub use probability_certificate::{
     CyclicMdpProbabilityPhase, RewardProbabilityPhase,
 };
 pub use probability_certificate::{
-    check_probability_certificate_package, check_probability_certificate_source, assemble_measure_probability_document, assemble_probability_proof_document, ProofProfile, conditional_measure_probability_certificate, cyclic_mdp_probability_certificate_document,
-    cyclic_mdp_probability_certificate_document_with_work_scope,
-    cyclic_mdp_reward_probability_certificate_document,
-    cyclic_mdp_reward_probability_certificate_document_with_work_scope, digital_key_clocks,
+    check_probability_certificate_package, check_probability_certificate_source, assemble_measure_probability_document, assemble_probability_proof_document, ProofProfile, conditional_measure_probability_certificate, digital_key_clocks,
     digital_probability_product_key,
     partial_lower_probability_proof_document,
     partial_lower_probability_proof_document_with_work_scope,
