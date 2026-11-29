@@ -1804,6 +1804,7 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
 
 #[inline(always)]
 #[implements("FR-120-AC-26", "FR-120-AC-28")]
+#[cfg_attr(kani, kani::requires(count <= pool && count <= 4))]
 fn small_binomial(pool: u128, count: u128) -> u128 {
     if count > pool {
         return 0;

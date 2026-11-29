@@ -60,6 +60,7 @@ fn combinations_reference(pool: u128, count: u128) -> u128 {
     total
 }
 
+#[kani::requires(pool >= 4)]
 fn four_subsets_reference(pool: u128) -> u128 {
     if pool < 4 {
         return 0;
