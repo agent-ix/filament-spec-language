@@ -891,8 +891,8 @@ mod tests {
             limit: 100,
             cancel: &cancel,
         };
-        let stop = evaluate(&grid, &[true, true], &[Some(0), None], &mut work)
-            .expect_err("cancelled");
+        let stop =
+            evaluate(&grid, &[true, true], &[Some(0), None], &mut work).expect_err("cancelled");
         assert!(matches!(stop, Stop::Cancelled(_)));
     }
 }

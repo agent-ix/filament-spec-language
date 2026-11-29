@@ -3549,8 +3549,8 @@ mod tests {
     #[trace("FR-922-AC-7")]
     #[test]
     fn a_chain_with_an_unknown_member_or_a_noncanonical_rational_is_refused() {
-        let bytes = write_probability_certificate(&chain_document(), limits(), &Cancel::new())
-            .unwrap();
+        let bytes =
+            write_probability_certificate(&chain_document(), limits(), &Cancel::new()).unwrap();
         // The control: the same value, untouched, re-encoded in canonical
         // order, decodes to the original document.
         let untouched: Value = serde_json::from_slice(&bytes).unwrap();

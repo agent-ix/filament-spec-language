@@ -402,10 +402,7 @@ fn each_event_window_shape_not_opening_at_zero_takes_the_region_route_over_free_
     for (name, event) in [
         ("Eventually", "eventually[1 ms, 4 ms] holds(c.late)"),
         ("Always", "always[1 ms, 4 ms] holds(c.inflight)"),
-        (
-            "Until",
-            "holds(c.inflight) until[1 ms, 4 ms] holds(c.late)",
-        ),
+        ("Until", "holds(c.inflight) until[1 ms, 4 ms] holds(c.late)"),
     ] {
         let world = models::skew(&every(name, &format!("probability <= 0.5 [ {event} ]")));
         assert_region(&world, name);

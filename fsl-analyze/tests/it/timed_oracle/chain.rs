@@ -295,22 +295,14 @@ fn a_policy_beside_a_chain_is_refused_as_extra_evidence() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
     assert_eq!(
-        verdict_edited(
-            &world,
-            ProbabilityObjective::Maximum,
-            chain.clone(),
-            |_| {}
-        ),
+        verdict_edited(&world, ProbabilityObjective::Maximum, chain.clone(), |_| {}),
         Ok(ratio(98, 25))
     );
     // Failure rows cannot be written without an event, and an event is its
     // own `ObjectiveMismatch`, so the policy is the reachable extra evidence.
-    let with_policy = verdict_edited(
-        &world,
-        ProbabilityObjective::Maximum,
-        chain,
-        |document| document.policy = Some(Vec::new()),
-    );
+    let with_policy = verdict_edited(&world, ProbabilityObjective::Maximum, chain, |document| {
+        document.policy = Some(Vec::new())
+    });
     assert_eq!(refused(with_policy), ChainRefusal::ExtraEvidence);
 }
 

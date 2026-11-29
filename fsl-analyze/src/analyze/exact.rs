@@ -58,9 +58,9 @@ use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
     admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
     decide_always, decide_bounded_event, decide_expected_reward, decide_reachability, decide_until,
-    manifest as en5, settle_product_refusal, timed_route, ExtRational, FhError, FhResult, ProbBuild,
-    ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError,
-    UnboundedObjective,
+    manifest as en5, settle_product_refusal, timed_route, ExtRational, FhError, FhResult,
+    ProbBuild, ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute,
+    UnboundedError, UnboundedObjective,
 };
 
 /// The certificate EN-5 produced and the core's checker accepted for a

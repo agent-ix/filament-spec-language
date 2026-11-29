@@ -104,9 +104,8 @@ pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
 #[cfg(feature = "test-support")]
 pub use exact::{
     exact_probabilistic_item_chain_tampered, exact_probabilistic_item_tampered,
-    exact_probabilistic_item_witness_tampered,
-    exact_work_checkpoints, reset_exact_work_checkpoints, settle_exact_engine_report,
-    ExactWorkCheckpoint, ExactWorkPhase,
+    exact_probabilistic_item_witness_tampered, exact_work_checkpoints,
+    reset_exact_work_checkpoints, settle_exact_engine_report, ExactWorkCheckpoint, ExactWorkPhase,
 };
 pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
 pub(crate) use items::admission;
