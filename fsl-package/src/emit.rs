@@ -5621,6 +5621,7 @@ fn write_external_keys(
     ids: &StructuralIds,
     package: &CheckedPackage,
     limits: EmitLimits,
+    foreign: &mut ForeignNodes,
     body: &mut CheckedTerm,
 ) -> Result<(), EmitRefusal> {
     use filament_contract_model::{
@@ -5650,7 +5651,6 @@ fn write_external_keys(
         }
     }
     let mut keys = ids.key_reader();
-    let mut graphs = BTreeMap::new();
     for key in written {
         let RefinementKey::External(external) = key else {
             continue;
@@ -5662,32 +5662,10 @@ fn write_external_keys(
         }
         let library = fsl_semantics::library::LibraryName::new(&*external.package)
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
-        let graph = match graphs.entry(library) {
-            std::collections::btree_map::Entry::Occupied(held) => held.into_mut(),
-            std::collections::btree_map::Entry::Vacant(vacant) => {
-                let dependency = package
-                    .dependencies()
-                    .get(vacant.key())
-                    .ok_or(EmitRefusal::SourceMapInvariant)?;
-                // The dependency's linked bytes, held to
-                // `limits.output_bytes`, give its graph order.
-                let emission = match emit_linked_dependency(package, vacant.key(), limits) {
-                    Some(linked) => linked?,
-                    None => emit_checked(dependency, limits)?,
-                };
-                let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
-                    emission.package().bytes(),
-                )
-                .map_err(|_| EmitRefusal::SourceMapInvariant)?;
-                vacant.insert(graph)
-            }
-        };
         let structural = keys
             .key(&external.node)
             .map_err(|_| EmitRefusal::SourceMapInvariant)?;
-        external.node = graph
-            .wire_id(&structural)
-            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+        external.node = foreign.wire_id(package, &library, limits, &structural)?;
     }
     Ok(())
 }
@@ -8077,7 +8055,7 @@ fn emit_package_nodes(
         .collect();
     // FSpec FR-491: a component's subject and clauses are nodes of a
     // dependency, whose operands this package names by their position there.
-    let foreign = ForeignNodes::of(package, limits)?;
+    let mut foreign = ForeignNodes::of(package, limits)?;
     let abstraction = package
         .abstraction()
         .map(|relation| graph.abstraction_nodes(relation))
@@ -8241,7 +8219,7 @@ fn emit_package_nodes(
             .filter(|region| region.start() < region.end())
             .ok_or(EmitRefusal::UnlocatedRefinementDeclaration)?;
         let (mut node, entries, rows) = refinement_node(ids, graph, refinement, &region)?;
-        write_external_keys(ids, package, limits, &mut node.body)?;
+        write_external_keys(ids, package, limits, &mut foreign, &mut node.body)?;
         step_rows.extend(rows);
         let insertion = nodes.partition_point(|existing| existing.node_id < node.node_id);
         nodes.insert(insertion, node.clone());
@@ -11592,12 +11570,12 @@ fn holds_segment(
 #[derive(Default)]
 struct ForeignNodes {
     positions: HashMap<NodeKey, (Box<str>, u64)>,
+    graphs: BTreeMap<fsl_semantics::library::LibraryName, fsl_semantics::check::wire_id::WireGraph>,
 }
 
 impl ForeignNodes {
-    /// The positions of every node of every dependency of `package`, read
-    /// only when the package composes components. A dependency's emission is
-    /// the one the link already made.
+    /// The positions and wire ids of dependency nodes used by this package.
+    /// A dependency's emission is the one the link already made.
     fn of(package: &CheckedPackage, limits: EmitLimits) -> Result<Self, EmitRefusal> {
         let mut foreign = Self::default();
         if package.graph().compositions().is_empty() {
@@ -11608,12 +11586,10 @@ impl ForeignNodes {
                 Some(linked) => linked?,
                 None => emit_checked(dependency, limits)?,
             };
-            // The positions are read from the dependency's own bytes, which
-            // the link-time emission (or fallback) has held to
-            // `limits.output_bytes`; that
-            // ceiling bounds this parse. The parse itself is not charged to
-            // any budget, and its JSON tree is dropped when the positions
-            // are read.
+            // Read the dependency's wire order once from its own bytes, held
+            // by the link-time emission (or fallback) to `limits.output_bytes`.
+            // Keep the graph so each refinement can reuse its exact wire ids
+            // without parsing the same bytes again.
             let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
                 emission.package().bytes(),
             )
@@ -11623,6 +11599,7 @@ impl ForeignNodes {
                     .positions
                     .insert(key.clone(), (identity.as_str().into(), at));
             }
+            foreign.graphs.insert(identity.clone(), graph);
         }
         Ok(foreign)
     }
@@ -11640,6 +11617,37 @@ impl ForeignNodes {
                 node: *node,
             }
         })
+    }
+
+    /// The dependency node's exact wire id, parsing each emitted dependency
+    /// at most once even when several refinements refer to it.
+    fn wire_id(
+        &mut self,
+        package: &CheckedPackage,
+        identity: &fsl_semantics::library::LibraryName,
+        limits: EmitLimits,
+        key: &NodeKey,
+    ) -> Result<CheckedNodeId, EmitRefusal> {
+        if !self.graphs.contains_key(identity) {
+            let dependency = package
+                .dependencies()
+                .get(identity)
+                .ok_or(EmitRefusal::SourceMapInvariant)?;
+            let emission = match emit_linked_dependency(package, identity, limits) {
+                Some(linked) => linked?,
+                None => emit_checked(dependency, limits)?,
+            };
+            let graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+                emission.package().bytes(),
+            )
+            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            self.graphs.insert(identity.clone(), graph);
+        }
+        self.graphs
+            .get(identity)
+            .ok_or(EmitRefusal::SourceMapInvariant)?
+            .wire_id(key)
+            .map_err(|_| EmitRefusal::SourceMapInvariant)
     }
 }
 
