@@ -1157,6 +1157,17 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         Err(unmet(self, SOURCE_CHECKED_FORM))
     }
 
+    fn evaluate_with_session_limits(
+        &self,
+        _expression: &fsl_semantics::check::CheckedExpression,
+        _arguments: Vec<Value>,
+        _objects: &ObjectEnvironment,
+        _session: filament_eval::SessionLimits,
+        _meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(unmet(self, SOURCE_CHECKED_FORM))
+    }
+
     fn evaluate_protocol_slot(
         &self,
         slot: &ProtocolSlot,

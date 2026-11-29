@@ -438,7 +438,10 @@ fn executable_memory_refusal_lists_and_rejects_every_selected_entry() {
         let catalog = unsupported.catalog_code();
         assert_eq!(catalog.code(), "unimplemented_capability");
         assert_eq!(catalog.cause(), "environment-refused");
-        let name = selection.name.to_string();
+        let name = selection
+            .name()
+            .expect("test entries are named")
+            .to_string();
         let failure = crate::common::jitted_call(&denied, &name, &[])
             .expect_err("a denied executable-memory entry is unsupported");
         assert_eq!(failure.category().exit_code(), 21);
