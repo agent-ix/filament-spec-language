@@ -6,8 +6,7 @@ use crate::checked_v2::V2ReadRefusal;
 use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
 use filament_semantic_value::checking::CheckMode;
 
-pub(in crate::emit::tests) const PROFILES_W: &str =
-    "profile P = \"filament.protocol.finite-global/v1\";\n\
+pub(in crate::emit::tests) const PROFILES_W: &str = "profile P = \"filament.protocol.finite-global/v1\";\n\
                         profile T = \"filament.temporal.event-position.false-extension/v1\";\n";
 /// W's order, payment, shipment and refund domain, using the test domain's
 /// existing semantic-IR envelope and object declaration shape.
@@ -1163,8 +1162,7 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
     }
 }
 
-pub(in crate::emit::tests) const TIMED_PROFILES_W: &str =
-    "profile P = \"filament.protocol.finite-global/v1\";\n\
+pub(in crate::emit::tests) const TIMED_PROFILES_W: &str = "profile P = \"filament.protocol.finite-global/v1\";\n\
                          profile T = \"filament.temporal.event-position.false-extension/v1\";\n";
 /// The v2 checked-package event-position clock the timed TC-134 fixture
 /// selects for its temporal declarations.

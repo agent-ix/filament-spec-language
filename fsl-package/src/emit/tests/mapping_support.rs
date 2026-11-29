@@ -7,13 +7,13 @@
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSelectionRole};
 
 use super::temporal_clause::{
-    admit, compile, declared, declared_on, evidence, unit, EVENT, INFINITE,
+    EVENT, INFINITE, admit, compile, declared, declared_on, evidence, unit,
 };
 use super::*;
 use crate::checked_v2::V2ReadRefusal;
 use crate::checked_views::{
-    mapping_support, temporal_subject, Activation, Classification, Closure, MappingRefusal,
-    Support, Target, Unmatched, ViewRefusal, OUTSTANDING_PREMISES,
+    Activation, Classification, Closure, MappingRefusal, OUTSTANDING_PREMISES, Support, Target,
+    Unmatched, ViewRefusal, mapping_support, temporal_subject,
 };
 
 const FIXED: &str = "filament.temporal.fixed-sample.false-extension/v1";
@@ -763,7 +763,7 @@ fn equal_package_contents_do_not_share_classification_authority() {
 #[test]
 fn a_profile_outside_the_admitted_identities_is_refused_at_check() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    use fsl_semantics::check::{resolve_profiles, ProfileCause};
+    use fsl_semantics::check::{ProfileCause, resolve_profiles};
     for identity in [
         "filament.temporal.unknown/v1",
         "filament.temporal.event-position.false-extension/v2",
@@ -931,11 +931,13 @@ fn an_id_the_package_does_not_hold_or_that_is_no_clause_is_refused() {
     let mut foreign = held.clone();
     foreign.package = "foreign".into();
     foreign.ordinal = u64::MAX;
-    assert!(!package
-        .resolved_graph()
-        .nodes
-        .iter()
-        .any(|node| node.node_id == foreign));
+    assert!(
+        !package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .any(|node| node.node_id == foreign)
+    );
     assert_eq!(
         temporal_subject(&package, &foreign).err(),
         Some(ViewRefusal::UnresolvedClause)

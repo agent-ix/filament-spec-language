@@ -14,8 +14,8 @@ use std::fmt::{self, Write};
 
 mod explicit_limit;
 
-use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserializer;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 struct PackageBodies<'a> {
     label: &'a str,
@@ -544,7 +544,7 @@ fn a_2000_term_sum_reads_back_verifies_clones_compares_and_drops_on_a_small_stac
 #[trace("TC-738", "FR-264-AC-2")]
 #[test]
 fn every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels() {
-    use fsl_semantics::check::depth_forms::{declarations, Form, FORMS};
+    use fsl_semantics::check::depth_forms::{FORMS, Form, declarations};
     for form in FORMS {
         for levels in [2, 1_000] {
             std::thread::Builder::new()
@@ -588,7 +588,7 @@ fn every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels() {
 /// The `(frames, guarded records, records, wire bytes)` of the
 /// nested-distinct-guards form at `levels`, emitted on the small stack.
 fn distinct_guards_shape(levels: usize) -> (usize, usize, usize, usize) {
-    use fsl_semantics::check::depth_forms::{declarations, Form};
+    use fsl_semantics::check::depth_forms::{Form, declarations};
     std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || {
@@ -649,7 +649,7 @@ fn nested_guards_emit_shared_frames_and_linear_bytes() {
 #[trace("TC-3161", "FR-062-AC-17")]
 #[test]
 fn omission_names_share_one_guard_row_per_edge_at_1000_levels() {
-    use fsl_semantics::check::depth_forms::{declarations, Form};
+    use fsl_semantics::check::depth_forms::{Form, declarations};
     std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(|| {

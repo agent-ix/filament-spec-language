@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed projection of FR-081 model-correspondence flat terms (FR-400-AC-14).
 
-use filament_contract_model::{CheckedLiteralValue, CheckedNodeTag, CheckedPackageV2, CheckedTerm};
+use filament_contract_model::{
+    CheckedModelCorrespondenceMember, CheckedNodeId, CheckedNodeTag, CheckedPackageV2, CheckedTerm,
+    LiteralKind,
+};
 use filament_exact::{EffectiveId, OriginalDeclarationKey};
 use fsl_semantics::model::key::{
     EffectiveDeclarationPreimage, Fact, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
@@ -9,24 +12,28 @@ use fsl_semantics::model::key::{
 use fsl_semantics::model::links::Links;
 use fsl_semantics::model::normalize::ViewEntry;
 
-/// Read the admitted `correspondence/model_correspondence` scalar sequences.
-/// Each body starts with a row count, followed by the closed preimage grammar
-/// documented by the writer. Only literal terms from admitted model-
-/// correspondence nodes are considered.
+/// Read the admitted `correspondence/model_correspondence` compact literal
+/// table. Each body starts with a row count, followed by the closed preimage
+/// grammar documented by the writer.
 #[ix_trace_rs::string_edge]
 pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclarationPreimage>, ()> {
     let mut rows = Vec::new();
-    for node in &package.graph().nodes {
-        if node.node_tag.as_ref() != CheckedNodeTag::Correspondence.as_wire()
-            || node.semantic_form.as_ref() != "model_correspondence"
+    for node in package.graph().nodes() {
+        if node.node_tag().as_ref() != CheckedNodeTag::Correspondence.as_wire()
+            || node.semantic_form().as_ref() != "model_correspondence"
         {
             continue;
         }
-        let CheckedTerm::Aggregate { members, .. } = &node.body else {
+        let CheckedTerm::ModelCorrespondence {
+            literal_types,
+            members,
+        } = node.resolved_body()
+        else {
             return Err(());
         };
         let mut cursor = Cursor {
-            terms: members,
+            literal_types,
+            members,
             at: 0,
         };
         let mut model_rows = Vec::new();
@@ -64,37 +71,40 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
 }
 
 struct Cursor<'a> {
-    terms: &'a [CheckedTerm],
+    literal_types: &'a [CheckedNodeId],
+    members: &'a [CheckedModelCorrespondenceMember],
     at: usize,
 }
 
 impl Cursor<'_> {
-    fn next(&mut self) -> Result<&CheckedTerm, ()> {
-        let term = self.terms.get(self.at).ok_or(())?;
+    fn next(&mut self) -> Result<&CheckedModelCorrespondenceMember, ()> {
+        let member = self.members.get(self.at).ok_or(())?;
         self.at += 1;
-        Ok(term)
+        let type_ref = usize::try_from(member.type_ref).map_err(|_| ())?;
+        self.literal_types.get(type_ref).ok_or(())?;
+        Ok(member)
     }
 
     fn text(&mut self) -> Result<String, ()> {
-        let literal = self.next()?.literal_read().ok_or(())?;
-        if literal.kind != filament_contract_model::LiteralKind::Text {
+        let member = self.next()?;
+        if member.value_kind != LiteralKind::Text {
             return Err(());
         }
-        match literal.value {
-            CheckedLiteralValue::Text(value) => Ok(value.to_owned()),
-            _ => Err(()),
-        }
+        member.value.as_str().map(str::to_owned).ok_or(())
     }
 
     fn integer(&mut self) -> Result<usize, ()> {
-        let literal = self.next()?.literal_read().ok_or(())?;
-        if literal.kind != filament_contract_model::LiteralKind::Integer {
+        let member = self.next()?;
+        if member.value_kind != LiteralKind::Integer {
             return Err(());
         }
-        match literal.value {
-            CheckedLiteralValue::Integer(value) => value.to_string().parse().map_err(|_| ()),
-            _ => Err(()),
-        }
+        member
+            .value
+            .as_str()
+            .or_else(|| member.value.number_text())
+            .ok_or(())?
+            .parse()
+            .map_err(|_| ())
     }
 
     fn count(&mut self) -> Result<usize, ()> {
@@ -103,7 +113,7 @@ impl Cursor<'_> {
 
     fn count_bounded(&mut self) -> Result<usize, ()> {
         let count = self.count()?;
-        if count > self.terms.len().saturating_sub(self.at) {
+        if count > self.members.len().saturating_sub(self.at) {
             return Err(());
         }
         Ok(count)

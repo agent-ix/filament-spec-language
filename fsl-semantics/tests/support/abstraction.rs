@@ -9,7 +9,7 @@
 #![allow(dead_code, reason = "each test binary uses part of the fixture")]
 
 use fsl_semantics::model::intake::meaning;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[path = "tc235_k2.rs"]
 #[allow(dead_code, reason = "this fixture uses part of the shared K2 builder")]
@@ -18,7 +18,7 @@ use serde_json::{json, Value};
     reason = "a test binary also loads the K2 builder directly"
 )]
 pub(crate) mod base;
-pub(crate) use base::{id, PACKAGE};
+pub(crate) use base::{PACKAGE, id};
 
 const INTEGER: &str = "ix://filament/native/Integer";
 

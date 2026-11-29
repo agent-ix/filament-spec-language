@@ -595,6 +595,24 @@ fn a_source_object_package_reads_back_only_the_selected_models_rows() {
     let (mixed, document) =
         correspondence_unit(false, &format!("model M = \"test/orders\";\n{WIDGET}"));
     source_object_node(&wire(&mixed), "Widget");
+    let mixed_wire = wire(&mixed);
+    let model_correspondence = nodes(&mixed_wire)
+        .into_iter()
+        .find(|node| node["semantic_form"] == "model_correspondence")
+        .expect("the selected model emits a correspondence node");
+    assert_eq!(model_correspondence["body"]["term"], "model_correspondence");
+    assert_eq!(
+        model_correspondence["body"]["literal_types"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(model_correspondence["body"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|member| member["type_ref"].is_u64() && member["value_kind"].is_string()));
     assert_eq!(
         identity_nodes(&read_correspondence(&mixed, &document)),
         n01_identity_nodes()
@@ -975,9 +993,11 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
         .collect()
     );
     assert_eq!(member["admitted_name"], "point");
-    assert!(member["original_member_identity"]
-        .as_str()
-        .is_some_and(|identity| !identity.is_empty()));
+    assert!(
+        member["original_member_identity"]
+            .as_str()
+            .is_some_and(|identity| !identity.is_empty())
+    );
     assert_eq!(member["presence"], "required");
     assert!(member["type_node"].is_object());
     assert!(member["value_type"].is_object());
@@ -994,10 +1014,11 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     assert_eq!(read, rows);
     assert_eq!(read.to_bytes(&package).unwrap(), bytes);
     assert_eq!(read.source_objects().len(), 1);
-    assert!(read
-        .source_objects()
-        .iter()
-        .any(|row| row.source_identity.as_ref() == "Order"));
+    assert!(
+        read.source_objects()
+            .iter()
+            .any(|row| row.source_identity.as_ref() == "Order")
+    );
     assert_eq!(
         read.source_object_operations(),
         emission.source_object_operations()
@@ -1713,8 +1734,8 @@ fn a_source_selection_key_reads_back_and_a_foreign_spelling_refuses() {
         .expect("the `Order` table");
     for (member, value) in [("node", json!("Order")), ("package", json!("other/unit"))] {
         let mut edited = wire.clone();
-        edited["checked_term_data"]["dispatch_tables"][table]["candidates"][0]["selection_key"]
-            ["original"][member] = value;
+        edited["checked_term_data"]["dispatch_tables"][table]["candidates"][0]["selection_key"]["original"]
+            [member] = value;
         assert_eq!(
             refused(&edited),
             (
@@ -1946,11 +1967,13 @@ fn source_operations_carry_operation_body_rows() {
         ]
     );
     let identity = owner_identity(&wire, "Order");
-    assert!(wire["operation_bodies"]
-        .as_array()
-        .expect("rows")
-        .iter()
-        .all(|row| row["document"] == json!(identity)));
+    assert!(
+        wire["operation_bodies"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .all(|row| row["document"] == json!(identity))
+    );
 }
 
 #[trace("FR-997-AC-2", "TC-2821", "FSpec-FR-790-AC-2", "FSpec-TC-1920")]

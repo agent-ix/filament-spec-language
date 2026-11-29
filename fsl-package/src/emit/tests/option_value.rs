@@ -37,9 +37,11 @@ fn some_emits_an_identity_bound_option_value_and_reads_back() {
     assert_eq!(option["body"]["members"][0]["name"], "value");
     assert_eq!(option["body"]["members"][0]["value"]["term"], "reference");
     assert!(option["body"]["members"][0]["value"]["target"].is_object());
-    assert!(nodes(&wire)
-        .iter()
-        .all(|node| { node["body"]["operation"]["identity"] != "filament.op.option.some" }));
+    assert!(
+        nodes(&wire)
+            .iter()
+            .all(|node| { node["body"]["operation"]["identity"] != "filament.op.option.some" })
+    );
     let Read::Verified { .. } = read_back(&emission) else {
         panic!("FR-264 admits the emitted package");
     };

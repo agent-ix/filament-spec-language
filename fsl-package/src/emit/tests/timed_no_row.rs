@@ -14,7 +14,7 @@ use filament_semantic_value::checking::CheckMode;
 
 use super::temporal_clause::{node_with, target};
 use super::*;
-use crate::checked_v2::{read_checked_package_v2, V2ReadRefusal};
+use crate::checked_v2::{V2ReadRefusal, read_checked_package_v2};
 use crate::emit::{EmitRefusal, TemporalClockSelection};
 
 const TIMED: &str = "filament.temporal.timed/v1";
@@ -280,13 +280,15 @@ fn the_reader_refuses_a_supplied_row_for_a_timed_clause_at_the_row() {
         refusal.loci[0].path.as_ref().map(|path| path.as_str()),
         Some("/temporal_bindings/0")
     );
-    assert!(read_checked_package_v2(
-        emission.package.bytes(),
-        library(),
-        V2ReadLimits::fixture(),
-        &evidence_for(&wire),
-    )
-    .is_ok());
+    assert!(
+        read_checked_package_v2(
+            emission.package.bytes(),
+            library(),
+            V2ReadLimits::fixture(),
+            &evidence_for(&wire),
+        )
+        .is_ok()
+    );
 }
 
 /// FR-531-AC-52 (TC-1331): a temporal declaration that requires a clock

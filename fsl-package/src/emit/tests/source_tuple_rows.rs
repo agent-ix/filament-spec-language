@@ -951,8 +951,10 @@ fn a_record_with_map_fields_emits_map_rows_and_carries_their_key_nodes() {
         assert_eq!(got.key_node, expected);
         assert_eq!(got.element_node, was.element_node);
     }
-    assert!(carried
-        .selected_source_collection_rows
-        .iter()
-        .any(|row| row.key_node == Some(renamed(&key))));
+    assert!(
+        carried
+            .selected_source_collection_rows
+            .iter()
+            .any(|row| row.key_node == Some(renamed(&key)))
+    );
 }

@@ -4,9 +4,9 @@
 //! emitted package is read back through IR's v2 reader, which checks the
 //! clause layout, the `captures` records and the dependency set.
 
-use super::protocol_graph::{checked, clause, model, occurrences, reads, target, PROFILES};
+use super::protocol_graph::{PROFILES, checked, clause, model, occurrences, reads, target};
 use super::protocol_reference::{clause_argument, node_by_id};
-use super::reachability::{lower_with, Lowered};
+use super::reachability::{Lowered, lower_with};
 use super::*;
 use fsl_semantics::check::{CheckCause, ObligationCause, ObligationStage, ProtocolAnchorCause};
 
@@ -284,10 +284,12 @@ fn an_each_guard_emits_a_boolean_term_over_the_trigger() {
     assert!(reads(wire, guard, trigger));
     assert!(!reads(wire, guard, over));
     assert_eq!(occurrences(&read, guard), [("expression", "t.ready")]);
-    assert!(clause(wire)["dependencies"]
-        .as_array()
-        .unwrap()
-        .contains(&guard["node_id"]));
+    assert!(
+        clause(wire)["dependencies"]
+            .as_array()
+            .unwrap()
+            .contains(&guard["node_id"])
+    );
 
     let activation = clause_argument(clause(&literal.wire), "activation");
     let guard = target(&literal.wire, member(activation, "guard"));
@@ -322,9 +324,11 @@ fn a_guard_with_captures_and_two_protocols_with_the_same_captures_are_admitted()
     };
     let names = occurrences(&lowered, binder);
     assert_eq!(names.len(), 2, "{names:?}");
-    assert!(names
-        .iter()
-        .all(|(role, text)| *role == "expression" && *text == "a"));
+    assert!(
+        names
+            .iter()
+            .all(|(role, text)| *role == "expression" && *text == "a")
+    );
     let clauses = nodes(&lowered.wire)
         .iter()
         .filter(|node| node["semantic_form"] == "protocol_clause")

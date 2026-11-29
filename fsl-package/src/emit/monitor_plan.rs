@@ -22,13 +22,13 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 use ix_trace_rs::trace;
 
-use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
+use crate::wire_form::{WireForm, WireTag, has_form, has_tag};
 
 use super::{
-    own_evidence, read_index_segments, write_index_segments, CheckedNodeId, CheckedOccurrence,
-    CheckedOccurrenceRole, CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef,
-    CheckedPackageV2, CheckedSemanticGraphV2, CheckedSourceMapEntry, Emission, EmitRefusal,
-    EmittedPackage, ForeignNodes, OmittedNode, StructuralIds, GRAPH_V2,
+    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageSidecarsRef,
+    CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedSemanticGraphV2,
+    CheckedSourceMapEntry, Emission, EmitRefusal, EmittedPackage, ForeignNodes, GRAPH_V2,
+    OmittedNode, StructuralIds, own_evidence, read_index_segments, write_index_segments,
 };
 
 /// What the writer needs of one plan.
@@ -1377,7 +1377,7 @@ pub(super) fn finish(
         super::value_validity_requirements::carry_rows(base, &mut nodes, &mut source_map)?;
     let operand_rows = super::write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
-        graph_version: base.graph().graph_version.clone(),
+        graph_version: base.graph().graph_version().into(),
         nodes,
         operand_rows,
     };
@@ -1554,8 +1554,8 @@ fn binding_reference<'t>(term: &'t CheckedTerm, name: &str) -> Option<&'t Checke
 mod tests {
     use super::*;
     use filament_contract_model::{
-        read_checked_package, CheckedBodyLocationOrigin, CheckedDeclaration,
-        CheckedPackageDispatchResult, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
+        CheckedBodyLocationOrigin, CheckedDeclaration, CheckedPackageDispatchResult,
+        CheckedPackageRefusalCause, CheckedPackageRefusalCode, read_checked_package,
     };
 
     /// The production final writer rekeys body origins with all four entries,
@@ -2047,19 +2047,23 @@ mod tests {
              function on_gap using v(x: Int[0, 9]): Integer pure { x + 4 }\n",
         );
         let records = rekeyed.assert_rows_follow_the_rekey(records_of_entries(&rekeyed));
-        assert!(records
-            .iter()
-            .any(|record| record.path_condition_frame.is_some()));
+        assert!(
+            records
+                .iter()
+                .any(|record| record.path_condition_frame.is_some())
+        );
         assert!(records.iter().any(|record| record.conversion.is_some()));
         assert!(records.iter().all(|record| !record.extent_roots.is_empty()));
-        assert!(rekeyed
-            .final_package
-            .requirement_items()
-            .iter()
-            .any(|row| matches!(
-                row.extent,
-                filament_contract_model::RequirementExtent::Unbounded(_)
-            )));
+        assert!(
+            rekeyed
+                .final_package
+                .requirement_items()
+                .iter()
+                .any(|row| matches!(
+                    row.extent,
+                    filament_contract_model::RequirementExtent::Unbounded(_)
+                ))
+        );
     }
 
     /// The claims of `owner`'s records, in the package's row order.

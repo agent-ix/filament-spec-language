@@ -504,8 +504,8 @@ fn a_step_relation_reader_rejects_a_missing_precondition() {
     let graph = checked_bound_graph_with_state_clauses();
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
     let refusal = refuse_relation_mutation(&wire(&emission), |wire, relation| {
-        wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]["value"]["members"][0]
-            ["value"]["members"][3]["value"]["members"] = serde_json::json!([]);
+        wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]["value"]["members"][0]["value"]
+            ["members"][3]["value"]["members"] = serde_json::json!([]);
         vec![relation]
     });
     assert_tc962_refusal(
@@ -686,8 +686,8 @@ fn tc962_step_relation_mutations_refuse(wire: &serde_json::Value) {
 
     // RN-08: x names an unselected model alias.
     let refusal = refuse_relation_mutation(wire, |wire, relation| {
-        wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]["value"]["members"][0]
-            ["value"]["members"][0]["value"]["value"] = "W".into();
+        wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]["value"]["members"][0]["value"]
+            ["members"][0]["value"]["value"] = "W".into();
         vec![relation]
     });
     assert_tc962_refusal(
@@ -705,8 +705,8 @@ fn tc962_step_relation_mutations_refuse(wire: &serde_json::Value) {
 
     // RN-09a: x's operation reference names an object type.
     let refusal = refuse_relation_mutation(wire, |wire, relation| {
-        wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]["value"]["members"][0]
-            ["value"]["members"][1]["value"]["target"] = object_type.clone();
+        wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]["value"]["members"][0]["value"]
+            ["members"][1]["value"]["target"] = object_type.clone();
         vec![relation]
     });
     assert_tc962_refusal(
@@ -718,8 +718,8 @@ fn tc962_step_relation_mutations_refuse(wire: &serde_json::Value) {
 
     // RN-09b: the V subject reference names an object type.
     let refusal = refuse_relation_mutation(wire, |wire, relation| {
-        wire["semantic_graph"]["nodes"][relation]["body"]["members"][0]["value"]["members"][0]
-            ["value"]["target"] = object_type.clone();
+        wire["semantic_graph"]["nodes"][relation]["body"]["members"][0]["value"]["members"][0]["value"]
+            ["target"] = object_type.clone();
         vec![relation]
     });
     assert_tc962_refusal(
@@ -750,8 +750,8 @@ fn tc962_step_relation_mutations_refuse(wire: &serde_json::Value) {
 
     // RN-11a: remove x's effective precondition.
     let refusal = refuse_relation_mutation(wire, |wire, relation| {
-        wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]["value"]["members"][0]
-            ["value"]["members"][3]["value"]["members"] = serde_json::json!([]);
+        wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]["value"]["members"][0]["value"]
+            ["members"][3]["value"]["members"] = serde_json::json!([]);
         vec![relation]
     });
     assert_tc962_refusal(
@@ -763,8 +763,8 @@ fn tc962_step_relation_mutations_refuse(wire: &serde_json::Value) {
 
     // RN-11b: remove the model's declared invariant.
     let refusal = refuse_relation_mutation(wire, |wire, relation| {
-        wire["semantic_graph"]["nodes"][relation]["body"]["members"][2]["value"]["members"][0]
-            ["value"]["members"] = serde_json::json!([]);
+        wire["semantic_graph"]["nodes"][relation]["body"]["members"][2]["value"]["members"][0]["value"]
+            ["members"] = serde_json::json!([]);
         vec![relation]
     });
     assert_tc962_refusal(
@@ -801,8 +801,8 @@ fn tc962_step_relation_mutations_refuse(wire: &serde_json::Value) {
 
     // RN-14: y reuses x's parameter nodes instead of its own levels 2 and 3.
     let refusal = refuse_relation_mutation(wire, |wire, relation| {
-        let executions = &mut wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]
-            ["value"]["members"];
+        let executions = &mut wire["semantic_graph"]["nodes"][relation]["body"]["members"][1]["value"]
+            ["members"];
         let x_parameters = executions[0]["value"]["members"]
             .as_array()
             .expect("x's execution members")
@@ -917,10 +917,12 @@ fn step_claim(graph: &fsl_semantics::check::CheckedGraph) -> (filament_exact::No
         panic!("one step relation");
     };
     let claim = relation.occurrence().expect("the claim occurrence");
-    assert!(graph
-        .requirements()
-        .get_kind(claim, Capability::TemporalSatisfaction)
-        .is_some());
+    assert!(
+        graph
+            .requirements()
+            .get_kind(claim, Capability::TemporalSatisfaction)
+            .is_some()
+    );
     (
         relation.identity().expect("the claim node"),
         graph

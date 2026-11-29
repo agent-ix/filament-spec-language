@@ -17,8 +17,8 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use fsl_semantics::check::{Activation as ClauseActivation, TemporalProfile};
 
 use super::activation::{
-    activate, retained_instance, ActivationInput, ActivationStop, ClauseShape, Disposition,
-    FaultKind, FaultSubject, Instance, InstanceState, UnknownKind,
+    ActivationInput, ActivationStop, ClauseShape, Disposition, FaultKind, FaultSubject, Instance,
+    InstanceState, UnknownKind, activate, retained_instance,
 };
 use super::binding::{AuthenticatedBinding, ClauseSelection};
 use super::counters::{CallMeter, ClauseStop, EvidenceStop, LimitReached, Visit};
@@ -37,9 +37,9 @@ use super::trigger::{
 };
 use super::work::ReachFault;
 use crate::temporal::finite_window::{
-    evaluate_finite_window_at, Basis, ClockCover, IndeterminateReason, LowerBoundary,
-    ProgressedRefusal, SampleProgress, TimestampedObservation, TimestampedTrace, Valuation,
-    Watermark, WindowCharge, WindowClock, WindowProgress, WindowUnit, WindowVerdict,
+    Basis, ClockCover, IndeterminateReason, LowerBoundary, ProgressedRefusal, SampleProgress,
+    TimestampedObservation, TimestampedTrace, Valuation, Watermark, WindowCharge, WindowClock,
+    WindowProgress, WindowUnit, WindowVerdict, evaluate_finite_window_at,
 };
 use crate::temporal::ledger::{
     ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
@@ -358,7 +358,12 @@ pub fn matches_result_identity(
         .authenticate(&resolved.selection)
         .map_err(|_| refusal("binding-mismatch", "binding", &[]))?;
     let obligation = ObligationKey::new(
-        resolved.selection.declaration.package.clone(),
+        resolved
+            .selection
+            .declaration
+            .package
+            .to_string()
+            .into_boxed_str(),
         resolved.occurrence_key.clone(),
         resolved.occurrence,
     );
@@ -408,7 +413,7 @@ fn admit<'a>(
         }
     }
     let obligation = ObligationKey::new(
-        declaration.package.clone(),
+        declaration.package.to_string().into_boxed_str(),
         subject.occurrence_key.clone(),
         subject.occurrence,
     );
@@ -1208,7 +1213,7 @@ impl WindowSource for EvidenceAggregateSamples<'_> {
                 return Err(LetterStop::Fault(InternalFault::new(
                     "temporal.evidence",
                     "aggregate-sample-kind-validated-on-admission",
-                )))
+                )));
             }
         })
     }
@@ -1228,7 +1233,7 @@ impl WindowSource for EvidenceAggregateSamples<'_> {
                 return Err(LetterStop::Fault(InternalFault::new(
                     "temporal.evidence",
                     "aggregate-sample-kind-validated-on-admission",
-                )))
+                )));
             }
         })
     }

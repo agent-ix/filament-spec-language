@@ -175,10 +175,12 @@ fn assert_enum_equality_reader_outcomes(emitted: &Emitted) {
         decisions.len(),
         "each serialized decision retains its producer application row"
     );
-    assert!(decisions
-        .iter()
-        .filter(|decision| decision["schedule"] == "enum")
-        .all(|decision| !decision["enum_members"].as_array().unwrap().is_empty()));
+    assert!(
+        decisions
+            .iter()
+            .filter(|decision| decision["schedule"] == "enum")
+            .all(|decision| !decision["enum_members"].as_array().unwrap().is_empty())
+    );
     super::assert_equality_reader_outcomes(
         &emitted.emission,
         emitted.read(emitted.emission.package.bytes()),
@@ -238,14 +240,16 @@ fn selected_model_enum_rows_join_and_refuse_missing_mismatched_duplicate_and_for
     assert_eq!(members.len(), 9);
     for row in declarations {
         assert_eq!(row.selected_document.as_ref(), fixture::PACKAGE);
-        assert!([
-            fixture::id("Tier"),
-            fixture::id("Odd"),
-            fixture::id("Level"),
-            fixture::id("Grade")
-        ]
-        .iter()
-        .any(|identity| identity.as_str() == row.original_identity.as_ref()));
+        assert!(
+            [
+                fixture::id("Tier"),
+                fixture::id("Odd"),
+                fixture::id("Level"),
+                fixture::id("Grade")
+            ]
+            .iter()
+            .any(|identity| identity.as_str() == row.original_identity.as_ref())
+        );
         let selected = emitted
             .emission
             .selected_model_enums(&admitted, 128)

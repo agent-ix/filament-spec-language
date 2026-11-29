@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared TC-1070 E/L source and semantic-IR model fixture.
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 #[path = "tc235_k2.rs"]
 #[allow(
     dead_code,

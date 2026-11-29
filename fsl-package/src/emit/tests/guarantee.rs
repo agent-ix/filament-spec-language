@@ -32,8 +32,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile t = \"filament.temporal.infinite-trace/v1\";\n\
      model Spec = \"test/orders\";\n";
 
-const LIVENESS: &str =
-    "temporal Eventually2 using t over (c: Spec::Counter) clock \"model-steps\" \
+const LIVENESS: &str = "temporal Eventually2 using t over (c: Spec::Counter) clock \"model-steps\" \
      on origin { fair weak each Spec::Counter::inc; always eventually holds(c.value = 2) }\n";
 
 const SAFETY: &str = "temporal NonNegative using t over (c: Spec::Counter) clock \"model-steps\" \

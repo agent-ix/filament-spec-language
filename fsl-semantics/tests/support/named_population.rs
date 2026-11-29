@@ -22,7 +22,7 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
 struct PopulationFixtureRewardEvaluator;
 

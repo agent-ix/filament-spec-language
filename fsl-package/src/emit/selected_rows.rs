@@ -5,8 +5,8 @@ use filament_contract_model::{
     NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource, SelectedSourceEnumRow,
 };
 
-use crate::native_row as charge;
 use crate::NativeRowError;
+use crate::native_row as charge;
 
 use super::Emission;
 

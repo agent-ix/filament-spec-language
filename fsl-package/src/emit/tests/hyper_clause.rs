@@ -14,7 +14,7 @@ use fsl_semantics::check::{
 use super::admission_corpus::config_version_unit;
 use super::*;
 use crate::checked_v2::{
-    clause_roots, hyper_roots, resolve_clause_root, resolve_hyper_root, HyperRootUnresolved,
+    HyperRootUnresolved, clause_roots, hyper_roots, resolve_clause_root, resolve_hyper_root,
 };
 
 const INFINITE: &str = "filament.temporal.infinite-trace/v1";
@@ -499,10 +499,12 @@ fn an_object_free_hyper_temporal_emits() {
     let compiled = compile(&unit(INFINITE, declaration));
     let node = hyper_node(&compiled.wire);
     assert_eq!(text(binding(&node["body"], "domain")), "behaviours");
-    assert!(binding(&node["body"], "parameters")["members"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert!(
+        binding(&node["body"], "parameters")["members"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         binding(&node["body"], "subjects")["members"]
             .as_array()
@@ -1245,9 +1247,10 @@ fn a_package_hyper_atom_refuses_an_admitted_mixed_component_receiver() {
         let form = bare
             .hyper_clause_form(root.occurrence())
             .expect("unmodified form");
-        assert!(bare
-            .project_hyper_holds(root.occurrence(), form.atoms[0].0)
-            .is_ok());
+        assert!(
+            bare.project_hyper_holds(root.occurrence(), form.atoms[0].0)
+                .is_ok()
+        );
     });
     let mut changed = built.wire.clone();
     let slot_b = slots(&changed)["slot_sc_sb"]["node_id"].clone();

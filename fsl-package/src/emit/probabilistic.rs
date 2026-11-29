@@ -25,8 +25,8 @@ use fsl_semantics::check::{
 };
 
 use super::{
-    body_reference_targets, checked_literal_json, claim_aggregate, claim_binding, encoding,
-    node_id, push_scalar_type, source_artifact, CheckedNodeTag, EmitRefusal, Location, GRAPH_V2,
+    CheckedNodeTag, EmitRefusal, GRAPH_V2, Location, body_reference_targets, checked_literal_json,
+    claim_aggregate, claim_binding, encoding, node_id, push_scalar_type, source_artifact,
 };
 
 /// A written node with its declaration occurrence's `region`.

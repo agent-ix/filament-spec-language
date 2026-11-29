@@ -15,10 +15,10 @@ use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_semantics::check::CheckedGraph;
 use ix_trace_rs::implements;
 
-use super::location_paths::Paths;
-use super::protocol_locations::{applications_at, ordered, term_rows, PendingRow, MAX_SAFE};
 use super::EmitRefusal;
-use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
+use super::location_paths::Paths;
+use super::protocol_locations::{MAX_SAFE, PendingRow, applications_at, ordered, term_rows};
+use crate::wire_form::{WireForm, WireTag, has_form, has_tag};
 
 impl Paths {
     /// The relative form that leads from the path `previous` to `current`: the
@@ -260,7 +260,7 @@ pub(super) fn checked_body_locations(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
+    use filament_contract_model::{CheckedPackageDispatchResult, read_checked_package};
     use filament_semantic_value::location::ExpressionLocation as Location;
     use ix_trace_rs::trace;
 

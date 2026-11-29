@@ -33,7 +33,7 @@ mod protocol;
 mod rows;
 mod step_label;
 
-use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use fsl_foundation::source::node_table::{DebugTable, DebugWith, NodeKeyDebug, With, standalone};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::wire_id::structural_id;
@@ -71,18 +71,18 @@ pub(crate) use rows::{
     KeyedFairnessRow, KeyedHistoryRow, KeyedObjectRow, KeyedPopulationRow, KeyedRefinementRows,
     KeyedStepRow, KeyedStepTarget,
 };
-pub use step_label::{observation, LabelStep, RowObservation, StepLabel};
+pub use step_label::{LabelStep, RowObservation, StepLabel, observation};
 
 use super::check::{
-    bind_parameters, PopulationScope, ScopedHistory, ScopedPopulation, StateContext, Typer,
+    PopulationScope, ScopedHistory, ScopedPopulation, StateContext, Typer, bind_parameters,
 };
-use super::ir::{static_integer_range, CheckedBody, CheckedNode};
+use super::ir::{CheckedBody, CheckedNode, static_integer_range};
 use super::lowering::AdmittedModel;
 use super::observation::Observations;
 use super::profile::TemporalProfile;
 use super::protocol_clause::ProtocolNodeId;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
-use super::state_clause::{observation_of, ClauseDeclarations, ClauseOperation, PopulationDomain};
+use super::state_clause::{ClauseDeclarations, ClauseOperation, PopulationDomain, observation_of};
 use crate::family::CheckContext;
 use crate::model::clause_observation::Observation;
 use crate::model::domain_package::{DomainPackageRef, PopulationRecord};
@@ -1133,7 +1133,7 @@ fn leaf_checked_term(
     use crate::check::node_key::{LeafTerm, LiteralValue, NodeRef};
     use filament_contract_model::CheckedTerm;
     use serde::de::Error as _;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
     let admitted = |node: &NodeRef| {
         node.admitted().map(structural_id).ok_or_else(|| {
             RefinementV2EncodingError::Body(serde_json::Error::custom(
@@ -1204,7 +1204,7 @@ fn leaf_checked_term(
                     })
                 })?;
             CheckedTerm::DependencyReference {
-                package: node.package.clone(),
+                package: node.package.to_string().into_boxed_str(),
                 node,
             }
         }
@@ -4773,12 +4773,23 @@ mod tests {
     )]
     #[test]
     fn lifted_composites_pair_components_by_their_declared_structure() {
-        let [record_actual, record_required, record_mismatch, tuple_actual, tuple_required, tuple_mismatch, union_actual, union_required, union_mismatch, parcel_actual, parcel_required] =
-            (1..=11)
-                .map(node)
-                .collect::<Vec<_>>()
-                .try_into()
-                .expect("eleven keys");
+        let [
+            record_actual,
+            record_required,
+            record_mismatch,
+            tuple_actual,
+            tuple_required,
+            tuple_mismatch,
+            union_actual,
+            union_required,
+            union_mismatch,
+            parcel_actual,
+            parcel_required,
+        ] = (1..=11)
+            .map(node)
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("eleven keys");
         let abstract_type = effective(1);
         let concrete_type = effective(2);
         let lifting = BTreeMap::from([(abstract_type, concrete_type)]);

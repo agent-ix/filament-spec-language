@@ -8,8 +8,8 @@
 //! `temporal-aggregate-vectors.json`, read in place from `$pinned FSpec fixture view`.
 
 use super::temporal_clause::{
-    check_graph, clause_node, compile, document, formula_root, node_key, parameter_named, reaches,
-    target, unit, EVENT,
+    EVENT, check_graph, clause_node, compile, document, formula_root, node_key, parameter_named,
+    reaches, target, unit,
 };
 use super::*;
 use filament_semantic_value::checking::CheckMode;

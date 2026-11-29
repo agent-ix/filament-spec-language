@@ -5,7 +5,7 @@
 //! emitted graph. The fixtures are real emissions whose node count is driven
 //! by the inventory: N authored function definitions, and the model selection.
 
-use super::temporal_clause::{compile, evidence, unit, INFINITE};
+use super::temporal_clause::{INFINITE, compile, evidence, unit};
 use super::*;
 
 /// FSL's I2 read of the compiled package with `i2.nodes` at `bound`.

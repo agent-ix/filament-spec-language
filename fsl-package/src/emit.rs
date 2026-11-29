@@ -15,10 +15,9 @@ use std::{
 };
 
 use filament_contract_model::{
-    encode_checked_package_v2_with_path_condition_frames, ApplicationOperator,
-    CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionObject,
-    CheckedAbstractionParameter, CheckedAbstractionPopulation, CheckedArtifactRef,
-    CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
+    ApplicationOperator, CheckedAbstractionField, CheckedAbstractionFrame,
+    CheckedAbstractionObject, CheckedAbstractionParameter, CheckedAbstractionPopulation,
+    CheckedArtifactRef, CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
     CheckedCompositionComponent, CheckedCompositionPremise, CheckedDeclaration,
     CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencySelection,
     CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId, CheckedEnvironmentEntry,
@@ -33,17 +32,17 @@ use filament_contract_model::{
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
     CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, NominalBody, OperationBody,
     OperationBodyRow, ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm,
-    ScalarTypeForm, StateForm, ValueForm,
+    ScalarTypeForm, StateForm, ValueForm, encode_checked_package_v2_with_path_condition_frames,
 };
 
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
+use fsl_foundation::Code;
+use fsl_foundation::source::node_table::{DebugTable, DebugWith, With, scoped};
 use fsl_foundation::source::provenance::{
     OccurrenceKey, PackageSourceMap, RawSourceRef, SourceRegion,
 };
-use fsl_foundation::Code;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedGraph,
@@ -55,8 +54,8 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
-    native_diagnostics_catalog, DefinitionReference, DefinitionRole, HeaderLayer, Member,
-    ModelRole, NodeOwner, TemporalRole,
+    DefinitionReference, DefinitionRole, HeaderLayer, Member, ModelRole, NodeOwner, TemporalRole,
+    native_diagnostics_catalog,
 };
 use ix_trace_rs::{implements, string_edge};
 
@@ -2358,7 +2357,8 @@ impl<'g> Candidate<'g> {
                     fsl_foundation::node_wire::discard_node_json(value);
                     Ok::<Box<str>, EmitRefusal>(label.map_err(encoding)?.into())
                 })
-                .transpose()?,
+                .transpose()?
+                .map(std::sync::Arc::from),
             declaration: node.declaration().map(|segments| CheckedDeclaration {
                 qualified_name: segments
                     .iter()
@@ -7457,7 +7457,7 @@ pub fn emit_timed_models(
     }
     let operand_rows = write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
-        graph_version: base.graph().graph_version.clone(),
+        graph_version: base.graph().graph_version().into(),
         nodes,
         operand_rows,
     };
@@ -11620,7 +11620,7 @@ impl ForeignNodes {
     fn position(&self, key: &NodeKey) -> Option<filament_contract_model::CheckedNodePathSegment> {
         self.positions.get(key).map(|(package, node)| {
             filament_contract_model::CheckedNodePathSegment::Dependency {
-                package: package.clone(),
+                package: package.clone().into(),
                 node: *node,
             }
         })
@@ -11983,8 +11983,8 @@ pub(crate) mod equality_reader;
 #[cfg(test)]
 mod extent_agreement;
 pub use clock_selection::{
-    clock_kind, is_model_binding_name, profile_clock_kind, ClockSelectionCause,
-    ClockSelectionDeclaration, ClockSelectionRefusal,
+    ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, clock_kind,
+    is_model_binding_name, profile_clock_kind,
 };
 mod body_locations;
 mod id_map;
@@ -11992,7 +11992,7 @@ mod identity_rows;
 mod location_paths;
 mod monitor_plan;
 pub(crate) mod protocol_locations;
-pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
+pub use monitor_plan::{MonitorPlanWire, declaration_less_function_id, emit_monitor_plan_over};
 mod reference_sets;
 mod timed_order;
 pub use timed_order::OrderFault as TimedOrderFault;

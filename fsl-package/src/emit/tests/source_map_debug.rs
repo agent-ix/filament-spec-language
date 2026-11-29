@@ -122,7 +122,7 @@ impl std::fmt::Write for ByteCount {
 /// linearly with the depth of a sum, not with its square.
 #[test]
 fn the_checked_package_debug_output_grows_linearly_with_depth() {
-    use fsl_semantics::check::depth_forms::{declarations, Form};
+    use fsl_semantics::check::depth_forms::{Form, declarations};
     use std::fmt::Write;
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)

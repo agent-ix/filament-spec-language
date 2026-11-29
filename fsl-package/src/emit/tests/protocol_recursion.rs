@@ -181,9 +181,11 @@ fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
         .filter(|node| node.get("recursion_group").is_some())
         .collect();
     assert_eq!(members.len(), group_size);
-    assert!(members
-        .iter()
-        .all(|node| node["recursion_group"] == members[0]["recursion_group"]));
+    assert!(
+        members
+            .iter()
+            .all(|node| node["recursion_group"] == members[0]["recursion_group"])
+    );
     let wire_graph = WireGraph::of_package_value(&wire).expect("the emitted wire graph parses");
     let group_keys: BTreeSet<_> = members
         .iter()
@@ -400,9 +402,11 @@ fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
         );
     }
     let group_anchor = cycle_nodes[0].recursion().unwrap().anchor().clone();
-    assert!(cycle_nodes
-        .iter()
-        .all(|node| node.recursion().unwrap().anchor() == &group_anchor));
+    assert!(
+        cycle_nodes
+            .iter()
+            .all(|node| node.recursion().unwrap().anchor() == &group_anchor)
+    );
 
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("package emits");
     assert_eq!(emission.omitted, []);
@@ -451,9 +455,11 @@ fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
         emitted_predicate,
         emitted_carrier,
     ];
-    assert!(emitted_members
-        .iter()
-        .all(|node| { node["recursion_group"] == emitted_protocol["recursion_group"] }));
+    assert!(
+        emitted_members
+            .iter()
+            .all(|node| { node["recursion_group"] == emitted_protocol["recursion_group"] })
+    );
     let grouped: Vec<_> = wire_nodes
         .iter()
         .filter(|node| node["recursion_group"].is_string())
@@ -675,12 +681,16 @@ fn emitted_100000_member_cycle() -> (Emission, String) {
         "the mixed function/protocol SCC has 100,000 control members plus five protocol/function members: {}",
         group.len()
     );
-    assert!(group
-        .iter()
-        .any(|node| node.semantic_form() == "protocol_clause"));
-    assert!(group
-        .iter()
-        .any(|node| node.semantic_form() == "protocol_reference"));
+    assert!(
+        group
+            .iter()
+            .any(|node| node.semantic_form() == "protocol_clause")
+    );
+    assert!(
+        group
+            .iter()
+            .any(|node| node.semantic_form() == "protocol_reference")
+    );
 
     let emission = emit_checked_with_limits(
         &CheckedPackage::link(graph),

@@ -211,10 +211,11 @@ fn source_enum_carrier_refuses_closed_schema_corruption_and_missing_population()
                     .push(member);
             }
             4 => {
-                entry["declaration"]["shape"]["ordered"] = json!(!entry["declaration"]["shape"]
-                    ["ordered"]
-                    .as_bool()
-                    .expect("ordered flag"));
+                entry["declaration"]["shape"]["ordered"] = json!(
+                    !entry["declaration"]["shape"]["ordered"]
+                        .as_bool()
+                        .expect("ordered flag")
+                );
             }
             _ => unreachable!(),
         }

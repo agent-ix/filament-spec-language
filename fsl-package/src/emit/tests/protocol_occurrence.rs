@@ -3,14 +3,14 @@
 //! requirements are derived from the protocol nodes, and are the same from
 //! the in-process package and from the package IR's reader admits.
 
-use super::protocol_graph::{model, PROFILES};
-use super::protocol_requirements::fixture_w::{document, PROFILES_W, W};
-use super::reachability::{lower_with, Lowered};
+use super::protocol_graph::{PROFILES, model};
+use super::protocol_requirements::fixture_w::{PROFILES_W, W, document};
+use super::reachability::{Lowered, lower_with};
 use super::*;
 use crate::{
-    protocol_occurrence_schemas_from_read, ControlEntry, ControlOperator, ControlOwner,
-    OccurrenceKeyError, ProtocolOccurrence, RepeatDimension, RoleLifetime, RoleReplication,
-    RuntimeBindingRequirement, SubjectKind, WorkflowInstanceIdentity,
+    ControlEntry, ControlOperator, ControlOwner, OccurrenceKeyError, ProtocolOccurrence,
+    RepeatDimension, RoleLifetime, RoleReplication, RuntimeBindingRequirement, SubjectKind,
+    WorkflowInstanceIdentity, protocol_occurrence_schemas_from_read,
 };
 use filament_exact::Integer;
 
@@ -117,10 +117,12 @@ fn w_schema_holds_the_slots_the_owners_and_the_template() {
         ["Fulfillment", "Orders", "Payments"],
         "role slots ordered by declaration path"
     );
-    assert!(schema
-        .roles
-        .iter()
-        .all(|role| role.replication == RoleReplication::Static));
+    assert!(
+        schema
+            .roles
+            .iter()
+            .all(|role| role.replication == RoleReplication::Static)
+    );
     assert_eq!(schema.controls.len(), 15);
     assert_eq!(schema.compensations.len(), 1);
     assert_eq!(last(&schema.compensations[0].path), "Refund");
@@ -360,12 +362,14 @@ fn nested_repeats_zero_and_missing_maximums_and_branches_outside_a_repeat() {
             upper_exclusive: None,
         }]
     );
-    assert!(unbounded
-        .schema
-        .controls
-        .iter()
-        .flat_map(|c| &c.dimensions)
-        .all(|d| matches!(d, RepeatDimension::Iteration { .. })));
+    assert!(
+        unbounded
+            .schema
+            .controls
+            .iter()
+            .flat_map(|c| &c.dimensions)
+            .all(|d| matches!(d, RepeatDimension::Iteration { .. }))
+    );
 
     // Branch, case and await-then outside any repeat carry no dimension.
     let plain = only(derive(PROFILES_W, &w_with(AWAIT_AND_FENCE), document()));
@@ -541,15 +545,19 @@ fn requirements_are_exactly_the_subject_kinds_of_the_operator_table() {
         .iter()
         .map(|name| control(&occurrence, name).key.clone())
         .collect();
-    assert!(occurrence
-        .requirements
-        .iter()
-        .all(|r| !structural.contains(&r.subject)));
+    assert!(
+        occurrence
+            .requirements
+            .iter()
+            .all(|r| !structural.contains(&r.subject))
+    );
     // Each requirement names its subject key and the clause as scope.
-    assert!(occurrence
-        .requirements
-        .iter()
-        .all(|r| r.scope == occurrence.schema.workflow));
+    assert!(
+        occurrence
+            .requirements
+            .iter()
+            .all(|r| r.scope == occurrence.schema.workflow)
+    );
 
     // Event, fence and await imply none either.
     let extra = only(derive(PROFILES_W, &w_with(AWAIT_AND_FENCE), document()));
@@ -898,12 +906,16 @@ fn a_key_with_a_wrong_control_owner_or_ordinal_count_is_refused_by_name() {
         })
     );
     // The exact counts bind.
-    assert!(schema
-        .bind(workflow("O1"), &requested.key, &requested.owner, &[])
-        .is_ok());
-    assert!(schema
-        .bind(workflow("O1"), &polled.key, &polled.owner, &one)
-        .is_ok());
+    assert!(
+        schema
+            .bind(workflow("O1"), &requested.key, &requested.owner, &[])
+            .is_ok()
+    );
+    assert!(
+        schema
+            .bind(workflow("O1"), &polled.key, &polled.owner, &one)
+            .is_ok()
+    );
 }
 
 /// FR-384-AC-13: a control of another protocol is unknown to this schema,
@@ -931,10 +943,11 @@ fn another_protocols_same_named_control_is_an_unknown_node() {
     assert_eq!(charge_a.owner, ControlOwner::Structural);
     assert_eq!(charge_b.owner, ControlOwner::Structural);
     assert_ne!(charge_a.key, charge_b.key);
-    assert!(a
-        .schema
-        .bind(workflow("O1"), &charge_a.key, &charge_a.owner, &[])
-        .is_ok());
+    assert!(
+        a.schema
+            .bind(workflow("O1"), &charge_a.key, &charge_a.owner, &[])
+            .is_ok()
+    );
     assert_eq!(
         a.schema
             .bind(workflow("O1"), &charge_b.key, &charge_b.owner, &[]),
@@ -985,8 +998,10 @@ fn a_schema_exists_for_a_protocol_clause_only_with_one_entry_for_each_node() {
     // role, control or compensation entries.
     let schema = &occurrence.schema;
     assert!(schema.roles.iter().all(|role| role.key != schema.workflow));
-    assert!(schema
-        .controls
-        .iter()
-        .all(|control| control.key != schema.workflow));
+    assert!(
+        schema
+            .controls
+            .iter()
+            .all(|control| control.key != schema.workflow)
+    );
 }

@@ -418,7 +418,7 @@ fn selected_tuple_rows_match_emitted_model_nodes_and_skip_absent_nodes() {
 /// IR refuses the same tuple when its producer witness is omitted.
 #[test]
 fn selected_tuple_row_projects_the_admitted_type_and_missing_row_refuses() {
-    use crate::checked_v2::{read_checked_package_v2, V2ReadLimits};
+    use crate::checked_v2::{V2ReadLimits, read_checked_package_v2};
     use filament_contract_model::ExactTypeProjectionErrorCode;
 
     let (checked, emission, document) = emit_with_tuple_source(true);

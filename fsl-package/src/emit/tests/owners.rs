@@ -8,7 +8,7 @@ use filament_exact::{EffectiveId, Integer};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::ObjectTypeDeclaration;
 use fsl_semantics::check::{
-    checked_dispatch_operation, AdmittedModel, DispatchRoot, OperationClauses,
+    AdmittedModel, DispatchRoot, OperationClauses, checked_dispatch_operation,
 };
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
@@ -16,7 +16,7 @@ use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, NativeValueType,
     ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationResult, ValueTypeRef,
 };
-use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
+use fsl_semantics::model::normalize::{NormalizeOutcome, normalize};
 
 use super::*;
 
@@ -325,10 +325,12 @@ fn acme_document() -> Vec<u8> {
         let mut declared = template.clone();
         declared["identity"] = json!(format!("ix://acme/orders/{name}"));
         declared["displayName"] = json!(name);
-        declared["supertypes"] = json!(supertypes
-            .iter()
-            .map(|name| format!("ix://acme/orders/{name}"))
-            .collect::<Vec<_>>());
+        declared["supertypes"] = json!(
+            supertypes
+                .iter()
+                .map(|name| format!("ix://acme/orders/{name}"))
+                .collect::<Vec<_>>()
+        );
         declared["fields"] = json!([]);
         declared["operations"] = json!(operations);
         declared
@@ -702,9 +704,11 @@ fn function_check_modes_key_an_indexed_function_id_by_its_operand_slot() {
         });
     let modes = &retained.function_modes;
     assert_eq!(modes[0].0, expected.node_id);
-    assert!(modes
-        .iter()
-        .all(|(id, _)| !id.path.iter().any(|s| matches!(s, Segment::Index(_)))));
+    assert!(
+        modes
+            .iter()
+            .all(|(id, _)| !id.path.iter().any(|s| matches!(s, Segment::Index(_))))
+    );
 }
 
 fn member<'d>(

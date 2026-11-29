@@ -2,9 +2,9 @@
 //! FR-531 shared equality admission on producer and bytes-only paths.
 
 use super::*;
-use crate::equality_file::EqualityDecisionFailure;
-use crate::reader_protocol_projection::{admit_equality_decisions, ProjectionSource};
 use crate::EvaluationWitnessSupplier;
+use crate::equality_file::EqualityDecisionFailure;
+use crate::reader_protocol_projection::{ProjectionSource, admit_equality_decisions};
 use crate::{BarePackage, BareSupply, NativeJoinFailure, ReadEqualityRows};
 use filament_contract_model::{
     AdmittedEqualityReadErrorCode as Code, NativeJoinBudget, NativeJoinChargeKind,

@@ -279,7 +279,7 @@ impl<'g> Graph<'g> {
             CheckedTerm::Reference { target } => {
                 let node = self.node(target)?;
                 key.push(Token::Open);
-                key.push(Token::Text(node.semantic_form.clone()));
+                key.push(Token::Text(node.semantic_form.as_ref().into()));
                 self.term(&node.body, key, depth + 1)?;
                 key.push(Token::Close);
             }
@@ -330,7 +330,8 @@ impl<'g> Graph<'g> {
             | CheckedTerm::ImplementationGuarantee { .. }
             | CheckedTerm::ComponentComposition { .. }
             | CheckedTerm::ExtensionForm { .. }
-            | CheckedTerm::NominalBody(_) => return Err(OrderFault::Malformed),
+            | CheckedTerm::NominalBody(_)
+            | CheckedTerm::ModelCorrespondence { .. } => return Err(OrderFault::Malformed),
         }
         Ok(())
     }

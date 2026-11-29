@@ -538,11 +538,14 @@ impl TimedNodeMetadata {
     fn from_node(node: &CheckedSemanticNodeV2) -> Self {
         Self {
             node_id: node.node_id.clone(),
-            schema_version: node.schema_version.clone(),
+            schema_version: node.schema_version.to_string().into_boxed_str(),
             semantic_type: node.semantic_type.clone(),
             dependencies: node.dependencies.clone(),
             occurrences: node.occurrences.clone(),
-            recursion_group: node.recursion_group.clone(),
+            recursion_group: node
+                .recursion_group
+                .as_ref()
+                .map(|group| group.to_string().into_boxed_str()),
             declaration: node.declaration.clone(),
             owner: node.owner.clone(),
         }
@@ -553,13 +556,16 @@ impl TimedNodeMetadata {
             owner_model: None,
             check_mode: None,
             node_id: self.node_id.clone(),
-            schema_version: self.schema_version.clone(),
+            schema_version: self.schema_version.as_ref().into(),
             node_tag: "timed_model".into(),
             semantic_form: form.into(),
             semantic_type: self.semantic_type.clone(),
             dependencies: self.dependencies.clone(),
             occurrences: self.occurrences.clone(),
-            recursion_group: self.recursion_group.clone(),
+            recursion_group: self
+                .recursion_group
+                .as_ref()
+                .map(|group| std::sync::Arc::from(group.as_ref())),
             declaration: self.declaration.clone(),
             owner: self.owner.clone(),
             body,

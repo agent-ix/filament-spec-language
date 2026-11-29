@@ -457,6 +457,12 @@ struct EmitHeap {
     wire: u64,
 }
 
+#[derive(Debug)]
+struct ReadHeap {
+    peak: u64,
+    wire: u64,
+}
+
 fn emit_heap(family: Family, count: usize) -> EmitHeap {
     std::thread::Builder::new()
         .stack_size(STACK)
@@ -483,6 +489,75 @@ fn emit_heap(family: Family, count: usize) -> EmitHeap {
         .unwrap()
         .join()
         .unwrap()
+}
+
+fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHeap {
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || {
+            let (text, package) = checked_family(family, count);
+            let body = package.graph().function_state(0).unwrap().body.body();
+            let mut pending = vec![body.root()];
+            let mut body_nodes = 0;
+            let mut edges = 0;
+            while let Some(node) = pending.pop() {
+                body_nodes += 1;
+                let children = node.children();
+                edges += children.len();
+                pending.extend(children);
+            }
+            let limits = ceilings(
+                text.len(),
+                body_nodes,
+                package.graph().semantic_graph().nodes().count(),
+                edges,
+            );
+            let emission =
+                crate::emit::emit_checked(&package, crate::EmitLimits::new(limits.bytes))
+                    .unwrap_or_else(|failure| {
+                        panic!("{family:?}: emission failed with code {:?}", failure.code())
+                    });
+            let wire = emission.package().clone();
+            let evidence = emission.evidence().clone();
+            let read_limits = CheckedPackageReadLimits {
+                bytes: limits.bytes,
+                nodes: limits.shape * 32 + 4096,
+                edges: limits.shape * 64 + 4096,
+                occurrences: limits.shape * 64 + 4096,
+                diagnostics: limits.shape + 4096,
+                work: limits.read_work,
+            };
+            let mut budget = NativeJoinBudget::new(limits.read_work, limits.storage)
+                .with_read_storage_limit(limits.storage);
+            let mut admitted = None;
+            let measured = allocation_counter::measure(|| {
+                std::hint::black_box((&text, &package, &emission, &wire, &evidence));
+                admitted = Some(
+                    match CheckedPackageV2::read_with_budget(
+                        wire.bytes(),
+                        read_limits,
+                        &evidence,
+                        &mut budget,
+                    ) {
+                        CheckedPackageV2BudgetedReadResult::Admitted(package) => package,
+                        other => panic!("{family:?}: strict read did not admit: {other:?}"),
+                    },
+                );
+            });
+            let result = admitted.expect("strict read result is captured");
+            assert_eq!(
+                result.checked_term_data().unwrap().body_locations.len(),
+                count,
+                "strict read retains one location row per step"
+            );
+            ReadHeap {
+                peak: measured.bytes_max / u64::try_from(count).unwrap(),
+                wire: u64::try_from(wire.bytes().len()).unwrap() / u64::try_from(count).unwrap(),
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap_or_else(|_| panic!("{family:?}: retained-object read failed"))
 }
 
 /// QSL-2894: emitting a deep chain holds a bounded heap per step, allocates
@@ -526,6 +601,24 @@ fn deep_chain_emission_heap_and_allocation_per_step_are_bounded() {
             double.total * 10 <= single.total * 11,
             "{family:?}: allocation per step grows with the chain: {single:?} then {double:?}"
         );
+    }
+}
+
+#[trace("NFR-141-AC-28")]
+#[test]
+fn deep_chain_strict_read_heap_per_step_is_bounded_with_fsl_objects_live() {
+    for family in [Family::Sum, Family::Lets] {
+        for count in [2_500, 5_000] {
+            let measured = read_heap_while_fsl_objects_are_live(family, count);
+            assert!(
+                measured.peak > 0 && measured.wire > 0,
+                "{family:?}: the allocation counter observed the strict read {measured:?}"
+            );
+            assert!(
+                measured.peak * 2 <= measured.wire * 15,
+                "{family:?}: retained-object strict-read peak exceeds 7.5 wire bytes per step: {measured:?}"
+            );
+        }
     }
 }
 

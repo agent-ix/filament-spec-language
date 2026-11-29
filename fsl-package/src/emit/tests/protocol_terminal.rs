@@ -4,9 +4,9 @@
 //! package is read back through IR's v2 reader, which checks the layout, the
 //! condition's type and the binders the `terminal` stage may read.
 
-use super::protocol_graph::{clause, member, model, occurrences, target, PROFILES};
+use super::protocol_graph::{PROFILES, clause, member, model, occurrences, target};
 use super::protocol_reference::clause_argument;
-use super::reachability::{lower_with, Lowered};
+use super::reachability::{Lowered, lower_with};
 use super::*;
 
 /// A record the trigger reads.

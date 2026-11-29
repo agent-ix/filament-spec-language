@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::{checked_occurrence, EmitRefusal};
+use super::{EmitRefusal, checked_occurrence};
 use filament_contract_model::CheckedNodeId;
 use filament_contract_model::{
     CapabilityKind, CheckedOccurrenceRole, DomainKey, DomainKind, RequirementExtent,

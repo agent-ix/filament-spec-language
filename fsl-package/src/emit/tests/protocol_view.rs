@@ -12,17 +12,17 @@ use filament_contract_model::{
 use fsl_semantics::check::{CheckedProtocol, EdgeKind as InEdge, Port as InPort};
 
 use super::protocol_requirements::fixture_w::{
-    document, tc134_clock, tc134_selections, tc134_source, TIMED_PROFILES_W, W,
+    TIMED_PROFILES_W, W, document, tc134_clock, tc134_selections, tc134_source,
 };
 use super::*;
 use crate::protocol_view::{
+    AwaitAnchor, AwaitAnchorKind, ChannelOrdering, ChoiceVisibility, ControlBody, ControlOperation,
+    Delivery, FifoKey, LossSelector, Overflow, QueueCapacity, Scheduling, ViewRefusal,
     attempts_maximum, attempts_over, await_anchor, binder, causal_relation, channel_connection,
     channel_endpoints, channel_ordering, choice_visibility, control_operation, declaration,
     delivery, dependency, fifo_key, locus, operation_identity, owner_model,
     protocol_execution_view, protocol_view, queue_capacity, queue_channel, queue_overflow,
-    relation_over, selection, source, temporal_binding, AwaitAnchor, AwaitAnchorKind,
-    ChannelOrdering, ChoiceVisibility, ControlBody, ControlOperation, Delivery, FifoKey,
-    LossSelector, Overflow, QueueCapacity, Scheduling, ViewRefusal,
+    relation_over, selection, source, temporal_binding,
 };
 
 /// The TC-134 workflow plus an `await` anchored at an event, so every edge
@@ -356,10 +356,11 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
         protocol.channels.len(),
         "one queue per channel"
     );
-    assert!(view
-        .queues()
-        .iter()
-        .all(|id| node(package, id).declaration.is_none()));
+    assert!(
+        view.queues()
+            .iter()
+            .all(|id| node(package, id).declaration.is_none())
+    );
     assert_eq!(
         sorted(names(view.compensations())),
         sorted(

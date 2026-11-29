@@ -4,7 +4,7 @@
 //! each joined to the emitted node it names; a model variant type carries no
 //! source enum row.
 
-use super::variant_types::{emitted_enums, UNIT};
+use super::variant_types::{UNIT, emitted_enums};
 use super::*;
 
 /// A source enum read by a member literal.
