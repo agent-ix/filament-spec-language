@@ -5,7 +5,7 @@
 //! route's entry would carry its hand-derived value (the requirement's
 //! "not-yet" clause). The first test keeps the table and the registry
 //! honest; the second is the coverage gate itself and names each route that
-//! has no entry, which is every route outside the four seeds landed so far.
+//! has no entry, which is every route outside the entries landed so far.
 
 use std::collections::BTreeSet;
 
@@ -19,14 +19,80 @@ struct Entry {
     ticket: &'static str,
     file: &'static str,
     test: &'static str,
-    /// The rule the test pins, or "Violated" where the check entry decides
-    /// the claim violated and no certificate is forged (R-28).
+    /// The rule the test pins, "Violated" where the check entry decides the
+    /// claim violated and no certificate is forged (R-28), or "Parity" where
+    /// a replay route does not reproduce a forged witness (R-21).
     asserts: &'static str,
-    /// Whether the test forges a certificate the check entry rejects.
+    /// Whether the test forges a certificate the check entry rejects, or a
+    /// witness the replay does not reproduce.
     forged: bool,
 }
 
 const CORPUS: &[Entry] = &[
+    Entry {
+        route: "R-1",
+        ticket: "QSL-3501",
+        file: "tests/it/false_claim_probability.rs",
+        test: "r1_a_bound_reachability_above_its_hand_value_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-11",
+        ticket: "QSL-3501",
+        file: "tests/it/false_claim_probability.rs",
+        test: "r11_a_fair_eventual_above_its_hand_minimum_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-12",
+        ticket: "QSL-3501",
+        file: "tests/it/false_claim_probability.rs",
+        test: "r12_a_quantile_above_its_hand_mass_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-13",
+        ticket: "QSL-3414",
+        file: "../tools/fsl-probability-check/tests/it/value_bounds.rs",
+        test: "a_strict_quantile_upper_of_zero_with_tight_activation_is_rejected",
+        asserts: "inequality-fails",
+        forged: true,
+    },
+    Entry {
+        route: "R-14",
+        ticket: "QSL-3501",
+        file: "tests/it/false_claim_probability.rs",
+        test: "r14_an_on_each_reachability_above_its_hand_value_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-15",
+        ticket: "QSL-3501",
+        file: "tests/it/false_claim_probability.rs",
+        test: "r15_a_long_run_fraction_above_its_hand_value_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-16",
+        ticket: "QSL-3501",
+        file: "tests/it/false_claim_probability.rs",
+        test: "r16_a_weighted_long_run_fraction_above_its_hand_value_is_rejected_threshold_missed",
+        asserts: "ThresholdMissed",
+        forged: true,
+    },
+    Entry {
+        route: "R-21",
+        ticket: "QSL-3501",
+        file: "tests/it/false_claim_probability.rs",
+        test: "r21_an_on_each_refutation_forged_for_a_true_claim_is_not_reproduced",
+        asserts: "Parity",
+        forged: true,
+    },
     Entry {
         route: "R-18",
         ticket: "QSL-3444",
@@ -146,8 +212,8 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
     assert_eq!(named.len(), CORPUS.len(), "a route has one corpus entry");
     assert_eq!(
         CORPUS.iter().filter(|entry| entry.forged).count(),
-        3,
-        "R-18, R-27 and R-38 forge a certificate; R-28 is decided violated"
+        11,
+        "R-1, R-11 to R-16, R-18, R-27 and R-38 forge a certificate and R-21 a witness; R-28 is decided violated"
     );
 }
 
@@ -155,7 +221,7 @@ fn the_routes_table_names_sixty_two_routes_and_the_corpus_names_only_them() {
 /// fails naming each route without one.
 #[trace("FR-1051")]
 #[test]
-#[ignore = "QSL-3550: 58 of the 62 routes have no corpus entry yet"]
+#[ignore = "QSL-3550: 50 of the 62 routes have no corpus entry yet"]
 fn every_route_of_the_routes_table_has_a_corpus_entry() {
     let covered: BTreeSet<String> = CORPUS.iter().map(|entry| entry.route.to_owned()).collect();
     let missing: Vec<String> = table_routes()

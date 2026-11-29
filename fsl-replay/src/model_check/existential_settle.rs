@@ -3,7 +3,7 @@
 
 use filament_exact::{Cancel, ValueType};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem};
+use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem, NoClaimInstances};
 use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
@@ -167,11 +167,21 @@ fn settle_existential_from(
             if name != &parameter.name {
                 return Err(ProductClosureRefusal::Input("HP-5-instance"));
             }
-            system
-                .instances(&ValueType::Reference(parameter.object.clone()))
-                .map_err(|_| ProductClosureRefusal::Input("HP-5-universe"))?
-                .into_iter()
+            let admitted = system
+                .claim_instances(&ValueType::Reference(parameter.object.clone()))
+                .map_err(|refusal| match refusal {
+                    NoClaimInstances::NotSimulated(_) => {
+                        ProductClosureRefusal::Input("HP-5-universe")
+                    }
+                    NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
+                        ProductClosureRefusal::Input("HP-5-instance")
+                    }
+                })?;
+            admitted
+                .as_slice()
+                .iter()
                 .find(|instance| &instance.key == key)
+                .cloned()
                 .ok_or(ProductClosureRefusal::Input("HP-5-instance"))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -501,7 +511,14 @@ fn settle_closed(
                                     .collect(),
                                 over: over.clone(),
                             });
-                            Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+                            // A possibility proof is its witnesses, as a
+                            // lasso proof is, one source per initial state.
+                            Row::proved(
+                                ProofBasis::Witness {
+                                    sources: vec![WitnessSource::Explored; paths.len()],
+                                },
+                                SettlementBasis::DecisiveWitness,
+                            )
                         }
                         Err(()) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
                         _ => Row::failed(),

@@ -47,7 +47,7 @@ mod plugin_replay;
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    RecordedWarning,
+    RecordedWarning, SmtCrossCheckTool,
 };
 pub use plugin::{read_plugin_cause_kind, FslOnlyCause, PluginResultRefusal, ValueFault};
 pub(crate) use plugin_read::{child, first_undefined, name_order};
@@ -2136,6 +2136,18 @@ impl TerminalRecord {
         reproduced: &crate::ReproducedProbabilityWitness,
     ) -> Option<Self> {
         (item == &reproduced.evidence().item)
+            .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
+    }
+
+    /// FR-922-AC-6: settle an expected-elapsed refutation only from the
+    /// checker's own acceptance of the refuting chain.
+    pub fn refuted_by_timed_chain(
+        request_index: RequestIndex,
+        backend: BackendId,
+        item: &crate::ObligationIdentity,
+        reproduced: &crate::ReproducedTimedChain,
+    ) -> Option<Self> {
+        (item == reproduced.item())
             .then(|| Self::with_backend(request_index, backend, TerminalValue::Refuted))
     }
 

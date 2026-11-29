@@ -1129,7 +1129,7 @@ pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {
     let mut input = PackageInput::new();
-    let parser_context = fsl_cst::ParserContext::new();
+    let parser_context = fsl_forms::cst::ParserContext::new();
     for bytes in documents {
         if model_unit::looks_like_model_unit(&parser_context, bytes) {
             let compiled = model_unit::compile_model_unit_bytes(&parser_context, bytes)?;
@@ -3499,9 +3499,19 @@ fn read_contract_clauses(
                     )
                 })?;
             let (artifact, span) = node_span(clause);
+            let identity = clause
+                .get("identity")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    ctx.malformed_in(
+                        &format!("{member}[{position}]"),
+                        format!("clause {clause_id:?} has no identity string"),
+                    )
+                })?;
             Ok(OperationContractClause {
                 operation: operation.clone(),
                 position,
+                clause: declaration_key(&operation.package, identity),
                 language: clause
                     .get("language")
                     .and_then(Value::as_str)

@@ -650,6 +650,8 @@ pub struct OperationContractClause {
     /// Position in the operation's `pre` (for `requires`) or `post` (for
     /// `ensures`) list.
     pub position: usize,
+    /// The owning type's clause the operation's `pre` or `post` names.
+    pub clause: DeclarationKey,
     /// The authored language identifier.
     pub language: String,
     /// The exact authored expression text.

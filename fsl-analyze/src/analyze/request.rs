@@ -851,7 +851,7 @@ pub(super) fn dependency_wires(
 
 pub(crate) fn simulation<'a>(
     input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
-    binding: &'a super::SubjectBinding<'a>,
+    binding: &super::SubjectBinding<'a>,
     limits: &super::AnalyzeLimits,
 ) -> fsl_eval::simulation::model::ModelSimulationRequest<'a> {
     fsl_eval::simulation::model::ModelSimulationRequest {
@@ -1135,6 +1135,8 @@ pub(super) fn protocol_analysis_item<'a>(
 
 #[implements("FSpec-FR-348-AC-3")]
 #[implements("FSpec-FR-290-AC-14")]
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-55")]
 #[ix_trace_rs::string_edge]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
@@ -1598,11 +1600,27 @@ fn work<'a>(
             .map(|routed| routed.with_options(item.options.backend_options.clone()));
             let selection =
                 fsl_replay::contract_check::select_contract(package, &item.claim).map(|claim| {
+                    let abstract_subject = match (claim.subject(), item.form.as_ref()) {
+                        (
+                            fsl_replay::contract_check::ContractSubject::Simulation { .. },
+                            Some(ItemForm::Temporal(form)),
+                        ) => Some(crate::contract_check::AbstractSubject {
+                            package,
+                            initial: form.abstract_initial.clone().unwrap_or_default(),
+                        }),
+                        _ => None,
+                    };
+                    let contract_input = (claim.refusal()
+                        == Some(
+                            fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
+                        ))
+                    .then_some(crate::contract_check::ContractInput::NotStepSimulatable);
                     crate::contract_check::ContractRequest {
-                        package,
+                        package: Some(package),
+                        input: contract_input,
                         claim,
                         subject: simulation(input, binding, limits),
-                        abstract_subject: None,
+                        abstract_subject,
                         max_cases: item.options.max_cases,
                     }
                 });
@@ -1618,14 +1636,30 @@ fn work<'a>(
                 &item.claim,
             )
         }
-        None if item.kind == Capability::OperationContract => {
+        Some(ItemForm::Temporal(_)) | None if item.kind == Capability::OperationContract => {
             let selection =
                 fsl_replay::contract_check::select_contract(package, &item.claim).map(|claim| {
+                    let abstract_subject = match (claim.subject(), item.form.as_ref()) {
+                        (
+                            fsl_replay::contract_check::ContractSubject::Simulation { .. },
+                            Some(ItemForm::Temporal(form)),
+                        ) => Some(crate::contract_check::AbstractSubject {
+                            package,
+                            initial: form.abstract_initial.clone().unwrap_or_default(),
+                        }),
+                        _ => None,
+                    };
+                    let contract_input = (claim.refusal()
+                        == Some(
+                            fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
+                        ))
+                    .then_some(crate::contract_check::ContractInput::NotStepSimulatable);
                     crate::contract_check::ContractRequest {
-                        package,
+                        package: Some(package),
+                        input: contract_input,
                         claim,
                         subject: simulation(input, binding, limits),
-                        abstract_subject: None,
+                        abstract_subject,
                         max_cases: item.options.max_cases,
                     }
                 });
@@ -1705,6 +1739,19 @@ fn work<'a>(
         }
         _ if item.kind == Capability::GlobalConformance => {
             Some(crate::protocol_analysis::manifest::BACKEND_ID)
+        }
+        Some(ItemForm::Temporal(_))
+            if item.kind == Capability::OperationContract
+                && fsl_replay::contract_check::select_contract(package, &item.claim)
+                    .is_ok_and(|claim| {
+                        claim.form() == fsl_replay::contract_check::ContractForm::Simulation
+                            || claim.refusal()
+                                == Some(
+                                    fsl_replay::contract_check::ContractCheckUnsupported::NoContractLevelReading,
+                                )
+                    }) =>
+        {
+            Some(crate::contract_check::manifest::BACKEND_ID)
         }
         Some(ItemForm::Temporal(_)) if super::document::is_state_graph(package, &item.claim) => {
             Some(if super::document::timed(package) && !digital {

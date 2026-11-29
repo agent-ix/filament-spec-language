@@ -734,11 +734,10 @@ fn every_scheduler_package_replay_authenticates_owner_ordinal_model_and_slice() 
 fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     use filament_exact::Cancel;
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-    use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
+    use fsl_eval::simulation::model::{ModelCheckInput, PackageModelInput};
     use fsl_foundation::RequestIndex;
     use fsl_replay::{
-        replay_probabilistic_witness, replay_probabilistic_witness_from_package, ModelCheckLimits,
-        ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
+        ModelCheckLimits, ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
     };
 
     let world = crate::prob_world::World::new(&crate::prob_world::link(claim));
@@ -789,76 +788,24 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
         .expect("the real supply joins");
     let owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
         .expect("the real owner reads all eventuality facts");
-    let other_owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
-        .expect("a distinct reader of the same bytes");
-    let system = ModelSystem::new(fsl_eval::simulation::model::ModelSimulationRequest {
-        input: owner.input(),
-        ..simulation.clone()
-    })
-    .expect("the package system admits");
+    let subject = fsl_replay::ProbabilityCheckSubject::from_package(
+        &owner,
+        world.subject_input(),
+        &Cancel::new(),
+    )
+    .expect("the package subject admits");
     let replay_limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let replay = |owner, item, witness| {
-        replay_probabilistic_witness_from_package(
-            owner,
-            &system,
-            item,
-            witness,
-            &replay_limits,
-            &Cancel::new(),
-        )
-    };
+    let replay =
+        |item, witness| subject.replay_witness(item, witness, &replay_limits, &Cancel::new());
     let ProbabilityWitnessReplay::Reproduced(reproduced) =
-        replay(&owner, &witness.item, witness).expect("the actual bare owner replays")
+        replay(&witness.item, witness).expect("the actual bare owner replays")
     else {
         panic!("the same negative evidence must reproduce");
     };
     assert_eq!(reproduced.mass(), found.mass());
-    assert!(matches!(
-        replay(&other_owner, &witness.item, witness),
-        Err(ProbabilityWitnessError::Refused)
-    ));
-    let mut mixed = owner.input();
-    mixed.model_selections = other_owner.input().model_selections;
-    let mixed_system = ModelSystem::new(fsl_eval::simulation::model::ModelSimulationRequest {
-        input: mixed,
-        ..simulation.clone()
-    })
-    .expect("semantically equal model selections still admit");
-    assert!(matches!(
-        replay_probabilistic_witness_from_package(
-            &owner,
-            &mixed_system,
-            &witness.item,
-            witness,
-            &replay_limits,
-            &Cancel::new(),
-        ),
-        Err(ProbabilityWitnessError::Refused)
-    ));
-    assert!(matches!(
-        replay_probabilistic_witness(
-            &world.package,
-            &system,
-            &witness.item,
-            witness,
-            &replay_limits,
-            &Cancel::new(),
-        ),
-        Err(ProbabilityWitnessError::Refused)
-    ));
-    let source_system = ModelSystem::new(simulation.clone()).expect("the source system admits");
-    let foreign = crate::prob_world::World::new(&crate::prob_world::link(TOO_LIKELY));
-    assert!(matches!(
-        replay_probabilistic_witness(
-            &foreign.package,
-            &source_system,
-            &witness.item,
-            witness,
-            &replay_limits,
-            &Cancel::new(),
-        ),
-        Err(ProbabilityWitnessError::Refused)
-    ));
+    // The other-owner, mixed-selection and foreign-package pairings are the
+    // subject's own (FR-1051): a subject holds the one owner its system was
+    // built from, so no caller can pair a system with another owner.
     let mut wrong_ordinal = witness.clone();
     wrong_ordinal.item = fsl_package::ObligationIdentity::new(
         witness.item.node().clone(),
@@ -870,7 +817,7 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
             .expect("fixture ordinal"),
     );
     assert!(matches!(
-        replay(&owner, &wrong_ordinal.item, &wrong_ordinal),
+        replay(&wrong_ordinal.item, &wrong_ordinal),
         Err(ProbabilityWitnessError::Refused)
     ));
     let mut wrong_model = witness.clone();
@@ -880,7 +827,7 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
         witness.item.ordinal(),
     );
     assert!(matches!(
-        replay(&owner, &wrong_model.item, &wrong_model),
+        replay(&wrong_model.item, &wrong_model),
         Err(ProbabilityWitnessError::Refused)
     ));
 

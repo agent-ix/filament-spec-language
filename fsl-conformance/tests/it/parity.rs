@@ -354,12 +354,16 @@ impl ExecutionBackend for LetUnsupportedBackend {
         };
         let unsupported = entries
             .iter()
-            .filter(|selection| selection.name.to_string() == "usesLet")
+            .filter(|selection| {
+                selection
+                    .name()
+                    .is_some_and(|name| name.to_string() == "usesLet")
+            })
             .cloned()
             .map(|entry| {
                 let outside = fsl_eval::execution::coverage::first_outside(
                     package,
-                    &entry.name.to_string(),
+                    &entry.name().expect("usesLet is a named entry").to_string(),
                     &without_let,
                 )
                 .expect("coverage scan succeeds")
@@ -616,7 +620,11 @@ impl ExecutionBackend for NamingBackend {
         let inner = Interpreter.prepare(package, entries, limits, cancel)?;
         let unsupported = entries
             .iter()
-            .filter(|selection| selection.name.to_string() == self.entry)
+            .filter(|selection| {
+                selection
+                    .name()
+                    .is_some_and(|name| name.to_string() == self.entry)
+            })
             .cloned()
             .map(|entry| {
                 (

@@ -1291,6 +1291,15 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         let baseline = analyze(&package_path);
         assert_eq!(baseline.item(0), source.item(0), "{}", baseline.document());
         assert_eq!(baseline.exit, source.exit);
+        // The handoff's own checks (`checked_handoff::verify`) refuse any
+        // byte that differs from a fresh emission before the reader runs, so
+        // the edited bytes are read by the strict reader directly, with the
+        // evidence the package route admits external bytes with.
+        let handoff = fsl_command::checked_handoff::compile(&ws.path("handoff"))
+            .expect("the unedited handoff compiles back");
+        let evidence =
+            fsl_package::checked_package_evidence(handoff.packages(), &Default::default())
+                .expect("the handoff's domain documents");
         let mut wire: Value = serde_json::from_slice(&bytes).expect("the emitted package");
         let original = wire.clone();
         fsl_semantics::check::wire_id::resolve_operand_slots(&mut wire)
@@ -1396,16 +1405,17 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
             "{invalid_source}"
         );
         assert_eq!(invalid_source["items"], json!([]), "{invalid_source}");
-        std::fs::write(
-            ws.path("handoff/checked-package.json"),
-            serde_json::to_vec(&wire).expect("the edited untrusted wire"),
-        )
-        .expect("replace the package input");
+        let edited = serde_json::to_vec(&wire).expect("the edited untrusted wire");
+        std::fs::write(ws.path("handoff/checked-package.json"), &edited)
+            .expect("replace the package input");
         std::fs::remove_file(ws.path("program.fsl")).expect("source is absent");
-        let refusal = fsl_command::checked_handoff::verify(&ws.path("handoff"))
-            .expect_err("the strict reader rejects the ineligible event");
-        let fsl_command::checked_handoff::Error::ReaderRefused(refusal) = refusal else {
-            panic!("the strict protocol reader must decide: {refusal:?}");
+        let refusal = match filament_contract_model::read_checked_package(
+            &edited,
+            fsl_command::checked_handoff::READ_LIMITS,
+            &evidence,
+        ) {
+            filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => refusal,
+            other => panic!("the strict protocol reader must decide: {other:?}"),
         };
         assert_eq!(
             refusal.code,

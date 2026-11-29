@@ -28,10 +28,10 @@ pub(crate) use counterexample::model_clause_wire;
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
-    hyper_counterexample_wire, probabilistic_undefined_wire, probabilistic_wire,
-    protocol_temporal_wire, read_task_temporal_counterexample, read_task_temporal_document,
-    read_temporal_counterexample, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    graph_evidence_wire_for_parameters, hyper_counterexample_wire, probabilistic_undefined_wire,
+    probabilistic_wire, protocol_temporal_wire, read_task_temporal_counterexample,
+    read_task_temporal_document, read_temporal_counterexample, replay_model_trace_document,
+    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
     task_transition_wire, temporal_wire, CounterexampleWireError, ProbabilisticValueSchema,
     ProtocolWire, ReadCounterexample, SampledSpelling, TaskProductCounterexampleDocument,
@@ -375,32 +375,56 @@ pub fn claim_locus_wire(
     serde_json::to_value(WireLocus::of(claim))
 }
 
-/// FSpec FR-412's structural `CertificateIdentity` `{node_id, model,
-/// ordinal}` of the obligation `claim` names over the subject model
-/// `model`: `node_id` the claim's node, `model` the owning model's identity
-/// text and `ordinal` the claim
-/// occurrence's ordinal (FSpec FR-418-AC-9), the identity
-/// [`crate::ObligationIdentity`] mints for a claim occurrence.
+/// Why a certificate identity could not be represented on the wire.
+#[derive(Debug)]
+pub enum CertificateIdentityWireError {
+    /// The source occurrence ordinal exceeds O-09's representable range.
+    ObligationIdentity(fsl_package::ObligationIdentityError),
+    /// The wire value could not be serialized.
+    Json(serde_json::Error),
+}
+
+impl From<fsl_package::ObligationIdentityError> for CertificateIdentityWireError {
+    fn from(error: fsl_package::ObligationIdentityError) -> Self {
+        Self::ObligationIdentity(error)
+    }
+}
+
+impl std::fmt::Display for CertificateIdentityWireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ObligationIdentity(error) => std::fmt::Display::fmt(error, f),
+            Self::Json(error) => std::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for CertificateIdentityWireError {}
+
+/// Write the FSpec certificate identity for a claim occurrence.
 ///
 /// # Errors
 ///
-/// When the node key has no wire spelling.
+/// Returns the typed O-09 ordinal error when the occurrence ordinal exceeds
+/// `u32::MAX`, or the JSON serialization error for an invalid node key.
+#[implements("FR-201-AC-87")]
 pub fn certificate_identity_wire(
     claim: &fsl_foundation::source::provenance::OccurrenceKey,
     model: &str,
-) -> Result<serde_json::Value, serde_json::Error> {
+) -> Result<serde_json::Value, CertificateIdentityWireError> {
     #[derive(Serialize)]
     struct Identity<'a> {
         node_id: WireNode,
         model: &'a str,
         ordinal: u32,
     }
-    let identity = crate::ObligationIdentity::from_claim_occurrence(claim);
+    let identity = crate::ObligationIdentity::from_claim_occurrence(claim)?;
     serde_json::to_value(Identity {
         node_id: WireNode::of(identity.node()),
         model,
         ordinal: identity.ordinal(),
     })
+    .map_err(CertificateIdentityWireError::Json)
 }
 
 /// The value of an item cause's `limit` member.
@@ -1094,7 +1118,8 @@ pub struct OutcomeItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
     /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
-    /// independent solver result, when it ran (FR-290).
+    /// independent solver result, when it ran (FR-290). An SMT disagreement
+    /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
     /// The warnings the item's terminal record keeps (FSpec FR-331
@@ -1366,13 +1391,7 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
                     )
                 }),
         ),
-        Decision::Undecided(cause) => (
-            "undecided",
-            Some(ItemCause::kind(match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            })),
-        ),
+        Decision::Undecided(cause) => ("undecided", Some(ItemCause::kind(cause.name()))),
     }
 }
 
@@ -1380,6 +1399,7 @@ impl OutcomeItem {
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
     #[implements("FR-290-AC-16")]
+    #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
@@ -1619,7 +1639,9 @@ impl OutcomeItem {
             diagnostic,
             basis,
             certification,
-            cross_check: record.cross_check().cloned(),
+            cross_check: matches!(value, TerminalValue::Proved { .. })
+                .then(|| record.cross_check().cloned())
+                .flatten(),
             warnings: record.cross_check_warning().into_iter().collect(),
             measured,
             verdict,
@@ -1903,13 +1925,7 @@ fn statistical_decision_wire(
             }
             rejected
         }
-        Decision::Undecided(cause) => serde_json::json!({
-            "type": "undecided",
-            "cause": {"type": match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            }}
-        }),
+        Decision::Undecided(cause) => serde_json::json!({"type": "undecided", "cause": cause}),
     })
 }
 
@@ -4230,9 +4246,26 @@ mod tests {
             statistical_verdict_wire(&measured_verdict_for_reader(decision))
                 .expect("the writer produces an FR-410 verdict")
         };
+        for (cause, name) in [
+            (
+                statistical::UndecidedCause::IndifferenceRegion,
+                "indifference-region",
+            ),
+            (
+                statistical::UndecidedCause::UndecidedSuccessor,
+                "undecided-successor",
+            ),
+        ] {
+            assert_eq!(cause.name(), name);
+            assert_eq!(
+                wire_for(Decision::Undecided(cause))["decision"],
+                json!({"type": "undecided", "cause": {"type": name}})
+            );
+        }
         for decision in [
             Decision::Accepted,
             Decision::Rejected,
+            Decision::Undecided(statistical::UndecidedCause::IndifferenceRegion),
             Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor),
         ] {
             let wire = wire_for(decision);
@@ -4366,6 +4399,61 @@ mod tests {
 
             assert_eq!(wire["operation"], written, "{identity}");
         }
+    }
+
+    /// FR-120-AC-40 (TC-471): source transitions encode every reference's
+    /// object identity bytes as FR-181 lowercase hexadecimal.
+    #[trace("TC-471", "FR-120-AC-40", "FSpec-FR-181-AC-21")]
+    #[test]
+    fn task_source_transition_wire_encodes_reference_identity_bytes() {
+        let reference = json!({
+            "type": "reference",
+            "universe": {
+                "package": "example/counter-cas",
+                "path": ["model", "object_type", "ix://example/counter-cas/Counter"],
+                "ordinal": 0,
+            },
+            "object_type": {
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            },
+            "identity": "c",
+        });
+        let reference_text = serde_json::to_string(&reference).expect("reference JSON");
+        let unicode_reference = json!({"type": "reference",
+            "universe": reference["universe"],
+            "object_type": reference["object_type"],
+            "identity": "é",
+        });
+        let transition = filament_semantic_value::model_transition::ModelTransition::new(
+            r#""inc""#.to_owned(),
+            Some(reference_text.clone()),
+            vec![
+                reference_text,
+                serde_json::to_string(&unicode_reference).expect("unicode reference JSON"),
+            ],
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("valid canonical model transition");
+
+        let wire = task_source_transition_wire(&transition).expect("a spelling");
+
+        assert_eq!(wire["receiver"]["identity"], "63");
+        assert_eq!(wire["arguments"][0]["identity"], "63");
+        assert_eq!(wire["arguments"][1]["identity"], "c3a9");
+        assert_eq!(
+            wire["receiver"]["object_type"],
+            json!({
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            })
+        );
     }
 
     #[trace("FR-237-AC-10")]

@@ -37,13 +37,15 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{
     CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
-    ContractForm, ContractSelection, ContractTarget, ReproducedContractViolation,
+    ContractForm, ContractSelection, ContractSimulationInput, ContractTarget,
+    ReproducedContractViolation,
 };
-use fsl_replay::{open_systems, Cancel, DeclineCode, ProofRefusalCause, SubjectRefusal};
+use fsl_replay::{Cancel, DeclineCode, ProofRefusalCause, SubjectRefusal};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
+use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
@@ -104,11 +106,31 @@ pub struct AbstractSubject<'a> {
     pub initial: Vec<DocumentRef>,
 }
 
+/// Route-owned input facts for the shared operation-contract checker.
+pub enum ContractInput<'a> {
+    /// A source-checked package for an authored clause, frame or invariant.
+    SourcePackage(&'a CheckedPackage),
+    /// A package-owned step relation and its admitted form.
+    PackageStepRelation {
+        /// The relation descriptor read from package bytes.
+        relation: Box<fsl_eval::simulation::model::ModelRelationDescriptor>,
+        /// The exact admitted package relation form.
+        form: Box<fsl_package::PackageModelRelationForm>,
+    },
+    /// The route-owned typed input for a refinement simulation.
+    Simulation(&'a dyn ContractSimulationInput),
+    /// A declaration-owned refusal for an ineligible refinement simulation.
+    NotStepSimulatable,
+}
+
 /// One operation-contract request item: the claim, its subject and its case
 /// budget.
 pub struct ContractRequest<'a> {
     /// The checked package the claim is over.
-    pub package: &'a CheckedPackage,
+    pub package: Option<&'a CheckedPackage>,
+    /// The route-owned contract facts, when the source compatibility fields
+    /// below are not sufficient to describe the selected input.
+    pub input: Option<ContractInput<'a>>,
     /// The claim's form and target.
     pub claim: ContractClaim,
     /// The concrete subject: the model, its initial states and the
@@ -140,13 +162,45 @@ pub fn check_contract(
     if let Some(reason) = request.claim.refusal() {
         return Err(ContractRefusal::Unsupported(form, reason));
     }
-    let (concrete, abstract_system) = open(&request)?;
-    let target = match ContractTarget::new(
-        request.claim,
-        request.package,
-        &concrete,
-        abstract_system.as_ref(),
-    )
+    let package = request_package(&request);
+    let source_simulation = source_simulation(&request, package);
+    let simulation = match request.input.as_ref() {
+        Some(ContractInput::Simulation(simulation)) => Some(*simulation),
+        _ => source_simulation
+            .as_ref()
+            .map(|simulation| simulation as &dyn ContractSimulationInput),
+    };
+    if matches!(
+        request.input.as_ref(),
+        Some(ContractInput::NotStepSimulatable | ContractInput::PackageStepRelation { .. })
+    ) {
+        return Err(ContractRefusal::Fault(InternalFault::new(
+            "contract-check",
+            "route-input-refusal-was-not-selected",
+        )));
+    }
+    let (concrete, abstract_system) = open(&request, package, simulation)?;
+    let target = match if let Some(simulation) = simulation {
+        ContractTarget::new_simulation(
+            request.claim.clone(),
+            simulation,
+            &concrete,
+            abstract_system.as_ref(),
+        )
+    } else {
+        let package = package.ok_or_else(|| {
+            ContractRefusal::Fault(InternalFault::new(
+                "contract-check",
+                "source-package-input-is-admitted",
+            ))
+        })?;
+        ContractTarget::new(
+            request.claim.clone(),
+            package,
+            &concrete,
+            abstract_system.as_ref(),
+        )
+    }
     .map_err(ContractRefusal::Fault)?
     {
         Ok(target) => target,
@@ -182,7 +236,7 @@ pub fn check_contract(
                 return Err(ContractRefusal::Fault(InternalFault::new(
                     "contract-check",
                     "declared-states-enumerate",
-                )))
+                )));
             }
             Err(stop) => return Ok(stopped(stop)),
         };
@@ -242,13 +296,36 @@ pub(crate) fn read_received(
     if let Some(reason) = request.claim.refusal() {
         return Err(ContractRefusal::Unsupported(form, reason));
     }
-    let (concrete, abstract_system) = open(&request)?;
-    let target = match ContractTarget::new(
-        request.claim,
-        request.package,
-        &concrete,
-        abstract_system.as_ref(),
-    )
+    let package = request_package(&request);
+    let source_simulation = source_simulation(&request, package);
+    let simulation = match request.input.as_ref() {
+        Some(ContractInput::Simulation(simulation)) => Some(*simulation),
+        _ => source_simulation
+            .as_ref()
+            .map(|simulation| simulation as &dyn ContractSimulationInput),
+    };
+    let (concrete, abstract_system) = open(&request, package, simulation)?;
+    let target = match if let Some(simulation) = simulation {
+        ContractTarget::new_simulation(
+            request.claim.clone(),
+            simulation,
+            &concrete,
+            abstract_system.as_ref(),
+        )
+    } else {
+        let package = package.ok_or_else(|| {
+            ContractRefusal::Fault(InternalFault::new(
+                "contract-check",
+                "source-package-input-is-admitted",
+            ))
+        })?;
+        ContractTarget::new(
+            request.claim.clone(),
+            package,
+            &concrete,
+            abstract_system.as_ref(),
+        )
+    }
     .map_err(ContractRefusal::Fault)?
     {
         Ok(target) => target,
@@ -273,44 +350,134 @@ pub(crate) fn read_received(
 /// item the refinement's abstract system beside it.
 type Systems<'a> = (ModelSystem<'a>, Option<ModelSystem<'a>>);
 
-/// Open the systems of `request`.
-fn open<'a>(request: &ContractRequest<'a>) -> Result<Systems<'a>, ContractRefusal> {
-    let Some(abstract_subject) = &request.abstract_subject else {
-        return ModelSystem::new(request.subject.clone())
-            .map(|system| (system, None))
-            .map_err(|_| ContractRefusal::Admission);
-    };
-    let refinement = request
-        .package
-        .graph()
-        .refinements()
-        .iter()
-        .find(|refinement| {
-            refinement
-                .step_simulations()
-                .iter()
-                .any(|entry| entry.occurrence() == request.claim.claim())
+struct SourceSimulationInput<'a> {
+    package: &'a CheckedPackage,
+    world: &'a CheckedPackage,
+    refinement: &'a fsl_semantics::check::CheckedRefinement,
+    abstract_initial: &'a [DocumentRef],
+}
+
+impl ContractSimulationInput for SourceSimulationInput<'_> {
+    #[implements("FR-940-AC-54")]
+    fn refinement(&self) -> &dyn fsl_replay::RefinementRead {
+        self.refinement
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn proof_eligible(&self) -> bool {
+        self.refinement.proof_eligible()
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn operation(
+        &self,
+        row: usize,
+    ) -> Option<fsl_replay::contract_check::ContractOperationIdentity> {
+        let (declaring, name) = self.refinement.steps().get(row)?.concrete_operation()?;
+        let anchor = self
+            .package
+            .graph()
+            .operation_anchor_of(declaring.clone(), name)?
+            .clone();
+        Some(fsl_replay::contract_check::ContractOperationIdentity {
+            declaring,
+            name: name.to_owned(),
+            anchor,
         })
-        .ok_or_else(|| {
-            ContractRefusal::Fault(InternalFault::new(
-                "contract-check",
-                "a-simulation-claim-names-its-refinement",
-            ))
-        })?;
-    open_systems(
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn world(&self) -> &dyn fsl_replay::RefinementWorld {
+        self.world
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn abstract_initial(&self) -> &[DocumentRef] {
+        self.abstract_initial
+    }
+
+    #[implements("FR-940-AC-54")]
+    fn typed_value_json(&self, value: &filament_exact::Value) -> Option<serde_json::Value> {
+        let scope = self.world.graph().scope();
+        fsl_eval::simulation::model::typed_value_json(
+            value,
+            scope.types(),
+            scope.variant_types(),
+            scope.enums(),
+        )
+    }
+}
+
+fn request_package<'a>(request: &ContractRequest<'a>) -> Option<&'a CheckedPackage> {
+    match request.input.as_ref() {
+        Some(ContractInput::SourcePackage(package)) => Some(package),
+        _ => request.package,
+    }
+}
+
+fn source_simulation<'a>(
+    request: &'a ContractRequest<'a>,
+    package: Option<&'a CheckedPackage>,
+) -> Option<SourceSimulationInput<'a>> {
+    if matches!(request.input.as_ref(), Some(ContractInput::Simulation(_))) {
+        return None;
+    }
+    let package = package?;
+    let abstract_subject = request.abstract_subject.as_ref()?;
+    let refinement = package.graph().refinements().iter().find(|refinement| {
+        refinement
+            .v2_emission()
+            .is_ok_and(|emission| emission.identity == *request.claim.claim().node())
+    })?;
+    Some(SourceSimulationInput {
+        package,
+        world: abstract_subject.package,
         refinement,
-        &request.subject,
-        abstract_subject.package,
-        abstract_subject.initial.clone(),
-    )
-    .map(|systems| (systems.concrete, Some(systems.abstract_system)))
-    .map_err(|refusal| match refusal {
-        SubjectRefusal::Admission(_) => ContractRefusal::Admission,
-        _ => ContractRefusal::Fault(InternalFault::new(
-            "contract-check",
-            "the-subjects-of-a-refinement-open",
-        )),
+        abstract_initial: &abstract_subject.initial,
     })
+}
+
+/// Open the systems of `request`.
+fn open<'a>(
+    request: &ContractRequest<'a>,
+    package: Option<&'a CheckedPackage>,
+    simulation: Option<&'a dyn ContractSimulationInput>,
+) -> Result<Systems<'a>, ContractRefusal> {
+    if let Some(simulation) = simulation {
+        let abstract_initial = simulation.abstract_initial().to_vec();
+        return fsl_replay::open_systems(
+            simulation.refinement(),
+            &request.subject,
+            simulation.world(),
+            abstract_initial,
+        )
+        .map(|systems| (systems.concrete, Some(systems.abstract_system)))
+        .map_err(|refusal| match refusal {
+            SubjectRefusal::Admission(_) => ContractRefusal::Admission,
+            _ => ContractRefusal::Fault(InternalFault::new(
+                "contract-check",
+                "the-subjects-of-a-refinement-open",
+            )),
+        });
+    }
+    if matches!(
+        request.input.as_ref(),
+        Some(ContractInput::NotStepSimulatable | ContractInput::PackageStepRelation { .. })
+    ) {
+        return Err(ContractRefusal::Fault(InternalFault::new(
+            "contract-check",
+            "route-input-refusal-was-not-selected",
+        )));
+    }
+    if package.is_none() {
+        return Err(ContractRefusal::Fault(InternalFault::new(
+            "contract-check",
+            "source-package-input-is-admitted",
+        )));
+    }
+    ModelSystem::new(request.subject.clone())
+        .map(|system| (system, None))
+        .map_err(|_| ContractRefusal::Admission)
 }
 
 /// What the arm reports for one item.
@@ -360,10 +527,10 @@ pub fn contract_item<'a>(
                 Ok(request) => request,
                 Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
                 Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
-                    return EngineReport::Refused(incomplete_input())
+                    return EngineReport::Refused(incomplete_input());
                 }
                 Err(ContractSelection::Fault(fault)) => {
-                    return EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
+                    return EngineReport::Refused(Refusal::Failed(fault.catalog_code()));
                 }
             };
             match check_contract(request, cancel) {
@@ -380,6 +547,107 @@ pub fn contract_item<'a>(
             }
         },
     )
+}
+
+/// The generated relation contract claim settled from its package-owned input.
+/// The admitted input guarantees a binding, so the existing claim refusal is
+/// decided before the source-backed checker opens any model systems.
+#[implements("FR-940-AC-53")]
+pub(crate) fn package_step_relation_item<'a>(
+    index: RequestIndex,
+    claim: OccurrenceKey,
+    selection: Result<ContractClaim, ContractSelection>,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new(
+        index,
+        Capability::OperationContract,
+        Some(fsl_semantics::check::DeclarationFamily::RelationClaim),
+        Mode::Bounded,
+        manifest::BACKEND_ID,
+        move |_| {
+            let selected = match selection {
+                Ok(claim) => claim,
+                Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
+                Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
+                    return EngineReport::Refused(incomplete_input());
+                }
+                Err(ContractSelection::Fault(fault)) => {
+                    return EngineReport::Refused(Refusal::Failed(fault.catalog_code()));
+                }
+            };
+            match selected.refusal() {
+                Some(reason) => EngineReport::Contract(Box::new(ContractReport::Unsupported(
+                    selected.form(),
+                    reason,
+                ))),
+                None => EngineReport::Refused(Refusal::Failed(
+                    InternalFault::new("analyze", "package-step-relation-is-bound").catalog_code(),
+                )),
+            }
+        },
+    )
+    .claimed(claim)
+}
+
+/// A generated package refinement item settled by the shared contract checker.
+#[implements("FR-940-AC-54")]
+pub(crate) fn package_simulation_item<'a>(
+    index: RequestIndex,
+    claim: OccurrenceKey,
+    selection: Result<ContractClaim, ContractSelection>,
+    simulation: Box<dyn ContractSimulationInput + 'a>,
+    subject: ModelSimulationRequest<'a>,
+    max_cases: Option<NonZeroU64>,
+) -> AnalyzeItem<'a> {
+    let expected_claim = claim.clone();
+    AnalyzeItem::new(
+        index,
+        Capability::OperationContract,
+        Some(fsl_semantics::check::DeclarationFamily::RelationClaim),
+        Mode::Bounded,
+        manifest::BACKEND_ID,
+        move |cancel| {
+            let selected = match selection {
+                Ok(claim) => claim,
+                Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
+                Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
+                    return EngineReport::Refused(incomplete_input());
+                }
+                Err(ContractSelection::Fault(fault)) => {
+                    return EngineReport::Refused(Refusal::Failed(fault.catalog_code()));
+                }
+            };
+            if selected.claim() != &expected_claim {
+                return EngineReport::Refused(Refusal::Failed(
+                    InternalFault::new("analyze", "package-simulation-claim-is-owned")
+                        .catalog_code(),
+                ));
+            }
+            match check_contract(
+                ContractRequest {
+                    package: None,
+                    input: Some(ContractInput::Simulation(&*simulation)),
+                    claim: selected,
+                    subject,
+                    abstract_subject: None,
+                    max_cases,
+                },
+                cancel,
+            ) {
+                Ok(outcome) => EngineReport::Contract(Box::new(ContractReport::Found(outcome))),
+                Err(ContractRefusal::Unsupported(form, reason)) => {
+                    EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
+                }
+                Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
+                    CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                )),
+                Err(ContractRefusal::Fault(fault)) => {
+                    EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
+                }
+            }
+        },
+    )
+    .claimed(claim)
 }
 
 /// Settle the arm's report as the item's FR-331 terminal record (FSpec
@@ -406,7 +674,7 @@ pub(crate) fn settle(
                     UnavailabilityCause::ContractCheck { form, reason },
                 ),
                 None,
-            )
+            );
         }
         ContractReport::Found(outcome) => outcome,
     };

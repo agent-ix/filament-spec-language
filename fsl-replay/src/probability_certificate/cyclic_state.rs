@@ -537,30 +537,6 @@ fn claim_value(
     }
 }
 
-/// Convert EN-5's solution of the claim into the violated quantity the
-/// profile certifies, over exactly the rows of `graph`.
-pub(super) fn violated_values(
-    graph: &CheckerGraph,
-    certificate: &ExactProbabilityCertificate,
-    bound: &Bound,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-) -> Result<ExactProbabilityCertificate, ProbabilityDocumentError> {
-    let mut values = Vec::new();
-    for row in &certificate.values {
-        visit(cancel, meter)?;
-        if !graph.states.contains_key(&row.state) {
-            continue;
-        }
-        values.push(ExactProbabilityValue {
-            state: row.state.clone(),
-            value: claim_value(bound, &row.value, limits, cancel, meter)?,
-        });
-    }
-    Ok(ExactProbabilityCertificate { values })
-}
-
 /// Report an accepted violated-quantity check as the claim's own value and
 /// bound side.
 pub(super) fn claim_acceptance(
