@@ -1755,6 +1755,9 @@ fn plan_paths(workspace_root: &Path, paths: &[String]) -> Result<Recipe> {
                 "invalid changed path {path:?}"
             )));
         }
+        if is_swept_data_path(path) {
+            add_catalog_sweep(&mut recipe);
+        }
         if path.starts_with("spec/") {
             recipe
                 .notes
@@ -1891,6 +1894,19 @@ fn plan_probability_check(
         return add_crate_shared_file(workspace_root, recipe, "fsl-probability-check", path);
     }
     add_all_it_modules(workspace_root, "fsl-probability-check", recipe)
+}
+
+/// A `.json` or `.native` file, which the `fsl-conformance` catalog sweep reads
+/// wherever it is checked in, without naming it.
+#[ix_trace_rs::string_edge]
+fn is_swept_data_path(path: &str) -> bool {
+    path.ends_with(".json") || path.ends_with(".native")
+}
+
+/// Runs the `fsl-conformance` catalog sweep over every checked-in document and
+/// source.
+fn add_catalog_sweep(recipe: &mut Recipe) {
+    add_integration_target(recipe, "fsl-conformance", "it", "catalog_coverage");
 }
 
 /// A file under the workspace root's `tests/support/` or `tests/fixtures/`,
@@ -4904,6 +4920,7 @@ mod tests {
                 &["xtask/tests/fixtures/report.json"]
             )),
             [
+                "cargo test --locked -p fsl-conformance --test it -- catalog_coverage",
                 "cargo test --locked -p xtask --lib",
                 "cargo test --locked -p xtask --test reads -- cases",
             ]
@@ -4913,7 +4930,10 @@ mod tests {
                 workspace.path(),
                 &["xtask/tests/fixtures/other.json"]
             )),
-            ["cargo test --locked -p xtask --lib"]
+            [
+                "cargo test --locked -p fsl-conformance --test it -- catalog_coverage",
+                "cargo test --locked -p xtask --lib",
+            ]
         );
     }
 
@@ -4938,6 +4958,7 @@ mod tests {
         assert_eq!(
             displays(&data),
             [
+                "cargo test --locked -p fsl-conformance --test it -- catalog_coverage",
                 "cargo test --locked -p fsl-x --lib",
                 "cargo test --locked -p fsl-x --test it -- alpha",
                 "cargo test --locked -p fsl-x --test it -- beta",
@@ -5013,6 +5034,14 @@ mod tests {
         ] {
             let recipe = plan(workspace_root(), &[path]);
             let selected = displays(&recipe);
+            let swept = path.ends_with(".json") || path.ends_with(".native");
+            let sweep = module("fsl-conformance", "it", "catalog_coverage");
+            assert_eq!(
+                selected.contains(&sweep),
+                swept,
+                "{path}: the catalog sweep reads every .json and .native file:\n{}",
+                selected.join("\n")
+            );
             for reader in readers {
                 assert!(
                     selected.contains(&reader),

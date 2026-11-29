@@ -168,6 +168,11 @@ deleted one) fails closed: the command prints no recipe.
 A file under `xtask/tests/fixtures/` runs all xtask library tests and its
 readers.
 
+Any changed `.json` or `.native` file, wherever it is, also runs
+`cargo test -p fsl-conformance --test it -- catalog_coverage`. That module
+reads every checked-in document and source with a directory walk, so it names
+none of them.
+
 | Changed paths | Local controls | Consumer controls |
 | --- | --- | --- |
 | `fsl-package/src/emit/**` | `fsl-package` lib `emit` tests, one thread, skip 100k tests and the 2/1000 nested-form stress test | Analyze engine filters `monitor_`, `timed_`, `hyper`, `probabilistic`; command `run_requirement_items`; selected package reader modules; TC-736 and other large controls run alone with timing enabled |
@@ -204,6 +209,7 @@ readers.
 | `<crate>/tests/fixtures/**`, `<crate>/tests/support/**` | Readers in the crate; with a note, all library tests and integration-test modules of the crate when the file has no reader | Readers in other packages |
 | Root `tests/fixtures/**`, `tests/support/**` | Readers in any package; no recipe when the file has no reader | — |
 | `xtask/tests/fixtures/**` | All xtask library tests | Readers in any package |
+| Any `*.json`, `*.native` | — | `fsl-conformance` IT `catalog_coverage`, which walks every checked-in document and source |
 | `README.md`, `docs/**`, `Makefile`, `.github/**` | Note only; workspace check if combined with code | — |
 | Other crate source or integration modules | Touched library or integration module | No inferred consumers |
 
