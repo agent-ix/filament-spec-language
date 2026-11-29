@@ -76,7 +76,8 @@ fn timestamped<R>(
          unit ms : Time = rational(1, 1000) * s;\n\
          temporal C using t0 over (c: Quantity<ms>) clock \"events\" on origin {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -525,7 +526,8 @@ fn event_clause<R>(
          profile t0 = \"{EVENT}\";\n{prelude}\
          temporal C using t0 over ({over}) clock \"events\" on origin {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

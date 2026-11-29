@@ -156,7 +156,8 @@ fn parse_diagnostics(body: &str) -> Vec<fsl_cst::CompleteDiagnostic> {
          record Counter {{ level: Int[0, 9]; next: Int[0, 9]; }}\n\
          temporal C using t0 over (c: Counter) clock \"events\" on origin {{ {body} }}\n"
     );
-    fsl_cst::parse(&qsl3309_parser_context,
+    fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

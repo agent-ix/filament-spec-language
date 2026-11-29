@@ -55,8 +55,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageRefusal, CheckedPackageV2, read_checked_package,
+    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
 };
 use ix_trace_rs::implements;
 

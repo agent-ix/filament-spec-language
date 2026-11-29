@@ -12,7 +12,8 @@ const HEADER: &str =
 
 fn parse(text: &str) -> ParsedSource {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    fsl_cst::parse(&qsl3309_parser_context,
+    fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("producer-tests", "original:diagnostics"),
         "producer.native",
         text.as_bytes(),

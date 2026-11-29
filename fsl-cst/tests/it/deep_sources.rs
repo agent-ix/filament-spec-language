@@ -34,7 +34,8 @@ fn parses_on_a_small_stack(text: String) {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(move || {
-            let parsed: ParsedSource = fsl_cst::parse(&qsl3309_parser_context,
+            let parsed: ParsedSource = fsl_cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity {
                     authority: "test".into(),
                     identity: "test:deep".into(),

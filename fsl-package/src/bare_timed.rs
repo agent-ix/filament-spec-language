@@ -16,14 +16,14 @@ use fsl_semantics::model::state::StateModel;
 use std::str::FromStr;
 
 use crate::{
-    BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
-    CheckedTimedModel, ClockComparison, ClockPathStep,
     bare_slot::BareSelectionFailure,
     bare_state_graph::BareStatePredicate,
     bare_term::{fault, walk_failure},
     protocol_selection::SlotSelectionFailure,
     protocol_view::{group_member, text},
     reader_protocol_projection::BareWalker,
+    BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
+    CheckedTimedModel, ClockComparison, ClockPathStep,
 };
 use ix_trace_rs::implements;
 

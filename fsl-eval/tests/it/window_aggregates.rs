@@ -555,7 +555,8 @@ fn clause() -> CheckedTemporalClause {
          temporal C using t0 over (c: Counter) clock \"events\" on origin {{ \
          always[0,3] holds(c.level <= 9) }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -792,7 +793,7 @@ struct Observed {
 
 impl Observed {
     fn new(xs: &[i64]) -> Self {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+        let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let effective = crate::support::ids::effective_id(b"M::E");
         let declaration = ObjectTypeDeclaration::new(
             effective.clone(),
@@ -808,7 +809,8 @@ impl Observed {
         let text = "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
              function zero using v(): Integer pure { 0 }\n";
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             SourceIdentity::new("a", "window"),
             "window.native",
             text.as_bytes(),

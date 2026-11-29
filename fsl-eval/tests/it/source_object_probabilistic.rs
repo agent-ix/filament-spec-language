@@ -14,7 +14,7 @@ use fsl_package::{
 };
 use fsl_semantics::check::{CheckedProbabilisticModel, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{PackageInput, admit_units_with_cancel, package_input};
+use fsl_semantics::model::intake::{admit_units_with_cancel, package_input, PackageInput};
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\

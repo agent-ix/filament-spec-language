@@ -280,7 +280,8 @@ fn source(declarations: &str) -> String {
 
 fn parse(id: &str, text: &str) -> ParsedSource {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    fsl_cst::parse(&qsl3309_parser_context,
+    fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity {
             authority: "test".into(),
             identity: format!("test:{id}"),
@@ -906,7 +907,13 @@ fn first_diagnostic(id: &str, bytes: &[u8]) -> (CompleteCode, CompleteCause) {
         authority: "test".into(),
         identity: format!("test:{id}"),
     };
-    match fsl_cst::parse(&qsl3309_parser_context, identity, format!("{id}.native"), bytes, Limits::default()) {
+    match fsl_cst::parse(
+        &qsl3309_parser_context,
+        identity,
+        format!("{id}.native"),
+        bytes,
+        Limits::default(),
+    ) {
         Ok(parsed) => {
             for diagnostic in parsed.diagnostics() {
                 assert!(diagnostic.cause.is_cause_of(diagnostic.code), "{id}");
@@ -990,7 +997,8 @@ fn complete_source_diagnostics_carry_their_catalogued_typed_cause() {
     ];
     for (id, bytes, code, cause) in cases {
         let observed = if id == "unnamed" {
-            let refusal = fsl_cst::parse(&qsl3309_parser_context,
+            let refusal = fsl_cst::parse(
+                &qsl3309_parser_context,
                 SourceIdentity {
                     authority: "test".into(),
                     identity: String::new(),
@@ -1195,7 +1203,8 @@ fn default_and_caller_forms_preserve_parser_outputs() {
             authority: "test".into(),
             identity: format!("test:{id}"),
         };
-        let default = fsl_cst::parse(&qsl3309_parser_context,
+        let default = fsl_cst::parse(
+            &qsl3309_parser_context,
             identity.clone(),
             format!("{id}.native"),
             text.as_bytes(),

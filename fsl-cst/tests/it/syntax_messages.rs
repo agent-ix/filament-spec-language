@@ -9,7 +9,8 @@ const HEADER: &str =
 
 fn messages(text: &str) -> Vec<String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "test:qsl-2198-syntax-messages"),
         "messages.native",
         text.as_bytes(),

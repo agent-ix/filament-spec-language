@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-752 model-based run results and native state-invariant execution.
 
-use std::cell::Cell;
 use ix_trace_rs::implements;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
@@ -1689,11 +1689,11 @@ fn run_model_based_value_function(
         let mut assignment = domains
             .iter()
             .map(|domain| {
-                domain
-                    .nth_with_cache(0, &mut text_cache)
-                    .ok_or_else(|| ModelBasedTestError::ValueDomain {
+                domain.nth_with_cache(0, &mut text_cache).ok_or_else(|| {
+                    ModelBasedTestError::ValueDomain {
                         parameter: parameter.clone(),
-                    })
+                    }
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
         let partition_value = if refusal {
@@ -1980,8 +1980,7 @@ fn shrink_value_assignment(
     loop {
         let mut changed = false;
         for (parameter, domain) in domains.iter().enumerate() {
-            while let Some(current) =
-                domain.index_of_with_cache(&minimized[parameter], text_cache)
+            while let Some(current) = domain.index_of_with_cache(&minimized[parameter], text_cache)
             {
                 if current == 0 {
                     break;

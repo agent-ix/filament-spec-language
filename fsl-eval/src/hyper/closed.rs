@@ -28,7 +28,7 @@ use crate::temporal::{
     TemporalOutcome, TemporalPosition, TupleLetters,
 };
 
-use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::model::{guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem};
 use crate::simulation::{EncodingRefusal, ExpansionStop, StateKey, TransitionSystem};
 
 /// One step of a closed execution: the transition taken and its post-state's
@@ -244,27 +244,23 @@ pub fn closed_executions(
                 Vec::new()
             } else {
                 let expansion = system.successors(last).map_err(ClosedStop::Expansion)?;
-                if let Some(contract) = expansion
-                    .findings
-                    .iter()
-                    .find_map(crate::simulation::model::ModelFinding::undefined_contract)
-                {
-                    // The shortest prefix with such a state is the first refuting
-                    // evidence (ADR-018 UE-4), not the first the depth-first walk meets.
-                    let (prefix, contract) =
-                        shortest_undefined(system, depth, limit, skips, cancel, &execution)?
-                            .unwrap_or((execution, contract));
-                    return Err(ClosedStop::Undefined {
-                        prefix: Box::new(prefix),
-                        contract: Box::new(contract),
-                    });
-                }
-                if expansion
-                    .findings
-                    .iter()
-                    .any(crate::simulation::model::ModelFinding::is_refused_contract)
-                {
-                    return Err(ClosedStop::Refused);
+                match guard_stop(&expansion.findings) {
+                    Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
+                        // The shortest prefix with such a state is the first refuting
+                        // evidence (ADR-018 UE-4), not the first the depth-first walk meets.
+                        let (prefix, contract) =
+                            shortest_undefined(system, depth, limit, skips, cancel, &execution)?
+                                .unwrap_or((execution, contract));
+                        return Err(ClosedStop::Undefined {
+                            prefix: Box::new(prefix),
+                            contract: Box::new(contract),
+                        });
+                    }
+                    Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                        return Err(model_has_no_protocol_finding());
+                    }
+                    Some(GuardStop::Refused) => return Err(ClosedStop::Refused),
+                    None => {}
                 }
                 expansion.successors
             };
@@ -382,41 +378,37 @@ pub fn shortest_undefined(
             let expansion = system
                 .successors(&node.state)
                 .map_err(ClosedStop::Expansion)?;
-            if let Some(contract) = expansion
-                .findings
-                .iter()
-                .find_map(crate::simulation::model::ModelFinding::undefined_contract)
-            {
-                let mut chain = vec![index];
-                while let Some(parent) = chain
-                    .last()
-                    .and_then(|last| nodes.get(*last))
-                    .and_then(|node| node.parent)
-                {
-                    chain.push(parent);
-                }
-                chain.reverse();
-                let mut states = Vec::with_capacity(chain.len());
-                let mut steps = Vec::with_capacity(chain.len());
-                for link in &chain {
-                    if let Some(node) = nodes.get(*link) {
-                        states.push(node.state.clone());
-                        steps.extend(node.step.clone());
+            match guard_stop(&expansion.findings) {
+                Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
+                    let mut chain = vec![index];
+                    while let Some(parent) = chain
+                        .last()
+                        .and_then(|last| nodes.get(*last))
+                        .and_then(|node| node.parent)
+                    {
+                        chain.push(parent);
                     }
+                    chain.reverse();
+                    let mut states = Vec::with_capacity(chain.len());
+                    let mut steps = Vec::with_capacity(chain.len());
+                    for link in &chain {
+                        if let Some(node) = nodes.get(*link) {
+                            states.push(node.state.clone());
+                            steps.extend(node.step.clone());
+                        }
+                    }
+                    let reached = ClosedExecution {
+                        initial: node.initial,
+                        states,
+                        steps,
+                    };
+                    return Ok(Some((reached, contract)));
                 }
-                let reached = ClosedExecution {
-                    initial: node.initial,
-                    states,
-                    steps,
-                };
-                return Ok(Some((reached, contract)));
-            }
-            if expansion
-                .findings
-                .iter()
-                .any(crate::simulation::model::ModelFinding::is_refused_contract)
-            {
-                continue;
+                Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                    return Err(model_has_no_protocol_finding());
+                }
+                Some(GuardStop::Refused) => continue,
+                None => {}
             }
             let initial = node.initial;
             let mut keyed = Vec::with_capacity(expansion.successors.len());
@@ -1144,4 +1136,17 @@ pub fn closed_state_key(
     system
         .state_key(state, fsl_foundation::IdentityLimits::default())
         .map(|(_, key)| Some(key))
+}
+
+/// A model's expansion records no protocol finding (`ProtocolExpressionUndetermined`
+/// is built only by the protocol system), so an undefined one here is a
+/// broken internal invariant, never a silent drop.
+fn model_has_no_protocol_finding() -> ClosedStop {
+    ClosedStop::Expansion(ExpansionStop {
+        cause: filament_semantic_value::catalog::CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ),
+        limit: None,
+    })
 }

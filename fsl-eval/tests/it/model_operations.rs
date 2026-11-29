@@ -54,7 +54,8 @@ fn package() -> CheckedPackage {
         package = fixture::PACKAGE,
         declarations = DECLARATIONS,
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-2054-refunds"),
         "tc-2054-refunds.native",
         source.as_bytes(),

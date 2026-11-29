@@ -14,7 +14,8 @@ use ix_trace_rs::trace;
 
 fn assemble(name: &str, bytes: &[u8]) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("fsl-conformance", name),
         name,
         bytes,
