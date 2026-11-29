@@ -275,10 +275,11 @@ fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
             .identity;
         let package = package_analyze(&ws, &members);
         for run in [&source, &package] {
-            let items = run.document()["items"]
+            let document = run.document();
+            let items = document["items"]
                 .as_array()
                 .expect("one not-proof-eligible item");
-            assert_eq!(items.len(), 1, "case {case}: {}", run.document());
+            assert_eq!(items.len(), 1, "case {case}: {document}");
             let item = &items[0];
             assert_eq!(item["request_index"], 0, "case {case}: {item}");
             let claim = &item["request"]["claim"];
@@ -358,11 +359,12 @@ fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices()
         .collect();
     let package = package_analyze(&ws, &members);
     for run in [&source, &package] {
-        let items = run.document()["items"].as_array().expect("expanded items");
-        assert_eq!(items.len(), expected.len() + 1, "{}", run.document());
+        let document = run.document();
+        let items = document["items"].as_array().expect("expanded items");
+        assert_eq!(items.len(), expected.len() + 1, "{document}");
         let mut actual = Vec::with_capacity(expected.len());
         for (index, item) in items.iter().take(expected.len()).enumerate() {
-            assert_eq!(item["request_index"], json!(index), "{}", run.document());
+            assert_eq!(item["request_index"], json!(index), "{document}");
             let claim = &item["request"]["claim"];
             assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
             assert_eq!(claim["occurrence"]["role"], "generated");
