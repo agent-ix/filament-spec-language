@@ -1182,13 +1182,15 @@ fn row_3468_time_lock_closed_early_routes() {
 /// admission table sends a time-locked free subject to the region route.
 #[trace("FSpec-FR-421-AC-8")]
 #[test]
-#[ignore = "QSL-3495: region MDP decides time-locked free subject; settles incomplete:UnresolvedDynamics until step 6"]
+#[ignore = "QSL-3495: region MDP decides time-locked free subject; settles incomplete:RouteUnavailableRegionMdp until step 6"]
 fn row_3468_time_lock_closed_later_routes() {
     assert_routes(&time_lock_claim("Later"));
 }
 
-/// Until step 6, `Later` settles the typed `incomplete`, never a verdict: a
-/// wrong answer fails here.
+/// Until step 6, `Later` settles the typed `incomplete`, never a verdict: the
+/// required region MDP is not built, which FSpec FR-331 writes as the cause
+/// `route-unavailable{reason: region-mdp}` (FSpec FR-331-AC-74). A wrong
+/// answer fails here.
 #[trace("FSpec-FR-421-AC-8")]
 #[test]
 fn row_3468_time_lock_closed_later_settles_incomplete() {
@@ -1196,7 +1198,7 @@ fn row_3468_time_lock_closed_later_settles_incomplete() {
     row.claims = row
         .claims
         .into_iter()
-        .map(|claim| claim.exact_expects(Expect::Declines("incomplete:UnresolvedDynamics")))
+        .map(|claim| claim.exact_expects(Expect::Declines("incomplete:RouteUnavailableRegionMdp")))
         .collect();
     assert_routes(&row);
 }
