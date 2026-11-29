@@ -2299,6 +2299,7 @@ struct RegionState {
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
 #[implements("FR-204-AC-21")]
+#[implements("FR-924-AC-5")]
 fn enumerate_digital_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -2448,7 +2449,7 @@ fn enumerate_digital_deadline(
             insert_checker_state(
                 key,
                 CheckerState {
-                    terminal: None,
+                    terminal: choices.is_empty().then(|| locked_terminal(&current.phase)),
                     choices,
                 },
                 &mut states,

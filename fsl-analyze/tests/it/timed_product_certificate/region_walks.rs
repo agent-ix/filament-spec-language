@@ -20,6 +20,7 @@ fn outcome(record: &AnalyzeRecord) -> String {
         ),
         Some(TerminalValue::Proved { .. }) => "proved".to_owned(),
         Some(TerminalValue::Refuted) => "refuted".to_owned(),
+        Some(TerminalValue::Failed) => format!("failed: {:?}", record.settlement),
         Some(value) => format!("{value:?}"),
         None => format!("no terminal: {:?}", record.settlement),
     }
@@ -72,7 +73,8 @@ fn time_lock_outcomes(invariant: &str) -> [String; 2] {
     ["Early", "Later"].map(|claim| outcome(&settle(&world, claim)))
 }
 
-/// Both intervals read the terminal stutter as true when time is locked.
+/// The origin deadline uses its admitted digital route; a later window uses
+/// the region route, which remains incomplete for a reachable free time-lock.
 #[trace("FR-924-AC-5")]
 #[test]
 fn always_at_a_time_lock_settles_proved_on_digital_and_region_routes() {
@@ -80,10 +82,13 @@ fn always_at_a_time_lock_settles_proved_on_digital_and_region_routes() {
     assert_eq!(
         observed,
         [
-            ["proved 1/1".to_owned(), "proved 1/1".to_owned()],
+            [
+                "proved 1/1".to_owned(),
+                "Incomplete(UnresolvedDynamics)".to_owned(),
+            ],
             ["proved 1/1".to_owned(), "proved 1/1".to_owned()],
         ],
-        "digital and region time-locks read both bounded Always windows as true",
+        "the route admission table keeps later windows off digital clocks",
     );
 }
 

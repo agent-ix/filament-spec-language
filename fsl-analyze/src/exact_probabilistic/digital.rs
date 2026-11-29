@@ -2039,6 +2039,7 @@ impl<'c> Builder<'_, '_, 'c> {
         })
     }
 
+    #[implements("FR-924-AC-5")]
     fn expand(&mut self, at: usize) -> Step<()> {
         // Decided states never enter the queue. A queued state needs an edge
         // allowance before querying its successor relation.
@@ -2048,6 +2049,14 @@ impl<'c> Builder<'_, '_, 'c> {
             Some(resolution) => self.resolve(at, &resolution)?,
             None => self.moves(at)?,
         };
+        if planned.is_empty()
+            && matches!(
+                self.nodes[at].state.tail,
+                Tail::IdleReady | Tail::IdleDelayed
+            )
+        {
+            self.time_locked.push(at);
+        }
         for edge in planned {
             if self.edges.len() >= self.max_transitions {
                 return Err(Self::stopped(
@@ -2176,12 +2185,13 @@ impl<'c> Builder<'_, '_, 'c> {
     /// passing the region between. Packed at their ranks, the fractions leave
     /// that unit free, since there are fewer of them than subdivisions.
     ///
-    /// A mean-time claim keys concrete corner values and a nested formula
-    /// keys concrete monitor times, so neither representative is moved.
+    /// A mean-time claim keys concrete corner values. A nested formula keeps
+    /// its absolute monitor clock, while its model clocks still use a packed
+    /// representative of the same region.
     #[implements("FR-922-AC-4")]
     fn packed_representative(&self, state: &DState) -> Step<DState> {
         let parts = self.subdivisions;
-        if parts == 1 || matches!(self.form, Form::MeanTime { .. } | Form::NestedDeadline(_)) {
+        if parts == 1 || matches!(self.form, Form::MeanTime { .. }) {
             return Ok(state.clone());
         }
         // The deadline or measure clock has a fraction while it is inside the
@@ -2200,9 +2210,39 @@ impl<'c> Builder<'_, '_, 'c> {
             .map(|value| value % parts)
             .filter(|fraction| *fraction > 0)
             .collect();
+        let pinned_deadline_fraction = matches!(self.form, Form::NestedDeadline(_))
+            .then_some(deadline)
+            .flatten()
+            .map(|value| value % parts)
+            .filter(|fraction| *fraction > 0);
+        let mut packed_fractions = BTreeMap::new();
+        if let Some(pinned) = pinned_deadline_fraction {
+            let mut before = 0_u64;
+            let mut after = 0_u64;
+            for fraction in &fractions {
+                let packed = if *fraction < pinned {
+                    before = before.saturating_add(1);
+                    before
+                } else if *fraction == pinned {
+                    pinned
+                } else {
+                    after = after.saturating_add(1);
+                    pinned + after
+                };
+                packed_fractions.insert(*fraction, packed);
+            }
+        } else {
+            let mut rank = 0_u64;
+            for fraction in &fractions {
+                rank = rank.saturating_add(1);
+                packed_fractions.insert(*fraction, rank);
+            }
+        }
         let pack = |value: u64| match value % parts {
             0 => value,
-            fraction => value - fraction + fractions.range(..=fraction).count() as u64,
+            fraction => {
+                value - fraction + packed_fractions.get(&fraction).copied().unwrap_or(fraction)
+            }
         };
         Ok(DState {
             clocks: state
@@ -2212,7 +2252,9 @@ impl<'c> Builder<'_, '_, 'c> {
                 .map(|(value, cap)| if value < cap { pack(*value) } else { *value })
                 .collect(),
             deadline: state.deadline.map(|elapsed| {
-                if deadline.is_some() {
+                if pinned_deadline_fraction.is_some() {
+                    elapsed
+                } else if deadline.is_some() {
                     pack(elapsed)
                 } else {
                     elapsed
