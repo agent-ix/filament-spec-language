@@ -17,15 +17,6 @@ use fsl_semantics::check::{
 use super::{judged, MeasureJudge};
 use crate::statistical::Sample;
 
-/// How the completions of an idle tail read a measured sample.
-#[derive(Debug, Eq, PartialEq)]
-pub(super) enum TailReading {
-    /// Every completion reads the same: the sample.
-    Settled(Sample),
-    /// Two completions read differently.
-    NotStochastic,
-}
-
 /// The reading of a completion that activates a measure at a stutter
 /// position where `B`, constant on the tail, holds or does not: the value 0
 /// where it holds (no time passes and no step is taken between `A` and `B`,
@@ -42,15 +33,12 @@ pub(super) fn activated_reading(judge: &MeasureJudge, until: bool) -> Sample {
     }
 }
 
-/// A measure whose completions either activate it, each reading
-/// `activated`, or activate it nowhere: the empty completion, which adds no
-/// stutter position, is always one of the latter.
-pub(super) fn settled_over(judge: &MeasureJudge, activated: Sample) -> TailReading {
-    if judged(judge, None, false) == activated {
-        TailReading::Settled(activated)
-    } else {
-        TailReading::NotStochastic
-    }
+/// The one reading of a measure whose completions either activate it, each
+/// reading `activated`, or activate it nowhere: the empty completion, which
+/// adds no stutter position, is always one of the latter. `None` where the
+/// two differ, so the sample is not stochastic on its idle tail.
+pub(super) fn settled_over(judge: &MeasureJudge, activated: Sample) -> Option<Sample> {
+    (judged(judge, None, false) == activated).then_some(activated)
 }
 
 /// Which way a formula's truth can move as positions are appended to a
@@ -156,10 +144,7 @@ mod tests {
                 value: MeasureValue::Censored
             }
         );
-        assert_eq!(
-            settled_over(&judge, activated_reading(&judge, false)),
-            TailReading::NotStochastic
-        );
+        assert_eq!(settled_over(&judge, activated_reading(&judge, false)), None);
     }
 
     /// The ticket's model, `probability >= 0.5 [elapsed from holds(c.x >=
@@ -171,7 +156,7 @@ mod tests {
         let judge = compare(Comparison::AtLeast);
         assert_eq!(
             settled_over(&judge, activated_reading(&judge, false)),
-            TailReading::Settled(Sample::Event(false))
+            Some(Sample::Event(false))
         );
     }
 
@@ -184,12 +169,12 @@ mod tests {
         let at_least = compare(Comparison::AtLeast);
         assert_eq!(
             settled_over(&at_least, activated_reading(&at_least, true)),
-            TailReading::NotStochastic
+            None
         );
         let at_most = compare(Comparison::AtMost);
         assert_eq!(
             settled_over(&at_most, activated_reading(&at_most, true)),
-            TailReading::Settled(Sample::Event(true))
+            Some(Sample::Event(true))
         );
     }
 }

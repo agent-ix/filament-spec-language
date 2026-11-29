@@ -27,7 +27,7 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::implements;
 
-use super::idle_clock::{activated_reading, monotone, settled_over, Monotone, TailReading};
+use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};
 use super::{broken, compares, judged, magnitude, undecided, Ended, Reading, Shared, Truths};
 use crate::statistical::{Drawn, Sample, SampleHalt, TestSubject, UnitFraction};
 
@@ -663,8 +663,8 @@ impl Shared<'_, '_, '_> {
             }
         };
         match settled_over(judge, activated) {
-            TailReading::Settled(sample) => Ok(Some(sample)),
-            TailReading::NotStochastic => Err(SampleHalt::NotStochasticIdleTail {
+            Some(sample) => Ok(Some(sample)),
+            None => Err(SampleHalt::NotStochasticIdleTail {
                 state: self.tail_state(run)?,
             }),
         }
