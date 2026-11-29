@@ -4324,6 +4324,41 @@ mod tests {
     }
 
     #[test]
+    #[trace("NFR-142-AC-11")]
+    fn qualification_adapter_recipe_enables_test_support() {
+        let path = "xtask/tests/qualification_adapters.rs";
+        let recipe = plan(workspace_root(), &[path]);
+        let fake = FakeRunner::new();
+        let runner = MetadataRunner { inner: &fake };
+        let output = run_with_verified_main(
+            workspace_root(),
+            &[OsString::from(path)],
+            &runner,
+            recipe,
+            MainCheck {
+                head: "h".to_owned(),
+                main: "m".to_owned(),
+                merge_base: "b".to_owned(),
+                overlaps: BTreeSet::new(),
+            },
+        )
+        .expect("recipe");
+
+        assert!(
+            output.contains(
+                "cargo test --locked -p xtask --features test-support --test qualification_adapters --no-run\n"
+            ),
+            "preflight must enable the bounded test support feature: {output}"
+        );
+        assert!(
+            output.contains(
+                "cargo test --locked -p xtask --features test-support --test qualification_adapters -- --test-threads=2\n"
+            ),
+            "the full target invocation must use the same test support feature: {output}"
+        );
+    }
+
+    #[test]
     #[trace("NFR-142-AC-12")]
     fn xtask_fixture_changes_select_library_tests_without_parsing_fixtures_as_rust() {
         for path in [
