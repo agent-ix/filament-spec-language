@@ -3,8 +3,9 @@
 //! that carries the declared periods and deadlines, EN-7 checks the retimed
 //! three-task set `BReduced`, EN-6 agrees on its work-4 fixed-priority miss, and an
 //! unschedulable set refutes with a replayed counterexample whose first
-//! deadline miss is exact. The source is ADR-026 section 11's `Rpc` with one
-//! always-enabled `fire_*` operation per task, each releasing its task.
+//! deadline miss is exact. The source uses a minimal dense-time model with
+//! one always-enabled, no-op `fire_*` operation per task, each releasing its
+//! task.
 
 use fsl_eval::simulation::model::{
     TaskProductState, TaskProductSystem, TaskTransitionAction, TimedSystem,
