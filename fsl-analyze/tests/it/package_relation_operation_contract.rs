@@ -78,13 +78,25 @@ fn relation_request_with_binding(ws: &Workspace, bound: bool) -> std::path::Path
 }
 
 fn relation_request_with_unbounded_integer_parameter(ws: &Workspace) -> std::path::PathBuf {
+    relation_request_with_unbounded_integer_parameter_and_binding(ws, true)
+}
+
+fn relation_request_with_unbounded_integer_parameter_and_binding(
+    ws: &Workspace,
+    bound: bool,
+) -> std::path::PathBuf {
+    let abstraction = if bound {
+        INTEGER_PARAMETER_BOUND_RELATION
+    } else {
+        ""
+    };
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
          profile m = \"filament.model.complete/v1\";\n\
          profile t = \"filament.temporal.infinite-trace/v1\";\n\
          model Config = \"test/config\";\n\
-         {CONFIG_CONTRACT}{INTEGER_PARAMETER_BOUND_RELATION}{INTEGER_PARAMETER_RELATION}"
+         {CONFIG_CONTRACT}{abstraction}{INTEGER_PARAMETER_RELATION}"
     );
     let mut model: Value =
         serde_json::from_slice(&config_version().document()).expect("the model document is JSON");
@@ -356,6 +368,59 @@ fn unbound_relation_has_no_generated_operation_contract_item() {
         .iter()
         .find(|item| item["request"]["kind"] == "operation-contract")
         .expect("the explicit operation-contract request has a package result");
+    assert_eq!(package_contract["record"], source_contract["record"]);
+    assert_eq!(package.exit, source.exit);
+}
+
+/// An unbound relation keeps the same operation-contract extent on both routes
+/// even when its required operation parameter has an unbounded Integer domain.
+#[trace("FR-940-AC-53", "FSpec-FR-397-AC-4", "FSpec-FR-485-AC-8")]
+#[test]
+fn unbound_relation_parameter_extent_matches_package_route() {
+    let ws = Workspace::new("unbound-relation-operation-contract-integer-parameter");
+    let path = relation_request_with_unbounded_integer_parameter_and_binding(&ws, false);
+    let source = analyze(&path);
+    let source_contract = source.item(1);
+
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the source request is written"))
+            .expect("the source request is JSON");
+    let (members, _) = package_selection(&ws, &request["request"]);
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
+        .expect("the source handoff compiles");
+    let graph = compiled.checked().graph();
+    let [relation] = graph.step_relations() else {
+        panic!("the checked source has one relation");
+    };
+    let occurrence = relation
+        .occurrence()
+        .expect("the relation has an occurrence");
+    assert!(
+        graph
+            .requirements()
+            .get_kind(occurrence, Capability::OperationContract)
+            .is_none(),
+        "the unbound relation has no generated source code claim"
+    );
+
+    std::fs::remove_file(ws.path("program.fsl")).expect("the source file is removed");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("the handoff sources are removed");
+    let package = analyze(
+        &ws.write(
+            "package-analyze.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    let package_contract = package.item(1);
+    assert_eq!(
+        package_contract["request"]["extent"],
+        source_contract["request"]["extent"],
+        "unbound package relation extent matches source; package: {}",
+        package.document()
+    );
     assert_eq!(package_contract["record"], source_contract["record"]);
     assert_eq!(package.exit, source.exit);
 }
