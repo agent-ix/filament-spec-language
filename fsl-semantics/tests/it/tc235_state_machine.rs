@@ -446,6 +446,8 @@ fn operation_pre_is_kept_as_requires_in_order() {
 fn operation_clause_id_missing_from_owner_refuses_at_entry() {
     for (member, path) in [("pre", "Operation.pre[0]"), ("post", "Operation.post[0]")] {
         let document = mutate_k2(|document| {
+            type_named_mut(document, "Fulfilment")["clauses"] =
+                json!([clause("Fulfilment", "MissingClause", "true")]);
             type_named_mut(document, "OrderLifecycle")["operations"][0][member] =
                 json!(["MissingClause"]);
         });

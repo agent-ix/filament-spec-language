@@ -237,14 +237,22 @@ fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
         operation["frame"]["modifies_receiver"][0],
         "ix://example/shop/Order/total"
     );
-    assert_eq!(operation["pre"][0]["text"], "self.total > 0");
-    assert_eq!(
-        operation["post"][0]["text"],
-        "self.total = pre(self.total) - 1"
-    );
+    assert_eq!(operation["pre"], serde_json::json!(["CanPay"]));
+    assert_eq!(operation["post"], serde_json::json!(["Paid"]));
     assert!(operation["origin"].is_object());
-    assert_eq!(order["clauses"].as_array().unwrap().len(), 1);
-    assert_eq!(order["clauses"][0]["clauseId"], "Nonnegative");
+    assert_eq!(order["clauses"].as_array().unwrap().len(), 3);
+    let clauses = order["clauses"].as_array().unwrap();
+    let clause = |name: &str| {
+        clauses
+            .iter()
+            .find(|clause| clause["clauseId"] == name)
+            .unwrap_or_else(|| panic!("missing {name} clause"))
+    };
+    assert_eq!(clause("CanPay")["language"], "quire");
+    assert_eq!(clause("CanPay")["text"], "self.total > 0");
+    assert_eq!(clause("Paid")["language"], "quire");
+    assert_eq!(clause("Paid")["text"], "self.total = pre(self.total) - 1");
+    assert_eq!(clause("Nonnegative")["text"], "self.total >= 0");
     let populations = document["populations"].as_array().unwrap();
     assert_eq!(populations.len(), 1);
     assert_eq!(populations[0]["identity"], "ix://example/shop/orders");
