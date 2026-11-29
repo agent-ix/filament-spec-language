@@ -39,5 +39,6 @@ Scope: FR-306-AC-1, FR-306-AC-2, FR-306-AC-5, FR-306-AC-6.
    `missing_declaration`/`missing-name`; the graph shared before the binding
    is unchanged.
 4. Each binding and each check refuses `invalid_model_binding`/
-   `malformed-declaration` with the empty-segment cause and the path; the
-   refused binding leaves the package unchanged.
+   `malformed-declaration` naming the key and the empty segment (FR-304-AC-6;
+   a check names its span); the refused binding leaves the package
+   unchanged.
