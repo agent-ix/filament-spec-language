@@ -160,7 +160,9 @@ impl ExecutionBackend for Stub {
         let unsupported = entries
             .iter()
             .filter_map(|entry| {
-                let function = &entry.name;
+                let Some(function) = entry.name() else {
+                    return None;
+                };
                 self.unsupported
                     .iter()
                     .find(|(listed, _)| listed == function)
@@ -200,7 +202,7 @@ impl PreparedEntries for StubPrepared<'_> {
         if let Some((_, unsupported)) = self
             .unsupported
             .iter()
-            .find(|(listed, _)| &listed.name == entry)
+            .find(|(listed, _)| listed.name() == Some(entry))
         {
             return Err(CallFailure::Unsupported(unsupported.clone()));
         }
@@ -219,12 +221,32 @@ impl PreparedEntries for StubPrepared<'_> {
         if let Some((_, unsupported)) = self
             .unsupported
             .iter()
-            .find(|(listed, _)| &listed.name == clause)
+            .find(|(listed, _)| listed.name() == Some(clause))
         {
             return Err(CallFailure::Unsupported(unsupported.clone()));
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner.evaluate(clause, input, accounting, cancel)
+    }
+
+    fn evaluate_expression(
+        &self,
+        expression: &fsl_semantics::check::CheckedExpression,
+        arguments: &[Value],
+        environment: &ObjectEnvironment,
+        limits: &CallLimits,
+        cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        if let Some((_, unsupported)) = self
+            .unsupported
+            .iter()
+            .find(|(listed, _)| listed.kind() == fsl_eval::execution::EntryKind::Expression)
+        {
+            return Err(CallFailure::Unsupported(unsupported.clone()));
+        }
+        self.interpreted.set(self.interpreted.get() + 1);
+        self.inner
+            .evaluate_expression(expression, arguments, environment, limits, cancel)
     }
 }
 
@@ -655,7 +677,7 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
         let mut run = SuppliedRun::new(supplied, cancel.clone())
             .expect("existing supplied limits initialize");
         prepared.call(
-            &entry.name,
+            entry.name().expect("selected call entries are named"),
             arguments,
             &ObjectEnvironment::default(),
             &CallLimits {
@@ -708,7 +730,7 @@ fn a_cancelled_handle_stops_prepare_and_call() {
         )
         .expect("prepares");
     let called = prepared.call(
-        &entries[0].name,
+        entries[0].name().expect("selected call entries are named"),
         &[],
         &ObjectEnvironment::default(),
         &CallLimits {
@@ -890,7 +912,9 @@ impl ExecutionBackend for Translator {
         let mut meter = PrepareMeter::new(limits, cancel);
         let mut unsupported = Vec::new();
         for entry in entries {
-            let function = &entry.name;
+            let Some(function) = entry.name() else {
+                continue;
+            };
             let fault =
                 |invariant| PrepareFailure::Fault(InternalFault::new("translator", invariant));
             let identity = graph
