@@ -34,7 +34,7 @@ pub use counterexample::{
     sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
     task_transition_wire, temporal_wire, CounterexampleWireError, ProbabilisticValueSchema,
-    ProtocolWire, ReadCounterexample, TaskProductCounterexampleDocument,
+    ProtocolWire, ReadCounterexample, SampledSpelling, TaskProductCounterexampleDocument,
     TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
     WitnessDeclarations,
 };
@@ -2063,7 +2063,13 @@ fn statistical_verdict_wire(
         provenance_tests.push(serde_json::json!({
             "index": test.index,
             "initial_state": test.initial,
-            "binding": counterexample::binding_wire(test.reference.as_ref())?,
+            "binding": match (&test.reference, &test.binding_wire) {
+                (None, _) => serde_json::Value::Null,
+                (Some(_), Some(wire)) => wire.clone(),
+                (Some(_), None) => {
+                    return Err(CounterexampleWireError::Unspelled("test binding"));
+                }
+            },
             "instance": null,
             "first_trace_index": test.traces.first.to_string(),
             "last_trace_index": last.to_string(),
@@ -4182,6 +4188,7 @@ mod tests {
                     initial: 0,
                     binding: None,
                     reference: None,
+                    binding_wire: None,
                     traces: statistical::TraceRange {
                         first: 0,
                         step: 1,

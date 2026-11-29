@@ -1986,23 +1986,25 @@ fn measured_and_proved_items_validate_against_the_backend_provider_schema() {
     );
     let item = &measured["items"][0];
     assert_eq!(label(item), "measured", "{item}");
-    // The `over` binding is written in the engine's reference spelling,
-    // whose `object_type` and `identity` members the schema's `TypedValue`
-    // `reference` arm spells differently (`NodeId`, hex identity): an open
-    // spelling gap shared with the counterexample's references, so it is
-    // checked as a `reference` here and validated as `null`. A witness's
-    // transition receivers are the same references.
-    let mut verdict = crate::statistical_witness_wire::without_receivers(&item["verdict"]);
+    // The `over` binding and each witness's transition receivers are the
+    // schema's `TypedValue` references.
+    let verdict = &item["verdict"];
     for test in verdict["provenance"]["tests"]
-        .as_array_mut()
+        .as_array()
         .expect("provenance tests")
     {
         assert_eq!(test["binding"]["type"], "reference", "{test}");
-        test["binding"] = Value::Null;
     }
+    assert!(
+        !verdict["witnesses"]
+            .as_array()
+            .expect("witnesses")
+            .is_empty(),
+        "{verdict}"
+    );
     assert_valid(
         &provider_definition("StatisticalVerdict"),
-        &verdict,
+        verdict,
         "the measured verdict",
     );
     let ws = Workspace::new("schema-proved");
@@ -2162,9 +2164,8 @@ fn a_refuted_item_names_its_claim_in_the_document_held_form() {
         "the refuted item's claim locus",
     );
     // The counterexample's typed `reference` values spell `object_type` as an
-    // object where the schema's `TypedValue` spells a `NodeId`: the open
-    // spelling gap `measured_and_proved_items_validate_against_the_backend_provider_schema`
-    // records for a verdict's `binding`. Its node paths hold no nested id.
+    // object where the schema's `TypedValue` spells a `NodeId`: an open
+    // spelling gap. Its node paths hold no nested id.
     assert_no_nested_node_ids(&item["counterexample"]);
     assert_no_nested_node_ids(&refuted);
     let path = item["request"]["claim"]["node"]["path"]
@@ -2971,7 +2972,19 @@ fn a_statistical_test_binding_names_the_admitted_member_type() {
         .as_array()
         .expect("provenance tests");
     assert!(!tests.is_empty(), "{document}");
+    // The verdict writes the reference as FSpec FR-181 spells it on the wire:
+    // the universe is its least root type `Base`, the object type the
+    // admitted `Msg`, and the key `m` is the hex byte `6d`.
+    let node = |name: &str| {
+        json!({"package": "test/link", "ordinal": 0,
+            "path": ["model", "object_type", format!("ix://test/link/{name}")]})
+    };
     for test in tests {
-        assert_admitted_msg_reference(&test["binding"]);
+        assert_eq!(
+            test["binding"],
+            json!({"type": "reference", "universe": node("Base"),
+                "object_type": node("Msg"), "identity": "6d"}),
+            "{document}"
+        );
     }
 }

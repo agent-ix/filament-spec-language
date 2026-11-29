@@ -1066,30 +1066,65 @@ pub(super) fn sampled_undefined_wire(
     }))
 }
 
-/// A `binding` member (FSpec FR-410): the typed reference, or `null`.
-pub(super) fn binding_wire(
-    binding: Option<&ObjectReference>,
-) -> Result<Json, CounterexampleWireError> {
-    binding.map_or(Ok(Json::Null), reference)
-}
-
 /// The declarations of the sampled subject a witness is spelled with.
 pub trait WitnessDeclarations {
-    /// `value` in FR-181 typed canonical form; `None` when it has none.
+    /// `value` in FSpec FR-181 typed canonical form; `None` when it has none.
     fn typed_value(&self, value: &filament_exact::Value) -> Option<Json>;
+
+    /// `transition` as an FSpec FR-181 transition identity; `None` when a
+    /// member of it has no spelling.
+    fn transition(&self, transition: &ModelTransition) -> Option<Json>;
 
     /// `transition` without its random arguments (ADR-024 PM-2); `None` for
     /// an operation the subject does not apply.
     fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition>;
 }
 
-impl WitnessDeclarations for fsl_eval::simulation::model::ModelSystem<'_> {
+/// [`WitnessDeclarations`] over a sampled model subject: each reference is
+/// written by the package-bound [`crate::ReferenceCodec`], so it carries the
+/// FSpec FR-181 node ids and hex identity.
+pub struct SampledSpelling<'c, 'm, 'r> {
+    system: &'c fsl_eval::simulation::model::ModelSystem<'r>,
+    codec: crate::ReferenceCodec<'c, 'm, 'r>,
+    cancel: &'c filament_exact::Cancel,
+}
+
+impl<'c, 'm, 'r> SampledSpelling<'c, 'm, 'r> {
+    /// Bind `catalog` to the subject that was sampled.
+    ///
+    /// # Errors
+    /// Refuses a catalog built for another package or model.
+    pub fn new(
+        system: &'c fsl_eval::simulation::model::ModelSystem<'r>,
+        catalog: &'c fsl_package::ReferenceCatalog<'m>,
+        cancel: &'c filament_exact::Cancel,
+    ) -> Result<Self, crate::ReferenceCodecError> {
+        Ok(Self {
+            system,
+            codec: crate::ReferenceCodec::new(catalog, system)?,
+            cancel,
+        })
+    }
+}
+
+impl WitnessDeclarations for SampledSpelling<'_, '_, '_> {
     fn typed_value(&self, value: &filament_exact::Value) -> Option<Json> {
-        Self::typed_value(self, value)
+        let native = self.system.typed_value(value)?;
+        let mut budget = crate::NormalizationReferenceBudget::physical();
+        self.codec
+            .encode_value(&native, &mut budget, self.cancel, usize::MAX)
+            .ok()
+    }
+
+    fn transition(&self, transition: &ModelTransition) -> Option<Json> {
+        let mut budget = crate::NormalizationReferenceBudget::physical();
+        self.codec
+            .encode_transition(transition, &mut budget, self.cancel, usize::MAX)
+            .ok()
     }
 
     fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition> {
-        self.scheduled_transition(transition)
+        self.system.scheduled_transition(transition)
     }
 }
 
@@ -1098,7 +1133,7 @@ fn scheduled_wire(
     transition: &ModelTransition,
     declarations: &dyn WitnessDeclarations,
 ) -> Option<Json> {
-    model_transition(&declarations.scheduled(transition)?).ok()
+    declarations.transition(&declarations.scheduled(transition)?)
 }
 
 /// One sampled witness step (FSpec FR-410 "Sampled witness"): its transition
@@ -1126,7 +1161,9 @@ fn sampled_step_wire(
             "rewards": [],
         }));
     };
-    let identity = model_transition(transition).map_err(|_| "/transition".to_owned())?;
+    let identity = declarations
+        .transition(transition)
+        .ok_or_else(|| "/transition".to_owned())?;
     let scheduled =
         scheduled_wire(transition, declarations).ok_or_else(|| "/scheduled".to_owned())?;
     let mut random = Vec::with_capacity(step.random.len());
@@ -3767,6 +3804,10 @@ mod tests {
         impl super::WitnessDeclarations for Plain {
             fn typed_value(&self, value: &Value) -> Option<Json> {
                 fsl_eval::simulation::model::typed_value_json(value, &self.0, &[], &[])
+            }
+
+            fn transition(&self, transition: &ModelTransition) -> Option<Json> {
+                super::model_transition(transition).ok()
             }
 
             fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition> {

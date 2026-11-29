@@ -491,7 +491,7 @@ pub use outcome::{
     OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeReadError,
     OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
     ProtocolConformanceOutput, ProtocolWire, ReadCounterexample, ResultLimit, ResultValue,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
     OUTCOME_FORMAT,
 };

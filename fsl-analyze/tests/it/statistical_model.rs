@@ -1078,7 +1078,9 @@ fn source_two_test_p95_provenance_keeps_identity_across_methods() {
             .as_array()
             .expect("the source verdict records test provenance");
         assert_eq!(tests.len(), 2, "{result}");
-        for (index, key) in ["a", "b"].into_iter().enumerate() {
+        // FSpec FR-181 writes a reference's identity as the lowercase hex of
+        // its bytes: `a` is `61`, `b` is `62`.
+        for (index, key) in ["61", "62"].into_iter().enumerate() {
             let test = &tests[index];
             assert_eq!(
                 test["index"],

@@ -241,8 +241,25 @@ pub fn check_statistical(
         clause_meter,
     )?;
     if let StatisticalOutcome::Completed(verdict) = &mut outcome {
+        // The wire form of a reference names checked-package nodes, so it is
+        // spelled here, where the checked package and the model are held.
+        let mut joins = filament_contract_model::NativeJoinBudget::unlimited();
+        let catalog = fsl_package::ReferenceCatalog::from_checked_subject(
+            package,
+            system.reference_model(),
+            &mut joins,
+        )
+        .map_err(|_| fault("the-sampled-subject-joins-its-reference-catalog"))?;
+        let spelling = fsl_replay::SampledSpelling::new(&system, &catalog, cancel)
+            .map_err(|_| fault("the-sampled-subject-binds-its-reference-catalog"))?;
+        for test in &mut verdict.provenance.tests {
+            use fsl_replay::WitnessDeclarations;
+            test.binding_wire = test.reference.as_ref().and_then(|reference| {
+                spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
+            });
+        }
         for witness in &mut verdict.witnesses {
-            witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &system));
+            witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
         }
     }
     Ok(outcome)

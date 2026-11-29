@@ -41,38 +41,19 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
     serde_json::to_value(OutcomeItem::from_terminal(&record)).expect("the item serializes")
 }
 
-/// `value` with each transition identity's receiver removed. A `reference` is
-/// written in the engine's spelling, whose `object_type` the schema's
-/// `TypedValue` spells differently (the open gap a verdict's `binding` has
-/// too), so it is checked as a reference here and validated as absent.
-pub(crate) fn without_receivers(value: &Value) -> Value {
-    match value {
-        Value::Object(members) => {
-            let transition = value["type"] == "transition";
-            Value::Object(
-                members
-                    .iter()
-                    .map(|(name, member)| {
-                        if transition && name == "receiver" {
-                            assert_eq!(member["type"], "reference", "{value}");
-                            (name.clone(), Value::Null)
-                        } else {
-                            (name.clone(), without_receivers(member))
-                        }
-                    })
-                    .collect(),
-            )
-        }
-        Value::Array(items) => Value::Array(items.iter().map(without_receivers).collect()),
-        other => other.clone(),
-    }
+/// The FSpec FR-181 reference of the object whose identity bytes are `hex` and
+/// whose type is `object` of `package`, a type with no supertype.
+fn reference(package: &str, object: &str, hex: &str) -> Value {
+    let node = json!({"package": package, "ordinal": 0,
+        "path": ["model", "object_type", format!("ix://{package}/{object}")]});
+    json!({"type": "reference", "universe": node, "object_type": node, "identity": hex})
 }
 
-/// `witness` is admitted by FSpec's `SampledWitness`.
+/// `witness` is admitted by FSpec's `SampledWitness`, receivers included.
 pub(crate) fn assert_schema_admits(witness: &Value) {
     assert_valid(
         &provider_definition("SampledWitness"),
-        &without_receivers(witness),
+        witness,
         "the written witness",
     );
 }
@@ -145,19 +126,22 @@ fn a_verdict_writes_its_retained_witnesses() {
         threshold: ratio(2, 1),
         level: Some(ratio(19, 20)),
     };
-    let mut unbound = without_receivers(verdict);
-    for test in unbound["provenance"]["tests"]
-        .as_array_mut()
-        .expect("tests")
-    {
-        test["binding"] = Value::Null;
-    }
-    let read = read_statistical_verdict(&unbound, &bound).expect("the strict reader admits it");
+    let read = read_statistical_verdict(verdict, &bound).expect("the strict reader admits it");
     assert_eq!(read.decision(), Decision::Rejected);
 
+    // The one object, `s`, is the `over` binding and every step's receiver.
+    let server = reference("test/service", "Server", "73");
+    assert_eq!(
+        verdict["provenance"]["tests"][0]["binding"], server,
+        "{verdict}"
+    );
     for witness in witnesses {
         assert_schema_admits(witness);
         assert!(witness.get("end").is_none(), "untimed: {witness}");
+        for step in witness["steps"].as_array().expect("steps") {
+            assert_eq!(step["transition"]["receiver"], server, "{step}");
+            assert_eq!(step["scheduled"]["receiver"], server, "{step}");
+        }
         let mut path = ratio(1, 1);
         let mut latency = 0_i64;
         for step in witness["steps"].as_array().expect("steps") {
@@ -304,6 +288,7 @@ fn a_witness_with_an_unspelled_member_is_named_by_a_note() {
 #[test]
 fn the_verdict_reader_admits_a_hand_built_witnessed_payload() {
     let half = json!({"numerator": "1", "denominator": "2"});
+    let cell = reference("test/send", "Cell", "63");
     let state = json!({"key": "WzAsW11d"});
     let verdict = json!({
         "decision": {"type": "rejected"},
@@ -319,7 +304,7 @@ fn the_verdict_reader_admits_a_hand_built_witnessed_payload() {
         "provenance": {
             "seed": "7",
             "sampler": "filament.simulation.sampler/v1",
-            "tests": [{"index": 0, "initial_state": 0, "binding": null, "instance": null,
+            "tests": [{"index": 0, "initial_state": 0, "binding": cell, "instance": null,
                 "first_trace_index": "0", "last_trace_index": "0"}]
         },
         "tests": [{"index": 0, "decision": {"type": "rejected"},
@@ -329,10 +314,10 @@ fn the_verdict_reader_admits_a_hand_built_witnessed_payload() {
             "trace_index": "0",
             "steps": [
                 {
-                    "transition": {"type": "transition", "operation": "send", "receiver": null,
+                    "transition": {"type": "transition", "operation": "send", "receiver": cell,
                         "arguments": [integer("2"), integer("3")]},
                     "post_state": state,
-                    "scheduled": {"type": "transition", "operation": "send", "receiver": null,
+                    "scheduled": {"type": "transition", "operation": "send", "receiver": cell,
                         "arguments": [integer("2")]},
                     "random": [integer("3")],
                     "draws": [{"choice": 0, "item": 1}],
