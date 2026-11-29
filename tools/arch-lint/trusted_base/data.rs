@@ -240,6 +240,7 @@ const CLASSES: Classes = Classes {
         "fuzz",
         "fsl-certificate-mutation",
         "fsl-definitional-reference",
+        "tools/qsl3300-drop-profile",
     ],
 };
 
