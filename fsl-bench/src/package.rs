@@ -33,7 +33,10 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     let unit = source(count);
     let identity = fsl_foundation::SourceIdentity::new("bench", "package");
     let cancel = filament_exact::Cancel::new();
-    let limits = fsl_replay::spine::SpineLimits::default();
+    let mut limits = fsl_replay::spine::SpineLimits::default();
+    limits.source = limits
+        .source
+        .with_tokens(count.saturating_mul(200).max(limits.source.tokens));
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &identity,
