@@ -7538,16 +7538,19 @@ fn push_scalar_type(
 #[implements("FR-531-AC-65", "FR-531-AC-68")]
 fn replace_term_data_node(
     data: &mut filament_contract_model::CheckedTermDataV2,
-    old: &CheckedNodeId,
-    new: &CheckedNodeId,
-    use_budget: &mut UseEmissionBudget<'_>,
+    changes: &[(CheckedNodeId, CheckedNodeId)],
+    mut use_budget: Option<&mut UseEmissionBudget<'_>>,
 ) -> Result<(), EmitRefusal> {
     use filament_contract_model::{
         CheckedBodyLocationOrigin, CheckedResolvedEqualityUnitForm as UnitForm,
     };
     let fix = |id: &mut CheckedNodeId| {
-        if id == old {
-            *id = new.clone();
+        // Preserve the old sequential-replacement semantics while walking
+        // the sidecar only once for this rekey pass.
+        for (old, new) in changes {
+            if id == old {
+                *id = new.clone();
+            }
         }
     };
     for row in &mut data.equality_decisions {
@@ -7618,15 +7621,23 @@ fn replace_term_data_node(
         let locus = fsl_semantics::check::SourceUseLocus::OutputRow(index);
         use fsl_semantics::check::SourceUseBudget;
         use use_locations::UseProducerBudget;
-        use_budget.charge(
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )?;
+        if let Some(budget) = use_budget.as_deref_mut() {
+            for _ in changes {
+                budget.charge(
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    1,
+                    locus,
+                )?;
+            }
+        }
         for id in [&mut row.application, &mut row.root.declaration] {
-            if id == old {
-                use_budget.node_copy(new, locus)?;
-                *id = new.clone();
+            for (old, new) in changes {
+                if id == old {
+                    if let Some(budget) = use_budget.as_deref_mut() {
+                        budget.node_copy(new, locus)?;
+                    }
+                    *id = new.clone();
+                }
             }
         }
     }
@@ -7732,6 +7743,7 @@ fn apply_renames(
             "timed-node operand propagation did not converge",
         ));
     }
+    let mut keyed_changes = Vec::with_capacity(changes.len());
     for (old, new) in changes {
         substitutions.push((
             keys.key(&old)
@@ -7739,24 +7751,28 @@ fn apply_renames(
             keys.key(&new)
                 .map_err(|_| EmitRefusal::SourceMapInvariant)?,
         ));
-        for node in nodes.iter_mut() {
-            node.replace_node_id(&old, &new);
-        }
-        for entry in source_map.iter_mut() {
-            if entry.node_id == old {
+        keyed_changes.push((old, new));
+    }
+    for node in nodes.iter_mut() {
+        node.map_node_ids(|id| {
+            let mut mapped = None;
+            for (old, new) in &keyed_changes {
+                if mapped.as_ref().unwrap_or(id) == old {
+                    mapped = Some(new.clone());
+                }
+            }
+            mapped
+        });
+    }
+    for entry in source_map.iter_mut() {
+        for (old, new) in &keyed_changes {
+            if entry.node_id == *old {
                 entry.node_id = new.clone();
             }
         }
-        if let Some(data) = term_data.as_mut() {
-            replace_term_data_node(
-                data,
-                &old,
-                &new,
-                use_budget
-                    .as_deref_mut()
-                    .ok_or(EmitRefusal::UseLocationInvariant { locus: None })?,
-            )?;
-        }
+    }
+    if let Some(data) = term_data.as_mut() {
+        replace_term_data_node(data, &keyed_changes, use_budget.as_deref_mut())?;
     }
     Ok(())
 }
