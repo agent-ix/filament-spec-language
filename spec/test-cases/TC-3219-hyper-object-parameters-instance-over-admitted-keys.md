@@ -73,8 +73,8 @@ asserts.
 - Step 5: the outcomes of FR-125-AC-21 in its order, none a fault, and the
   records and refusals FR-181-AC-11 to FR-181-AC-14 state. For FR-181-AC-12,
   the source item is `refuted`, exit 10, and its FR-393 counterexample
-  `instance` is `[ {"parameter":"v","key":<typed reference k>},
-  {"parameter":"w","key":<typed reference l>} ]` in declaration order.
+  `instance` is `[ {"parameter":"v","key":<typed reference l>},
+  {"parameter":"w","key":<typed reference k>} ]` in declaration order.
 - Step 6: the unadmitted key is refused and the admitted one is not.
 - Step 7: the records, refusal, instance and binding each criterion states.
 - Step 8: `refuted` from the confirmed instance, and `replay-parity` only when
