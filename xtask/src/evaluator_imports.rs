@@ -15,39 +15,52 @@ use crate::error::Result;
 use crate::typestate_scan::shipped_files;
 
 const ALLOWED_CHECK_ITEMS: [&str; 2] = ["ValueFunctionFamily", "ProtocolClauseFamily"];
+const WRONG_SNAPSHOT_CAUSE_PATH: [&str; 3] =
+    ["filament_semantic_value", "call", "WrongSnapshotCause"];
 
-/// A shipped `fsl-eval` source path into the check module outside the allowlist.
+/// One shipped `fsl-eval` source violation of the FR-400-AC-2 import boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Finding {
     /// The file, relative to the workspace root.
     pub file: String,
-    /// The 1-based line containing the forbidden path.
-    pub line: usize,
-    /// The path or imported item that crosses the boundary.
+    /// The 1-based line containing the violation, when it has a source location.
+    pub line: Option<usize>,
+    /// The path or missing import that violates the boundary.
     pub item: String,
 }
 
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}:{}: forbidden fsl_semantics::check path `{}`",
-            self.file, self.line, self.item
-        )
+        if let Some(line) = self.line {
+            write!(f, "{}:{}: {}", self.file, line, self.item)
+        } else {
+            write!(f, "{}: {}", self.file, self.item)
+        }
     }
 }
 
-/// Scan shipped `fsl-eval/src` Rust files for checker paths outside the two-family surface.
+/// Scan shipped `fsl-eval/src` for disallowed imports and the required cause owner.
 #[implements("FR-400-AC-2")]
 pub fn scan(root: &Path) -> Result<Vec<Finding>> {
     let mut findings = Vec::new();
+    let mut wrong_snapshot_cause_is_well_owned = false;
     for (file, parsed) in shipped_files(root, &["fsl-eval/src"])? {
         let mut visitor = ImportVisitor {
             file,
             findings: Vec::new(),
+            wrong_snapshot_cause_is_well_owned: false,
         };
         visitor.visit_file(&parsed);
+        wrong_snapshot_cause_is_well_owned |= visitor.wrong_snapshot_cause_is_well_owned;
         findings.extend(visitor.findings);
+    }
+    if !wrong_snapshot_cause_is_well_owned {
+        findings.push(Finding {
+            file: "fsl-eval/src".to_owned(),
+            line: None,
+            item: "missing required path `filament_semantic_value::call::WrongSnapshotCause`"
+                .to_owned(),
+        });
     }
     findings.sort_by(|left, right| {
         (&left.file, left.line, &left.item).cmp(&(&right.file, right.line, &right.item))
@@ -59,24 +72,52 @@ pub fn scan(root: &Path) -> Result<Vec<Finding>> {
 struct ImportVisitor {
     file: String,
     findings: Vec<Finding>,
+    wrong_snapshot_cause_is_well_owned: bool,
 }
 
 impl ImportVisitor {
     fn record(&mut self, span: Span, path: &[String]) {
-        if path
+        let is_checker_path = path
             .first()
             .is_some_and(|segment| segment == "fsl_semantics")
-            && path.get(1).is_some_and(|segment| segment == "check")
-            && !path
-                .get(2)
-                .is_some_and(|item| ALLOWED_CHECK_ITEMS.contains(&item.as_str()))
-        {
-            self.findings.push(Finding {
-                file: self.file.clone(),
-                line: span.start().line,
-                item: path.join("::"),
-            });
+            && path.get(1).is_some_and(|segment| segment == "check");
+        let is_allowed_check_item = path
+            .get(2)
+            .is_some_and(|item| ALLOWED_CHECK_ITEMS.contains(&item.as_str()));
+        if is_checker_path && !is_allowed_check_item {
+            self.push(span, path, "forbidden fsl_semantics::check path");
         }
+
+        if path.first().is_some_and(|segment| segment == "fsl_forms") {
+            self.push(span, path, "forbidden fsl_forms path");
+        }
+
+        if path
+            .last()
+            .is_some_and(|segment| segment == "WrongSnapshotCause")
+        {
+            if path
+                .iter()
+                .map(String::as_str)
+                .eq(WRONG_SNAPSHOT_CAUSE_PATH)
+            {
+                self.wrong_snapshot_cause_is_well_owned = true;
+            } else {
+                self.push(
+                    span,
+                    path,
+                    "WrongSnapshotCause must come from filament_semantic_value::call",
+                );
+            }
+        }
+    }
+
+    fn push(&mut self, span: Span, path: &[String], reason: &str) {
+        self.findings.push(Finding {
+            file: self.file.clone(),
+            line: Some(span.start().line),
+            item: format!("{reason}: `{}`", path.join("::")),
+        });
     }
 
     fn record_use_tree(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
@@ -161,6 +202,7 @@ mod tests {
         let mut visitor = ImportVisitor {
             file: "fsl-eval/src/planted.rs".to_owned(),
             findings: Vec::new(),
+            wrong_snapshot_cause_is_well_owned: false,
         };
         visitor.visit_file(&file);
         visitor.findings
@@ -181,8 +223,8 @@ mod tests {
             findings,
             vec![Finding {
                 file: "fsl-eval/src/planted.rs".to_owned(),
-                line: 1,
-                item: "fsl_semantics::check::PackageDeclarations".to_owned(),
+                line: Some(1),
+                item: "forbidden fsl_semantics::check path: `fsl_semantics::check::PackageDeclarations`".to_owned(),
             }]
         );
     }
@@ -196,8 +238,8 @@ mod tests {
             findings,
             vec![Finding {
                 file: "fsl-eval/src/planted.rs".to_owned(),
-                line: 1,
-                item: "fsl_forms::Expression".to_owned(),
+                line: Some(1),
+                item: "forbidden fsl_forms path: `fsl_forms::Expression`".to_owned(),
             }]
         );
     }
@@ -211,10 +253,12 @@ mod tests {
             findings,
             vec![Finding {
                 file: "fsl-eval/src/planted.rs".to_owned(),
-                line: 1,
-                item: "another_crate::WrongSnapshotCause".to_owned(),
+                line: Some(1),
+                item: "WrongSnapshotCause must come from filament_semantic_value::call: `another_crate::WrongSnapshotCause`".to_owned(),
             }]
         );
+
+        assert!(scan_text("use filament_semantic_value::call::WrongSnapshotCause;\n").is_empty());
     }
 
     #[trace("FR-400-AC-2")]
@@ -244,11 +288,20 @@ mod tests {
 
         assert_eq!(
             scan(root.path()).expect("scan temporary source"),
-            vec![Finding {
-                file: "fsl-eval/src/planted.rs".to_owned(),
-                line: 1,
-                item: "fsl_semantics::check::PackageDeclarations".to_owned(),
-            }]
+            vec![
+                Finding {
+                    file: "fsl-eval/src".to_owned(),
+                    line: None,
+                    item: "missing required path `filament_semantic_value::call::WrongSnapshotCause`"
+                        .to_owned(),
+                },
+                Finding {
+                    file: "fsl-eval/src/planted.rs".to_owned(),
+                    line: Some(1),
+                    item: "forbidden fsl_semantics::check path: `fsl_semantics::check::PackageDeclarations`"
+                        .to_owned(),
+                },
+            ]
         );
     }
 }
