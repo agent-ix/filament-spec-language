@@ -1168,12 +1168,11 @@ fn a_temporal_item_reports_the_first_refuted_instance_in_universe_order() {
     }
 }
 
-/// FR-181-AC-12: the source item of a clause with two object parameters has no
-/// evidence shape, so it is not yet implemented, with no verdict and no
-/// instance.
+/// FR-181-AC-12: a source counterexample for two object parameters carries
+/// both bindings in FR-393's declaration-ordered instance list.
 #[trace("TC-3219", "FR-181-AC-12")]
 #[test]
-fn a_two_parameter_hp5_item_is_not_implemented() {
+fn a_two_parameter_hp5_item_reports_its_refuting_tuple() {
     let pair = Pets {
         populations: &[("pets", &["Thing"])],
         held: &[("pets", &[("l", "Lamp"), ("k", "Lamp")])],
@@ -1183,13 +1182,19 @@ fn a_two_parameter_hp5_item_is_not_implemented() {
         exists trace a of M { always holds((v = w) @ a) }\n";
     let run = pair.analyze("hyper-two-parameters-exists", declaration, claim(), false);
     let text = run.document().to_string();
-    assert_eq!(run.exit, 21, "{text}");
-    assert!(text.contains("unsupported_construct"), "{text}");
-    assert!(text.contains("not-yet-implemented"), "{text}");
+    assert_eq!(run.exit, 10, "{text}");
     let item = run.item(0);
-    assert_eq!(item["record"]["result"], "unsupported", "{text}");
-    assert!(item["axes"]["truth"].is_null(), "{text}");
-    assert!(!text.contains("\"instance\""), "{text}");
+    assert_eq!(label(&item), "refuted", "{text}");
+    assert_eq!(item["record"]["result"], "refuted", "{text}");
+    assert_eq!(
+        item["counterexample"]["instance"],
+        json!([
+            {"parameter": "v", "key": thing_reference("k", "Lamp")},
+            {"parameter": "w", "key": thing_reference("l", "Lamp")},
+        ]),
+        "{text}"
+    );
+    assert_eq!(counterexample_keys(&item), keys(&[("v", "k"), ("w", "l")]), "{text}");
 }
 
 /// The `Counter` of FR-176-AC-8 from `p` at 0 and `q` at 2, with `idle`

@@ -240,11 +240,6 @@ fn single(
         limits,
         cancel,
     } = control;
-    // FSpec FR-393's evidence instance names one parameter, so a clause with
-    // more has no way to write what its instances settle from.
-    if clause.parameters().len() > 1 {
-        return EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET));
-    }
     let mut budgets = form.limits;
     if let Some(samples) = form.witness_samples {
         budgets.witness_samples = samples;
@@ -295,24 +290,33 @@ fn single(
         };
         let mut wire = None;
         if let Some(evidence) = settled.evidence.as_ref() {
-            let reference = match (clause.parameter_object_type(0), evidence.over().first()) {
-                (Some(declared), Some(instance)) => {
-                    match system.written_reference(declared.clone(), instance) {
-                        Ok(reference) => Some(reference),
-                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-                    }
-                }
-                (None, None) => None,
-                _ => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-            };
-            wire = match fsl_replay::graph_evidence_wire(
+            if evidence.over().len() != clause.parameters().len() {
+                return EngineReport::Refused(Refusal::Failed(BROKEN));
+            }
+            let mut references = Vec::with_capacity(clause.parameters().len());
+            for (index, (parameter, instance)) in clause
+                .parameters()
+                .iter()
+                .zip(evidence.over())
+                .enumerate()
+            {
+                let Some(declared) = clause.parameter_object_type(index) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
+                let reference = match system.written_reference(declared.clone(), instance) {
+                    Ok(reference) => reference,
+                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                };
+                references.push((parameter.name.as_str(), reference));
+            }
+            let bindings: Vec<_> = references
+                .iter()
+                .map(|(parameter, reference)| (*parameter, reference))
+                .collect();
+            wire = match fsl_replay::graph_evidence_wire_for_parameters(
                 evidence,
                 StateGraphPropertyForm::Possible,
-                clause
-                    .parameters()
-                    .first()
-                    .map(|parameter| parameter.name.as_str()),
-                reference.as_ref(),
+                &bindings,
                 &[],
                 clause.assembled_occurrence(),
             ) {
@@ -324,7 +328,7 @@ fn single(
         let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
         // FSpec FR-390: a non-proved record names its instance,
         // in the one typed form of the state-graph items (FR-621-AC-24).
-        let named = if proved {
+        let named = if proved || clause.parameters().len() != 1 {
             None
         } else {
             clause
