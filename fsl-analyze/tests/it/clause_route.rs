@@ -6,7 +6,7 @@
 //! binding. Packages, units and snapshots are bytes; no closure, letters or
 //! verdict is supplied.
 
-use filament_exact::{Cancel, Origin, Role};
+use filament_exact::{Cancel, Integer, Origin, Role};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, ClauseLimits, Counterexample,
@@ -17,6 +17,7 @@ use fsl_analyze::provider;
 use fsl_eval::simulation::Limits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckLimit, ProofRefusalCause, TerminalRecord,
@@ -27,7 +28,7 @@ use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::CONTRACT;
+use crate::counter::{CONTRACT, UNLIMITED};
 use crate::model_world::{self, Clause, Domain, World, INFINITE};
 
 fn world(domain: Domain) -> World {
@@ -212,6 +213,77 @@ fn an_unbounded_extent_clause_settles_unsupported_through_the_provider_entry() {
             ))
         );
     }
+}
+
+/// FR-281-AC-22 (TC-763 step 10): EN-1 uses an integer-range proof bound for
+/// the unbounded field root without changing the item's unbounded extent; the
+/// same item without that bound is declined before any state is explored.
+#[trace("TC-763", "FR-281-AC-22")]
+#[test]
+fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
+    use fsl_eval::simulation::model::ModelSystem;
+
+    let mut domain = model_world::counter();
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&domain.document).expect("the model package is JSON");
+    let object = document["types"]
+        .as_array_mut()
+        .expect("the package has types")
+        .iter_mut()
+        .find(|item| item["identity"] == "ix://test/counter/Counter")
+        .expect("the Counter declaration is present");
+    object["fields"][0]["typeRef"] = json!("ix://filament/native/Integer");
+    domain.document = document.to_string().into_bytes();
+    let world = world(domain);
+
+    let subject = world.subject(&["c"], UNLIMITED);
+    let system = ModelSystem::new(subject.simulation).expect("the model subject admits");
+    let (node, path, _) = system
+        .rooted_domains()
+        .into_iter()
+        .find(|(_, _, value_type)| matches!(value_type, filament_exact::ValueType::Integer))
+        .expect("the modified field is an unbounded integer root");
+    let proof_bound = ProofBound::new(
+        DomainKey::Node { node, path },
+        Some(DomainKind::Integer),
+        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(1_i64))
+            .expect("the proof range is nonempty"),
+    )
+    .expect("integer fields take integer-range proof bounds");
+
+    let mut bounded = work(&world, "en-1", ClauseLimits::default());
+    bounded.item.extent = fsl_route::request::ExtentClassification::Unbounded {
+        finite_bound_available: true,
+    };
+    let Some(ItemForm::Temporal(temporal)) = bounded.item.form.as_mut() else {
+        panic!("the clause has a temporal item form");
+    };
+    temporal.proof_bounds.push(proof_bound);
+    let proved = through_analyze(&world, bounded);
+    assert!(
+        matches!(proved.value(), TerminalValue::Proved { .. }),
+        "the bounded EN-1 search must settle a verdict: {:?}",
+        proved.value()
+    );
+    assert_eq!(proved.backend().map(BackendId::as_str), Some("en-1"));
+
+    let mut unbounded = work(&world, "en-1", ClauseLimits::default());
+    unbounded.item.extent = fsl_route::request::ExtentClassification::Unbounded {
+        finite_bound_available: true,
+    };
+    let unsupported = through_analyze(&world, unbounded);
+    assert_eq!(
+        unsupported.value(),
+        &TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+    );
+    assert_eq!(
+        unsupported.diagnostic(),
+        Some(CatalogCode::new(
+            "unsupported_projection",
+            "unbounded-extent"
+        ))
+    );
+    assert!(unsupported.model_check.is_none());
 }
 
 /// A clause negotiated to EN-4 is not run: EN-4 does not advertise its
