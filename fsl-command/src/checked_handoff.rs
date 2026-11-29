@@ -631,6 +631,7 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
 /// value retains the admitted package and the checked in-process package for
 /// callers that need them.
 #[ix_trace_rs::implements("NFR-141-AC-10")]
+#[implements("FR-665-AC-2", "FR-665-AC-6")]
 pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let parser = fsl_cst::ParserContext::new();
     let _ = std::fs::read_dir(directory).map_err(|source| Error::Read {
