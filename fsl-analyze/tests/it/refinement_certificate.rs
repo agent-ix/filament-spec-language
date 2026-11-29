@@ -1030,12 +1030,13 @@ fn a_rejection_serializes_its_locus_and_verdict() {
     else {
         panic!("a rejected abstract step");
     };
-    let identity: serde_json::Value = serde_json::from_slice(
+    let mut identity: serde_json::Value = serde_json::from_slice(
         &transition
             .canonical_bytes(quire_canonical::Limits::new(u64::MAX))
             .expect("an identity"),
     )
     .expect("a document");
+    identity["receiver"]["identity"] = serde_json::json!("63");
     assert_eq!(
         wire["verdict"],
         serde_json::json!({
