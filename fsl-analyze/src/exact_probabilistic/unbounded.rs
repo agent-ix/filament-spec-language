@@ -2357,6 +2357,7 @@ pub(crate) fn maximal_end_components_from(
     maximal_end_components_from_with_work(graph, initial, &mut || Ok(()))
 }
 
+#[cfg(test)]
 pub(crate) fn maximal_end_components_from_with_meter(
     graph: &Graph<'_>,
     initial: std::collections::BTreeSet<usize>,
@@ -3123,7 +3124,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
             work_units: 0,
-            ..filament_exact::ScalarLimits::default()
+            ..UNLIMITED_REFINEMENT_LIMITS
         })
         .with_cancel(cancel);
 
@@ -3162,7 +3163,7 @@ mod tests {
         slot.set(cancel.clone()).expect("initialize once");
         let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
             work_units: u64::MAX,
-            ..filament_exact::ScalarLimits::default()
+            ..UNLIMITED_REFINEMENT_LIMITS
         })
         .with_cancel(cancel.clone());
 

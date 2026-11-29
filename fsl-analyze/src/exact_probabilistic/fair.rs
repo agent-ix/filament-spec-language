@@ -178,22 +178,6 @@ pub(crate) fn maximal_fair_end_components_with_meter(
     })
 }
 
-/// The maximal fair end components of `graph` restricted to the `allowed`
-/// states, with a constraint's enabledness read from every action of the
-/// unrestricted graph. This is FR-200's `U` for an infimum: `allowed` holds the
-/// non-target states, so a component that runs through a target is none.
-#[implements("FR-200-AC-2", "FR-200-AC-5")]
-pub(super) fn fair_components_within(
-    product: &ProbProduct,
-    graph: &Graph<'_>,
-    allowed: &[bool],
-) -> Result<Vec<FairEndComponent>, FairProductError> {
-    let restricted = graph_restricted_to(graph, allowed);
-    fair_components(product, &restricted, graph, &product.fairness, &mut || {
-        Ok(())
-    })
-}
-
 fn fair_components_within_meter(
     product: &ProbProduct,
     graph: &Graph<'_>,
@@ -207,20 +191,6 @@ fn fair_components_within_meter(
     })
 }
 
-/// The maximal fair end components of `product` restricted to the `allowed`
-/// states, a constraint still being enabled by every action of the whole
-/// product. A fair infimum avoids its target by staying in one of these
-/// (FR-200): a component of the whole product that holds a target state is
-/// not one.
-#[implements("FR-200-AC-2", "FR-200-AC-5")]
-pub(super) fn maximal_fair_end_components_within(
-    product: &ProbProduct,
-    allowed: &[bool],
-) -> Result<Vec<FairEndComponent>, FairProductError> {
-    let graph = Graph::new(product)?;
-    fair_components_within(product, &graph, allowed)
-}
-
 pub(crate) fn maximal_fair_end_components_within_meter(
     product: &ProbProduct,
     allowed: &[bool],
@@ -231,7 +201,7 @@ pub(crate) fn maximal_fair_end_components_within_meter(
     fair_components_within_meter(product, &graph, allowed, meter, cancel)
 }
 
-#[implements("FR-200-AC-11", "FR-1041-AC-6")]
+#[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-1041-AC-6")]
 fn fair_components(
     product: &ProbProduct,
     graph: &Graph<'_>,
