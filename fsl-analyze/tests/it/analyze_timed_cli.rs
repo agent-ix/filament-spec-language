@@ -339,6 +339,16 @@ fn a_state_graph_claim_over_a_timed_subject_proves_on_zones() {
     assert_eq!(run.exit, 0);
 }
 
+/// The package route's directly reconstructed timed subset needs the selected
+/// source unit to be direct; this is scale-equivalent to `timed_world::DENSE`.
+fn direct_package_milliseconds(unit: String) -> String {
+    unit.replacen(
+        crate::timed_world::DENSE,
+        "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n",
+        1,
+    )
+}
+
 /// FR-940-AC-39: selecting the same timed package by its handoff directory
 /// settles the state-graph claim the source route settles, with the same
 /// certified result.
@@ -578,10 +588,10 @@ fn package_retx_claim_matches_source_route(
 #[test]
 fn package_timed_guard_parts_match_their_source_predicates() {
     let ws = Workspace::new("timed-package-guard-parts");
-    let unit = rpc_unit(
+    let unit = direct_package_milliseconds(rpc_unit(
         4,
         "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
-    )
+    ))
     .replace(
         "pre SendIdle using v on M::Call::send { self.phase = 0 }",
         "pre SendIdle using v on M::Call::send { \
@@ -624,10 +634,10 @@ fn package_timed_guard_parts_match_their_source_predicates() {
 #[test]
 fn package_timed_guard_parts_do_not_share_the_disjunction_predicate() {
     let ws = Workspace::new("timed-package-guard-part-identity");
-    let unit = rpc_unit(
+    let unit = direct_package_milliseconds(rpc_unit(
         4,
         "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
-    )
+    ))
     .replace(
         "pre SendIdle using v on M::Call::send { self.phase = 0 }",
         "pre SendIdle using v on M::Call::send { \
@@ -668,10 +678,10 @@ fn package_timed_guard_parts_do_not_share_the_disjunction_predicate() {
 #[test]
 fn package_timed_reset_ambiguity_names_postconditions() {
     let ws = Workspace::new("timed-package-postcondition-ambiguity");
-    let unit = rpc_unit(
+    let unit = direct_package_milliseconds(rpc_unit(
         4,
         "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
-    )
+    ))
     .replace(
         "post Send using v on M::Call::send { self.phase = 1 and self.inflight and not self.late and self.x = 0 ms }",
         "post Send using v on M::Call::send { self.phase = 1 and self.inflight and not self.late and self.x = 0 ms }\n\
@@ -710,10 +720,10 @@ fn package_timed_reset_ambiguity_names_postconditions() {
 #[test]
 fn package_timed_precondition_ambiguity_names_preconditions() {
     let ws = Workspace::new("timed-package-precondition-ambiguity");
-    let unit = rpc_unit(
+    let unit = direct_package_milliseconds(rpc_unit(
         4,
         "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
-    )
+    ))
     .replace(
         "pre SendIdle using v on M::Call::send { self.phase = 0 }",
         "pre SendIdle using v on M::Call::send { self.phase = 0 and self.x >= 0 ms }\n\
@@ -753,10 +763,10 @@ fn package_timed_precondition_ambiguity_names_preconditions() {
 #[test]
 fn package_timed_invariant_matches_its_source_route() {
     let ws = Workspace::new("timed-package-strict-origin");
-    let unit = rpc_unit(
+    let unit = direct_package_milliseconds(rpc_unit(
         4,
         "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
-    )
+    ))
     .replace("self.x <= 3 ms", "self.x < 3 ms");
     let items = json!([{"claim": "Reaches"}]);
     let source_path = request_over(
