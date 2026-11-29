@@ -3,11 +3,28 @@
 
 use super::rows::Evaluation;
 use super::{ProbEdge, ProbProduct, ProbStateId, ProductAction, ProductKind};
-use filament_exact::{Cancel, CancelCause, Integer, Rational, Value};
+use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, Meter, Rational, Value};
 use fsl_replay::ExactProbLimits;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as BigInteger;
+
+const UNLIMITED_REFINEMENT_LIMITS: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
+    integer_bits: u64::MAX,
+    decimal_digits: u64::MAX,
+    scale_expansion: u64::MAX,
+    text_input_bytes: u64::MAX,
+    text_scalars: u64::MAX,
+    normalized_scalars: u64::MAX,
+    unit_edges: u64::MAX,
+    value_occurrences: u64::MAX,
+    work_units: u64::MAX,
+    result_units: u64::MAX,
+};
+
+pub(crate) fn unlimited_refinement_meter(cancel: &Cancel) -> Meter {
+    Meter::new(UNLIMITED_REFINEMENT_LIMITS).with_cancel(cancel.clone())
+}
 
 type PolicySolution = (Vec<Rational>, Vec<Option<usize>>, u64);
 type RewardPolicySolution = (Vec<ExtRational>, Vec<Option<usize>>, u64);
@@ -194,6 +211,9 @@ pub enum UnboundedError {
     /// The policy improvement budget was reached.
     #[error("maximum exact policy iterations reached")]
     MaxPolicyIterations,
+    /// The caller's accounting work-unit limit was reached in MEC refinement.
+    #[error("the exact end-component refinement work limit was reached")]
+    WorkLimit,
     /// An exact rational exceeded the configured bit budget.
     #[error("maximum exact rational bit length reached")]
     MaxRationalBits,
@@ -2334,22 +2354,66 @@ pub(crate) fn maximal_end_components_from(
     graph: &Graph<'_>,
     initial: std::collections::BTreeSet<usize>,
 ) -> Result<Vec<Vec<usize>>, UnboundedError> {
+    maximal_end_components_from_with_work(graph, initial, &mut || Ok(()))
+}
+
+#[cfg(test)]
+pub(crate) fn maximal_end_components_from_with_meter(
+    graph: &Graph<'_>,
+    initial: std::collections::BTreeSet<usize>,
+    meter: &mut Meter,
+    cancel: &Cancel,
+) -> Result<Vec<Vec<usize>>, UnboundedError> {
+    maximal_end_components_from_with_work(graph, initial, &mut || {
+        charge_refinement_work(meter, cancel)
+    })
+}
+
+pub(crate) fn charge_refinement_work(
+    meter: &mut Meter,
+    cancel: &Cancel,
+) -> Result<(), UnboundedError> {
+    if cancel.poll() {
+        if let Some(cause) = cancel.tripped() {
+            return Err(UnboundedError::Cancelled(cause));
+        }
+    }
+    meter
+        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
+        .map_err(|_| match cancel.tripped() {
+            Some(cause) => UnboundedError::Cancelled(cause),
+            None => UnboundedError::WorkLimit,
+        })
+}
+
+#[implements("FR-1041-AC-6")]
+pub(crate) fn maximal_end_components_from_with_work(
+    graph: &Graph<'_>,
+    initial: std::collections::BTreeSet<usize>,
+    work: &mut impl FnMut() -> Result<(), UnboundedError>,
+) -> Result<Vec<Vec<usize>>, UnboundedError> {
     let mut pending = vec![initial];
     let mut result = Vec::new();
     while let Some(mut candidate) = pending.pop() {
+        work()?;
         loop {
-            let retained = candidate
-                .iter()
-                .copied()
-                .filter(|state| {
-                    graph.choices[*state].iter().any(|choice| {
-                        choice
-                            .edges
-                            .iter()
-                            .all(|edge| candidate.contains(&edge.to.index()))
-                    })
-                })
-                .collect::<std::collections::BTreeSet<_>>();
+            let mut retained = std::collections::BTreeSet::new();
+            for state in candidate.iter().copied() {
+                work()?;
+                let mut closed = false;
+                for choice in &graph.choices[state] {
+                    work()?;
+                    let mut internal = true;
+                    for edge in &choice.edges {
+                        work()?;
+                        internal &= candidate.contains(&edge.to.index());
+                    }
+                    closed |= internal;
+                }
+                if closed {
+                    retained.insert(state);
+                }
+            }
             if retained == candidate {
                 break;
             }
@@ -2364,13 +2428,17 @@ pub(crate) fn maximal_end_components_from(
         let mut adjacency = vec![Vec::new(); graph.product.states.len()];
         let mut reverse = vec![Vec::new(); graph.product.states.len()];
         for state in candidate.iter().copied() {
+            work()?;
             for choice in &graph.choices[state] {
-                if choice
-                    .edges
-                    .iter()
-                    .all(|edge| candidate.contains(&edge.to.index()))
-                {
+                work()?;
+                let mut internal = true;
+                for edge in &choice.edges {
+                    work()?;
+                    internal &= candidate.contains(&edge.to.index());
+                }
+                if internal {
                     for edge in &choice.edges {
+                        work()?;
                         let target = edge.to.index();
                         adjacency[state].push(target);
                         reverse[target].push(state);
@@ -2378,7 +2446,7 @@ pub(crate) fn maximal_end_components_from(
                 }
             }
         }
-        let components = restricted_scc(&candidate, &adjacency, &reverse);
+        let components = restricted_scc_with_work(&candidate, &adjacency, &reverse, work)?;
         if components.len() == 1 && components[0].len() == candidate.len() {
             result.push(
                 components
@@ -2682,15 +2750,27 @@ fn restricted_scc(
     adjacency: &[Vec<usize>],
     reverse: &[Vec<usize>],
 ) -> Vec<Vec<usize>> {
+    restricted_scc_with_work(members, adjacency, reverse, &mut || Ok(()))
+        .expect("unmetered SCC traversal cannot stop")
+}
+
+fn restricted_scc_with_work(
+    members: &std::collections::BTreeSet<usize>,
+    adjacency: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    work: &mut impl FnMut() -> Result<(), UnboundedError>,
+) -> Result<Vec<Vec<usize>>, UnboundedError> {
     let mut visited = vec![false; adjacency.len()];
     let mut order = Vec::with_capacity(members.len());
     for root in members.iter().copied() {
+        work()?;
         if visited[root] {
             continue;
         }
         visited[root] = true;
         let mut stack = vec![(root, 0_usize)];
         while let Some((state, next)) = stack.pop() {
+            work()?;
             if next < adjacency[state].len() {
                 stack.push((state, next + 1));
                 let successor = adjacency[state][next];
@@ -2706,6 +2786,7 @@ fn restricted_scc(
     visited.fill(false);
     let mut result = Vec::new();
     for root in order.into_iter().rev() {
+        work()?;
         if visited[root] {
             continue;
         }
@@ -2713,8 +2794,10 @@ fn restricted_scc(
         let mut stack = vec![root];
         visited[root] = true;
         while let Some(state) = stack.pop() {
+            work()?;
             component.push(state);
             for predecessor in &reverse[state] {
+                work()?;
                 if members.contains(predecessor) && !visited[*predecessor] {
                     visited[*predecessor] = true;
                     stack.push(*predecessor);
@@ -2723,7 +2806,7 @@ fn restricted_scc(
         }
         result.push(component);
     }
-    result
+    Ok(result)
 }
 
 /// The policy iteration starts from. For a maximum over an MDP it must be
@@ -3029,6 +3112,70 @@ mod tests {
             certificate_state: None,
         }));
         edge
+    }
+
+    /// Trace: FR-1041-AC-6. End-component refinement charges its graph walk
+    /// before processing a candidate, so a zero work allowance stops it.
+    #[trace("TC-3150", "FR-1041-AC-6")]
+    #[test]
+    fn fair_end_component_refinement_stops_at_its_work_limit() {
+        let product = graph(ProductKind::Mdp, vec![edge(0, 0, ratio(1, 1))]);
+        let graph = Graph::new(&product).expect("valid one-state graph");
+        let cancel = Cancel::new();
+        let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
+            work_units: 0,
+            ..UNLIMITED_REFINEMENT_LIMITS
+        })
+        .with_cancel(cancel.clone());
+
+        assert!(matches!(
+            maximal_end_components_from_with_meter(
+                &graph,
+                [0].into_iter().collect(),
+                &mut meter,
+                &cancel,
+            ),
+            Err(UnboundedError::WorkLimit)
+        ));
+    }
+
+    /// Trace: FR-1041-AC-6. Cancellation is polled at the start of a MEC walk.
+    #[trace("TC-3150", "FR-1041-AC-6")]
+    #[test]
+    fn fair_end_component_refinement_polls_cancellation_during_walk() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::{Arc, OnceLock};
+
+        let product = graph(ProductKind::Mdp, vec![edge(0, 0, ratio(1, 1))]);
+        let graph = Graph::new(&product).expect("valid one-state graph");
+        let slot = Arc::new(OnceLock::<Cancel>::new());
+        let weak = Arc::downgrade(&slot);
+        let polls = AtomicU32::new(0);
+        let cancel = Cancel::observing(move || {
+            if polls.fetch_add(1, Ordering::Relaxed) == 0 {
+                weak.upgrade()
+                    .expect("the test owns the cancel slot")
+                    .get()
+                    .expect("the cancel slot is initialized")
+                    .cancel(CancelCause::Requested);
+            }
+        });
+        slot.set(cancel.clone()).expect("initialize once");
+        let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
+            work_units: u64::MAX,
+            ..UNLIMITED_REFINEMENT_LIMITS
+        })
+        .with_cancel(cancel.clone());
+
+        assert_eq!(
+            maximal_end_components_from_with_meter(
+                &graph,
+                [0].into_iter().collect(),
+                &mut meter,
+                &cancel,
+            ),
+            Err(UnboundedError::Cancelled(CancelCause::Requested))
+        );
     }
 
     /// Trace: FR-203-AC-28. The dense system is refused against the working-

@@ -4,8 +4,9 @@
 use filament_exact::{Cancel, Integer, Rational};
 use ix_trace_rs::implements;
 
-use super::fair::maximal_fair_end_components_within;
+use super::fair::maximal_fair_end_components_within_meter;
 use super::rows::Evaluation;
+use super::unbounded::unlimited_refinement_meter;
 use super::{
     decide_until_threshold, Dyadic, ExactProbLimits, ProbProduct, UnboundedError,
     UnboundedObjective, UnboundedOutcome,
@@ -39,12 +40,12 @@ pub fn decide_fair_reachability_threshold(
         .map(|is_target| !is_target)
         .collect::<Vec<_>>();
     let mut fair_targets = vec![false; target.len()];
+    let mut meter = unlimited_refinement_meter(cancel);
     for component in
-        maximal_fair_end_components_within(&evaluation.product, &domain).map_err(|error| {
-            match error {
-                super::FairProductError::Product(error) => error,
-                _ => UnboundedError::InvalidState,
-            }
+        maximal_fair_end_components_within_meter(&evaluation.product, &domain, &mut meter, cancel)
+            .map_err(|error| match error {
+            super::FairProductError::Product(error) => error,
+            _ => UnboundedError::InvalidState,
         })?
     {
         for state in component.states {
