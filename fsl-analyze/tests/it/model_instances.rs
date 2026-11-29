@@ -2527,7 +2527,7 @@ fn an_hp5_witness_binds_the_admitted_member_type() {
     );
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(
-        run.item(0)["record"]["evidence"]["instance"],
+        run.item(0)["record"]["evidence"][0]["instance"],
         json!({"type": "instance", "parameter": "v", "key": the_admitted_lamp()}),
         "{}",
         run.document()

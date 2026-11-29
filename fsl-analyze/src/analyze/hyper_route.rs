@@ -19,7 +19,7 @@ use fsl_route::Mode;
 use fsl_semantics::check::{Capability, DeclarationFamily};
 use ix_trace_rs::implements;
 
-use super::instance_records::{decisive, undecided};
+use super::instance_records::{single_existential_item, undecided};
 use super::items::{admission, model_refusal, BROKEN};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
 use crate::model_check::{
@@ -356,11 +356,7 @@ fn single(
         };
         return undecided(cause, &method, budgets.witness_samples);
     }
-    let records: Vec<_> = reports.iter().map(|report| report.record.clone()).collect();
-    match reports.into_iter().nth(decisive(&records)) {
-        Some(report) => EngineReport::StateGraph(Box::new(report)),
-        None => EngineReport::Refused(Refusal::Failed(BROKEN)),
-    }
+    single_existential_item(reports)
 }
 
 /// The item-level binding of `instance`: the clause's object parameter bound
