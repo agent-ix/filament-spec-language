@@ -3627,8 +3627,8 @@ mod tests {
                     cause.clone(),
                     CheckCause::StateModel(Box::new(StateModelRefusal {
                         cause: cause.clone(),
-                        receiver: None,
                         absent_dereferenced_model_field: false,
+                        receiver: None,
                     })),
                     CheckCause::StateGraph(Box::new(StateGraphCause::Predicate {
                         role: PredicateRole::Target,

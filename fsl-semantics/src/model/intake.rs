@@ -3307,13 +3307,13 @@ pub(super) fn read_operation_member(
     package: &str,
     owner_identity: &str,
     owner: &NodeCtx<'_>,
-    operation: &Value,
-    at: &str,
+    ctx: &NodeCtx<'_>,
     receiver: OperationReceiver,
     names: OperationNames,
     pending: &mut Vec<PendingFrame>,
 ) -> Result<OperationMemberRecord, ModelRefusal> {
-    let ctx = NodeCtx::new(operation, at);
+    let operation = ctx.value;
+    let at = ctx.at.as_str();
     let node = ctx.str_field("identity")?;
     if member_identity_name(owner_identity, node).is_none() {
         return Err(ctx.malformed_in(
@@ -3339,20 +3339,17 @@ pub(super) fn read_operation_member(
     let result = match operation.get("returns") {
         None => None,
         Some(returns) => {
-            let returns_ctx = NodeCtx::new(operation, at);
             let returns_at = format!("{at}.returns");
             let returns_value_ctx = NodeCtx::new(returns, &returns_at);
             let type_ref = returns
                 .get("typeRef")
                 .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    returns_ctx.malformed_in("returns.typeRef", "missing or not a string")
-                })?;
+                .ok_or_else(|| ctx.malformed_in("returns.typeRef", "missing or not a string"))?;
             // A `Clock` result is a place (FR-230 "Results").
-            let mut value_type = read_value_type_ref(package, &returns_ctx, type_ref, true)?;
+            let mut value_type = read_value_type_ref(package, ctx, type_ref, true)?;
             if returns.get("decimal").is_some() {
                 if value_type != ValueTypeRef::Native(NativeValueType::Decimal) {
-                    return Err(returns_ctx.malformed_in(
+                    return Err(ctx.malformed_in(
                         "returns.decimal",
                         "a result-level Decimal policy types only a native Decimal typeRef",
                     ));
@@ -3360,7 +3357,7 @@ pub(super) fn read_operation_member(
                 let decimal = read_decimal_value_type(node, &returns_value_ctx, &returns_at, None)?;
                 value_type = ValueTypeRef::Resolved(Box::new(ValueType::Decimal(decimal)));
             }
-            let multiplicity = returns_ctx.multiplicity_of(returns, "returns.multiplicity")?;
+            let multiplicity = ctx.multiplicity_of(returns, "returns.multiplicity")?;
             Some(OperationResult {
                 value_type,
                 multiplicity,
@@ -3372,8 +3369,8 @@ pub(super) fn read_operation_member(
     // parse so their text is
     // kept verbatim with its source identity.
     let key = declaration_key(package, node);
-    let requires = read_contract_clauses(owner, &ctx, &key, "pre", true)?;
-    let ensures = read_contract_clauses(owner, &ctx, &key, "post", false)?;
+    let requires = read_contract_clauses(owner, ctx, &key, "pre", true)?;
+    let ensures = read_contract_clauses(owner, ctx, &key, "post", false)?;
     // FR-103: `frame` (model-complete.md's Frames row). An absent frame, or
     // one whose three members are all absent or empty, reads as the empty
     // effect; a frame that declares anything is queued for
@@ -3389,13 +3386,12 @@ pub(super) fn read_operation_member(
         {
             return Err(ctx.malformed_in(&format!("frame.{unnamed}"), "not a frame member"));
         }
-        let modifies = frame_entries(&ctx, frame, &frame_at, "modifies", true)?;
-        let creates = frame_entries(&ctx, frame, &frame_at, "creates", true)?;
-        let deletes = frame_entries(&ctx, frame, &frame_at, "deletes", true)?;
-        let modifies_receiver = frame_entries(&ctx, frame, &frame_at, "modifies_receiver", false)?;
-        let deletes_receiver = frame_deletes_receiver(&ctx, frame)?;
-        let deletes_parameters =
-            frame_entries(&ctx, frame, &frame_at, "deletes_parameters", false)?;
+        let modifies = frame_entries(ctx, frame, &frame_at, "modifies", true)?;
+        let creates = frame_entries(ctx, frame, &frame_at, "creates", true)?;
+        let deletes = frame_entries(ctx, frame, &frame_at, "deletes", true)?;
+        let modifies_receiver = frame_entries(ctx, frame, &frame_at, "modifies_receiver", false)?;
+        let deletes_receiver = frame_deletes_receiver(ctx, frame)?;
+        let deletes_parameters = frame_entries(ctx, frame, &frame_at, "deletes_parameters", false)?;
         // FSpec FR-013: a process operation's receiver is a run, not an
         // object, so it takes no receiver-scoped entry; refused before any
         // entry is read.
@@ -3611,8 +3607,7 @@ pub(super) fn read_persistence_interface(
             package,
             node,
             ctx,
-            operation,
-            &operation_at,
+            &NodeCtx::new(operation, operation_at),
             OperationReceiver::NoObject,
             OperationNames::Validated,
             pending,
@@ -4265,8 +4260,7 @@ pub(super) fn read_object_type(
             package,
             node,
             &ctx,
-            operation,
-            &format!("{operations_at}[{position}]"),
+            &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             receiver,
             OperationNames::Validated,
             pending,
@@ -4376,8 +4370,7 @@ pub(super) fn read_record_value_type(
             package,
             node,
             &ctx,
-            operation,
-            &format!("{operations_at}[{position}]"),
+            &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             OperationReceiver::NoObject,
             names,
             pending,
@@ -8758,8 +8751,7 @@ mod tests {
                 "test/orders",
                 "ix://test/orders/Order",
                 &owner,
-                &operation,
-                "$.types[0].operations[0]",
+                &NodeCtx::new(&operation, "$.types[0].operations[0]"),
                 OperationReceiver::Object,
                 OperationNames::Validated,
                 &mut pending,
