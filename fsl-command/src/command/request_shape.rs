@@ -7,6 +7,7 @@
 //! cannot disagree. The table of formats each entry family reads and every
 //! message template are in this module.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use fsl_foundation::wire_format::WireFormat;
@@ -634,6 +635,7 @@ fn repeats_a_name(bytes: &[u8]) -> bool {
 /// Whether the request's typed reader refuses it for a defect other than a
 /// missing member (an unknown member or a wrong kind): that refusal belongs
 /// to the reader, not to this requirement.
+#[implements("FR-1047-AC-17")]
 fn another_defect(
     family: Family,
     format: WireFormat,

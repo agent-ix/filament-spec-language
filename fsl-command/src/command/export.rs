@@ -16,6 +16,7 @@ use super::{
 };
 use filament_semantic_value::catalog::Category;
 use fsl_replay::{OutcomeDocument, OutcomeStage};
+use ix_trace_rs::implements;
 use request::Request;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -347,6 +348,7 @@ pub(super) fn require_object_request(bytes: &[u8]) -> Result<()> {
 ///
 /// A request that lacks the selected export member is refused for its missing
 /// members here, so no run member it carries is read.
+#[implements("FR-1047-AC-17")]
 pub(super) fn check_selected(bytes: &[u8], selection: ExportSelection) -> Result<()> {
     require_object_request(bytes)?;
     let selected = match selection {
