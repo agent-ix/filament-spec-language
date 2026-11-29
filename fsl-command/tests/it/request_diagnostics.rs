@@ -304,6 +304,69 @@ fn a_missing_export_member_names_its_shape() {
     );
 }
 
+/// FR-1047-AC-17: a run request handed to the export entry lacks the export
+/// member; its run members are not unknown members of it.
+#[test]
+#[trace("TC-3170", "FR-1047-AC-17")]
+fn a_run_request_given_to_export_lacks_the_export_member() {
+    let selections = [
+        (
+            ExportSelection::Ordinary,
+            "invalid request: missing required member /request/export: export reads a native-run/1 request whose request holds an export object with at least profile and obligations",
+            json!({"missing": ["/request/export"]}),
+        ),
+        (
+            ExportSelection::Evidence,
+            "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact",
+            json!({"missing": ["/request/export_evidence"]}),
+        ),
+    ];
+    let run_members = [
+        ("call", json!({"function": "Ready", "arguments": []})),
+        ("clause", json!({})),
+        ("items", json!([])),
+        ("limits", json!({})),
+        ("requirements", json!({})),
+        ("sources", json!([])),
+        ("require_certified", json!(true)),
+        ("tl_lowering", json!({})),
+        ("synthesis", json!({})),
+        ("verification_plan", json!({})),
+        ("model_based_test", json!({})),
+        ("refinement_transfer", json!({})),
+    ];
+    for (selection, message, details) in &selections {
+        for (member, value) in &run_members {
+            assert_refusal(
+                Entry::Export(*selection),
+                &with(program_request(), member, value.clone()),
+                message,
+                details,
+            );
+        }
+    }
+    let call = with(
+        program_request(),
+        "call",
+        json!({"function": "Ready", "arguments": []}),
+    );
+    let (unknown, exit) = refusal(
+        Entry::Export(ExportSelection::Ordinary),
+        &with(call.clone(), "bogus", json!(1)),
+    );
+    assert_eq!(exit, 20, "{unknown}");
+    assert!(unknown["details"].get("missing").is_none(), "{unknown}");
+    let present = with(
+        call,
+        "export",
+        json!({"profile": "filament.output.tla2/v1", "obligations": ["Capacity"]}),
+    );
+    let (value, exit) = refusal(Entry::Export(ExportSelection::Ordinary), &present);
+    assert_eq!(exit, 20, "{value}");
+    assert!(value.to_string().contains("`call`"), "{value}");
+    assert!(value["details"].get("missing").is_none(), "{value}");
+}
+
 /// FR-1047-AC-6: an export lacking its profile keeps FR-1015's refusal.
 #[test]
 #[trace("TC-3170", "FR-1047-AC-6")]

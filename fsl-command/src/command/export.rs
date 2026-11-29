@@ -343,6 +343,31 @@ pub(super) fn require_object_request(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The export entry's checks ahead of the shared run-request checks.
+///
+/// A request that lacks the selected export member is refused for its missing
+/// members here, so no run member it carries is read.
+pub(super) fn check_selected(bytes: &[u8], selection: ExportSelection) -> Result<()> {
+    require_object_request(bytes)?;
+    let selected = match selection {
+        ExportSelection::Ordinary => "export",
+        ExportSelection::Evidence => "export_evidence",
+    };
+    let lacks_member = serde_json::from_slice::<super::Object<wire::Envelope<'_>>>(bytes)
+        .ok()
+        .and_then(|super::Object(envelope)| {
+            serde_json::from_str::<
+                std::collections::BTreeMap<String, &serde_json::value::RawValue>,
+            >(envelope.request.get())
+            .ok()
+        })
+        .is_some_and(|request| !request.contains_key(selected));
+    if lacks_member {
+        super::request_shape::admit(super::request_shape::Family::Export(selection), bytes)?;
+    }
+    Ok(())
+}
+
 /// Admit the raw tree before any selection or dependent file is inspected.
 /// The shared reader preserves duplicate names until it can refuse them;
 /// the typed envelope rejects additional top-level members.

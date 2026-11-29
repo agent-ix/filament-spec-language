@@ -71,6 +71,24 @@ impl Family {
     }
 }
 
+/// FR-1047 "The export entry's selected member": the members a `native-run/1`
+/// run reading carries and the export readings do not read. A request that
+/// lacks its export member is a run request, so they are not unknown members.
+const RUN_ONLY: [&str; 12] = [
+    "call",
+    "clause",
+    "items",
+    "limits",
+    "requirements",
+    "sources",
+    "require_certified",
+    "tl_lowering",
+    "synthesis",
+    "verification_plan",
+    "model_based_test",
+    "refinement_transfer",
+];
+
 /// The request formats `request_example` knows, in FR-1047's order.
 const EXAMPLE_FORMATS: [WireFormat; 5] = [
     WireFormat::RunRequest,
@@ -549,7 +567,8 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
     });
     // An unknown, wrong-kind or repeated member is refused for that defect
     // by the reader that owns it, ahead of any missing member.
-    if envelope_defect(&document, bytes, whole_document) || another_defect(family, format, &request)
+    if envelope_defect(&document, bytes, whole_document)
+        || another_defect(family, format, &request, sentence.is_some())
     {
         return Ok(());
     }
@@ -619,6 +638,7 @@ fn another_defect(
     family: Family,
     format: WireFormat,
     request: &BTreeMap<String, &RawValue>,
+    lacks_export_member: bool,
 ) -> bool {
     use super::wire;
     use fsl_foundation::serde_object::Object;
@@ -626,6 +646,9 @@ fn another_defect(
     if matches!(family, Family::Export(_)) {
         members.remove("export");
         members.remove("export_evidence");
+    }
+    if lacks_export_member {
+        members.retain(|name, _| !RUN_ONLY.contains(&name.as_str()));
     }
     let Ok(text) = serde_json::to_string(&members) else {
         return false;
