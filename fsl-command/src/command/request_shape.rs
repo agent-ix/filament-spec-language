@@ -632,6 +632,7 @@ fn another_defect(
 /// export entry's selected member is not its to read. A request that lacks
 /// it is read as a run request, so every member a run reading carries is
 /// known; one the export entry's compile reading takes has no defect either.
+#[implements("FR-1047-AC-17")]
 fn reading_error(
     family: Family,
     format: WireFormat,
