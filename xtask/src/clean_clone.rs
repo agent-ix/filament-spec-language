@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! NFR-017 clean-clone gate.
+
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use ix_trace_rs::implements;
+
+use crate::Outcome;
+
+const STEPS: [&str; 5] = [
+    "clone and reject ambient Cargo configuration",
+    "create empty Cargo home and target",
+    "locked workspace build",
+    "verify package sources",
+    "run documented examples",
+];
+
+/// Run NFR-017's clean-clone check for `REPO` at `REV`.
+#[implements("NFR-017-AC-1", "NFR-017-AC-3", "NFR-017-AC-4")]
+pub fn run(workspace_root: &Path) -> Outcome {
+    let repo = std::env::var_os("REPO").unwrap_or_else(|| workspace_root.as_os_str().to_owned());
+    let rev = std::env::var("REV").unwrap_or_else(|_| "HEAD".to_owned());
+    run_at(&repo, &rev, true)
+}
+
+/// Run the clean-clone gate for a selected revision of `repo`.
+pub fn run_at(repo: &std::ffi::OsStr, rev: &str, include_examples: bool) -> Outcome {
+    let tmp_root = std::env::var_os("TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let temp = match tempfile::tempdir_in(&tmp_root) {
+        Ok(temp) => temp,
+        Err(error) => {
+            return failed(1, format!("cannot create temporary directory: {error}"));
+        }
+    };
+    let clone = temp.path().join("clone");
+    let cargo_home = temp.path().join("cargo-home");
+    let target = temp.path().join("target");
+    let mut lines = Vec::new();
+    let result = (|| {
+        step(&mut lines, 1, || {
+            let repo_text = repo.to_string_lossy();
+            let clone_text = clone.to_string_lossy();
+            let output = command(
+                "git",
+                [
+                    "clone",
+                    "--no-local",
+                    "--",
+                    repo_text.as_ref(),
+                    clone_text.as_ref(),
+                ],
+                None,
+            )?;
+            require_success("git clone", &output)?;
+            let output = command(
+                "git",
+                ["-C", clone_text.as_ref(), "checkout", "--detach", rev],
+                None,
+            )?;
+            require_success("git checkout", &output)?;
+            reject_ambient_cargo_config(&clone)?;
+            Ok("passed".to_owned())
+        })?;
+        step(&mut lines, 2, || {
+            std::fs::create_dir(&cargo_home).map_err(|error| error.to_string())?;
+            std::fs::create_dir(&target).map_err(|error| error.to_string())?;
+            Ok("passed (empty Cargo home and target)".to_owned())
+        })?;
+        step(&mut lines, 3, || {
+            let output = cargo(
+                &clone,
+                &cargo_home,
+                &target,
+                ["build", "--locked", "--workspace"],
+            )?;
+            require_success("cargo build --locked --workspace", &output)?;
+            Ok("passed".to_owned())
+        })?;
+        step(&mut lines, 4, || {
+            let output = cargo(
+                &clone,
+                &cargo_home,
+                &target,
+                ["metadata", "--locked", "--format-version", "1"],
+            )?;
+            require_success("cargo metadata --locked", &output)?;
+            check_sources(&clone, &output.stdout)
+        })?;
+        if include_examples {
+            step(&mut lines, 5, || run_examples(&clone, &cargo_home, &target))?;
+        } else {
+            lines.push("step 5 (documented examples): skipped for release check".to_owned());
+        }
+        Ok::<(), String>(())
+    })();
+    let cleanup = if temp.close().is_ok() {
+        "passed"
+    } else {
+        "failed"
+    };
+    let mut report = lines.join("\n");
+    if !report.is_empty() {
+        report.push('\n');
+    }
+    report.push_str(&format!(
+        "step 7 (temporary directory cleanup): {cleanup}\n"
+    ));
+    match result {
+        Ok(()) if cleanup == "passed" => Outcome {
+            stdout: report,
+            code: 0,
+        },
+        Ok(()) => {
+            report.push_str("first failing step: 7 (temporary directory cleanup)\n");
+            Outcome {
+                stdout: report,
+                code: 1,
+            }
+        }
+        Err(error) => {
+            report.push_str(&format!("first failing step: {error}\n"));
+            Outcome {
+                stdout: report,
+                code: 1,
+            }
+        }
+    }
+}
+
+fn step<F>(lines: &mut Vec<String>, number: usize, action: F) -> Result<(), String>
+where
+    F: FnOnce() -> Result<String, String>,
+{
+    match action() {
+        Ok(result) => {
+            lines.push(format!("step {number} ({}): {result}", STEPS[number - 1]));
+            Ok(())
+        }
+        Err(error) => {
+            lines.push(format!(
+                "step {number} ({}): failed: {error}",
+                STEPS[number - 1]
+            ));
+            Err(format!("{number} ({})", STEPS[number - 1]))
+        }
+    }
+}
+
+fn command<'a>(
+    program: &str,
+    args: impl IntoIterator<Item = &'a str>,
+    cwd: Option<&Path>,
+) -> Result<Output, String> {
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null());
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    command
+        .output()
+        .map_err(|error| format!("cannot launch {program}: {error}"))
+}
+
+fn cargo<'a>(
+    cwd: &Path,
+    home: &Path,
+    target: &Path,
+    args: impl IntoIterator<Item = &'a str>,
+) -> Result<Output, String> {
+    let mut command = Command::new("cargo");
+    command.args(args).current_dir(cwd).stdin(Stdio::null());
+    command
+        .env("CARGO_HOME", home)
+        .env("CARGO_TARGET_DIR", target);
+    command
+        .output()
+        .map_err(|error| format!("cannot launch cargo: {error}"))
+}
+
+fn require_success(label: &str, output: &Output) -> Result<String, String> {
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(format!(
+            "{label} exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+fn reject_ambient_cargo_config(clone: &Path) -> Result<(), String> {
+    let mut dir = Some(clone);
+    while let Some(path) = dir {
+        for name in ["config.toml", "config"] {
+            let config = path.join(".cargo").join(name);
+            if config.exists() {
+                return Err(format!(
+                    "ambient Cargo configuration at {}",
+                    config.display()
+                ));
+            }
+        }
+        dir = path.parent();
+    }
+    Ok(())
+}
+
+fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
+    let value: serde_json::Value = serde_json::from_slice(metadata)
+        .map_err(|error| format!("invalid cargo metadata: {error}"))?;
+    let packages = value["packages"]
+        .as_array()
+        .ok_or_else(|| "cargo metadata has no packages array".to_owned())?;
+    let root = clone
+        .canonicalize()
+        .map_err(|error| format!("cannot canonicalize clone: {error}"))?;
+    let mut checked = 0usize;
+    for package in packages {
+        let name = package["name"]
+            .as_str()
+            .ok_or_else(|| "metadata package has no name".to_owned())?;
+        let manifest = package["manifest_path"]
+            .as_str()
+            .ok_or_else(|| format!("metadata package {name} has no manifest path"))?;
+        let source = package["source"].as_str();
+        if source.is_none() {
+            let path = Path::new(manifest)
+                .canonicalize()
+                .map_err(|error| format!("cannot resolve {name} manifest: {error}"))?;
+            if !path.starts_with(&root) {
+                return Err(format!(
+                    "path dependency {name} is outside the clone: {}",
+                    path.display()
+                ));
+            }
+            checked += 1;
+            continue;
+        }
+        let source = source.unwrap_or_default();
+        if source.starts_with("registry+") {
+            if source.starts_with("registry+https://github.com/rust-lang/crates.io-index") {
+                checked += 1;
+                continue;
+            }
+            return Err(format!("package {name} uses non-crates.io source {source}"));
+        }
+        let git_url = source
+            .strip_prefix("git+")
+            .and_then(|value| value.split('?').next())
+            .ok_or_else(|| format!("package {name} uses unsupported source {source}"))?;
+        if !git_url.starts_with("https://github.com/agent-ix/") {
+            return Err(format!(
+                "package {name} uses non-agent-ix git source {git_url}"
+            ));
+        }
+        let revision = source
+            .rsplit_once('#')
+            .map(|(_, revision)| revision)
+            .unwrap_or("unknown revision");
+        let output = Command::new("git")
+            .args(["-c", "credential.helper=", "ls-remote", git_url, "HEAD"])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("cannot check anonymous source {git_url}: {error}"))?;
+        if !output.status.success() || output.stdout.is_empty() {
+            return Err(format!(
+                "package {name} revision {revision} is not anonymously readable at {git_url}"
+            ));
+        }
+        checked += 1;
+    }
+    check_patch_paths(clone, packages, &root)?;
+    Ok(format!("passed ({checked} package sources)"))
+}
+
+fn check_patch_paths(
+    clone: &Path,
+    packages: &[serde_json::Value],
+    root: &Path,
+) -> Result<(), String> {
+    let mut manifests = std::collections::BTreeSet::new();
+    for package in packages {
+        if let Some(manifest) = package["manifest_path"].as_str() {
+            manifests.insert(Path::new(manifest).to_path_buf());
+        }
+    }
+    manifests.insert(clone.join("Cargo.toml"));
+    for manifest in manifests {
+        let text = std::fs::read_to_string(&manifest)
+            .map_err(|error| format!("cannot read {}: {error}", manifest.display()))?;
+        let value: toml::Value = toml::from_str(&text)
+            .map_err(|error| format!("cannot parse {}: {error}", manifest.display()))?;
+        let Some(patches) = value.get("patch").and_then(toml::Value::as_table) else {
+            continue;
+        };
+        for patch in patches
+            .values()
+            .filter_map(toml::Value::as_table)
+            .flat_map(toml::Table::values)
+        {
+            let Some(path) = patch.get("path").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let dependency = manifest
+                .parent()
+                .unwrap_or(clone)
+                .join(path)
+                .canonicalize()
+                .map_err(|error| {
+                    format!(
+                        "cannot resolve patch path {path} in {}: {error}",
+                        manifest.display()
+                    )
+                })?;
+            if !dependency.starts_with(root) {
+                return Err(format!(
+                    "patch path is outside the clone: {}",
+                    dependency.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_examples(clone: &Path, home: &Path, target: &Path) -> Result<String, String> {
+    let temp = clone
+        .parent()
+        .ok_or_else(|| "clone has no temporary parent".to_owned())?;
+    let config = temp.join("config-version");
+    let output = cargo(
+        clone,
+        home,
+        target,
+        [
+            "run",
+            "--locked",
+            "--example",
+            "config_version_fixtures",
+            "--",
+            config
+                .to_str()
+                .ok_or_else(|| "non-UTF8 temp path".to_owned())?,
+        ],
+    )?;
+    require_success("config_version_fixtures", &output)?;
+    for case in [
+        "healthy-parent",
+        "violating-parent",
+        "dangling-parent",
+        "incomplete-population",
+        "cycle",
+    ] {
+        if !config.join(case).is_dir() {
+            return Err(format!("config_version_fixtures did not write {case}"));
+        }
+    }
+    let output = command(
+        "sh",
+        [
+            "examples/config-version/requests.sh",
+            config
+                .join("healthy-parent")
+                .to_str()
+                .ok_or_else(|| "non-UTF8 temp path".to_owned())?,
+            "ParentOrder",
+        ],
+        Some(clone),
+    )?;
+    require_success("requests.sh", &output)?;
+    for file in ["run.json", "compile.json"] {
+        if !config.join("healthy-parent").join(file).is_file() {
+            return Err(format!("requests.sh did not write {file}"));
+        }
+    }
+    let package = temp.join("package.json");
+    let output = cargo(
+        clone,
+        home,
+        target,
+        [
+            "run",
+            "--locked",
+            "--example",
+            "emit_checked_v2",
+            "--",
+            "--package-name",
+            "switch",
+            "--model",
+            "examples/switch-transition/switch.semantic-ir.json",
+            "examples/switch-transition/switch.native",
+        ],
+    )?;
+    let stdout = require_success("emit_checked_v2", &output)?;
+    let package_bytes = stdout.into_bytes();
+    read_back_switch_package(
+        &package_bytes,
+        &clone.join("examples/switch-transition/switch.semantic-ir.json"),
+    )?;
+    std::fs::write(&package, package_bytes).map_err(|error| error.to_string())?;
+    let output = cargo(
+        clone,
+        home,
+        target,
+        [
+            "test",
+            "--locked",
+            "--test",
+            "it",
+            "walkthrough_requests_reproduce_the_documented_exit_codes",
+        ],
+    )?;
+    require_success(
+        "walkthrough_requests_reproduce_the_documented_exit_codes",
+        &output,
+    )?;
+    Ok(format!(
+        "passed (fixtures, requests, emitted package {} admitted by the FSL I2 reader, walkthrough run exit codes 0, 10, 20, 22, 10)",
+        package.display()
+    ))
+}
+
+#[implements("NFR-017-AC-2")]
+fn read_back_switch_package(bytes: &[u8], model_path: &Path) -> Result<(), String> {
+    use filament_contract_model::{
+        CheckedPackageBudgetedDispatchResult as Read, CheckedPackageEvidence, NativeJoinBudget,
+    };
+
+    let model = std::fs::read(model_path)
+        .map_err(|error| format!("cannot read switch model {}: {error}", model_path.display()))?;
+    let package: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("emit_checked_v2 output is not package JSON: {error}"))?;
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in package["lock"]["required_features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let feature = feature
+            .as_str()
+            .ok_or_else(|| "package required_features contains a non-string".to_owned())?;
+        evidence.support_feature(feature);
+    }
+    evidence
+        .insert_domain_package_document("test/orders", model.into_boxed_slice())
+        .map_err(|error| format!("cannot provide switch model evidence: {error:?}"))?;
+    let extensions = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let mut budget = NativeJoinBudget::new(1 << 24, 1 << 24);
+    match fsl_package::read_checked_package_with_extensions(
+        bytes,
+        &evidence,
+        &extensions,
+        fsl_package::V2ReadLimits::bounded(1 << 24),
+        &mut budget,
+    ) {
+        Read::AdmittedV2(_) => Ok(()),
+        Read::Refused(refusal) => Err(format!(
+            "FSL I2 reader refused emitted switch package: {:?}",
+            refusal.code
+        )),
+        outcome => Err(format!(
+            "FSL I2 reader did not admit emitted switch package: {outcome:?}"
+        )),
+    }
+}
+
+fn failed(step: usize, message: String) -> Outcome {
+    Outcome {
+        stdout: format!("step {step}: failed: {message}\nfirst failing step: {step}\n"),
+        code: 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn clone_under_cargo_config_is_refused() {
+        let root = tempfile::tempdir().expect("temp root");
+        let clone = root.path().join("scratch/clone");
+        std::fs::create_dir_all(&clone).expect("clone directory");
+        let config = root.path().join(".cargo");
+        std::fs::create_dir_all(&config).expect("cargo config directory");
+        std::fs::write(config.join("config.toml"), "[net]\noffline = true\n").expect("config");
+        let refusal = reject_ambient_cargo_config(&clone).expect_err("ancestor config refuses");
+        assert!(refusal.contains("ambient Cargo configuration"), "{refusal}");
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn metadata_rejects_path_dependency_outside_clone() {
+        let root = tempfile::tempdir().expect("temp root");
+        let clone = root.path().join("clone");
+        let outside = root.path().join("outside/Cargo.toml");
+        std::fs::create_dir_all(clone.join("src")).expect("clone");
+        std::fs::create_dir_all(outside.parent().expect("parent")).expect("outside");
+        std::fs::write(
+            &outside,
+            "[package]\nname='outside'\nversion='0.1.0'\nedition='2021'\n",
+        )
+        .expect("manifest");
+        let metadata = serde_json::json!({"packages": [{"name":"outside","manifest_path":outside,"source":null}]});
+        let refusal = check_sources(&clone, metadata.to_string().as_bytes())
+            .expect_err("outside path refuses");
+        assert!(
+            refusal.contains("path dependency outside is outside the clone"),
+            "{refusal}"
+        );
+    }
+}
