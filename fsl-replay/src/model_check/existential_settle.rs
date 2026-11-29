@@ -501,7 +501,14 @@ fn settle_closed(
                                     .collect(),
                                 over: over.clone(),
                             });
-                            Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+                            // A possibility proof is its witnesses, as a
+                            // lasso proof is, one source per initial state.
+                            Row::proved(
+                                ProofBasis::Witness {
+                                    sources: vec![WitnessSource::Explored; paths.len()],
+                                },
+                                SettlementBasis::DecisiveWitness,
+                            )
                         }
                         Err(()) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
                         _ => Row::failed(),

@@ -732,7 +732,10 @@ fn analyze_hyper_noninterference_and_opaque_share_one_deadlock_item() {
 /// FR-173-AC-6 (HP-5) through `native-analyze/1`: under the event-position
 /// profile `exists trace b of V { eventually [0, 2] holds(v.l @ b = 1) }`
 /// settles `proved` with a closed witness, and the `h` body settles `refuted`
-/// with a trap at the initial state; neither is `not-yet-implemented`.
+/// with a trap at the initial state; neither is `not-yet-implemented`. The
+/// proof settles by the possible family's map (FR-182, FSpec FR-396):
+/// `decisive-witness`, on basis `witnessed` with the one initial state's
+/// explored source, beside the one instance's witness arm.
 #[trace("TC-2243", "FR-173-AC-6")]
 #[test]
 fn analyze_event_position_single_existential_is_proved_or_trapped() {
@@ -763,7 +766,17 @@ fn analyze_event_position_single_existential_is_proved_or_trapped() {
         assert_eq!(run.exit, exit, "{}", run.document());
         assert_eq!(label(&item), expected, "{}", run.document());
         if exit == 0 {
-            assert_eq!(item["record"]["basis"]["type"], "exhaustive", "{item}");
+            assert_eq!(item["axes"]["settlement"], "decisive-witness", "{item}");
+            assert_eq!(
+                item["record"]["basis"],
+                json!({"type": "witnessed", "sources": [{"type": "explored"}]}),
+                "{item}"
+            );
+            assert_eq!(
+                item["record"]["evidence"].as_array().map(Vec::len),
+                Some(1),
+                "{item}"
+            );
             assert_eq!(item["record"]["evidence"][0]["arm"], "witness", "{item}");
             assert_eq!(
                 item["record"]["evidence"][0]["paths"][0]["path"]["steps"]
