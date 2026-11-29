@@ -579,8 +579,6 @@ pub(super) fn model_counterexample(
     })
 }
 
-/// The disposition of a refused model-arm re-execution: the subject's own
-/// admission failure, or `invalid_runtime_input`/`invalid-value` naming why.
 /// The non-empty instance set a recorded object binding must name, or the
 /// disposition that refuses the binding. The instance set and its refusals
 /// are `ModelSystem::claim_instances`'; an empty claim refuses the binding
@@ -603,6 +601,8 @@ pub(super) fn claim_instances(
     })
 }
 
+/// The disposition of a refused model-arm re-execution: the subject's own
+/// admission failure, or `invalid_runtime_input`/`invalid-value` naming why.
 pub(super) fn replay_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
     match refusal {
         ReplayRefusal::Admission(failure) => ClauseDisposition::Admit(failure),
