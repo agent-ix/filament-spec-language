@@ -59,6 +59,7 @@ pub enum ModelStoppedBy {
         /// The limit's name.
         limit: String,
         /// The configured limit value.
+        #[serde(deserialize_with = "limit_value")]
         value: u128,
         /// The setting that raises the limit.
         setting: String,
@@ -68,6 +69,15 @@ pub enum ModelStoppedBy {
         /// Who cancelled it.
         source: ModelCancelSource,
     },
+}
+
+/// A limit value read as `u64`: a tagged enum's buffered members hold no
+/// `u128`.
+fn limit_value<'de, D>(deserializer: D) -> Result<u128, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    u64::deserialize(deserializer).map(u128::from)
 }
 
 impl ModelOperationCoverageLimit {
@@ -180,6 +190,8 @@ impl Serialize for ModelOperationCoverageLimit {
 }
 
 impl<'de> Deserialize<'de> for ModelOperationCoverageLimit {
+    /// `#[string_edge]`: reads the wire name this type's `Serialize` writes.
+    #[ix_trace_rs::string_edge]
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -459,6 +471,8 @@ impl Serialize for ModelOperationCoverageReasonKind {
 }
 
 impl<'de> Deserialize<'de> for ModelOperationCoverageReasonKind {
+    /// `#[string_edge]`: reads the wire name this type's `Serialize` writes.
+    #[ix_trace_rs::string_edge]
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -626,7 +640,7 @@ mod tests {
                 uncovered(ModelOperationCoverageReason::NotGenerated {
                     enabled_at: ModelEnabledAt {
                         initial_state: 1,
-                        prefix: vec![r#"{"type":"transition","operation":"op"}"#.to_owned()],
+                        prefix: vec![r#"{"operation":"op","type":"transition"}"#.to_owned()],
                     },
                 }),
                 json!({"operation": operation, "status": "uncovered",

@@ -411,13 +411,33 @@ pub enum ModelBasedRetainedDisposition {
     ModelCheckFailed,
 }
 
-/// The retained disposition of a failing case's disposition text.
-fn retained_disposition(disposition: &str) -> ModelBasedRetainedDisposition {
-    match disposition {
-        "value-false" => ModelBasedRetainedDisposition::PredicateFalse,
-        "undefined-evaluation" => ModelBasedRetainedDisposition::UndefinedEvaluation,
-        "invariant-violated" => ModelBasedRetainedDisposition::InvariantViolated,
-        _ => ModelBasedRetainedDisposition::ModelCheckFailed,
+/// Why a case fails; a shrink step is accepted only when it fails the same
+/// way.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CaseFailure {
+    ValueFalse,
+    UndefinedEvaluation,
+    InvariantViolated,
+    UndefinedPrecondition,
+    UndefinedPostcondition,
+    TemporalViolated,
+    TemporalUndefined,
+    TemporalViolation,
+}
+
+impl CaseFailure {
+    /// The disposition FR-190's `retained` member names.
+    fn retained(self) -> ModelBasedRetainedDisposition {
+        match self {
+            Self::ValueFalse => ModelBasedRetainedDisposition::PredicateFalse,
+            Self::UndefinedEvaluation => ModelBasedRetainedDisposition::UndefinedEvaluation,
+            Self::InvariantViolated => ModelBasedRetainedDisposition::InvariantViolated,
+            Self::UndefinedPrecondition
+            | Self::UndefinedPostcondition
+            | Self::TemporalViolated
+            | Self::TemporalUndefined
+            | Self::TemporalViolation => ModelBasedRetainedDisposition::ModelCheckFailed,
+        }
     }
 }
 
@@ -1943,7 +1963,7 @@ fn run_model_based_value_function(
         })
         .collect();
     let mut counterexample = None;
-    let mut counterexample_disposition: Option<String> = None;
+    let mut counterexample_disposition: Option<CaseFailure> = None;
     let mut case_index = 0_u64;
 
     for (partition_index, (parameter_index, parameter, value_type, partition)) in
@@ -2162,7 +2182,7 @@ fn run_model_based_value_function(
         .collect();
     let undefined = match &counterexample {
         Some(ModelBasedCounterexample::ValueAssignment(values))
-            if counterexample_disposition.as_deref() == Some("undefined-evaluation") =>
+            if counterexample_disposition == Some(CaseFailure::UndefinedEvaluation) =>
         {
             Some(value_undefined(
                 package,
@@ -2183,7 +2203,7 @@ fn run_model_based_value_function(
         state_model: false,
         assignment,
         clause_node: None,
-        retained: counterexample_disposition.map(|text| retained_disposition(&text)),
+        retained: counterexample_disposition.map(CaseFailure::retained),
         trace_evidence: None,
         undefined,
         limits: run_limits,
@@ -2240,11 +2260,11 @@ fn value_function_result(
     Ok(match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))) => CaseResult::Pass,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {
-            CaseResult::Fail("value-false".to_owned())
+            CaseResult::Fail(CaseFailure::ValueFalse)
         }
         FamilyOutcome::Evaluated(Outcome::Undefined(_))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(_)) => {
-            CaseResult::Fail("undefined-evaluation".to_owned())
+            CaseResult::Fail(CaseFailure::UndefinedEvaluation)
         }
         FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
             return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)));
@@ -2549,7 +2569,7 @@ where
     let mut checks = ModelBasedTestChecks::default();
     let mut discarded_by = discard_counts();
     let mut counterexample = None;
-    let mut counterexample_disposition: Option<String> = None;
+    let mut counterexample_disposition: Option<CaseFailure> = None;
     let mut trace_evidence = None;
     let mut cut_by_steps = None;
 
@@ -2656,7 +2676,7 @@ where
                     }
                     oracle(&minimized, false)?;
                     trace_evidence = detail.take();
-                    counterexample_disposition = Some(disposition.clone());
+                    counterexample_disposition = Some(disposition);
                     counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
                 }
             }
@@ -2768,7 +2788,7 @@ where
                     truncated || stopped_short(&minimized, max_trace_length),
                 )?;
                 trace_evidence = detail.take();
-                counterexample_disposition = Some(disposition.clone());
+                counterexample_disposition = Some(disposition);
                 counterexample = Some(ModelBasedCounterexample::Trace(Box::new(minimized)));
                 break;
             }
@@ -2829,7 +2849,7 @@ where
         state_model: true,
         assignment: None,
         clause_node: None,
-        retained: counterexample_disposition.map(|text| retained_disposition(&text)),
+        retained: counterexample_disposition.map(CaseFailure::retained),
         trace_evidence,
         undefined: None,
         limits: ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
@@ -3140,7 +3160,7 @@ fn contract_result(
             }
         }
         return Ok(if undefined {
-            CaseResult::Fail("undefined-precondition".to_owned())
+            CaseResult::Fail(CaseFailure::UndefinedPrecondition)
         } else if evaluated {
             CaseResult::Pass
         } else {
@@ -3278,7 +3298,7 @@ fn contract_result(
                             Some(&states[index + 1]),
                         )?));
                     }
-                    failure.get_or_insert_with(|| "undefined-postcondition".to_owned());
+                    failure.get_or_insert(CaseFailure::UndefinedPostcondition);
                 }
             }
             ContractClauseKind::Invariant => {
@@ -3407,7 +3427,7 @@ fn has_false_invariant(
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum CaseResult {
     Pass,
-    Fail(String),
+    Fail(CaseFailure),
     Discard(ModelBasedTestDiscardReason),
 }
 
@@ -4342,7 +4362,7 @@ fn invariant_result(
         }));
     }
     Ok(if failed {
-        CaseResult::Fail("invariant-violated".to_owned())
+        CaseResult::Fail(CaseFailure::InvariantViolated)
     } else {
         CaseResult::Pass
     })
@@ -4457,11 +4477,15 @@ fn temporal_result(
             Category::Success => {}
             Category::Violation => {
                 let disposition = match outcome {
-                    crate::temporal::TemporalOutcome::Violated { .. } => "temporal-violated",
-                    crate::temporal::TemporalOutcome::Undefined(_) => "temporal-undefined",
-                    _ => "temporal-violation",
+                    crate::temporal::TemporalOutcome::Violated { .. } => {
+                        CaseFailure::TemporalViolated
+                    }
+                    crate::temporal::TemporalOutcome::Undefined(_) => {
+                        CaseFailure::TemporalUndefined
+                    }
+                    _ => CaseFailure::TemporalViolation,
                 };
-                failing = Some(disposition.to_owned());
+                failing = Some(disposition);
                 let over_type = node.clause().over().1.clone();
                 let over = match over_type {
                     ValueType::Reference(ref parameter) => Some(

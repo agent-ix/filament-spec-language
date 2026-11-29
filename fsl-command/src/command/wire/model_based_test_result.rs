@@ -72,7 +72,7 @@ impl TryFrom<String> for UnsignedDecimal {
     fn try_from(text: String) -> Result<Self, String> {
         let canonical = !text.is_empty()
             && text.bytes().all(|byte| byte.is_ascii_digit())
-            && (text == "0" || !text.starts_with('0'))
+            && (text.len() == 1 || !text.starts_with('0'))
             && text.parse::<u64>().is_ok();
         if canonical {
             Ok(Self(text))
