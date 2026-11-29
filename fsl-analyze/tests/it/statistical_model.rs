@@ -81,6 +81,7 @@ fn run_workers(
             max_witnesses,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     )
@@ -378,6 +379,7 @@ fn serial_binding_tests_share_the_probability_work_allowance() {
                 max_witnesses: 0,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                read: fsl_package::V2ReadLimits::bounded(1 << 24),
             },
             &Cancel::new(),
         )
@@ -1158,6 +1160,7 @@ fn run_timed_method_with_limits(
             max_witnesses,
             symmetry: Vec::new(),
             timed_sampling,
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     )
@@ -1397,6 +1400,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
             max_witnesses: 1,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     )
@@ -2520,6 +2524,7 @@ fn two_symmetric_servers_run_one_test() {
             max_witnesses: DEFAULT_MAX_WITNESSES,
             symmetry,
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         }
     }
     let verdict = completed(check_statistical(
@@ -2581,6 +2586,7 @@ fn two_symmetric_servers_run_one_test_under_any_operation_weights() {
                 max_witnesses: DEFAULT_MAX_WITNESSES,
                 symmetry: interchangeable(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                read: fsl_package::V2ReadLimits::bounded(1 << 24),
             },
             &Cancel::new(),
         ));
@@ -2619,6 +2625,7 @@ fn mirrored_initial_states_merge_into_two_orbits() {
                 max_witnesses: DEFAULT_MAX_WITNESSES,
                 symmetry,
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                read: fsl_package::V2ReadLimits::bounded(1 << 24),
             },
             &Cancel::new(),
         ))
@@ -2657,6 +2664,7 @@ fn another_sampler_is_refused() {
             max_witnesses: DEFAULT_MAX_WITNESSES,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     );
@@ -3999,6 +4007,7 @@ fn served_over(
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     )

@@ -1082,45 +1082,94 @@ pub trait WitnessDeclarations {
 
 /// [`WitnessDeclarations`] over a sampled model subject: each reference is
 /// written by the package-bound [`crate::ReferenceCodec`], so it carries the
-/// FSpec FR-181 node ids and hex identity.
+/// FSpec FR-181 node ids and hex identity. Each distinct value or transition
+/// is written once, charged to the request's normalization work limit at
+/// `ReferenceResult`; a run's witnesses repeat the same few.
 pub struct SampledSpelling<'c, 'm, 'r> {
     system: &'c fsl_eval::simulation::model::ModelSystem<'r>,
     codec: crate::ReferenceCodec<'c, 'm, 'r>,
     cancel: &'c filament_exact::Cancel,
+    meter: std::cell::RefCell<fsl_semantics::model::accounting::NormalizationMeter>,
+    denied: std::cell::Cell<Option<fsl_semantics::model::accounting::NormalizationIncomplete>>,
+    values: std::cell::RefCell<std::collections::BTreeMap<String, Option<Json>>>,
+    transitions: std::cell::RefCell<std::collections::BTreeMap<ModelTransition, Option<Json>>>,
 }
 
 impl<'c, 'm, 'r> SampledSpelling<'c, 'm, 'r> {
-    /// Bind `catalog` to the subject that was sampled.
+    /// Bind `catalog` to the subject that was sampled, writing under the
+    /// request's normalization `limits`.
     ///
     /// # Errors
     /// Refuses a catalog built for another package or model.
     pub fn new(
         system: &'c fsl_eval::simulation::model::ModelSystem<'r>,
         catalog: &'c fsl_package::ReferenceCatalog<'m>,
+        limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &'c filament_exact::Cancel,
     ) -> Result<Self, crate::ReferenceCodecError> {
         Ok(Self {
             system,
             codec: crate::ReferenceCodec::new(catalog, system)?,
             cancel,
+            meter: std::cell::RefCell::new(
+                fsl_semantics::model::accounting::NormalizationMeter::new(limits)
+                    .with_cancel(cancel.clone()),
+            ),
+            denied: std::cell::Cell::new(None),
+            values: std::cell::RefCell::default(),
+            transitions: std::cell::RefCell::default(),
         })
+    }
+
+    /// The first charge the limit refused. Nothing is spelled after it, so a
+    /// caller reads this before it reads any spelling as a missing one.
+    pub fn denied(&self) -> Option<fsl_semantics::model::accounting::NormalizationIncomplete> {
+        self.denied.get()
+    }
+
+    fn charged(
+        &self,
+        write: impl FnOnce(
+            &mut crate::NormalizationReferenceBudget<'_>,
+        ) -> Result<Json, crate::ReferenceCodecError>,
+    ) -> Option<Json> {
+        if self.denied.get().is_some() {
+            return None;
+        }
+        let mut budget = crate::NormalizationReferenceBudget::metered(&self.meter);
+        let written = write(&mut budget);
+        self.denied.set(budget.take_normalization_failure());
+        written.ok()
     }
 }
 
 impl WitnessDeclarations for SampledSpelling<'_, '_, '_> {
     fn typed_value(&self, value: &filament_exact::Value) -> Option<Json> {
         let native = self.system.typed_value(value)?;
-        let mut budget = crate::NormalizationReferenceBudget::physical();
-        self.codec
-            .encode_value(&native, &mut budget, self.cancel, usize::MAX)
-            .ok()
+        let key = native.to_string();
+        if let Some(written) = self.values.borrow().get(&key) {
+            return written.clone();
+        }
+        let written = self.charged(|budget| {
+            self.codec
+                .encode_value(&native, budget, self.cancel, usize::MAX)
+        });
+        self.values.borrow_mut().insert(key, written.clone());
+        written
     }
 
     fn transition(&self, transition: &ModelTransition) -> Option<Json> {
-        let mut budget = crate::NormalizationReferenceBudget::physical();
-        self.codec
-            .encode_transition(transition, &mut budget, self.cancel, usize::MAX)
-            .ok()
+        if let Some(written) = self.transitions.borrow().get(transition) {
+            return written.clone();
+        }
+        let written = self.charged(|budget| {
+            self.codec
+                .encode_transition(transition, budget, self.cancel, usize::MAX)
+        });
+        self.transitions
+            .borrow_mut()
+            .insert(transition.clone(), written.clone());
+        written
     }
 
     fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition> {

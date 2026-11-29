@@ -747,6 +747,7 @@ pub fn run_sample(world: &World) -> Result<Work, AxisError> {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     )

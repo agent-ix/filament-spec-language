@@ -1646,6 +1646,7 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
                 max_witnesses: 0,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                read: fsl_package::V2ReadLimits::bounded(1 << 24),
             },
             &Cancel::new(),
         );
@@ -1759,6 +1760,7 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
                     max_witnesses: 0,
                     symmetry: Vec::new(),
                     timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                    read: fsl_package::V2ReadLimits::bounded(1 << 24),
                 },
             )
         };
@@ -2751,6 +2753,7 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
     );
     let records = analyze_items(
@@ -2797,6 +2800,7 @@ fn on_each_statistical_evidence_builds_no_product() {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
     );
     reset_product_construction_counts();

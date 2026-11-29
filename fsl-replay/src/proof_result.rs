@@ -3176,6 +3176,51 @@ mod tests {
         );
     }
 
+    /// The spelled `over` binding a verdict holds per test counts toward the
+    /// reader bound as well.
+    #[trace("TC-178", "FR-069-AC-4")]
+    #[test]
+    fn a_spelled_test_binding_counts_toward_the_reader_bound() {
+        use crate::statistical::{Decision, TestProvenance, TraceRange};
+
+        let provider = |binding_wire: Option<serde_json::Value>| {
+            let mut verdict = verdict_of(Decision::Rejected);
+            verdict.provenance.tests = (0..2)
+                .map(|index| TestProvenance {
+                    index,
+                    initial: 0,
+                    binding: None,
+                    reference: None,
+                    binding_wire: binding_wire.clone(),
+                    traces: TraceRange {
+                        first: 0,
+                        step: 2,
+                        count: 0,
+                    },
+                })
+                .collect();
+            source(vec![TerminalRecord::from_value(
+                RequestIndex::new(0),
+                TerminalValue::Measured(Box::new(verdict)),
+            )])
+        };
+        // `{"text":"` and `"}` are 11 bytes around 4096 more, once per test.
+        let spelled = serde_json::json!({"text": "x".repeat(4096)});
+        let bare = provider(None);
+        let limits = ReplayLimits::default().with_input_bytes(
+            u64::try_from(measured_encoded_bytes(&bare)).expect("a small record"),
+        );
+
+        assert!(read_backend_provider_envelope(&bare, limits).is_ok());
+        assert_eq!(
+            read_backend_provider_envelope(&provider(Some(spelled)), limits),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: limits.input_bytes,
+                actual: u128::from(limits.input_bytes) + 2 * 4107,
+            }))
+        );
+    }
+
     fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
         ScalarClaim::Function(Box::new(crate::ValueIdentity {
             obligation: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),

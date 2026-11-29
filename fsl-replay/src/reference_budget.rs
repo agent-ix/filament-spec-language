@@ -9,6 +9,7 @@ enum ResultOwner<'a> {
     Physical,
     Source(&'a fsl_semantics::model::intake::SelectedModels),
     Snapshot(&'a fsl_package::ReferenceCatalog<'a>),
+    Metered(&'a std::cell::RefCell<fsl_semantics::model::accounting::NormalizationMeter>),
 }
 
 /// Borrow the genuine normalization owner for catalog and result conversion.
@@ -47,6 +48,16 @@ impl<'a> NormalizationReferenceBudget<'a> {
             physical: PhysicalReferenceBudget::default(),
         }
     }
+    /// Charge result work to `meter`, built from a request's normalization
+    /// limits by a writer that holds no admission owner.
+    pub(crate) fn metered(
+        meter: &'a std::cell::RefCell<fsl_semantics::model::accounting::NormalizationMeter>,
+    ) -> Self {
+        Self {
+            owner: ResultOwner::Metered(meter),
+            ..Self::physical()
+        }
+    }
     /// Select each snapshot reference's real declaration owner before writing.
     pub fn snapshot(owner: &'a fsl_package::ReferenceCatalog<'a>) -> Self {
         Self {
@@ -76,6 +87,9 @@ impl IntegerDecimalBudget for NormalizationReferenceBudget<'_> {
         let result = match self.owner {
             ResultOwner::Physical => return self.physical.work(units),
             ResultOwner::Source(owner) => owner.charge_reference_work(self.point, units),
+            ResultOwner::Metered(meter) => {
+                meter.borrow_mut().charge_reference_work(self.point, units)
+            }
             ResultOwner::Snapshot(_) => match self.selected {
                 Some(owner) => owner.charge_reference_work(self.point, units),
                 None => return self.physical.work(units),

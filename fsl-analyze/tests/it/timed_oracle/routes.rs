@@ -153,6 +153,7 @@ pub(super) fn sampled(world: &World, claim: &str) -> Answer {
             max_witnesses: 1,
             symmetry: Vec::new(),
             timed_sampling: TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     );

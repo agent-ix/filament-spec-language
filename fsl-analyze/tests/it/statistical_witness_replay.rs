@@ -44,6 +44,7 @@ fn decide(
             max_witnesses,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     )
@@ -530,6 +531,7 @@ fn the_provider_entry_serves_a_package_s4_refuses_to_emit() {
                     max_witnesses: 3,
                     symmetry: Vec::new(),
                     timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                    read: fsl_package::V2ReadLimits::bounded(1 << 24),
                 },
             }],
             &Cancel::new(),
@@ -579,6 +581,7 @@ fn routed<'a>(
             max_witnesses: 1,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
     }
 }

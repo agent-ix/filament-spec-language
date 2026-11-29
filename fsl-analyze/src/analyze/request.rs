@@ -941,6 +941,7 @@ fn probability_work<'a>(
                             form.timed_sampling.unwrap_or_default(),
                             &limits.engines,
                         ),
+                        read: limits.read,
                     },
                 )),
                 _ => None,
