@@ -3046,14 +3046,17 @@ fn lambda_objective_classification_preserves_whole_plan_terms_and_default_length
     }
 }
 
+// An operation's `pre` and `post` clauses are members of the declaring type
+// (`Counter/<clause name>`, FR-710, FSpec FR-154-AC-12), so each clause name
+// is used once in `Counter`.
 const POLICY_DIAMOND_MODEL: &str = r#"language "ix:native" edition "1-draft";
 domain "test/native-plan";
 object Counter {
   number: Int[0,4];
-  operation right() modifies self.number { pre Start { self.number = 0 }; post Next { self.number = 1 }; }
-  operation left() modifies self.number { pre Start { self.number = 0 }; post Next { self.number = 2 }; }
-  operation combine() modifies self.number { pre Branch { self.number = 1 or self.number = 2 }; post Next { self.number = 3 }; }
-  operation settle() modifies self.number { pre Joined { self.number = 3 }; post Next { self.number = 4 }; }
+  operation right() modifies self.number { pre RightPre { self.number = 0 }; post RightPost { self.number = 1 }; }
+  operation left() modifies self.number { pre LeftPre { self.number = 0 }; post LeftPost { self.number = 2 }; }
+  operation combine() modifies self.number { pre CombinePre { self.number = 1 or self.number = 2 }; post CombinePost { self.number = 3 }; }
+  operation settle() modifies self.number { pre SettlePre { self.number = 3 }; post SettlePost { self.number = 4 }; }
 }
 population counters: Counter;
 "#;
