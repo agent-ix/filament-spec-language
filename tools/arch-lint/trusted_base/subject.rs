@@ -199,7 +199,7 @@ impl Check<'_> {
                 if !(is_method || constructor) || !value.item.public {
                     continue;
                 }
-                for (taken, at) in self.signature_hits(value, is_method, true) {
+                for (taken, at) in self.signature_hits(value, true, true) {
                     findings.push(format!(
                         "{named}: {} takes or returns producer-built {taken} through {at}",
                         value.item.path

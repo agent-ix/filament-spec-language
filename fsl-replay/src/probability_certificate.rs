@@ -1293,7 +1293,8 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
 ///
 /// The claim is the one whose `occurrence().node()` equals the obligation's
 /// node; name, span and source order never select it. A claim without a
-/// package identity is never bound.
+/// package identity is never bound, and neither is a claim of a list other
+/// than the one `system` was built from.
 /// Cancellation is polled while binding, enumerating and validating the
 /// certificate; a stop retains the caller's cause and yields no acceptance.
 pub(crate) fn check_claim_exact_reachability(
@@ -1305,6 +1306,9 @@ pub(crate) fn check_claim_exact_reachability(
     max_edges: usize,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ExactProbabilityGraphError::ClaimNotBound);
+    }
     let claim = bind_claim(claims, item, cancel)?;
     let ProbForm::Reach {
         bound,

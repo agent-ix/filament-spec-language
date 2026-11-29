@@ -150,12 +150,7 @@ pub fn measure_objective(
         Vec::new()
     } else {
         super::fairness_records::admit_fair_profile(claim)?;
-        super::fairness_records::fairness_records(system, claim, limits, cancel, meter, storage)?
-            .iter()
-            .map(|octets| {
-                FairnessRecord::from_canonical_bytes(octets, limits, cancel, meter, storage)
-            })
-            .collect::<Result<Vec<_>, _>>()?
+        super::fairness_records::fair_records(system, claim, limits, cancel, meter, storage)?
     };
     let compared = || match (comparison, threshold.clone()) {
         (Some(op), Some(value)) => Ok((op, value)),

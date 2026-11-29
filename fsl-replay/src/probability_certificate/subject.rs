@@ -263,10 +263,11 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
-    /// [`super::check_claim_exact_reachability`] over this subject.
+    /// [`super::check_claim_exact_reachability`] over this subject;
+    /// `claims` must be the list this subject's system was built from.
     ///
     /// # Errors
-    /// The graph refusals.
+    /// `ClaimNotBound` for another claim list; the graph refusals.
     #[implements("FR-201-AC-1")]
     pub fn check_exact_reachability(
         &self,
@@ -621,10 +622,12 @@ impl<'p> ProbabilityCheckSubject<'p> {
     }
 
     /// The instancing outcome of the claim `item` binds, if its `over` types
-    /// have none.
+    /// have none. `claims` must be the list this subject's system was built
+    /// from.
     ///
     /// # Errors
-    /// The claim does not bind, or the run stopped.
+    /// `IdentityMismatch` for another claim list; the claim does not bind, or
+    /// the run stopped.
     #[implements("FR-201-AC-85")]
     pub fn instancing(
         &self,
@@ -632,6 +635,9 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         cancel: &Cancel,
     ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
+        if !std::ptr::eq(self.system.input().probabilistic.claims(), claims) {
+            return Err(ProbabilityDocumentError::IdentityMismatch);
+        }
         let claim = bind_claim(claims, item, cancel).map_err(ProbabilityDocumentError::from)?;
         instancing_outcome(&self.system, claim).map_err(ProbabilityDocumentError::from)
     }

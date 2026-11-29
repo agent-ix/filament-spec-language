@@ -61,9 +61,8 @@ impl<'a> Control<'a> {
 
 /// One checked fairness record: the closed model-operation target FR-201
 /// writes into a fair profile's objective. It is shared data: the checker
-/// reads it from the wire and the producer builds it from the canonical octets
-/// it derived, through [`Record::from_canonical_bytes`], so both sides hold
-/// one type.
+/// reads it from the wire and the producer assembles it from the members it
+/// derived, through [`Record::new`], so both sides hold one type.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Record {
     kind: FairnessKind,
@@ -99,6 +98,24 @@ impl Encode for Record {
 }
 
 impl Record {
+    /// The record of the members its caller derived: the constraint's
+    /// fairness kind and granularity, and its operation's declaring model
+    /// type and name. It derives and charges nothing.
+    #[must_use]
+    pub fn new(
+        kind: FairnessKind,
+        granularity: FairnessGranularity,
+        declaration: NodeKey,
+        name: Identifier,
+    ) -> Self {
+        Self {
+            kind,
+            granularity,
+            declaration,
+            name,
+        }
+    }
+
     /// The record the canonical octets `bytes` write, under the checker's own
     /// reading of a fairness record (the closed model-operation target and
     /// its identifier and key rules).

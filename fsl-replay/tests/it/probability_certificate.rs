@@ -557,6 +557,40 @@ fn source_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_s
 
 #[trace("TC-636")]
 #[test]
+fn subject_refuses_the_claims_of_another_package_with_the_same_node() {
+    let world = world_with(UNLIKELY);
+    let twin = world_with(UNLIKELY);
+    let (subject, _) = system_and_root(&world);
+    let node = node_of(threshold(&world, at_least, 1, 4));
+    // The twin package's claim carries the same node, so only the list
+    // identity tells the two apart.
+    assert_eq!(node, node_of(threshold(&twin, at_least, 1, 4)));
+    assert!(!std::ptr::eq(claims(&world), claims(&twin)));
+    let empty = ExactProbabilityCertificate { values: Vec::new() };
+
+    assert!(
+        matches!(
+            check(&subject, claims(&world), &node, &empty),
+            Ok(ExactProbabilityCertificateCheck::Rejected(_))
+        ),
+        "the subject's own claims bind and reach the certificate"
+    );
+    assert_eq!(
+        check(&subject, claims(&twin), &node, &empty),
+        Err(ExactProbabilityGraphError::ClaimNotBound)
+    );
+
+    let item = ObligationIdentity::new(node, None, 0);
+    let cancel = Cancel::new();
+    assert!(subject.instancing(claims(&world), &item, &cancel).is_ok());
+    assert!(matches!(
+        subject.instancing(claims(&twin), &item, &cancel),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    ));
+}
+
+#[trace("TC-636")]
+#[test]
 fn binder_refuses_unbound_nodes_and_unsupported_forms() {
     let world = world_with(&format!("{LIKELY}{ALWAYS}"));
     let other = world_with(OTHER);

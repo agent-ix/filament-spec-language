@@ -26,8 +26,8 @@ pub struct LongRunSubject<'a> {
     /// declaring model, the reward's name and its unit (`None` for an
     /// integer reward).
     pub weight: Option<ProbabilityRewardObjective>,
-    /// The claim's fairness set as canonical record octets, ascending.
-    pub fairness: Vec<Vec<u8>>,
+    /// The claim's fairness set, ascending by its records' canonical octets.
+    pub fairness: Vec<fsl_replay::FairnessRecord>,
 }
 
 /// Read `claim`'s long-run subject in `system`.
@@ -65,7 +65,7 @@ pub fn long_run_subject<'a>(
     let fairness = if claim.fairness.is_empty() {
         Vec::new()
     } else {
-        super::fairness_records::fairness_records(system, claim, limits, cancel, meter, storage)?
+        super::fairness_records::fair_records(system, claim, limits, cancel, meter, storage)?
     };
     let weight = match weight {
         // Delay weighting reads a timed subject, which the guard above refused.

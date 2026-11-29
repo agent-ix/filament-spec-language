@@ -6,14 +6,14 @@
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use crate::timed_world;
-use filament_exact::{Cancel, CancelCause, Meter};
+use filament_exact::{Cancel, CancelCause, LimitKind, Meter};
 use fsl_analyze::analyze::{
-    admit_fair_profile, fairness_records, long_run_document, long_run_subject,
+    admit_fair_profile, fairness_records, long_run_document, long_run_subject, measure_objective,
     write_timed_fair_document,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_replay::{FairnessRecord, ProbabilityDocumentError};
+use fsl_replay::{FairnessRecord, MeasurePayoffKind, ProbabilityDocumentError};
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::trace;
 
@@ -312,10 +312,15 @@ fn long_run_fair_subject_and_records() {
     assert!(subject.binding.is_some());
     assert!(subject.workload.is_none());
     assert!(subject.weight.is_none());
-    assert_eq!(
-        subject.fairness,
-        vec![record("weak", "whole", &package, &node, "grow")]
-    );
+    let expected = FairnessRecord::from_canonical_bytes(
+        &record("weak", "whole", &package, &node, "grow"),
+        limits,
+        &cancel,
+        &mut Meter::new(limits.accounting),
+        &mut 0,
+    )
+    .unwrap();
+    assert_eq!(subject.fairness, vec![expected]);
 }
 
 /// A weighted claim reads its integer reward's unit; a fair weighted claim
@@ -663,4 +668,46 @@ fn producer_octets_read_back_as_the_checkers_record() {
             Err(ProbabilityDocumentError::MalformedMember("objective"))
         ));
     }
+}
+
+/// A fair profile's records cost the item what their derivation costs and
+/// nothing more: the measure objective of a fair quantile charges the work
+/// and storage of the same quantile without its fairness clause plus those
+/// of the claim's fairness records, so no record is read back from its
+/// octets on the item's meter.
+#[trace("FR-201-AC-48")]
+#[test]
+fn fair_records_charge_only_their_derivation() {
+    let fair = "probabilistic FairQuantile using ev on M over (m: M::Msg) under every scheduler fair weak Msg::send_a on origin { quantile 0.8 of (steps from holds(true) until holds(m.delivered) within 4) <= 1 }\n";
+    let unfair = fair.replace(" fair weak Msg::send_a", "");
+    let limits = limits();
+    let cancel = Cancel::new();
+    let charged = |source: &str, records: bool| {
+        let world = World::new(&prob_world::link(source));
+        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let claim = world.claim("FairQuantile");
+        let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+        let mut storage = 0;
+        if records {
+            fairness_records(&system, claim, limits, &cancel, &mut meter, &mut storage).unwrap();
+        } else {
+            measure_objective(
+                &system,
+                claim,
+                MeasurePayoffKind::Satisfied,
+                limits,
+                &cancel,
+                &mut meter,
+                &mut storage,
+            )
+            .unwrap();
+        }
+        (meter.consumed(LimitKind::WorkUnits), storage)
+    };
+    let (fair_work, fair_storage) = charged(fair, false);
+    let (plain_work, plain_storage) = charged(&unfair, false);
+    let (record_work, record_storage) = charged(fair, true);
+    assert!(record_work > 0, "the records' derivation charges work");
+    assert_eq!(fair_work, plain_work + record_work);
+    assert_eq!(fair_storage, plain_storage + record_storage);
 }

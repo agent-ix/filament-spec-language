@@ -293,6 +293,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::write_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::write_fair_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::fairness::Record::from_canonical_bytes", "C-1"),
+    ("fsl_replay::probability_certificate::document::fairness::Record::new", "C-2"),
     ("fsl_replay::probability_certificate::document::long_run::read_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::read_weighted_long_run_probability_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::long_run::write_long_run_probability_certificate", "C-1"),

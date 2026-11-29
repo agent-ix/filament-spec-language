@@ -126,17 +126,6 @@ fn document(
         weight,
         fairness,
     } = long_run_subject(system, claim, limits, cancel, &mut meter, &mut storage)?;
-    let mut records = Vec::new();
-    for octets in &fairness {
-        model_graph::poll(cancel)?;
-        records.push(FairnessRecord::from_canonical_bytes(
-            octets,
-            limits,
-            cancel,
-            &mut meter,
-            &mut storage,
-        )?);
-    }
     let predicate_states = predicate_states(
         system,
         Question {
@@ -161,7 +150,7 @@ fn document(
         LongRunProbabilityDocument {
             identity: item.clone(),
             optimization: optimization(&claim.scheduler, bound),
-            fairness: records,
+            fairness,
             predicate_states,
             values,
             components,

@@ -209,27 +209,21 @@ pub(super) fn proof_base(
     }
 }
 
-/// The claim's fairness records (FR-201 "fairness records"), from the
-/// producer's own record octets.
+/// The claim's fairness records (FR-201 "fairness records"), derived by the
+/// producer's own record derivation.
 pub(super) fn records(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     cx: &mut Cx<'_>,
 ) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
-    let (limits, cancel) = (cx.limits, cx.cancel);
-    super::fairness_records::fairness_records(
+    super::fairness_records::fair_records(
         system,
         claim,
-        limits,
-        cancel,
+        cx.limits,
+        cx.cancel,
         &mut cx.meter,
         &mut cx.storage,
-    )?
-    .iter()
-    .map(|octets| {
-        FairnessRecord::from_canonical_bytes(octets, limits, cancel, &mut cx.meter, &mut cx.storage)
-    })
-    .collect()
+    )
 }
 
 /// Whether the next profile is tried after `error`.

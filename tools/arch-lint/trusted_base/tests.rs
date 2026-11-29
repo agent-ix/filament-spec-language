@@ -783,6 +783,48 @@ fn each_guard_of_a_checker_subject_fails_naming_the_subject_and_the_cause() {
     }
 }
 
+/// A free-function subject constructor is held to guard (iii) as a method
+/// is: its return type may carry the subject, never a producer-built value
+/// beside it.
+#[trace("FR-1051-AC-4")]
+#[test]
+fn a_free_subject_constructor_returning_a_producer_built_value_fails() {
+    const FREE: &[Subject] = &[Subject {
+        item: "fsl_replay::certificate::Subject",
+        constructors: &[
+            ("fsl_replay::certificate::Subject::new", &["R-1"]),
+            ("fsl_replay::certificate::build", &["R-1"]),
+        ],
+    }];
+    let policy = Policy {
+        routes: SUBJECT_ROUTES,
+        subjects: FREE,
+        ..BARE
+    };
+    let clean = Fixture::new();
+    clean.checker(&subject_source(
+        "",
+        "pub fn build() -> Result<Subject, u32> { loop {} }",
+    ));
+    let outcome = clean.run(&policy);
+    assert!(outcome.passed(), "{}", outcome.report());
+
+    let leaking = Fixture::new();
+    leaking.checker(&subject_source(
+        "",
+        "pub fn build() -> Result<Subject, ModelSystem> { loop {} }",
+    ));
+    let outcome = leaking.run(&policy);
+    assert!(
+        any_line(
+            &outcome.findings,
+            "checker subject fsl_replay::certificate::Subject: fsl_replay::certificate::build takes or returns producer-built ModelSystem through the return type"
+        ),
+        "{}",
+        outcome.report()
+    );
+}
+
 #[trace("FR-1051-AC-8", "FR-1051-AC-10")]
 #[test]
 fn wrong_subject_data_is_named() {

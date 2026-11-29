@@ -11,12 +11,12 @@
 //! declaration-key, identity and encoding step, and its storage per retained
 //! record. It does no round-based analysis.
 
-use filament_exact::{Cancel, Meter, NodeKey, NodePathIter};
+use filament_exact::{Cancel, Identifier, Meter, NodeKey, NodePathIter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use fsl_replay::{
-    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
+    FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityKeyAdmission,
 };
 use fsl_semantics::check::{
@@ -87,9 +87,7 @@ pub fn admit_fair_profile(
 /// The claim's fairness set as canonical record octets, strictly ascending.
 ///
 /// # Errors
-/// `Unsupported` for an operation with no declaring model type; the key
-/// owner's storage or work refusal; the byte ceiling; or the cancellation
-/// cause.
+/// As [`fair_records`].
 #[implements("FR-201-AC-48")]
 pub fn fairness_records(
     system: &ModelSystem<'_>,
@@ -99,13 +97,54 @@ pub fn fairness_records(
     meter: &mut Meter,
     storage: &mut u64,
 ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
+    Ok(rows(system, claim, limits, cancel, meter, storage)?
+        .into_iter()
+        .map(|(octets, _)| octets)
+        .collect())
+}
+
+/// The claim's fairness set as the shared record type, in the order and with
+/// the de-duplication of [`fairness_records`]. Each record is assembled from
+/// the members derived here; nothing is read back from its octets.
+///
+/// # Errors
+/// `Unsupported` for an operation with no declaring model type; the key
+/// owner's storage or work refusal; the byte ceiling; or the cancellation
+/// cause.
+#[implements("FR-201-AC-48")]
+pub(super) fn fair_records(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    storage: &mut u64,
+) -> Result<Vec<FairnessRecord>, ProbabilityDocumentError> {
+    Ok(rows(system, claim, limits, cancel, meter, storage)?
+        .into_iter()
+        .map(|(_, record)| record)
+        .collect())
+}
+
+/// Each distinct record of the claim's fairness set with its canonical
+/// octets, ascending by those octets. The work and storage charged are the
+/// derivation's: per constraint, per declaration-key, identity and encoding
+/// step, per row comparison, and the retained rows' and records' storage.
+fn rows(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut Meter,
+    storage: &mut u64,
+) -> Result<Vec<(Vec<u8>, FairnessRecord)>, ProbabilityDocumentError> {
     let mut cx = Charges {
         limits,
         cancel,
         meter,
         storage,
     };
-    let mut rows: Vec<Vec<u8>> = Vec::new();
+    let mut rows: Vec<(Vec<u8>, FairnessRecord)> = Vec::new();
     for constraint in &claim.fairness {
         cx.work(1)?;
         poll(cancel)?;
@@ -137,39 +176,45 @@ pub fn fairness_records(
         )?;
         cx.reserve(operation.name().len())?;
         poll(cancel)?;
-        let record = RecordOctets {
+        let name = Identifier::new(operation.name())
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("objective"))?;
+        let octets = RecordOctets {
             kind: constraint.kind(),
             granularity: constraint.granularity(),
             declaration: &declaration,
-            name: operation.name(),
+            name: name.as_str(),
         };
-        project_node_key(record.declaration, &mut cx)?;
-        cx.work(u64::try_from(record.name.len()).unwrap_or(u64::MAX))?;
-        let bytes = cx.encoded(&record)?;
+        project_node_key(octets.declaration, &mut cx)?;
+        cx.work(u64::try_from(octets.name.len()).unwrap_or(u64::MAX))?;
+        let bytes = cx.encoded(&octets)?;
         cx.grow(&mut rows)?;
         let mut at = rows.len();
         while at > 0 {
             cx.work(
-                u64::try_from(bytes.len().min(rows[at - 1].len()))
+                u64::try_from(bytes.len().min(rows[at - 1].0.len()))
                     .unwrap_or(u64::MAX)
                     .saturating_add(1),
             )?;
-            if rows[at - 1] <= bytes {
+            if rows[at - 1].0 <= bytes {
                 break;
             }
             at -= 1;
         }
-        if at > 0 && rows[at - 1] == bytes {
+        if at > 0 && rows[at - 1].0 == bytes {
             continue;
         }
-        rows.insert(at, bytes);
+        let record = FairnessRecord::new(
+            constraint.kind(),
+            constraint.granularity(),
+            declaration,
+            name,
+        );
+        rows.insert(at, (bytes, record));
     }
-    cx.reserve(rows.len().saturating_mul(std::mem::size_of::<(
-        FairnessKind,
-        FairnessGranularity,
-        NodeKey,
-        filament_exact::Identifier,
-    )>()))?;
+    cx.reserve(
+        rows.len()
+            .saturating_mul(std::mem::size_of::<FairnessRecord>()),
+    )?;
     Ok(rows)
 }
 
@@ -200,16 +245,7 @@ pub fn write_timed_fair_document(
     admit_fair_profile(claim)?;
     let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut storage = 0;
-    let mut records = Vec::new();
-    for octets in fairness_records(system, claim, limits, cancel, &mut meter, &mut storage)? {
-        records.push(fsl_replay::FairnessRecord::from_canonical_bytes(
-            &octets,
-            limits,
-            cancel,
-            &mut meter,
-            &mut storage,
-        )?);
-    }
+    let records = fair_records(system, claim, limits, cancel, &mut meter, &mut storage)?;
     fsl_replay::write_fair_probability_certificate(document, &records, limits, cancel)
 }
 
