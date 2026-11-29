@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSL FR-740 "Source objects", FR-940-AC-6: a `package` request that names a
-//! probabilistic claim of a package with source objects settles a located
-//! refusal at the claim, through the production route (compile handoff,
-//! strict read, `settle_package_run`). The package's rows rebuild the
-//! probabilistic model but carry no effects, fields or populations, so no
-//! engine steps it; a stepping item over the same package keeps its
-//! source-object refusal.
+//! FSL FR-740 "Source objects", FR-940-AC-6, FR-940-AC-39: a `package`
+//! request that names a probabilistic claim of a package with source objects,
+//! through the production route (compile handoff, strict read,
+//! `settle_package_run`). A claim whose model rebuilds from the rows, their
+//! fields and each operation's FR-496 effect settles as over the package
+//! without source objects; one whose model does not rebuild is refused at the
+//! claim; a stepping item over the same package keeps its source-object
+//! refusal.
 
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -41,6 +42,30 @@ fn run(name: &str, extra: &str, items: Value) -> Run {
     analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()))
 }
 
+/// FR-940-AC-39: the source objects change nothing the package route settles
+/// for the coin model's claim: `run` settles as the same request over the
+/// package without them (`plain`), in category, exit and diagnostic, and
+/// never as a fault.
+fn assert_settles_as_without_source_objects(run: &Run, plain: &Run) {
+    let (document, plain_document) = (run.document(), plain.document());
+    assert_eq!(
+        document["category"], plain_document["category"],
+        "{document}"
+    );
+    assert_eq!(run.exit, plain.exit, "{document}");
+    for member in ["code", "cause"] {
+        assert_eq!(
+            document["diagnostics"][0][member], plain_document["diagnostics"][0][member],
+            "{document}"
+        );
+    }
+    assert_eq!(document["items"], plain_document["items"], "{document}");
+    assert_ne!(
+        document["diagnostics"][0]["code"], "runtime_invariant",
+        "{document}"
+    );
+}
+
 fn diagnostic(run: &Run) -> Value {
     run.document()["diagnostics"][0].clone()
 }
@@ -63,27 +88,22 @@ fn assert_in_words(diagnostic: &Value) -> String {
     message
 }
 
-/// FR-740-AC-6, FR-940-AC-6: a claim whose probabilistic model rebuilds from
-/// the rows is refused at the claim's node, naming the claim and the missing
-/// effects, fields and populations.
+/// FR-740-AC-6, FR-940-AC-6, FR-940-AC-39: a claim whose probabilistic
+/// model rebuilds from the rows, with each operation's FR-496 effect over the
+/// object's own field, settles on the package route as the same claim over
+/// the package without source objects does.
 #[trace("TC-3012", "FR-740-AC-6")]
 #[trace("TC-2958", "FR-940-AC-6")]
+#[trace("FR-940-AC-39")]
 #[test]
-fn a_probabilistic_claim_over_a_source_object_package_is_refused_at_the_claim() {
-    let run = run(
+fn a_probabilistic_claim_over_a_source_object_package_settles_as_without_them() {
+    let objects = run(
         "prob-source-resolved",
         &format!("{SOURCE_OBJECT}{CLAIM}"),
         json!([{"claim": "Z"}]),
     );
-    assert_ne!(run.exit, 0);
-    let diagnostic = diagnostic(&run);
-    assert_eq!(diagnostic["code"], "unsupported_construct", "{diagnostic}");
-    let message = assert_in_words(&diagnostic);
-    assert!(message.contains("probabilistic claim `Z`"), "{message}");
-    assert!(
-        message.contains("no effects, fields or populations"),
-        "{message}"
-    );
+    let plain = run("prob-source-resolved-plain", CLAIM, json!([{"claim": "Z"}]));
+    assert_settles_as_without_source_objects(&objects, &plain);
 }
 
 /// FR-740-AC-6: a claim of a package whose source-object rows do not let the
@@ -138,14 +158,16 @@ fn a_package_without_source_objects_is_not_refused_by_the_probabilistic_wiring()
     assert!(!message.contains("source objects"), "{message}");
 }
 
-/// FR-740-AC-6: a package with two source object types resolves its claim
-/// over both types' rows. The compile request names one program, so the
-/// two-unit identities are read at the reader by `source_object_probabilistic`
-/// in fsl-eval's `it` target.
+/// FR-740-AC-6, FR-940-AC-39: a package with two source object types, each
+/// operation writing its own type's field, resolves its claim over both
+/// types' rows and settles it as the package without them does. The compile request
+/// names one program, so the two-unit identities are read at the reader by
+/// `source_object_probabilistic` in fsl-eval's `it` target.
 #[trace("TC-3012", "FR-740-AC-6")]
+#[trace("FR-940-AC-39")]
 #[test]
 fn a_package_with_two_source_object_types_resolves_its_claim() {
-    let run = run(
+    let objects = run(
         "prob-source-two-objects",
         &format!(
             "{SOURCE_OBJECT}object P {{ m: Integer; operation go(j: Int[1, 2]) modifies self.m; }}\n\
@@ -153,6 +175,10 @@ fn a_package_with_two_source_object_types_resolves_its_claim() {
         ),
         json!([{"claim": "Z"}]),
     );
-    let message = assert_in_words(&diagnostic(&run));
-    assert!(message.contains("probabilistic claim `Z`"), "{message}");
+    let plain = run(
+        "prob-source-two-objects-plain",
+        CLAIM,
+        json!([{"claim": "Z"}]),
+    );
+    assert_settles_as_without_source_objects(&objects, &plain);
 }
