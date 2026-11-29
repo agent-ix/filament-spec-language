@@ -249,7 +249,10 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
 #[test]
 fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
     let base = refinement_fixture::cas_refines_counter();
-    let hidden = base.replace("    value = self.value;\n", "");
+    let hidden = base.replace(
+        "object Spec::Counter from Impl::Counter { value = self.value; }",
+        "object Spec::Counter from Impl::Counter { }",
+    );
     assert_ne!(hidden, base, "the hidden-field fixture changes the row");
     let mut history = base.clone();
     let close = history
