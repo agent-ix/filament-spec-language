@@ -266,7 +266,7 @@ fn relation_operation_contract_parameter_extent_matches_package_route() {
         "the source extent includes the operation's unconstrained Integer parameter: {}",
         source.document()
     );
-    assert_eq!(label(source_contract), "unsupported", "{}", source.document());
+    assert_eq!(label(&source_contract), "unsupported", "{}", source.document());
     assert_eq!(
         source_contract["record"]["diagnostic"]["cause"], "requires-bound",
         "the source route refuses unbounded relation operation work: {}",
