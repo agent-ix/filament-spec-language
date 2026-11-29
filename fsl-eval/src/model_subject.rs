@@ -5,8 +5,9 @@
 //! A subject is FR-120's simulation request (the S4 package, its domain
 //! packages and snapshot provision, the initial states, the universes and
 //! the expansion limits and evaluation meter) together with any proof
-//! bounds, which qualify the item's identity and make no root finite
-//! (ADR-018 "EN-1 pre-check").
+//! bounds, which qualify the item's identity. EN-1 applies a matching
+//! integer range to a state-field root during admission and exploration
+//! (FR-281-AC-22); other simulation callers leave roots unbounded.
 //!
 //! A behaviour's position `i` is the state its `i`-th step reached, observed
 //! by FR-120's synthesized state observation. The `holds` atoms of a clause

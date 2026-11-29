@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_exact::ValueType;
 use fsl_eval::simulation::model::{
     ClaimInstances, ExpansionLimits, ModelSimulationRequest, ModelSystem, NoClaimInstances,
     PopulationUniverse,
@@ -233,9 +234,9 @@ pub(super) fn run_model(
         Ok(system) => system,
         Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instances = match recorded_binding_instances(&system, over_type) {
+    let instances = match claim_instances(&system, over_type) {
         Ok(instances) => instances,
-        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
+        Err(disposition) => return stopped(*disposition, admitted),
     };
     let Some(instance) = instances
         .as_slice()
@@ -578,27 +579,30 @@ pub(super) fn model_counterexample(
     })
 }
 
-/// The disposition of a refused model-arm re-execution: the subject's own
-/// admission failure, or `invalid_runtime_input`/`invalid-value` naming why.
-/// The non-empty instance set a recorded `over` binding must name, listed by
-/// the producer's own code: the engine's simulation refusal is kept, and a
-/// subject with no initial state or no instance refuses the binding.
-pub(super) fn recorded_binding_instances(
+/// The non-empty instance set a recorded object binding must name, or the
+/// disposition that refuses the binding. The instance set and its refusals
+/// are `ModelSystem::claim_instances`'; an empty claim refuses the binding
+/// and the engine's simulation refusal is kept.
+#[implements("FR-330-AC-20")]
+pub(super) fn claim_instances(
     system: &ModelSystem<'_>,
-    over: &filament_exact::ValueType,
-) -> Result<ClaimInstances, ReplayRefusal> {
-    let refusal = match system.claim_instances(over) {
-        Ok(instances) => return Ok(instances),
-        Err(NoClaimInstances::NotSimulated(refusal)) => {
-            ModelTraceRefusal::NotSimulated(Box::new(refusal))
-        }
-        Err(NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance) => {
-            ModelTraceRefusal::OverBinding
-        }
-    };
-    Err(ReplayRefusal::ModelTrace(Box::new(refusal)))
+    over: &ValueType,
+) -> Result<ClaimInstances, Box<ClauseDisposition>> {
+    system.claim_instances(over).map_err(|refusal| {
+        let refusal = match refusal {
+            NoClaimInstances::NotSimulated(refusal) => {
+                ModelTraceRefusal::NotSimulated(Box::new(refusal))
+            }
+            NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
+                ModelTraceRefusal::OverBinding
+            }
+        };
+        Box::new(replay_refusal(ReplayRefusal::ModelTrace(Box::new(refusal))))
+    })
 }
 
+/// The disposition of a refused model-arm re-execution: the subject's own
+/// admission failure, or `invalid_runtime_input`/`invalid-value` naming why.
 pub(super) fn replay_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
     match refusal {
         ReplayRefusal::Admission(failure) => ClauseDisposition::Admit(failure),

@@ -173,7 +173,6 @@ const CLASSES: Classes = Classes {
         "spine/identity_form.rs",
         "spine/lifecycle.rs",
         "spine/native_fences.rs",
-        "spine/native_result/label.rs",
         "spine/native_result/protocol.rs",
         "spine/native_result.rs",
         "spine/native_result/label.rs",

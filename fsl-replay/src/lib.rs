@@ -165,8 +165,8 @@ pub use call_requirements::{
     CallRequirements, RequirementsRun, RunWithRequirements,
 };
 pub use call_site::{
-    call_site, locate_in_checked, CallSite, CallSiteRefusal, CallSiteSelection, CallSiteUnit,
-    ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
+    call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
+    CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationName, PopulationSite, ValueParitySite,
 };
 pub use certificate::closed_form::check::{
@@ -440,6 +440,7 @@ pub use refinement::{
     check_protocol_state_relations, check_protocol_step, check_protocol_step_with_transition_limit,
     check_step, check_step_for_model, initial_history, map_state, open_protocol_systems,
     open_protocol_systems_with_initial_limit, open_systems, open_systems_with_initial_limit,
+    operation_contract_simulation_occurrences, package_operation_contract_simulation_occurrences,
     protocol_observation_label, protocol_transition_class, step_history, step_view_over,
     AbstractClass, AbstractInitial, AbstractProtocolSystem, AssumptionIdentity, AssumptionOrigin,
     AssumptionSelectedMember, AssumptionSide, AssumptionTarget, CandidateFairHop,

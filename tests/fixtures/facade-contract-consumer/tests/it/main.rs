@@ -294,7 +294,7 @@ function f using v(x: Integer): Integer pure { x }\n";
         let claim = root.occurrence().clone();
         let obligation = root
             .obligation_identity()
-            .expect("the claim ordinal fits the identity");
+            .expect("claim ordinal fits the identity");
 
         let replay_limits = fsl_replay::ReplayLimits::default();
         let request = fsl_replay::ReplayRequest::decode(
@@ -533,7 +533,7 @@ schedulable CtlFp on Ctl under fixed_priority;\n";
         };
         let identity = root
             .obligation_identity()
-            .expect("the claim ordinal fits the identity");
+            .expect("claim ordinal fits the identity");
         assert_eq!(identity.node(), root.occurrence().node());
         assert_eq!(identity.model(), None);
         assert_eq!(

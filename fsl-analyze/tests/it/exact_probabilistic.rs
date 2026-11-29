@@ -5602,10 +5602,9 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
 /// `go` refines away. `never` requires `g` and `f` together, which no run
 /// reaches, so its constraint is retained and the value stays `1/2`. A cancel
 /// at meter charges across the run and work budgets short of the whole run
-/// settle `incomplete`.
-///
-/// No stop here is pinned to a refinement round: neither checker nor producer
-/// charges or polls in those rounds yet (QSL-3488).
+/// settle `incomplete`; the producer's focused unit test pins the stop to its
+/// end-component walk, while the checker has the corresponding independent
+/// work-limit and cancellation regressions.
 #[trace("TC-3150", "FR-1041-AC-6")]
 #[test]
 fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothing() {

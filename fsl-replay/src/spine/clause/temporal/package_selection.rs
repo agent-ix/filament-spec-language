@@ -27,7 +27,7 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::implements;
 
 use super::super::model_trace::{
-    behaviour_payload, expansion_stop, recorded_binding_instances, replay_refusal, universes,
+    behaviour_payload, claim_instances, expansion_stop, replay_refusal, universes,
 };
 use super::super::trace_refusal::{PackageClauseSite, TraceSite};
 use super::super::{ClauseDisposition, ClauseRunReport, ClauseRunUsage, TemporalVerdict};
@@ -492,9 +492,9 @@ fn run_model(
         Ok(system) => system,
         Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instances = match recorded_binding_instances(&system, &clause.over().1) {
+    let instances = match claim_instances(&system, &clause.over().1) {
         Ok(instances) => instances,
-        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
+        Err(disposition) => return stopped(*disposition, admitted),
     };
     let Some(instance) = instances
         .as_slice()
