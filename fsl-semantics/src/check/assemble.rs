@@ -5864,8 +5864,7 @@ impl PackageDeclarations {
             &predicates,
             &execution_points,
         );
-        let state_graph_claims =
-            state_graph_claims(unit.state_graph_claims, &resolve, &predicates);
+        let state_graph_claims = state_graph_claims(unit.state_graph_claims, &resolve, &predicates);
         let operation_bodies = operation_bodies(unit.operation_bodies, &resolve, &predicates);
         let protocol_attempts = protocol_attempts(
             &unit.protocols,
