@@ -5,7 +5,8 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::{
-    AbstractionRefusal, CheckCause, PackageDeclarations, SemanticCheckRefusal,
+    AbstractionRefusal, AuthoredBinding, CheckCause, CheckedGraph, ObjectBinding,
+    PackageDeclarations, RustPath, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input_from_sources};
@@ -60,18 +61,16 @@ fn declarations(unit_text: &str) -> PackageDeclarations {
     .expect("S3 declarations are assembled")
 }
 
-fn check(unit_text: &str) -> Result<(), Vec<SemanticCheckRefusal>> {
+fn checked_graph(unit_text: &str) -> Result<CheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut declarations = declarations(unit_text);
     declarations
         .link_dispatch(ModelNormalizationLimits::default())
         .expect("dispatch links");
-    declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &crate::reward_evaluator::ZeroRewardEvaluator,
-        )
-        .map(|_| ())
+    declarations.check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &crate::reward_evaluator::ZeroRewardEvaluator,
+    )
 }
 
 fn unit(binding: &str) -> String {
@@ -84,7 +83,7 @@ fn unit(binding: &str) -> String {
 }
 
 fn assert_rust_spelling_refusal(unit_text: &str, segment: &str, quoted: &str) {
-    let refusals = check(unit_text).expect_err("malformed Rust spelling is refused");
+    let refusals = checked_graph(unit_text).expect_err("malformed Rust spelling is refused");
     let [refusal] = refusals.as_slice() else {
         panic!("one malformed Rust spelling refusal: {refusals:#?}");
     };
@@ -138,6 +137,35 @@ fn abstraction_rust_path_field_and_receiver_spellings_follow_rust_syntax() {
         r#"operation M::Order::pay to "config_store::pay" receiver "store" ();"#,
     ] {
         let unit_text = unit(binding);
-        check(&unit_text).expect("valid Rust spelling is admitted");
+        checked_graph(&unit_text).expect("valid Rust spelling is admitted");
     }
+}
+
+#[trace("FR-304-AC-6", "TC-801")]
+#[test]
+fn public_abstraction_check_refuses_synthetic_bad_spellings_without_a_fake_span() {
+    let graph = checked_graph(&unit(r#"type M::Order to "Order";"#))
+        .expect("the graph with a valid source abstraction checks");
+    let binding = AuthoredBinding::Object {
+        key: filament_checked::key::DeclarationKey {
+            package: "example/shop".to_owned(),
+            node: "Order".to_owned(),
+        },
+        value: ObjectBinding {
+            rust_type: RustPath::new("9lives"),
+            fields: std::collections::BTreeMap::new(),
+        },
+    };
+    let refusals = graph
+        .check_abstraction(&[binding])
+        .expect_err("publicly supplied malformed spelling is refused");
+    let [AbstractionRefusal::InvalidRustSpelling {
+        segment,
+        span: None,
+        ..
+    }] = refusals.as_slice()
+    else {
+        panic!("invalid public spelling without an authored span: {refusals:#?}");
+    };
+    assert_eq!(segment, "9lives");
 }
