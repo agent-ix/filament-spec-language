@@ -217,7 +217,7 @@ pub(super) struct Metadata {
 #[derive(Deserialize)]
 pub(super) struct Package {
     pub(super) name: String,
-    manifest_path: PathBuf,
+    pub(super) manifest_path: PathBuf,
     dependencies: Vec<Dependency>,
     pub(super) targets: Vec<Target>,
 }

@@ -1821,7 +1821,8 @@ fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<(
     }
     if path.starts_with("xtask/tests/fixtures/") {
         add_all_library_tests(recipe, "xtask");
-        return add_xtask_fixture_readers(workspace_root, recipe, path);
+        add_referencing_targets(workspace_root, recipe, path)?;
+        return Ok(());
     }
     if path.starts_with("xtask/tests/") {
         return plan_test_path(workspace_root, path, recipe);
@@ -1872,8 +1873,8 @@ fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<(
 }
 
 /// The checker is a tool outside the `fsl-` crate directories: a changed IT module
-/// runs that module, and any other change (IT root, fixtures, source) runs
-/// every module.
+/// runs that module, a shared test file runs its readers, and any other change
+/// (IT root, source) runs every module.
 #[ix_trace_rs::string_edge]
 fn plan_probability_check(
     workspace_root: &Path,
@@ -1887,6 +1888,9 @@ fn plan_probability_check(
     if module.is_some() {
         return add_changed_module(workspace_root, recipe, "fsl-probability-check", path);
     }
+    if relative.starts_with("tests/fixtures/") || relative.starts_with("tests/support/") {
+        return add_crate_shared_file(workspace_root, recipe, "fsl-probability-check", path);
+    }
     add_all_it_modules(workspace_root, "fsl-probability-check", recipe)
 }
 
@@ -1897,15 +1901,15 @@ fn is_root_shared_test_path(path: &str) -> bool {
     path.starts_with("tests/support/") || path.starts_with("tests/fixtures/")
 }
 
-/// Selects every test of each library or test target that declares the changed
-/// root shared file. An unattributed file fails closed so the recipe cannot
-/// print a partial command set.
+/// Selects the readers of the changed root shared file in every library and
+/// test target. An unattributed file fails closed so the recipe cannot print a
+/// partial command set.
 fn plan_root_shared_test_file(
     workspace_root: &Path,
     path: &str,
     recipe: &mut Recipe,
 ) -> Result<()> {
-    if add_declaring_targets(workspace_root, recipe, path, Reach::DeclaringScope)? {
+    if add_shared_file_readers(workspace_root, recipe, path)? {
         return Ok(());
     }
     Err(Error::MergeGateRecipe(format!(
@@ -1914,50 +1918,35 @@ fn plan_root_shared_test_file(
 }
 
 /// Selects the readers of a crate's `tests/fixtures/**` or `tests/support/**`
-/// file. A module file runs where its targets declare it; data, an `include!`d
-/// file or any other file no target declares as a module runs every
-/// integration module of its crate.
+/// file in every library and test target. A file no target declares, includes
+/// or names runs every library test and integration module of its crate.
 fn add_crate_shared_file(
     workspace_root: &Path,
     recipe: &mut Recipe,
     package: &str,
     path: &str,
 ) -> Result<()> {
-    if add_declaring_targets(workspace_root, recipe, path, Reach::DeclaringScope)? {
+    if add_shared_file_readers(workspace_root, recipe, path)? {
         return Ok(());
     }
     recipe.notes.insert(format!(
-        "no test target declares {path} as a module; running every {package} integration module"
+        "no test target declares, includes or names {path}; running every {package} library test and integration module"
     ));
+    if workspace_targets(workspace_root)?
+        .iter()
+        .any(|target| target.package == package && target.target == TestTarget::Library)
+    {
+        add_all_library_tests(recipe, package);
+    }
     add_all_it_modules(workspace_root, package, recipe)
 }
 
-/// Selects, besides the xtask library tests, every xtask integration target
-/// whose module files name the changed fixture file.
-#[ix_trace_rs::string_edge]
-fn add_xtask_fixture_readers(workspace_root: &Path, recipe: &mut Recipe, path: &str) -> Result<()> {
-    let Some(name) = path.rsplit('/').next().filter(|name| !name.is_empty()) else {
-        return Ok(());
-    };
-    for target in workspace_targets(workspace_root)?.iter() {
-        let (TestTarget::Integration(test), true) = (&target.target, target.package == "xtask")
-        else {
-            continue;
-        };
-        let walk = root_walk(workspace_root, &target.root)?;
-        let mut files = vec![normalize_components(&workspace_root.join(&target.root))];
-        files.extend(walk.files.iter().map(|module| module.path.clone()));
-        for file in files {
-            let source = fs::read_to_string(&file).map_err(|error| {
-                Error::MergeGateRecipe(format!("cannot read {}: {error}", file.display()))
-            })?;
-            if source.contains(name) {
-                add_unfiltered_target(recipe, &target.package, test);
-                break;
-            }
-        }
-    }
-    Ok(())
+/// Selects every reader of a shared file: the scopes that declare it as a
+/// module and the scopes that include or name it. Returns whether any exists.
+fn add_shared_file_readers(workspace_root: &Path, recipe: &mut Recipe, path: &str) -> Result<bool> {
+    let declared = add_declaring_targets(workspace_root, recipe, path, Reach::DeclaringScope)?;
+    let referenced = add_referencing_targets(workspace_root, recipe, path)?;
+    Ok(declared || referenced)
 }
 
 #[implements("NFR-142-AC-11", "NFR-142-AC-12")]
@@ -2215,21 +2204,190 @@ struct ModuleFile {
     name: String,
     /// Every test in the module, including those of its child module files.
     tests: Vec<String>,
+    /// The files this module file itself includes or names.
+    references: References,
 }
 
-fn parse_integration_file(path: &Path) -> Result<syn::File> {
+/// The base an `include!`-family path is resolved against.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum IncludeBase {
+    /// The directory of the file holding the macro call.
+    File,
+    /// The including package's directory, from `env!("CARGO_MANIFEST_DIR")`.
+    Manifest,
+}
+
+/// The path argument of one `include!`, `include_str!` or `include_bytes!`
+/// call: a literal, or a `concat!` of literals, possibly ending in a part that
+/// is not a literal, which makes the path a prefix of the files it can read.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Include {
+    base: IncludeBase,
+    path: String,
+    exact: bool,
+}
+
+/// What one source file can read without declaring it as a module.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct References {
+    includes: Vec<Include>,
+    /// Every file name (a path component holding a `.`) in a string literal,
+    /// so that a test reading a file by path names it.
+    names: BTreeSet<String>,
+}
+
+impl References {
+    /// Whether the file in `directory` of the package in `manifest_dir` holding
+    /// these references can read `changed`.
+    fn read(&self, directory: &Path, manifest_dir: &Path, changed: &Path) -> bool {
+        let named = changed
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| self.names.contains(name));
+        named
+            || self.includes.iter().any(|include| {
+                let (base, relative) = match include.base {
+                    IncludeBase::File => (directory, include.path.as_str()),
+                    IncludeBase::Manifest => (manifest_dir, include.path.trim_start_matches('/')),
+                };
+                let resolved = normalize_components(&base.join(relative));
+                if include.exact {
+                    resolved == changed
+                } else if relative.is_empty() || relative.ends_with('/') {
+                    changed.starts_with(&resolved)
+                } else {
+                    changed
+                        .to_string_lossy()
+                        .starts_with(&*resolved.to_string_lossy())
+                }
+            })
+    }
+}
+
+/// The string value of a literal token, or `None` for any other token.
+fn string_literal(token: &proc_macro2::TokenTree) -> Option<String> {
+    let proc_macro2::TokenTree::Literal(literal) = token else {
+        return None;
+    };
+    match syn::Lit::new(literal.clone()) {
+        syn::Lit::Str(value) => Some(value.value()),
+        _ => None,
+    }
+}
+
+/// Whether `tokens` start with `name!` followed by a group, returning the group.
+fn macro_call<'a>(
+    tokens: &'a [proc_macro2::TokenTree],
+    name: &str,
+) -> Option<&'a proc_macro2::Group> {
+    match tokens {
+        [proc_macro2::TokenTree::Ident(ident), proc_macro2::TokenTree::Punct(bang), proc_macro2::TokenTree::Group(group), ..]
+            if *ident == name && bang.as_char() == '!' =>
+        {
+            Some(group)
+        }
+        _ => None,
+    }
+}
+
+/// The path argument of an `include!`-family call, given its argument tokens.
+#[ix_trace_rs::string_edge]
+fn include_argument(arguments: &[proc_macro2::TokenTree]) -> Option<Include> {
+    if let [literal] = arguments {
+        return string_literal(literal).map(|path| Include {
+            base: IncludeBase::File,
+            path,
+            exact: true,
+        });
+    }
+    let parts = macro_call(arguments, "concat")?
+        .stream()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut include = Include {
+        base: IncludeBase::File,
+        path: String::new(),
+        exact: true,
+    };
+    for (index, part) in parts
+        .split(
+            |token| matches!(token, proc_macro2::TokenTree::Punct(comma) if comma.as_char() == ','),
+        )
+        .filter(|part| !part.is_empty())
+        .enumerate()
+    {
+        let manifest = macro_call(part, "env").is_some_and(|group| {
+            group
+                .stream()
+                .into_iter()
+                .next()
+                .and_then(|token| string_literal(&token))
+                .is_some_and(|name| name == "CARGO_MANIFEST_DIR")
+        });
+        match part {
+            [literal] if string_literal(literal).is_some() => {
+                include
+                    .path
+                    .push_str(&string_literal(literal).unwrap_or_default());
+            }
+            _ if manifest && index == 0 => include.base = IncludeBase::Manifest,
+            _ => {
+                include.exact = false;
+                break;
+            }
+        }
+    }
+    Some(include)
+}
+
+/// Collects the includes and named files of `stream`, at any macro depth.
+#[ix_trace_rs::string_edge]
+fn collect_references(stream: proc_macro2::TokenStream, references: &mut References) {
+    let tokens = stream.into_iter().collect::<Vec<_>>();
+    for (index, token) in tokens.iter().enumerate() {
+        if let Some(value) = string_literal(token) {
+            references.names.extend(
+                value
+                    .split(['/', '\\'])
+                    .filter(|part| part.contains('.') && !matches!(*part, "." | ".."))
+                    .map(str::to_owned),
+            );
+        }
+        if let proc_macro2::TokenTree::Group(group) = token {
+            collect_references(group.stream(), references);
+        }
+        for name in ["include", "include_str", "include_bytes"] {
+            if let Some(group) = macro_call(&tokens[index..], name) {
+                let arguments = group.stream().into_iter().collect::<Vec<_>>();
+                if let Some(include) = include_argument(&arguments) {
+                    references.includes.push(include);
+                }
+            }
+        }
+    }
+}
+
+/// The parsed file at `path` and what it includes or names.
+fn parse_integration_file(path: &Path) -> Result<(syn::File, References)> {
     let source = fs::read_to_string(path).map_err(|error| {
         Error::MergeGateRecipe(format!(
             "cannot read integration test file {}: {error}",
             path.display()
         ))
     })?;
-    syn::parse_file(&source).map_err(|error| {
+    let unparsed = |error: &dyn std::fmt::Display| {
         Error::MergeGateRecipe(format!(
             "cannot parse integration test file {}: {error}",
             path.display()
         ))
-    })
+    };
+    let syntax = syn::parse_file(&source).map_err(|error| unparsed(&error))?;
+    let stream = source
+        .parse::<proc_macro2::TokenStream>()
+        .map_err(|error| unparsed(&error))?;
+    let mut references = References::default();
+    collect_references(stream, &mut references);
+    Ok((syntax, references))
 }
 
 /// `path` with its `.` and `..` components resolved by name, so that a
@@ -2254,6 +2412,8 @@ struct RootWalk {
     files: Arc<[ModuleFile]>,
     /// Every test of the target, wherever it is declared.
     tests: Vec<String>,
+    /// The files the root file itself includes or names.
+    references: References,
 }
 
 /// One root's cache slot: empty until a walk of that root succeeds.
@@ -2286,13 +2446,14 @@ fn root_walk(workspace_root: &Path, root: &str) -> Result<Arc<RootWalk>> {
     if let Some(files) = cached.as_ref() {
         return Ok(Arc::clone(files));
     }
-    let syntax = parse_integration_file(&path)?;
+    let (syntax, references) = parse_integration_file(&path)?;
     let directory = path.parent().unwrap_or(workspace_root);
     let mut walk = ModuleWalk::default();
     let tests = walk.items(&syntax.items, directory, directory)?;
     let root_walk = Arc::new(RootWalk {
         files: walk.files.into(),
         tests,
+        references,
     });
     *cached = Some(Arc::clone(&root_walk));
     Ok(root_walk)
@@ -2305,6 +2466,8 @@ struct TargetRoot {
     package: String,
     target: TestTarget,
     root: String,
+    /// The package directory, relative to the workspace root.
+    manifest_dir: String,
 }
 
 /// The test targets of each workspace this process has planned for, keyed by
@@ -2361,10 +2524,23 @@ fn target_roots(metadata: &driver::Metadata) -> Result<Vec<TargetRoot>> {
                         workspace_root.display()
                     ))
                 })?;
+            let manifest_dir = package
+                .manifest_path
+                .parent()
+                .and_then(|directory| directory.strip_prefix(workspace_root).ok())
+                .and_then(Path::to_str)
+                .ok_or_else(|| {
+                    Error::MergeGateRecipe(format!(
+                        "package {} is outside workspace root {}",
+                        package.name,
+                        workspace_root.display()
+                    ))
+                })?;
             targets.push(TargetRoot {
                 package: package.name.clone(),
                 target: kind,
                 root: root.to_owned(),
+                manifest_dir: manifest_dir.to_owned(),
             });
         }
     }
@@ -2430,7 +2606,7 @@ impl ModuleWalk {
             }
         };
         let file = normalize_components(&file);
-        let syntax = parse_integration_file(&file)?;
+        let (syntax, references) = parse_integration_file(&file)?;
         let directory = file.parent().map(Path::to_path_buf).unwrap_or_default();
         let children = if owns_directory {
             directory.clone()
@@ -2442,6 +2618,7 @@ impl ModuleWalk {
             path: file,
             name: self.modules.join("::"),
             tests: tests.clone(),
+            references,
         });
         Ok(tests)
     }
@@ -2554,6 +2731,57 @@ fn add_declaring_targets(
         }
     }
     Ok(declared)
+}
+
+/// Selects the tests that can read `path` without declaring it as a module: in
+/// every library and test target, each file that includes it by an
+/// `include!`-family literal or names it in a string literal. A library reader
+/// runs every library test; a test reader runs its top-level module, or every
+/// test of the target when its root, or a top-level module with no test, holds
+/// the reference. Returns whether any target reads it.
+fn add_referencing_targets(workspace_root: &Path, recipe: &mut Recipe, path: &str) -> Result<bool> {
+    let changed = normalize_components(&workspace_root.join(path));
+    let mut referenced = false;
+    for target in workspace_targets(workspace_root)?.iter() {
+        let walk = root_walk(workspace_root, &target.root)?;
+        let manifest_dir = normalize_components(&workspace_root.join(&target.manifest_dir));
+        let root_file = normalize_components(&workspace_root.join(&target.root));
+        let mut scopes = BTreeSet::new();
+        if walk.references.read(
+            root_file.parent().unwrap_or(workspace_root),
+            &manifest_dir,
+            &changed,
+        ) {
+            scopes.insert(None);
+        }
+        for module in walk.files.iter() {
+            let directory = module.path.parent().unwrap_or(workspace_root);
+            if module.references.read(directory, &manifest_dir, &changed) {
+                let top_level = module.name.split("::").next().unwrap_or_default();
+                let tested = walk
+                    .files
+                    .iter()
+                    .any(|file| file.name == top_level && !file.tests.is_empty());
+                scopes.insert(tested.then(|| top_level.to_owned()));
+            }
+        }
+        if scopes.is_empty() {
+            continue;
+        }
+        referenced = true;
+        let TestTarget::Integration(test) = &target.target else {
+            add_all_library_tests(recipe, &target.package);
+            continue;
+        };
+        if scopes.contains(&None) {
+            add_whole_target(workspace_root, recipe, &target.package, test, &target.root)?;
+            continue;
+        }
+        for scope in scopes.into_iter().flatten() {
+            add_integration_target(recipe, &target.package, test, scope);
+        }
+    }
+    Ok(referenced)
 }
 
 /// Selects every test of the target rooted at `root`: one filter per top-level
@@ -3836,6 +4064,15 @@ mod tests {
         }
     }
 
+    /// The package directory of a fixture target rooted at `root`.
+    fn fixture_manifest_dir(root: &str) -> String {
+        ["/src/", "/tests/"]
+            .into_iter()
+            .find_map(|marker| root.split_once(marker).map(|(directory, _)| directory))
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     /// Records `targets` as the test targets of the fixture workspace `root`,
     /// unless they are already recorded.
     fn seed_targets(root: &Path, targets: Vec<TargetRoot>) {
@@ -3868,6 +4105,7 @@ mod tests {
                     targets.push(TargetRoot {
                         package: package.clone(),
                         target: TestTarget::Integration(target),
+                        manifest_dir: fixture_manifest_dir(&test_root),
                         root: test_root,
                     });
                 }
@@ -3881,6 +4119,7 @@ mod tests {
                 targets.push(TargetRoot {
                     package,
                     target: TestTarget::Library,
+                    manifest_dir: fixture_manifest_dir(&library),
                     root: library,
                 });
             }
@@ -4530,6 +4769,7 @@ mod tests {
             package: package.to_owned(),
             target,
             root: root.to_owned(),
+            manifest_dir: fixture_manifest_dir(root),
         };
         let integration = |name: &str| TestTarget::Integration(name.to_owned());
         seed_targets(
@@ -4596,6 +4836,7 @@ mod tests {
             package: package.to_owned(),
             target,
             root: root.to_owned(),
+            manifest_dir: fixture_manifest_dir(root),
         };
         assert_eq!(
             roots,
@@ -4655,6 +4896,7 @@ mod tests {
             package: "xtask".to_owned(),
             target: TestTarget::Integration(name.to_owned()),
             root: root.to_owned(),
+            manifest_dir: "xtask".to_owned(),
         };
         seed_targets(
             workspace.path(),
@@ -4671,7 +4913,7 @@ mod tests {
             )),
             [
                 "cargo test --locked -p xtask --lib",
-                "cargo test --locked -p xtask --test reads",
+                "cargo test --locked -p xtask --test reads -- cases",
             ]
         );
         assert_eq!(
@@ -4700,50 +4942,94 @@ mod tests {
                 ),
             ],
         );
-        for path in [
-            "fsl-x/tests/fixtures/model.json",
-            "fsl-x/tests/fixtures/attempt.rs",
-        ] {
-            let recipe = plan(workspace.path(), &[path]);
+        let data = plan(workspace.path(), &["fsl-x/tests/fixtures/model.json"]);
+        assert_eq!(
+            displays(&data),
+            [
+                "cargo test --locked -p fsl-x --lib",
+                "cargo test --locked -p fsl-x --test it -- alpha",
+                "cargo test --locked -p fsl-x --test it -- beta",
+            ]
+        );
+        assert!(
+            data.notes
+                .iter()
+                .any(|note| note.contains("fsl-x/tests/fixtures/model.json")),
+            "{:?}",
+            data.notes
+        );
 
-            assert_eq!(
-                displays(&recipe),
-                [
-                    "cargo test --locked -p fsl-x --test it -- alpha",
-                    "cargo test --locked -p fsl-x --test it -- beta",
-                ],
-                "{path}"
-            );
-            assert!(
-                recipe.notes.iter().any(|note| note.contains(path)),
-                "{path}: {:?}",
-                recipe.notes
-            );
-        }
+        // The library's tests include this one.
+        let included = plan(workspace.path(), &["fsl-x/tests/fixtures/attempt.rs"]);
+        assert_eq!(displays(&included), ["cargo test --locked -p fsl-x --lib"]);
+        assert!(included.notes.is_empty(), "{:?}", included.notes);
     }
 
     #[test]
-    fn live_crate_data_and_include_fixtures_get_a_recipe() {
-        let rover = plan(
-            workspace_root(),
-            &["fsl-analyze/tests/fixtures/rover/rover.semantic-ir.json"],
-        );
-        let runs = integration_runs(&rover, "fsl-analyze");
-        for expected in [pair("it", "analysis_view"), pair("it", "analyze_cli")] {
-            assert!(runs.contains(&expected), "{expected:?}");
+    fn live_included_and_named_fixtures_select_their_readers() {
+        let library = |package: &str| format!("cargo test --locked -p {package} --lib");
+        let module = |package: &str, target: &str, module: &str| {
+            format!("cargo test --locked -p {package} --test {target} -- {module}")
+        };
+        for (path, readers) in [
+            (
+                "fsl-analyze/tests/fixtures/rover/rover.semantic-ir.json",
+                vec![module(
+                    "fsl-analyze",
+                    "it_probabilistic",
+                    "bounded_successors",
+                )],
+            ),
+            (
+                "fsl-semantics/tests/fixtures/protocol_obligations.rs",
+                vec![library("fsl-semantics")],
+            ),
+            (
+                "fsl-semantics/tests/fixtures/protocol_attempt.rs",
+                vec![
+                    library("fsl-semantics"),
+                    module("filament-spec-language", "it", "formatter_identity"),
+                ],
+            ),
+            (
+                "fsl-semantics/tests/fixtures/orders_model.rs",
+                vec![library("fsl-package")],
+            ),
+            (
+                "fsl-command/tests/fixtures/monitor-golden/FR-644-AC-2.jsonl",
+                vec![
+                    library("fsl-command"),
+                    module("fsl-command", "it", "wire_schema"),
+                ],
+            ),
+            (
+                "fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json",
+                vec![module("fsl-analyze", "it", "package_recommendation_bridge")],
+            ),
+            (
+                "tools/fsl-probability-check/tests/fixtures/link.native",
+                vec![
+                    library("fsl-analyze"),
+                    module("fsl-replay", "it", "probability_certificate"),
+                    module(
+                        "fsl-analyze",
+                        "it_probabilistic",
+                        "package_probabilistic_parity",
+                    ),
+                ],
+            ),
+        ] {
+            let recipe = plan(workspace_root(), &[path]);
+            let selected = displays(&recipe);
+            for reader in readers {
+                assert!(
+                    selected.contains(&reader),
+                    "{path} is read by `{reader}`:\n{}",
+                    selected.join("\n")
+                );
+            }
+            assert!(recipe.notes.is_empty(), "{path}: {:?}", recipe.notes);
         }
-        let attempt = plan(
-            workspace_root(),
-            &["fsl-semantics/tests/fixtures/protocol_attempt.rs"],
-        );
-        assert!(
-            attempt
-                .selectors
-                .iter()
-                .any(|selector| selector.package == "fsl-semantics"),
-            "{}",
-            displays(&attempt).join("\n")
-        );
     }
 
     #[test]

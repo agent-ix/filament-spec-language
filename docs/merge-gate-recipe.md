@@ -139,20 +139,34 @@ consumer filter selects every target containing a matching test. The command
 fails, and prints no recipe, when no target declares a changed module file or a
 filter matches no test.
 
-A file under a crate's `tests/fixtures/` or `tests/support/` runs where its
-targets declare it as a module. Because its items are used beside it, it runs
-the whole top-level module that declares it, or every test of the target when
-the target root, or a top-level module with no test, declares it. A crate file no target declares as a module
-(data a test reads, or a file only `include!`d) runs every integration module
-of its crate, with a note; readers outside the crate are not inferred.
+A shared test file is a file under a crate's, the workspace root's, or
+`tools/fsl-probability-check`'s `tests/fixtures/` or `tests/support/`. Its
+readers, in every library and test target, are:
 
-A file under the workspace root's `tests/support/` or `tests/fixtures/` runs
-the same declaring-target selection, in any package. A root file no target
-declares (data a test reads, a file only `include!`d, or a deleted file) fails
-closed: the command prints no recipe.
+- each target that declares it as a module. Because its items are used beside
+  it, the recipe runs the whole top-level module that declares it, or every
+  test of the target when the target root, or a top-level module with no test,
+  declares it;
+- each file that reads it through `include!`, `include_str!` or
+  `include_bytes!`. The path is resolved from a literal, or from a `concat!` of
+  literals that may start with `env!("CARGO_MANIFEST_DIR")`. A `concat!` that
+  ends in a part that is not a literal reads every file under its literal
+  prefix;
+- each file with a string literal that names the file (the last path
+  component, for example `link.native`), so that a test reading it by path is
+  found.
 
-A file under `xtask/tests/fixtures/` runs all xtask library tests and every
-xtask integration target whose module files name the fixture's file name.
+A library reader runs every test of that library. A test reader runs its
+top-level module, or every test of the target when the target root, or a
+top-level module with no test, holds the reference. A reader that builds the
+file name at run time without naming it is not found.
+
+A crate's shared file with no reader runs every library test and integration
+module of its crate, with a note. A root shared file with no reader (or a
+deleted one) fails closed: the command prints no recipe.
+
+A file under `xtask/tests/fixtures/` runs all xtask library tests and its
+readers.
 
 | Changed paths | Local controls | Consumer controls |
 | --- | --- | --- |
@@ -169,7 +183,7 @@ xtask integration target whose module files name the fixture's file name.
 | `fsl-analyze/src/analyze/exact.rs`, `exact/**` | Touched library module | `fsl-analyze` filters `probabilistic` and `timed_`; every `fsl-probability-check` IT module |
 | `fsl-analyze/src/exact_probabilistic*` | Touched library module | `fsl-analyze` filters `probabilistic` and `timed_`; every `fsl-probability-check` IT module |
 | `fsl-semantics/src/check/probabilistic*`, `check/mod.rs` | Touched library module | `fsl-analyze` filters `timed_`, `timed_within_200`, `timed_within_201`; every `fsl-probability-check` IT module |
-| `tools/fsl-probability-check/**` | None | `tests/it/<module>.rs` runs that module; the IT root, fixtures and source run every module |
+| `tools/fsl-probability-check/**` | None | `tests/it/<module>.rs` runs that module; fixtures and support files run their readers; the IT root and source run every module |
 | `fsl-analyze/src/zone_check/**` | Touched library module | `fsl-analyze` filter `timed_`, plus the focused `timed_within_200` and `timed_within_201` regressions |
 | `fsl-analyze/src/analyze/request.rs`, `fsl-analyze/src/analyze.rs` | Touched library module | The four analyze IT engine filters plus the source/package parity modules `analyze_package_selection`, `analyze_request_wire`, `analyze_package_provider`, `analyze_composition_cli` |
 | `fsl-analyze/src/analyze/document.rs`, `fsl-analyze/src/analyze/document/**` | Touched library module | As `request.rs` |
@@ -187,9 +201,9 @@ xtask integration target whose module files name the fixture's file name.
 | `Cargo.toml`, `Cargo.lock` | Workspace check | All named low-level consumers and emitter controls, plus the TC-736 replay control |
 | `spec/**` only | No Cargo commands | None |
 | Crate `lib.rs`, `main.rs`, or root `mod.rs` | Named top-level library modules | Crate-specific consumer routes |
-| `<crate>/tests/fixtures/**`, `<crate>/tests/support/**` | Declaring modules or targets; with a note, all integration-test modules in the crate when no target declares the file as a module | Declaring modules or targets in other packages |
-| Root `tests/fixtures/**`, `tests/support/**` | Declaring modules or targets in any package; no recipe when no target declares the file | — |
-| `xtask/tests/fixtures/**` | All xtask library tests | Each xtask integration target that names the fixture file |
+| `<crate>/tests/fixtures/**`, `<crate>/tests/support/**` | Readers in the crate; with a note, all library tests and integration-test modules of the crate when the file has no reader | Readers in other packages |
+| Root `tests/fixtures/**`, `tests/support/**` | Readers in any package; no recipe when the file has no reader | — |
+| `xtask/tests/fixtures/**` | All xtask library tests | Readers in any package |
 | `README.md`, `docs/**`, `Makefile`, `.github/**` | Note only; workspace check if combined with code | — |
 | Other crate source or integration modules | Touched library or integration module | No inferred consumers |
 
