@@ -94,8 +94,8 @@ benchmark time.
 `make bench-package` runs the separately selectable `package/emit`,
 `package/read` and `replay/request` groups at 1, 10 and 100 timed models.
 `package/emit` also runs at 250, 500 and 1,000 timed models for the QSL-1929
-scaling measurement. The fixture's source-token ceiling scales with M so the
-1,000-model input remains a checked workload. Each model has one object
+scaling measurement. The fixture's source-token and source-node ceilings scale
+with M so the 1,000-model input remains a checked workload. Each model has one object
 type with one clock and one integer value, one operation, one pre/post timed
 transition and one temporal claim. `src/package.rs` prepares the models and
 checked package before timing; the emit row calls the package emitter and the

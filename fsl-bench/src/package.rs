@@ -36,7 +36,8 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     let mut limits = fsl_replay::spine::SpineLimits::default();
     limits.source = limits
         .source
-        .with_tokens(count.saturating_mul(200).max(limits.source.tokens));
+        .with_tokens(count.saturating_mul(200).max(limits.source.tokens))
+        .with_nodes(count.saturating_mul(100).max(limits.source.nodes));
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
             source: &identity,
