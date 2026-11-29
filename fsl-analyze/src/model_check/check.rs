@@ -4079,8 +4079,14 @@ where
                 )
                 .into());
             }
-            Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
-                return Err(fault("a-model-expansion-has-no-protocol-finding").into());
+            Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
+                let site = Self::site(&self.nodes[at], UndefinedLocus::Protocol(node), None);
+                return Err(Finish::violated(
+                    CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
+                    at,
+                    self.binding_of(0),
+                )
+                .into());
             }
             Some(GuardStop::Refused) => {
                 return Err(Finish::Undecided(UndecidedCause::UndecidedSuccessor).into());

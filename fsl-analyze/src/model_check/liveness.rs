@@ -2960,8 +2960,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                             },
                         ));
                     }
-                    Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
-                        return Err(fault("a-model-expansion-has-no-protocol-finding"));
+                    Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
+                        let site = self.site(&state.state, UndefinedLocus::Protocol(node), None)?;
+                        return violated(CounterexampleKind::UndefinedEvaluation(
+                            UndefinedEvaluation { site, cause },
+                        ));
                     }
                     Some(GuardStop::Refused) => refused = true,
                     None => {}
@@ -3198,8 +3201,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         contract.guard_of.clone(),
                         contract.cause.clone(),
                     )),
-                    Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
-                        return Err(fault("a-model-expansion-has-no-protocol-finding"));
+                    Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
+                        Some((UndefinedLocus::Protocol(node.clone()), None, cause.clone()))
                     }
                     Some(GuardStop::Refused) | None => None,
                 }
