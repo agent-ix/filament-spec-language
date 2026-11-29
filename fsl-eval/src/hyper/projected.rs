@@ -49,7 +49,7 @@ use crate::hyper::product::{
     ComponentStep, Halt, HyperFinding, HyperKey, HyperState, HyperTransition, Property,
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
-use crate::simulation::model::{ModelSimState, ModelSystem};
+use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
 use crate::simulation::{Expansion, ExpansionStop, TransitionSystem};
 
 /// What [`ProjectedProduct::new`] reads.
@@ -89,6 +89,23 @@ pub struct ProjectedProduct<'r, 's> {
 }
 
 impl<'r, 's> ProjectedProduct<'r, 's> {
+    /// Compact reconstruction metadata for an admitted product state.
+    pub fn reconstruction_data(
+        &self,
+        state: &HyperState,
+    ) -> Result<super::HyperReconstruction, quire_canonical::Error> {
+        super::HyperReconstruction::capture(&self.joint.systems, state)
+    }
+
+    /// Restore an admitted product state without evaluating model successors
+    /// or matching seams again.
+    pub fn restore_reconstruction(
+        &self,
+        reconstruction: &super::HyperReconstruction,
+    ) -> Result<HyperState, ModelRestoreError> {
+        reconstruction.restore(&self.joint.systems)
+    }
+
     /// Translate the body to its safety automaton and bind the product to its
     /// inputs. The initial states are read by [`Self::start`].
     ///

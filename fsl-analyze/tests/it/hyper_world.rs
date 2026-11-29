@@ -31,8 +31,8 @@ use fsl_analyze::model_check::{
 use fsl_eval::fairness::{analyze, EdgeLabel, Graph, Identity, Outcome as FairnessOutcome, Vertex};
 use fsl_eval::hyper::{
     BodySense, CheckedHyperLetters, CheckedStepMatch, HyperFinding, HyperInputs, HyperLetters,
-    HyperProduct, HyperState, HyperTransition, MatchIncomplete, MatchReading, ParameterBinding,
-    Property, StepLabel, StepMatch, WitnessInputs, WitnessProduct,
+    HyperProduct, HyperReconstruction, HyperState, HyperTransition, MatchIncomplete, MatchReading,
+    ParameterBinding, Property, StepLabel, StepMatch, WitnessInputs, WitnessProduct,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -1172,7 +1172,7 @@ pub(crate) const STARTS: [(i64, i64); 2] = [(0, 0), (1, 0)];
 /// the retained graph itself: the graph, and the automaton's acceptance sets
 /// as the states of the graph each holds.
 pub(crate) struct Explored {
-    pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding>,
+    pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding, HyperReconstruction>,
     pub(crate) accepting: Vec<Vec<usize>>,
     pub(crate) states: Vec<HyperState>,
 }
@@ -1328,7 +1328,7 @@ impl World {
 /// The witness-set product of `world`'s HP-3 clause explored in full: the
 /// graph, and the number of states the safety automaton reached.
 pub(crate) struct WitnessExplored {
-    pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding>,
+    pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding, HyperReconstruction>,
     pub(crate) automaton_states: usize,
     pub(crate) states: Vec<HyperState>,
 }

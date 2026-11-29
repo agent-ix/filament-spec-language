@@ -9,7 +9,9 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
+use fsl_eval::simulation::protocol::ProtocolSystem;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     EncodingRefusal, ExpansionStop, Limit, Limits, Outcome, Permutation, Stats, SymmetryGroup,
@@ -65,6 +67,66 @@ impl ProductStateId {
     }
 }
 
+/// A transition system that can retain compact data and restore a state
+/// without re-expanding it.
+pub trait RetainedTransitionSystem: TransitionSystem {
+    /// Per-state reconstruction data retained after the live payload drops.
+    type Reconstruction: Clone + std::fmt::Debug;
+
+    /// Capture reconstruction data while the state is live.
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error>;
+
+    /// Rebuild a state from its captured data without calling `successors`.
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError>;
+}
+
+impl RetainedTransitionSystem for ModelSystem<'_> {
+    type Reconstruction = Vec<u8>;
+
+    fn reconstruction(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        encode(&self.key(state), IdentityLimits::default())
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+    }
+}
+
+impl<M> RetainedTransitionSystem for ProtocolSystem<'_, M>
+where
+    M: fsl_eval::simulation::protocol::MemoryModel,
+{
+    type Reconstruction = fsl_eval::simulation::protocol::ProtocolStateReconstruction<M::Component>;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        ProtocolSystem::reconstruction(self, state)
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.restore_reconstruction(reconstruction)
+            .map_err(StateRebuildError::Restore)
+    }
+}
+
 /// `runtime_invariant`/`established-invariant-broken`: a system asked to
 /// canonicalise under a group it does not offer symmetry for.
 const NOT_OFFERED: CatalogCode =
@@ -86,7 +148,7 @@ pub struct RetainedEdge<T> {
 
 /// A discovered state with its canonical identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RetainedState<S, F> {
+pub struct RetainedState<S, F, R> {
     /// Live payload while the node waits for expansion.
     pub state: Option<S>,
     /// Full RFC 8785 bytes used for coalescing, not merely a digest.
@@ -99,22 +161,22 @@ pub struct RetainedState<S, F> {
     pub expanded: bool,
     /// First-discovery edge, absent for initial states.
     pub parent: Option<usize>,
+    /// Compact system-owned data for callback-free state reconstruction.
+    pub reconstruction: R,
 }
 
 /// An immutable retained graph, possibly partial when exploration stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RetainedGraph<S, T, F> {
-    pub(super) states: Vec<RetainedState<S, F>>,
+pub struct RetainedGraph<S, T, F, R> {
+    pub(super) states: Vec<RetainedState<S, F, R>>,
     pub(super) edges: Vec<RetainedEdge<T>>,
     pub(super) outgoing: Vec<Vec<usize>>,
     initial: Vec<ProductStateId>,
-    group: SymmetryGroup,
-    identity: IdentityLimits,
 }
 
-impl<S, T, F> RetainedGraph<S, T, F> {
+impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// States in canonical breadth-first discovery order.
-    pub fn states(&self) -> &[RetainedState<S, F>] {
+    pub fn states(&self) -> &[RetainedState<S, F, R>] {
         &self.states
     }
     /// Edges in exploration order, including repeated edges.
@@ -126,7 +188,7 @@ impl<S, T, F> RetainedGraph<S, T, F> {
         &self.initial
     }
     /// Look up a handle; a handle from another graph may be out of range.
-    pub fn state(&self, id: ProductStateId) -> Option<&RetainedState<S, F>> {
+    pub fn state(&self, id: ProductStateId) -> Option<&RetainedState<S, F, R>> {
         self.states.get(id.0)
     }
     /// Retained outgoing edges of a handle, in canonical successor order.
@@ -138,18 +200,17 @@ impl<S, T, F> RetainedGraph<S, T, F> {
             .filter_map(|index| self.edges.get(*index))
     }
 
-    /// Rebuild a node's model state from its first-parent path.
-    #[implements("FR-126-AC-27")]
+    /// Rebuild a node's model state without repeating its expansion.
+    #[implements("FR-126-AC-32")]
     pub fn state_at<System>(
         &self,
         system: &System,
         id: ProductStateId,
     ) -> Result<S, StateRebuildError>
     where
-        System: TransitionSystem<State = S, TransitionId = T, Finding = F>,
-        System::InitialError: Into<ProtocolRefusal>,
+        System:
+            RetainedTransitionSystem<State = S, TransitionId = T, Finding = F, Reconstruction = R>,
         S: Clone,
-        T: Clone + Eq,
     {
         let Some(node) = self.states.get(id.0) else {
             return Err(StateRebuildError::UnknownState);
@@ -157,55 +218,13 @@ impl<S, T, F> RetainedGraph<S, T, F> {
         if let Some(state) = &node.state {
             return Ok(state.clone());
         }
-        let mut path = Vec::new();
-        let mut root = id;
-        while let Some(edge_index) = self.states[root.0].parent {
-            let edge = self
-                .edges
-                .get(edge_index)
-                .ok_or(StateRebuildError::MissingParentEdge)?;
-            root = edge.source;
-            path.push(edge_index);
-        }
-        let root_key = &self.states[root.0].key;
-        let mut state = None;
-        for initial in system.initial_iter() {
-            let initial = initial.map_err(|error| StateRebuildError::Initial(error.into()))?;
-            let (initial, _) = canonical(system, &self.group, initial)
-                .map_err(StateRebuildError::Canonicalization)?;
-            if encode(&system.key(&initial), self.identity)? == *root_key {
-                state = Some(initial);
-                break;
-            }
-        }
-        let mut state = state.ok_or(StateRebuildError::MissingRoot)?;
-        for edge_index in path.into_iter().rev() {
-            let edge = &self.edges[edge_index];
-            let expansion = system
-                .successors(&state)
-                .map_err(StateRebuildError::Expansion)?;
-            let target_key = &self.states[edge.target.0].key;
-            let mut replayed = None;
-            for (transition, successor) in expansion.successors {
-                if transition != edge.transition {
-                    continue;
-                }
-                let (successor, _) = canonical(system, &self.group, successor)
-                    .map_err(StateRebuildError::Canonicalization)?;
-                let successor_key = encode(&system.key(&successor), self.identity)?;
-                if successor_key == *target_key {
-                    replayed = Some(successor);
-                    break;
-                }
-            }
-            state = replayed.ok_or(StateRebuildError::MissingTransition)?;
-        }
-        Ok(state)
+        system.restore(&node.reconstruction)
     }
 
     fn insert(
         &mut self,
         state: S,
+        reconstruction: R,
         key: Vec<u8>,
         depth: usize,
         parent: Option<usize>,
@@ -218,6 +237,7 @@ impl<S, T, F> RetainedGraph<S, T, F> {
             findings: Vec::new(),
             expanded: false,
             parent,
+            reconstruction,
         });
         self.outgoing.push(Vec::new());
         id
@@ -250,6 +270,9 @@ pub enum StateRebuildError {
     /// The requested handle is outside the graph.
     #[error("the retained graph has no such state")]
     UnknownState,
+    /// The system could not rebuild a state from its retained metadata.
+    #[error("restoring a retained state failed: {0}")]
+    Restore(String),
     /// Recreating an initial state failed.
     #[error("recreating a retained root failed: {0}")]
     Initial(ProtocolRefusal),
@@ -282,11 +305,12 @@ impl StateRebuildError {
             }
             Self::Expansion(stop) => ModelCheckRefusal::StateUnobservable(stop),
             Self::UnknownState
+            | Self::Restore(_)
             | Self::Canonicalization(_)
             | Self::MissingRoot
             | Self::MissingParentEdge
             | Self::MissingTransition => {
-                super::check::fault("a-retained-state-replays-from-its-first-parent")
+                super::check::fault("a-retained-state-restores-from-its-captured-metadata")
             }
         }
     }
@@ -294,18 +318,20 @@ impl StateRebuildError {
 
 /// FR-101 exploration outcome together with the graph it actually retained.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GraphExploration<S, T, F> {
+pub struct GraphExploration<S, T, F, R> {
     /// Retained states and edges; incomplete runs keep their explored prefix.
-    pub graph: RetainedGraph<S, T, F>,
+    pub graph: RetainedGraph<S, T, F, R>,
     /// Exploration status, not a temporal verdict or certificate.
     pub outcome: Outcome,
 }
 
-type RetainResult<S> = Result<
+#[allow(type_alias_bounds)]
+type RetainResult<S: RetainedTransitionSystem> = Result<
     GraphExploration<
         <S as TransitionSystem>::State,
         <S as TransitionSystem>::TransitionId,
         <S as TransitionSystem>::Finding,
+        <S as RetainedTransitionSystem>::Reconstruction,
     >,
     RetainError,
 >;
@@ -386,7 +412,7 @@ fn encode(
 /// # Errors
 /// The original construction refusal, or the encoder's typed error when a
 /// state or transition identity cannot be encoded within `identity` limits.
-pub fn retain<S: TransitionSystem>(
+pub fn retain<S: RetainedTransitionSystem>(
     system: &S,
     limits: Limits,
     identity: IdentityLimits,
@@ -437,7 +463,7 @@ fn canonical<S: TransitionSystem>(
 ///
 /// # Errors
 /// As [`retain`].
-pub fn retain_reduced<S: TransitionSystem>(
+pub fn retain_reduced<S: RetainedTransitionSystem>(
     system: &S,
     group: &SymmetryGroup,
     ample: Option<&dyn Ample<S>>,
@@ -469,7 +495,7 @@ where
 ///
 /// # Errors
 /// As [`retain`].
-pub(super) fn retain_reduced_admitting<S: TransitionSystem>(
+pub(super) fn retain_reduced_admitting<S: RetainedTransitionSystem>(
     system: &S,
     group: &SymmetryGroup,
     ample: Option<&dyn Ample<S>>,
@@ -493,6 +519,7 @@ where
 /// `retain_reduced` with an internal canonical-key provider. The bytes it
 /// returns must be the exact FR-101 encoding of the system's typed key.
 #[implements("FR-126-AC-26")]
+#[implements("FR-126-AC-32")]
 pub(super) fn retain_reduced_with_key<S, Prefetch, Poll, Key, Admit>(
     system: &S,
     group: &SymmetryGroup,
@@ -502,7 +529,7 @@ pub(super) fn retain_reduced_with_key<S, Prefetch, Poll, Key, Admit>(
     hooks: RetainHooks<S, Prefetch, Poll, Key, Admit>,
 ) -> RetainResult<S>
 where
-    S: TransitionSystem,
+    S: RetainedTransitionSystem,
     S::State: Clone,
     Prefetch: for<'a, 'b> FnMut(&'a S, &'b [S::State], usize),
     Poll: FnMut() -> bool,
@@ -526,8 +553,6 @@ where
         edges: Vec::new(),
         outgoing: Vec::new(),
         initial: Vec::new(),
-        group: group.clone(),
-        identity,
     };
     let mut initial = Vec::new();
     for state in system.initial_iter() {
@@ -562,7 +587,8 @@ where
             };
             return Ok(GraphExploration { graph, outcome });
         }
-        let id = graph.insert(state, key.clone(), 0, None);
+        let reconstruction = system.reconstruction(&state)?;
+        let id = graph.insert(state, reconstruction, key.clone(), 0, None);
         known.insert(key, id);
         graph.initial.push(id);
     }
@@ -704,7 +730,14 @@ where
                 // A new state always requires an edge from an existing depth,
                 // so depth is bounded by the number of allocated state records.
                 let parent = graph.edges.len();
-                let id = graph.insert(state, key.clone(), depth.saturating_add(1), Some(parent));
+                let reconstruction = system.reconstruction(&state)?;
+                let id = graph.insert(
+                    state,
+                    reconstruction,
+                    key.clone(),
+                    depth.saturating_add(1),
+                    Some(parent),
+                );
                 known.insert(key, id);
                 queue.push_back(id);
                 id
@@ -757,6 +790,18 @@ mod worker_capacity_tests {
                 successors: Vec::new(),
                 findings: Vec::new(),
             })
+        }
+    }
+
+    impl RetainedTransitionSystem for OneState {
+        type Reconstruction = u8;
+
+        fn reconstruction(&self, state: &u8) -> Result<u8, quire_canonical::Error> {
+            Ok(*state)
+        }
+
+        fn restore(&self, reconstruction: &u8) -> Result<u8, StateRebuildError> {
+            Ok(*reconstruction)
         }
     }
 
@@ -870,10 +915,25 @@ mod frontier_payload_tests {
         }
     }
 
-    /// FR-126-AC-26: after exhaustive exploration, expanded payloads have
-    /// been dropped while graph keys and edges remain available.
+    impl RetainedTransitionSystem for Chain {
+        type Reconstruction = bool;
+
+        fn reconstruction(&self, state: &Self::State) -> Result<bool, quire_canonical::Error> {
+            Ok(state.terminal)
+        }
+
+        fn restore(&self, reconstruction: &bool) -> Result<Self::State, StateRebuildError> {
+            Ok(TrackedState {
+                terminal: *reconstruction,
+                drops: Arc::clone(&self.0),
+            })
+        }
+    }
+
+    /// Expanded state payloads are released while graph keys and edges remain
+    /// available for later graph analysis.
     #[test]
-    #[trace("FR-126-AC-26")]
+    #[trace("FR-126-AC-32")]
     fn expanded_payloads_are_dropped_before_the_graph_is_released() {
         let drops = Arc::new(AtomicUsize::new(0));
         let system = Chain(Arc::clone(&drops));

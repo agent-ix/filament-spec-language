@@ -2,6 +2,8 @@
 //! Tests execute the graph/product APIs; they do not certify temporal formulas.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::CatalogCode;
@@ -9,6 +11,7 @@ use fsl_analyze::model_check::{
     retain, Product, ProductFinding, ProductKey, ProductStateId, ProductTransition,
     PropertyComponent, RetainedGraph,
 };
+use fsl_analyze::model_check::{RetainedTransitionSystem, StateRebuildError};
 use fsl_eval::simulation::{
     Expansion, ExpansionStop, Footprint, Limit, Limits, Location, OfferedReductions, Outcome,
     TransitionSystem,
@@ -16,7 +19,7 @@ use fsl_eval::simulation::{
 use fsl_foundation::IdentityLimits;
 use ix_trace_rs::trace;
 
-type Graph = RetainedGraph<usize, String, usize>;
+type Graph = RetainedGraph<usize, String, usize, usize>;
 
 /// An in-memory implementation of the existing transition port. The edge
 /// inventory is deliberately unsorted; all graph behavior is production code.
@@ -25,6 +28,7 @@ struct Model {
     initial: Vec<usize>,
     edges: BTreeMap<usize, Vec<(String, usize)>>,
     stop: Option<usize>,
+    expansions: Arc<AtomicUsize>,
 }
 
 impl Model {
@@ -33,6 +37,7 @@ impl Model {
             initial: initial.to_vec(),
             edges: BTreeMap::new(),
             stop: None,
+            expansions: Arc::new(AtomicUsize::new(0)),
         };
         for &(source, transition, target) in edges {
             result
@@ -62,6 +67,7 @@ impl TransitionSystem for Model {
         *state
     }
     fn successors(&self, state: &usize) -> Result<Expansion<String, usize, usize>, ExpansionStop> {
+        self.expansions.fetch_add(1, Ordering::SeqCst);
         if self.stop == Some(*state) {
             return Err(ExpansionStop {
                 cause: STOP,
@@ -94,6 +100,33 @@ impl TransitionSystem for Model {
             reads: [written].into(),
             ..Footprint::default()
         }))
+    }
+}
+
+/// Reconstructing an expanded state reads retained metadata without invoking
+/// the already-run successor callback again.
+#[trace("FR-126-AC-32")]
+#[test]
+fn retained_state_reconstruction_does_not_repeat_successor_expansion() {
+    let model = Model::new(&[0], &[(0, "next", 1), (1, "end", 2)]);
+    let graph = run(&model);
+    let expansions = model.expansions.load(Ordering::SeqCst);
+    let restored = graph
+        .state_at(&model, ProductStateId::from_index(2))
+        .expect("the retained metadata restores the target state");
+    assert_eq!(restored, 2);
+    assert_eq!(model.expansions.load(Ordering::SeqCst), expansions);
+}
+
+impl RetainedTransitionSystem for Model {
+    type Reconstruction = usize;
+
+    fn reconstruction(&self, state: &usize) -> Result<usize, quire_canonical::Error> {
+        Ok(*state)
+    }
+
+    fn restore(&self, reconstruction: &usize) -> Result<usize, StateRebuildError> {
+        Ok(*reconstruction)
     }
 }
 

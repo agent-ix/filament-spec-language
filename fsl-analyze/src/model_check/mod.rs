@@ -46,7 +46,7 @@ pub(crate) use check::{check_model_with_stutter_closure, check_protocol_retainin
 pub use fsl_replay::SubjectIdentity;
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
-    RetainedEdge, RetainedGraph, RetainedState,
+    RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,

@@ -115,8 +115,8 @@ use fsl_eval::fairness::{
 };
 use fsl_eval::hyper::{
     copy_symmetry, BodySense, ComponentStep, CopySwapInputs, Halt, HyperFinding, HyperInputs,
-    HyperLetters, HyperProduct, HyperState, HyperTransition, ParameterBinding, Partner,
-    PartnerStep, ProjectedInputs, ProjectedProduct, Property, StepMatch, WitnessInputs,
+    HyperLetters, HyperProduct, HyperReconstruction, HyperState, HyperTransition, ParameterBinding,
+    Partner, PartnerStep, ProjectedInputs, ProjectedProduct, Property, StepMatch, WitnessInputs,
     WitnessProduct,
 };
 use fsl_eval::model_subject::ModelSubject;
@@ -150,7 +150,7 @@ use super::check::{
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
     retain, retain_reduced_admitting, GraphExploration, ProductStateId, RetainConfig, RetainedEdge,
-    RetainedGraph,
+    RetainedGraph, RetainedTransitionSystem, StateRebuildError,
 };
 use super::reduce;
 use crate::analyze::EngineBounds;
@@ -177,7 +177,34 @@ pub(super) fn atom_halt(stop: fsl_eval::model_subject::AtomStop) -> ModelCheckRe
 /// engine; the run's [`Ending`] names the limit.
 const RETAINED_STOP: CatalogCode = CatalogCode::new("resource_exhausted", "limit-reached");
 
-type HyperGraph = RetainedGraph<HyperState, HyperTransition, HyperFinding>;
+type HyperGraph = RetainedGraph<HyperState, HyperTransition, HyperFinding, HyperReconstruction>;
+
+macro_rules! retained_hyper_product {
+    ($product:ty) => {
+        impl RetainedTransitionSystem for $product {
+            type Reconstruction = HyperReconstruction;
+
+            fn reconstruction(
+                &self,
+                state: &Self::State,
+            ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+                self.reconstruction_data(state)
+            }
+
+            fn restore(
+                &self,
+                reconstruction: &Self::Reconstruction,
+            ) -> Result<Self::State, StateRebuildError> {
+                self.restore_reconstruction(reconstruction)
+                    .map_err(|error| StateRebuildError::Restore(error.to_string()))
+            }
+        }
+    };
+}
+
+retained_hyper_product!(HyperProduct<'_, '_>);
+retained_hyper_product!(WitnessProduct<'_, '_>);
+retained_hyper_product!(ProjectedProduct<'_, '_>);
 
 /// One EN-1 run over an HP-2, HP-3 or HP-6 item (FR-176, FR-177, FR-178
 /// Inputs).
@@ -626,6 +653,29 @@ impl TransitionSystem for Watched<'_, '_> {
         self.system.successors(state).inspect_err(|&stop| {
             self.stop.set(Some(stop));
         })
+    }
+}
+
+impl RetainedTransitionSystem for Watched<'_, '_> {
+    type Reconstruction = Vec<u8>;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        quire_canonical::to_vec(
+            &self.system.key(state),
+            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        )
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.system
+            .restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
     }
 }
 
@@ -1748,12 +1798,16 @@ impl<'a> Run<'_, 'a> {
         cap: Option<usize>,
         totals: &Totals,
         take_halt: impl FnOnce() -> Option<Halt>,
-    ) -> Result<GraphExploration<HyperState, HyperTransition, HyperFinding>, ModelCheckRefusal>
+    ) -> Result<
+        GraphExploration<HyperState, HyperTransition, HyperFinding, HyperReconstruction>,
+        ModelCheckRefusal,
+    >
     where
-        P: TransitionSystem<
+        P: RetainedTransitionSystem<
             State = HyperState,
             TransitionId = HyperTransition,
             Finding = HyperFinding,
+            Reconstruction = HyperReconstruction,
         >,
     {
         let identity = IdentityLimits::default();

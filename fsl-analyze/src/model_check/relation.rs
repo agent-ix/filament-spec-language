@@ -12,6 +12,7 @@ use fsl_eval::simulation::model::{
     ModelRelationTransition as RelationTransition, ModelRelationTuple, ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::{Expansion, ExpansionStop, Outcome, StateKey, TransitionSystem};
+use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
@@ -21,9 +22,11 @@ use fsl_semantics::check::CheckedModelRelation;
 use std::collections::BTreeMap;
 
 use super::check::{not_simulated, ModelCheckRefusal, BOUND_POSITIONS};
-use super::graph::{retain, RetainedEdge, RetainedGraph};
+use super::graph::{
+    retain, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
+};
 
-type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding>;
+type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
 
 /// Model expansion with result-aware transition identities for relation checks.
 struct RelationSystem<'s, 'a> {
@@ -52,6 +55,29 @@ impl TransitionSystem for RelationSystem<'_, '_> {
         state: &Self::State,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
         self.system.relation_successors(state, self.cancel)
+    }
+}
+
+impl RetainedTransitionSystem for RelationSystem<'_, '_> {
+    type Reconstruction = Vec<u8>;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        quire_canonical::to_vec(
+            &self.system.key(state),
+            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        )
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.system
+            .restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
     }
 }
 

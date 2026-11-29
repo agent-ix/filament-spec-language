@@ -149,7 +149,7 @@ use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::{fairness_constraints, tree_path, FairModel};
 use super::graph::{
     retain_reduced_with_key, Ample, Choice, GraphExploration, ProductStateId, RetainConfig,
-    RetainHooks, RetainedEdge, RetainedGraph,
+    RetainHooks, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
 };
 use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
@@ -555,6 +555,18 @@ fn decide_bindings<S: LiveSubject>(
 /// model subject offers symmetry and partial-order reduction, a protocol
 /// subject neither, so its run is never reduced.
 trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
+    type Reconstruction: Clone + std::fmt::Debug;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error>;
+
+    fn restore_reconstruction(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError>;
+
     /// The subject's expansion of `state`, its steps held to their
     /// footprints when `enforce` (FR-155 "Read enforcement").
     fn expand_live(
@@ -655,6 +667,26 @@ fn retained<'l, S: LiveSubject>(
 }
 
 impl<'a> LiveSubject for ModelSystem<'a> {
+    type Reconstruction = Vec<u8>;
+
+    fn reconstruction(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        quire_canonical::to_vec(
+            &self.key(state),
+            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        )
+    }
+
+    fn restore_reconstruction(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+    }
+
     fn constraint_value(
         &self,
         state: &ModelSimState,
@@ -744,6 +776,22 @@ where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
+    type Reconstruction = Self::State;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        Ok(state.clone())
+    }
+
+    fn restore_reconstruction(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        Ok(reconstruction.clone())
+    }
+
     fn cut_steps(cut: &Cut) -> Vec<ProtocolTransition> {
         cut.steps.clone()
     }
@@ -1055,6 +1103,14 @@ struct LState<State> {
     depth: usize,
 }
 
+#[derive(Clone, Debug)]
+struct LStateReconstruction<Record> {
+    model: Record,
+    model_key: StateKey,
+    property: Property,
+    depth: usize,
+}
+
 /// A subject's transition identity.
 type Tr<S> = <S as TransitionSystem>::TransitionId;
 
@@ -1065,11 +1121,20 @@ type Fair<S> = <Tr<S> as SubjectTransition>::Fairness;
 type PT<T> = ProductTransition<T>;
 
 /// One binding's explored product over the subject `S`.
-type Exploration<S> =
-    GraphExploration<LState<<S as TransitionSystem>::State>, PT<Tr<S>>, Finding<Tr<S>>>;
+type Exploration<S> = GraphExploration<
+    LState<<S as TransitionSystem>::State>,
+    PT<Tr<S>>,
+    Finding<Tr<S>>,
+    LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+>;
 
 /// One binding's retained product over the subject `S`.
-type Retained<S> = RetainedGraph<LState<<S as TransitionSystem>::State>, PT<Tr<S>>, Finding<Tr<S>>>;
+type Retained<S> = RetainedGraph<
+    LState<<S as TransitionSystem>::State>,
+    PT<Tr<S>>,
+    Finding<Tr<S>>,
+    LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+>;
 
 /// What an expansion found, beside its successors.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1412,32 +1477,7 @@ struct LassoSystem<'r, S: LiveSubject> {
     /// state that would sit there or deeper ranks after it, so none is
     /// created (FR-126 ends the first phase at its finding).
     found: Cell<Option<usize>>,
-    /// Temporarily bypass first-finding truncation while replaying a retained
-    /// parent path. The graph has already admitted that edge before the
-    /// shallower finding was discovered.
-    replaying: Cell<bool>,
     halt: RefCell<Option<Halt>>,
-}
-
-struct ReplayGuard<'a> {
-    replaying: &'a Cell<bool>,
-    was_replaying: bool,
-}
-
-impl<'a> ReplayGuard<'a> {
-    fn enter(replaying: &'a Cell<bool>) -> Self {
-        let was_replaying = replaying.replace(true);
-        Self {
-            replaying,
-            was_replaying,
-        }
-    }
-}
-
-impl Drop for ReplayGuard<'_> {
-    fn drop(&mut self) {
-        self.replaying.set(self.was_replaying);
-    }
 }
 
 type RawExpansionKey = (StateKey, usize);
@@ -2057,18 +2097,16 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         if cut.instances {
             findings.push(Finding::InstanceBoundLimited);
         }
-        if !self.replaying.get()
-            && findings
-                .iter()
-                .any(|finding| matches!(finding, Finding::Contract(_)))
+        if findings
+            .iter()
+            .any(|finding| matches!(finding, Finding::Contract(_)))
         {
             self.found_at(state.depth);
         }
-        let met_finding = !self.replaying.get()
-            && self
-                .found
-                .get()
-                .is_some_and(|found| state.depth.saturating_add(1) >= found);
+        let met_finding = self
+            .found
+            .get()
+            .is_some_and(|found| state.depth.saturating_add(1) >= found);
         if met_finding || self.max_depth.is_some_and(|horizon| state.depth >= horizon) {
             // Every product state has an edge under infinite-trace: a
             // terminal model state steps by its stutter edge.
@@ -2129,7 +2167,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 observed_keys.push(model_key.clone());
             }
             let properties = self.step(before, &reading)?;
-            if !self.replaying.get() && properties.is_empty() {
+            if properties.is_empty() {
                 if let Before::At(at) = before {
                     self.dead.borrow_mut().push(DeadRoot {
                         via: Some((self.state_key_of(&state.model)?, at, transition.clone())),
@@ -2138,10 +2176,9 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                     });
                 }
             }
-            if !self.replaying.get()
-                && properties
-                    .iter()
-                    .any(|property| matches!(property, Property::Undefined { .. }))
+            if properties
+                .iter()
+                .any(|property| matches!(property, Property::Undefined { .. }))
             {
                 self.found_at(state.depth.saturating_add(1));
             }
@@ -2212,6 +2249,34 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                     self.record(Halt::Expansion(stop));
                 }),
         )
+    }
+}
+
+impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
+    type Reconstruction = LStateReconstruction<S::Reconstruction>;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        Ok(LStateReconstruction {
+            model: self.system.reconstruction(&state.model)?,
+            model_key: state.model_key.clone(),
+            property: state.property.clone(),
+            depth: state.depth,
+        })
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        Ok(LState {
+            model: self.system.restore_reconstruction(&reconstruction.model)?,
+            model_key: reconstruction.model_key.clone(),
+            property: reconstruction.property.clone(),
+            depth: reconstruction.depth,
+        })
     }
 }
 
@@ -2294,9 +2359,8 @@ struct Explored<'r, S: LiveSubject> {
 }
 
 impl<S: LiveSubject> Explored<'_, S> {
-    #[implements("FR-126-AC-27")]
+    #[implements("FR-126-AC-32")]
     fn state_at(&self, id: ProductStateId) -> Result<LState<S::State>, ModelCheckRefusal> {
-        let _replay = ReplayGuard::enter(&self.product.replaying);
         self.graph
             .state_at(&self.product, id)
             .map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
@@ -2814,7 +2878,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             enforce: self.request.partial_order,
             stutter_closure: self.request.stutter_closure,
             found: Cell::new(None),
-            replaying: Cell::new(false),
             halt: RefCell::new(None),
         };
         // The budgets are the run's, shared by every binding.
@@ -2839,7 +2902,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         totals.add::<S>(&exploration.graph, transitions, automaton_states);
         for (index, state) in exploration.graph.states().iter().enumerate() {
             if state.findings.contains(&Finding::InstanceBoundLimited) {
-                let _replay = ReplayGuard::enter(&product.replaying);
                 let state = exploration
                     .graph
                     .state_at(&product, ProductStateId(index))
