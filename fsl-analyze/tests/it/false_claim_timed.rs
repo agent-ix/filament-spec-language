@@ -121,6 +121,75 @@ fn seed_qsl_3444_the_reference_fires_the_strict_witness_and_analysis_refutes_the
     );
 }
 
+/// The paths of the witness analysis refutes `claim` with.
+fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCounterexample {
+    let captured = RefCell::new(None);
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let item = exact_probabilistic_item_witness_tampered(
+        RequestIndex::new(0),
+        product_request(world, claim),
+        |witness| *captured.borrow_mut() = Some(witness.clone()),
+    );
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record.terminal().expect("the claim settles");
+    assert!(
+        matches!(terminal.value(), TerminalValue::Refuted),
+        "{claim} is refuted: {:?}",
+        terminal.value()
+    );
+    captured.into_inner().expect("a refutation has a witness")
+}
+
+/// On the digital route (no strict constraint) an operation that only resets a
+/// clock leaves the discrete state unchanged and is still run. `first` is
+/// enabled at `x = 1 ms` and resets `x`; `third` needs `x <= 0 ms` and
+/// `y >= 1 ms`, so it fires only right after that reset (at the start
+/// `x = y`). The scheduler takes both, the value is 1, and
+/// `probability <= 1/2` is refuted.
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_digital_clock_only_operation_is_recorded_and_resets_its_clock() {
+    let body = format!(
+        "{}pre First using v on M::Call::first {{ self.x >= 1 ms and self.x <= 1 ms }}\n\
+         post FirstDone using v on M::Call::first {{ self.x = 0 ms }}\n\
+         pre Third using v on M::Call::third {{ self.x <= 0 ms and self.y >= 1 ms }}\n\
+         post ThirdDone using v on M::Call::third {{ self.late = true }}\n\
+         time invariant Cap when {{ true }} {{ self.y <= 3 ms }}\n\
+         probabilistic Max using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability <= 0.5 [ eventually[0 ms, 4 ms] holds(c.late) ] }}\n",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(
+        &timed_world::document(&["x", "y"], &[("first", &["x"]), ("third", &["late"])]),
+        PROFILES,
+        &body,
+    );
+    let witness = refuting_witness(&world, "Max");
+    assert!(!witness.paths.is_empty());
+    for path in &witness.paths {
+        let operations: Vec<&str> = path
+            .steps
+            .iter()
+            .filter_map(|step| {
+                let action = step.action.as_ref()?;
+                assert!(step.transition.is_some(), "{action:?}");
+                Some(action.operation.as_str())
+            })
+            .collect();
+        let [.., reset, third] = operations.as_slice() else {
+            panic!("a reset then third: {operations:?}");
+        };
+        assert!(reset.contains("Call/first"), "{operations:?}");
+        assert!(third.contains("Call/third"), "{operations:?}");
+    }
+}
+
 /// The refuting witness's stated delays meet every guard: each operation step
 /// names its transition, `first` fires with `x` strictly inside (0, 1) ms and
 /// resets it, `third` fires with `x < 1 ms`, `y` past the floor and `y` within
@@ -136,27 +205,7 @@ fn a_strict_two_clock_refutation_carries_delays_that_meet_every_guard() {
     let one = rational(1, 1);
     for (third_floor, floor) in [("1 ms", rational(1, 1)), ("1.5 ms", rational(3, 2))] {
         let world = two_clock_world(third_floor);
-        let captured = RefCell::new(None);
-        let engines = Engines::fsl().expect("the linked engines are admitted");
-        let item = exact_probabilistic_item_witness_tampered(
-            RequestIndex::new(0),
-            product_request(&world, "Max"),
-            |witness| *captured.borrow_mut() = Some(witness.clone()),
-        );
-        let record = analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        )
-        .remove(0);
-        let terminal = record.terminal().expect("the claim settles");
-        assert!(
-            matches!(terminal.value(), TerminalValue::Refuted),
-            "{third_floor}: value 1 exceeds 1/2: {:?}",
-            terminal.value()
-        );
-        let witness = captured.into_inner().expect("a refutation has a witness");
+        let witness = refuting_witness(&world, "Max");
         assert!(!witness.paths.is_empty());
         for path in &witness.paths {
             // y is the time since the start; x since the last `first`.

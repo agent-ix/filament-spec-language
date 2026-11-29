@@ -241,8 +241,8 @@ pub(super) fn places_of(values: &[Rational], caps: &[u64]) -> Option<Vec<ClockPl
 /// design says: the midpoint of the interval of such delays, or its single
 /// point when it is degenerate. The region of `values + d` changes only at
 /// the delays that bring a clock to an integer, so the candidates are those
-/// delays and the midpoints between them; an unbounded target takes one
-/// base unit past the last.
+/// delays and the midpoints between them; an unbounded target takes one tick
+/// (`1/scale`) past the last, `values` and `caps` counting in ticks.
 pub(super) fn realise_delay(
     values: &[Rational],
     caps: &[u64],
@@ -322,10 +322,10 @@ mod tests {
         assert_eq!(delay, rational(2, 5));
     }
 
-    /// An all-saturated target is its own successor: one base unit.
+    /// An all-saturated target is its own successor: one tick.
     #[trace("FR-922-AC-1")]
     #[test]
-    fn an_unbounded_region_waits_one_base_unit() {
+    fn an_unbounded_region_waits_one_tick() {
         let values = [rational(5, 1)];
         let caps = [3];
         let delay = realise_delay(&values, &caps, &[ClockPlace::Saturated]).expect("a delay");

@@ -4678,14 +4678,8 @@ fn replay_timed_paths(
         let mut steps = Vec::with_capacity(path.steps.len());
         let mut from = initial;
         for mut step in path.steps {
-            // A choice names a race by a representative identity, and its edge
-            // may only pass time (a drawn delay): the edge's own operation is
-            // the one that runs, if any does.
-            let runs = product.outgoing(from).iter().find_map(|edge| {
-                (edge.to == step.to && edge.choice == step.action)
-                    .then(|| edge.action.clone())
-                    .flatten()
-            });
+            // Read before the realiser replaces the product's stated delay.
+            let runs = step_runs(product, from, &step);
             from = step.to;
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
@@ -4713,52 +4707,73 @@ fn replay_timed_paths(
                 Err(error) => return document_failure(error, subject),
             };
             let (action, transition, draw, post, resume) = match &step.action {
-                ProductAction::Identity(identity)
-                | ProductAction::WorkloadResolve { identity, .. } => {
-                    let ran = runs.as_ref().unwrap_or(identity);
+                ProductAction::Identity(_)
+                | ProductAction::WorkloadResolve { .. }
+                | ProductAction::FreeDelays(_) => {
+                    // One product edge resolves all tied operations of an
+                    // instant, so its model state may be several transitions
+                    // beyond the source state's discrete value.
                     let wanted = timed_key_discrete(&post_key);
-                    let result = system.actions_with_cancel(&state, cancel);
-                    if let Some(cause) = cancel.tripped() {
-                        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
-                    }
-                    let actions = match result {
-                        Ok(Ok(actions)) => actions,
-                        Err(stop) => {
-                            return settled(&ExactProbBuildIssue::Expansion(stop), subject);
+                    // A free-delays step records no operation; it still runs
+                    // the one its edge runs, for that operation's resets.
+                    let records = !matches!(step.action, ProductAction::FreeDelays(_));
+                    // The transitions of the operation the edge runs, and the
+                    // first of them that reaches the wanted state unaided.
+                    let mut found = None;
+                    let own = match &runs {
+                        None => None,
+                        Some(ran) => {
+                            let result = system.actions_with_cancel(&state, cancel);
+                            if let Some(cause) = cancel.tripped() {
+                                return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+                            }
+                            let actions = match result {
+                                Ok(Ok(actions)) => actions,
+                                Err(stop) => {
+                                    return settled(&ExactProbBuildIssue::Expansion(stop), subject);
+                                }
+                                Ok(Err(_)) => return broken(),
+                            };
+                            let draws = actions
+                                .into_iter()
+                                .filter(|action| &action.identity == ran)
+                                .flat_map(|action| action.draws)
+                                .filter(|draw| {
+                                    step.draw.as_ref().is_none_or(|expected| {
+                                        fsl_eval::simulation::model::same_values(
+                                            expected,
+                                            &draw.random,
+                                        )
+                                    })
+                                });
+                            let mut own = Vec::new();
+                            for draw in draws {
+                                for (transition, post) in draw.successors {
+                                    let reaches = found.is_none()
+                                        && system
+                                            .state_key(
+                                                &post,
+                                                fsl_foundation::IdentityLimits::default(),
+                                            )
+                                            .ok()
+                                            .and_then(|key| serde_json::from_slice(&key.0).ok())
+                                            .is_some_and(|discrete: serde_json::Value| {
+                                                Some(&discrete) == wanted.as_ref()
+                                            });
+                                    if reaches {
+                                        found =
+                                            Some((transition.clone(), draw.random.clone(), post));
+                                    }
+                                    own.push(transition);
+                                }
+                            }
+                            Some(own)
                         }
-                        Ok(Err(_)) => return broken(),
                     };
-                    let found = actions
-                        .into_iter()
-                        .filter(|action| &action.identity == ran)
-                        .flat_map(|action| action.draws)
-                        .filter(|draw| {
-                            step.draw.as_ref().is_none_or(|expected| {
-                                fsl_eval::simulation::model::same_values(expected, &draw.random)
-                            })
-                        })
-                        .find_map(|draw| {
-                            draw.successors.into_iter().find_map(|(transition, post)| {
-                                let key = system
-                                    .state_key(&post, fsl_foundation::IdentityLimits::default())
-                                    .ok()?
-                                    .0;
-                                let discrete: serde_json::Value =
-                                    serde_json::from_slice(&key).ok()?;
-                                (Some(&discrete) == wanted.as_ref())
-                                    .then(|| (transition, draw.random.clone(), post))
-                            })
-                        });
-                    match found.filter(|_| walk.is_none()) {
+                    match found.filter(|_| records && walk.is_none()) {
                         Some((transition, random, post)) => {
                             let resume = post.clone();
-                            (
-                                Some(identity.clone()),
-                                Some(transition),
-                                Some(random),
-                                post,
-                                resume,
-                            )
+                            (runs.clone(), Some(transition), Some(random), post, resume)
                         }
                         None => {
                             // A clock-guarded operation is not enabled at the bare
@@ -4770,8 +4785,7 @@ fn replay_timed_paths(
                                 &state,
                                 &previous_key,
                                 walk.as_ref().map(|walk| &walk.clocks),
-                                Some(ran),
-                                runs.is_some(),
+                                own.as_deref(),
                                 &step.elapsed,
                                 wanted.as_ref(),
                             ) {
@@ -4781,37 +4795,13 @@ fn replay_timed_paths(
                                 }
                             };
                             stepped = Some(clocks);
-                            (
-                                Some(identity.clone()),
-                                transition,
-                                step.draw.clone(),
-                                post,
-                                resume,
-                            )
+                            if records {
+                                (runs.clone(), transition, step.draw.clone(), post, resume)
+                            } else {
+                                (None, None, None, post, resume)
+                            }
                         }
                     }
-                }
-                ProductAction::FreeDelays(_) => {
-                    // One product edge resolves all tied operations of an
-                    // instant, so its model state may be several transitions
-                    // beyond the source state's discrete value.
-                    let wanted = timed_key_discrete(&post_key);
-                    let (_, post, resume, clocks) = match timed_step_for(
-                        system,
-                        claim,
-                        &state,
-                        &previous_key,
-                        walk.as_ref().map(|walk| &walk.clocks),
-                        None,
-                        false,
-                        &step.elapsed,
-                        wanted.as_ref(),
-                    ) {
-                        Ok(found) => found,
-                        Err(failure) => return timed_step_failure(failure, cancel, subject),
-                    };
-                    stepped = Some(clocks);
-                    (None, None, None, post, resume)
                 }
                 _ => (None, None, None, state.clone(), state.clone()),
             };
@@ -4879,6 +4869,39 @@ fn replay_timed_paths(
     )
 }
 
+/// The operation the product edge behind a produced step runs, if it runs one.
+/// A race's choice names a representative identity and its edge may only pass
+/// time (a drawn delay, a tie's delay), so the edge's own operation is read,
+/// never the choice's. A merged `FreeDelays` step is matched by any of its
+/// rows; every other step copies its edge's probability and draw.
+fn step_runs(
+    product: &ProbProduct,
+    from: crate::exact_probabilistic::ProbStateId,
+    step: &crate::exact_probabilistic::ProducedStep,
+) -> Option<fsl_eval::simulation::model::ScheduledIdentity> {
+    use crate::exact_probabilistic::ProductAction;
+    product
+        .outgoing(from)
+        .iter()
+        .filter(|edge| edge.to == step.to && edge.elapsed == step.elapsed)
+        .filter(|edge| match (&edge.choice, &step.action) {
+            (ProductAction::FreeDelays(edge), ProductAction::FreeDelays(rows)) => {
+                edge.iter().all(|row| rows.contains(row))
+            }
+            (choice, action) => {
+                choice == action
+                    && edge.probability == step.probability
+                    && match (&edge.draw, &step.draw) {
+                        (Some(left), Some(right)) => {
+                            fsl_eval::simulation::model::same_values(left, right)
+                        }
+                        (left, right) => left.is_none() && right.is_none(),
+                    }
+            }
+        })
+        .find_map(|edge| edge.action.clone())
+}
+
 /// The discrete model-state component of a timed product-state key.
 fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> {
     let root: serde_json::Value = serde_json::from_slice(key.as_bytes()).ok()?;
@@ -4891,14 +4914,15 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 ///
 /// The product resolves every tied zero-time operation of an instant in one
 /// step, so the step's model state can lie several operations after the first.
-/// The search follows a chain whose FIRST operation is `identity`'s and
-/// returns that operation's transition, the model state right after it (what a
-/// single recorded transition produces) and the model state at the end of the
-/// chain (what the product key names, and where the next step starts).
-/// An edge that runs no operation of its own (`fires` is false: a free or
-/// drawn delay) and leaves the discrete state unchanged returns no
-/// transition. An edge that runs one takes it even when the discrete state is
-/// unchanged, so the returned clocks carry its resets.
+/// The search follows a chain whose FIRST transition is one of `runs` (the
+/// edge's own operation with its arguments and draw) and returns it, the model
+/// state right after it (what a single recorded transition produces) and the
+/// model state at the end of the chain (what the product key names, and where
+/// the next step starts).
+/// An edge that runs no operation (`runs` is none: a drawn delay) and leaves
+/// the discrete state unchanged returns no transition. An edge that runs one
+/// takes it even when the discrete state is unchanged, so the returned clocks
+/// carry its resets.
 /// A region key names a region, not a valuation (D-001): the caller threads the
 /// valuation itself through `threaded`, recomputed from the stated delays. A
 /// previous digital key is read as before. A chain still open after `CHAIN`
@@ -4913,8 +4937,7 @@ fn timed_step_for(
     state: &fsl_eval::simulation::model::ModelSimState,
     previous: &ProbabilityProductKey,
     threaded: Option<&fsl_eval::simulation::model::ClockValuation>,
-    identity: Option<&fsl_eval::simulation::model::ScheduledIdentity>,
-    fires: bool,
+    runs: Option<&[filament_semantic_value::model_transition::ModelTransition]>,
     elapsed: &Rational,
     wanted: Option<&serde_json::Value>,
 ) -> Result<
@@ -4959,7 +4982,7 @@ fn timed_step_for(
                 // happens to be enabled at the resulting time. An edge that
                 // runs an operation always takes it: one that only resets
                 // clocks also leaves the discrete state unchanged.
-                if first.is_none() && !fires {
+                if first.is_none() && runs.is_none() {
                     let key = system
                         .state_key(at.discrete(), fsl_foundation::IdentityLimits::default())
                         .map_err(|error| {
@@ -4976,10 +4999,7 @@ fn timed_step_for(
                 let steps = timed.steps(&at).map_err(TimedStepFailure::Stopped)?;
                 for (step, post) in steps {
                     let first = if level == 0 {
-                        if identity.is_some_and(|identity| {
-                            step.operation() != identity.operation
-                                || step.receiver() != &identity.receiver
-                        }) {
+                        if runs.is_some_and(|runs| !runs.contains(step.transition())) {
                             continue;
                         }
                         Some((step.transition().clone(), post.discrete().clone()))

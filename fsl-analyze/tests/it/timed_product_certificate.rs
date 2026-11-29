@@ -3132,6 +3132,44 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     assert_eq!(counterexample.evidence().paths.len(), 1);
 }
 
+/// FR-204-AC-29's refuting path is two lone `retry` wins. A race's one choice
+/// is named by a representative identity (`reply`), so each witness step must
+/// name the operation its edge ran: `send` at 2 ms, `retry` at 4 ms, and then
+/// only the delay that leaves the 5 ms window, which runs nothing and records
+/// no operation.
+#[trace("TC-639", "FR-204-AC-29")]
+#[test]
+fn a_race_witness_names_the_winner_and_a_delay_edge_records_no_operation() {
+    let world = race_world(&race_claim("RaceHigh", ">= 0.8"));
+    let refuted = settle(&world, "RaceHigh");
+    assert!(is_refuted(&refuted), "{refuted:#?}");
+    let counterexample = refuted
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the refutation carries its replayed witness");
+    let [path] = counterexample.evidence().paths.as_slice() else {
+        panic!("one path");
+    };
+    let steps: Vec<(Option<&str>, bool)> = path
+        .steps
+        .iter()
+        .map(|step| {
+            let operation = step.action.as_ref().map(|action| {
+                let name = action.operation.as_str();
+                ["send", "reply", "retry"]
+                    .into_iter()
+                    .find(|known| name.contains(&format!("Call/{known}")))
+                    .expect("an operation of the race world")
+            });
+            (operation, step.transition.is_some())
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [(Some("send"), true), (Some("retry"), true), (None, false)]
+    );
+}
+
 // --- FR-204 "Ties under every scheduler" (TC-639) ---------------------------
 
 /// FR-204-AC-35's fixture T for deadline claims: TC-709's `Send` with
