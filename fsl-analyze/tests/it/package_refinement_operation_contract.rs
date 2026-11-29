@@ -114,14 +114,31 @@ fn refinement_request_with_model_edit(
             }})
         })
         .collect();
+    let mut items = items;
+    let abstract_initial = world.abstract_initial();
+    let snapshot_provision = world.snapshot_provision();
+    let abstract_initial_index = snapshot_provision
+        .keys()
+        .position(|reference| reference == &abstract_initial)
+        .expect("abstract initial snapshot belongs to the provision");
+    for item in items.as_array_mut().expect("request items") {
+        if item["kind"] == "operation-contract" {
+            item["temporal"]["abstract_subject"] = json!({
+                "identity": refinement_fixture::SPEC,
+                "initial_states": [{
+                    "authority": abstract_initial.authority.clone(),
+                    "identity": abstract_initial.identity.clone()
+                }]
+            });
+        }
+    }
     let mut request = request_members(Some(items));
     request["models"] = Value::Array(model_files);
 
-    let snapshots: Vec<Value> = world
-        .snapshot_provision()
-        .values()
+    let snapshots: Vec<Value> = snapshot_provision
+        .iter()
         .enumerate()
-        .map(|(index, bytes)| {
+        .map(|(index, (reference, bytes))| {
             let file = format!("snapshot-{index}.json");
             let mut snapshot: Value = serde_json::from_slice(bytes).expect("snapshot JSON");
             if hidden_abstract_field
@@ -133,6 +150,9 @@ fn refinement_request_with_model_edit(
                 {
                     object["fields"]["side"] = json!({"boolean": false});
                 }
+            }
+            if index == abstract_initial_index {
+                assert_eq!(reference, &abstract_initial);
             }
             ws.write(&file, snapshot.to_string().as_bytes());
             json!({"file": file})
