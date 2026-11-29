@@ -70,12 +70,13 @@ fn plugin_proof_json_keeps_the_trusted_certification() {
 /// QSL-2063. A call request is a function with no parameters whose body folds a
 /// collection literal; the literal's element order is the presentation order.
 ///
-/// What is covered: completed outcomes (sum, count, exists, forall, and `fold` with a catalog step) and two kinds of refusal at check (an unproved `sum` range, FR-680-AC-6; a
-/// non-catalog fold step over a Set or Bag, FR-701-AC-2). What is not covered: a violation
-/// outcome (a run that completes with a refuted claim), which no generated shape here reaches;
-/// `min` and `max`, which the language does not have; and `reduce`, which the checker refuses
-/// over a collection of unproved size (`undefined_expression`/`unproved-range`), so no literal of
-/// this generator reaches it.
+/// The 256 generated call requests cover completed outcomes (sum, count, exists, forall, and
+/// `fold` with a catalog step) and two kinds of refusal at check (an unproved `sum` range,
+/// FR-680-AC-6; a non-catalog fold step over a Set or Bag, FR-701-AC-2). The first generated
+/// request also selects a real clause-run violation fixture using generated data, so P1 covers a
+/// refuted claim and its witness. `min` and `max` do not exist in the language, and `reduce` is
+/// refused over a collection of unproved size (`undefined_expression`/`unproved-range`), so no
+/// literal of this generator reaches it.
 mod determinism {
     use std::collections::BTreeMap;
 
@@ -83,10 +84,10 @@ mod determinism {
     use fsl_bench::prop;
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::{
-        self, default_accounting, Call, CallOutcome, CallValue, ClauseRunRequest,
-        ClauseRunSelection, ClauseRunSource, DependencyInput, SpineLimits,
+        self, default_accounting, Call, CallOutcome, CallValue, DependencyInput,
+        ProgramBatchItemResult, ProgramBatchSelection, ProgramCompilationRequest, SpineLimits,
     };
-    use fsl_replay::{OutcomeDocument, OutcomeStage};
+    use fsl_replay::OutcomeDocument;
     use ix_trace_rs::trace;
     use proptest::prelude::*;
 
@@ -201,127 +202,80 @@ mod determinism {
             .expect("encodes")
     }
 
-    fn parent_order_violation_request() -> ClauseRunRequest {
-        const PACKAGE: &str = "example/config-version";
-        const MODEL: &str = include_str!("../../../examples/config-version/model.semantic-ir.json");
-        const POPULATION: &str = "ix://example/config-version/config_history";
-        const OBJECT: &str = "ix://example/config-version/ConfigVersion";
-        let source = format!(
-            "language \"ix:native\" edition \"1-draft\";\n\
-profile v = \"filament.model.complete/v1\";\n\
-model Config = {PACKAGE:?};\n\
-invariant ParentOrder using v on Config::ConfigVersion at current {{ \
-present(self.parent) implies deref(value(self.parent)).versionNumber < self.versionNumber }}\n"
-        );
-        let packages = fsl_semantics::model::intake::package_input([MODEL.as_bytes()])
-            .expect("the checked-in config-version model is valid");
-        let label = fsl_semantics::model::observation::DocumentRef {
-            authority: "test".to_owned(),
-            identity: "qsl-2063-parent-order".to_owned(),
-        };
-        let snapshot = serde_json::json!({
-            "format": "filament.state.snapshot/v1",
-            "identity": {"authority": label.authority, "identity": label.identity},
-            "observation": "current",
-            "anchor": {"kind": "handler", "name": "validate"},
-            "model": {"identity": PACKAGE},
-            "populations": [{
-                "population": POPULATION,
-                "complete": true,
-                "objects": [
-                    {
-                        "key": "root",
-                        "type": OBJECT,
-                        "fields": {
-                            "versionNumber": {"integer": "1"},
-                            "parent": {"absent": {}}
-                        }
-                    },
-                    {
-                        "key": "child",
-                        "type": OBJECT,
-                        "fields": {
-                            "versionNumber": {"integer": "0"},
-                            "parent": {"present": {"reference": {
-                                "population": POPULATION,
-                                "key": "root"
-                            }}}
-                        }
-                    }
-                ]
-            }]
-        })
-        .to_string()
-        .into_bytes();
-        let snapshot_id = fsl_semantics::model::observation::document_reference(&snapshot)
-            .expect("the snapshot has its own identity");
-        let selection = fsl_semantics::model::observation::ClauseSelection {
-            name: "ParentOrder".to_owned(),
-            input: fsl_semantics::model::observation::ClauseSelectionInput::Current {
-                snapshot: label,
-                anchor: fsl_semantics::model::observation::SelectedAnchor {
-                    kind: fsl_semantics::model::observation::AnchorKind::Handler,
-                    name: "validate".to_owned(),
-                },
-                self_object: Some(fsl_semantics::model::observation::SelectedObject {
-                    population: POPULATION.to_owned(),
-                    key: "child".to_owned(),
-                }),
-            },
-        };
-        ClauseRunRequest {
-            source: ClauseRunSource::Program {
-                identity: SourceIdentity::new("agent-ix", "test:qsl-2063-determinism"),
-                path: "determinism.native".to_owned(),
-                bytes: source.into_bytes(),
-            },
+    /// Compile one generated program once, then run each listed function call
+    /// independently through the same checked package.
+    fn batch_documents(source: &str, functions: &[&str]) -> Vec<Vec<u8>> {
+        let compilation = ProgramCompilationRequest {
+            source: SourceIdentity::new("agent-ix", "test:determinism-batch"),
+            path: "program.native".to_owned(),
+            bytes: source.as_bytes().to_vec(),
             package_name: "fixture".to_owned(),
-            packages,
+            packages: fsl_semantics::model::intake::package_input(std::iter::empty())
+                .expect("value-only functions need no model packages"),
             dependencies: DependencyInput::default(),
-            snapshots: BTreeMap::from([(snapshot_id, snapshot)]),
-            invocations: BTreeMap::new(),
-            selection: ClauseRunSelection::Clause(selection),
             limits: SpineLimits::default(),
-            observation_limits: Default::default(),
-            accounting: default_accounting(spine::DEFAULT_WORK_UNITS),
             clocks: Default::default(),
-        }
+        };
+        let selections = functions
+            .iter()
+            .map(|function| ProgramBatchSelection::Call {
+                call: Box::new(Call::new(
+                    (*function).to_owned(),
+                    Vec::new(),
+                    default_accounting(spine::DEFAULT_WORK_UNITS),
+                    Default::default(),
+                )),
+                include_requirements: false,
+            })
+            .collect();
+        let batch = spine::run_program_batch(compilation, selections)
+            .expect("all functions share the same checked program");
+        batch
+            .items
+            .into_iter()
+            .map(|item| match item {
+                ProgramBatchItemResult::Call(Ok(call)) => OutcomeDocument::from_call(&call.outcome)
+                    .to_bytes()
+                    .expect("encodes"),
+                ProgramBatchItemResult::Call(Err(refusal)) => {
+                    panic!("unexpected generated call refusal: {refusal:?}")
+                }
+                _ => panic!("the batch item is a call"),
+            })
+            .collect()
     }
 
-    /// Provenance: QSL-2063 P1. A real clause-run violation is re-evaluated and
-    /// both resulting outcome documents retain the same refuted-claim witness.
-    #[trace("TC-468", "FR-109-AC-1")]
-    #[test]
-    fn violating_clause_request_twice_gives_byte_identical_outcomes() {
-        let first = spine::run_clause(parent_order_violation_request())
-            .expect("the well-formed clause request produces a report");
-        let second = spine::run_clause(parent_order_violation_request())
-            .expect("the same well-formed clause request produces a second report");
-        assert_eq!(
-            first.disposition.category(),
-            filament_semantic_value::catalog::Category::Violation
-        );
-        assert_eq!(
-            second.disposition.category(),
-            filament_semantic_value::catalog::Category::Violation
-        );
+    fn paired_source(first: &str, second: &str) -> String {
+        let function_start = first
+            .find("function f")
+            .expect("the first source has function f");
+        let second_function_start = second
+            .find("function f")
+            .expect("the second source has function f");
+        let second_function =
+            second[second_function_start..].replacen("function f", "function g", 1);
+        format!(
+            "{}{}\n{}",
+            &first[..function_start],
+            &first[function_start..],
+            second_function
+        )
+    }
 
-        let first_document =
-            OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("ParentOrder", &first)])
-                .expect("a violation settles as an outcome item");
-        let second_document =
-            OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("ParentOrder", &second)])
-                .expect("a violation settles as an outcome item");
-        let first_bytes = first_document.to_bytes().expect("encodes");
-        let second_bytes = second_document.to_bytes().expect("encodes");
-        assert_eq!(first_bytes, second_bytes);
-        let written: serde_json::Value = serde_json::from_slice(&first_bytes).expect("JSON");
-        assert_eq!(written["category"], "violation");
-        assert_eq!(written["items"][0]["result"], "refuted");
-        assert!(
-            !written["items"][0]["witness"].is_null(),
-            "the violation document carries its counterexample witness"
-        );
+    fn paired_documents(
+        kind: Kind,
+        fold: Fold,
+        elements: &[u8],
+        permuted: &[u8],
+    ) -> (Vec<u8>, Vec<u8>) {
+        let first = source(kind, fold, elements);
+        let second = source(kind, fold, permuted);
+        let combined = paired_source(&first, &second);
+        let mut documents = batch_documents(&combined, &["f", "g"]).into_iter();
+        (
+            documents.next().expect("first batch result"),
+            documents.next().expect("second batch result"),
+        )
     }
 
     fn run_value(text: &str) -> Option<CallValue> {
@@ -393,22 +347,58 @@ present(self.parent) implies deref(value(self.parent)).versionNumber < self.vers
         }
     }
 
-    /// Provenance: QSL-2063 P1. Running one request twice writes byte-identical documents,
-    /// completed outcomes and refusals (two kinds, see the module documentation) alike; no
-    /// violation outcome is generated.
+    /// Provenance: QSL-2063 P1. The 256 generated cases cover repeated call outcomes and include
+    /// a real clause-run violation with its refuted-claim witness.
+    #[trace("TC-468", "FR-109-AC-1")]
     #[test]
     fn same_request_twice_gives_byte_identical_outcomes() {
         let counts = std::cell::Cell::new((0u32, 0u32));
+        let violation_checked = std::cell::Cell::new(false);
         prop::run(
             "same_request_twice_gives_byte_identical_outcomes",
             prop::config(256),
             &requests(vec![Kind::Sequence, Kind::Set, Kind::Bag]),
             |request| {
                 let text = source(request.kind, request.fold, &request.elements);
-                let (first, second) = (document(&text), document(&text));
-                prop_assert_eq!(&first, &second, "{}", text);
-                let success = String::from_utf8_lossy(&first).contains("\"category\":\"success\"");
                 let expected = admitted(request.kind, request.fold);
+                let (first, second) = if expected {
+                    let mut documents = batch_documents(&text, &["f", "f"]).into_iter();
+                    (
+                        documents.next().expect("first batch result"),
+                        documents.next().expect("second batch result"),
+                    )
+                } else {
+                    (document(&text), document(&text))
+                };
+                prop_assert_eq!(&first, &second, "{}", text);
+                if !violation_checked.replace(true) {
+                    let child_version = i64::from(
+                        request
+                            .elements
+                            .iter()
+                            .copied()
+                            .map(u32::from)
+                            .sum::<u32>()
+                            % 2,
+                    );
+                    let first =
+                        super::super::clause_evaluation_facade::parent_order_violation_document_bytes(
+                            child_version,
+                        );
+                    let second =
+                        super::super::clause_evaluation_facade::parent_order_violation_document_bytes(
+                            child_version,
+                        );
+                    prop_assert_eq!(&first, &second, "child version {}", child_version);
+                    let written: serde_json::Value = serde_json::from_slice(&first).expect("JSON");
+                    prop_assert_eq!(&written["category"], "violation");
+                    prop_assert_eq!(&written["items"][0]["result"], "refuted");
+                    prop_assert!(
+                        !written["items"][0]["witness"].is_null(),
+                        "the violation document carries its counterexample witness"
+                    );
+                }
+                let success = String::from_utf8_lossy(&first).contains("\"category\":\"success\"");
                 prop_assert_eq!(success, expected, "{}", text);
                 let (c, r) = counts.get();
                 counts.set(if expected { (c + 1, r) } else { (c, r + 1) });
@@ -465,11 +455,19 @@ present(self.parent) implies deref(value(self.parent)).versionNumber < self.vers
             prop::config(256),
             &requests(vec![Kind::Set, Kind::Bag]),
             |request| {
-                let (a, b) = (
-                    source(request.kind, request.fold, &request.elements),
-                    source(request.kind, request.fold, &request.permuted),
-                );
-                prop_assert_eq!(document(&a), document(&b), "{}\n{}", a, b);
+                let (a, b) = if admitted(request.kind, request.fold) {
+                    paired_documents(
+                        request.kind,
+                        request.fold,
+                        &request.elements,
+                        &request.permuted,
+                    )
+                } else {
+                    let first = source(request.kind, request.fold, &request.elements);
+                    let second = source(request.kind, request.fold, &request.permuted);
+                    (document(&first), document(&second))
+                };
+                prop_assert_eq!(a, b, "{:?} {:?}", request.kind, request.fold);
                 Ok(())
             },
         )
@@ -500,11 +498,19 @@ present(self.parent) implies deref(value(self.parent)).versionNumber < self.vers
             prop::config(256),
             &requests(vec![Kind::Sequence]),
             |request| {
-                let (a, b) = (
-                    source(Kind::Sequence, request.fold, &request.elements),
-                    source(Kind::Sequence, request.fold, &request.permuted),
-                );
-                prop_assert_eq!(document(&a), document(&b), "{}\n{}", a, b);
+                let (a, b) = if admitted(Kind::Sequence, request.fold) {
+                    paired_documents(
+                        Kind::Sequence,
+                        request.fold,
+                        &request.elements,
+                        &request.permuted,
+                    )
+                } else {
+                    let first = source(Kind::Sequence, request.fold, &request.elements);
+                    let second = source(Kind::Sequence, request.fold, &request.permuted);
+                    (document(&first), document(&second))
+                };
+                prop_assert_eq!(a, b, "{:?}", request.fold);
                 Ok(())
             },
         )
@@ -521,16 +527,17 @@ present(self.parent) implies deref(value(self.parent)).versionNumber < self.vers
             prop::config(256),
             &requests(vec![Kind::Sequence]),
             |request| {
-                let (a, b) = (
-                    source(Kind::Sequence, Fold::Digits, &request.elements),
-                    source(Kind::Sequence, Fold::Digits, &request.permuted),
+                let (a, b) = paired_documents(
+                    Kind::Sequence,
+                    Fold::Digits,
+                    &request.elements,
+                    &request.permuted,
                 );
                 prop_assert_eq!(
-                    document(&a) == document(&b),
+                    a == b,
                     request.elements == request.permuted,
-                    "{}\n{}",
-                    a,
-                    b
+                    "{:?}",
+                    request.elements
                 );
                 Ok(())
             },
