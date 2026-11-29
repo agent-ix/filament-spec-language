@@ -657,9 +657,13 @@ fn a_record_can_carry_a_guard_at_a_non_checked_node() {
         .all(|(node, _, _)| wire(node.clone()) != *ghost.node()));
     let guard = PathGuard::new(ghost.clone(), false);
     let altered = record.clone().with_path_condition(vec![guard.clone()]);
-    assert_eq!(altered.path_condition(), [guard]);
-    assert_eq!(altered.path_condition()[0].occurrence(), &ghost);
-    assert!(!altered.path_condition()[0].holds());
+    assert_eq!(
+        altered.path_condition().iter().cloned().collect::<Vec<_>>(),
+        [guard]
+    );
+    let guard = altered.path_condition().get(0).expect("one guard remains");
+    assert_eq!(guard.occurrence(), &ghost);
+    assert!(!guard.holds());
 }
 
 /// FR-062 "Extent": a record names every extent root, including a bounded
@@ -740,7 +744,7 @@ fn narrowed_claim(location: Location, bound: IntegerInterval) -> ValueClaim {
         site: ClaimSite {
             location,
             bound: SiteBound::Narrowed(bound),
-            path_condition: Vec::new(),
+            path_condition: SharedPath::default(),
         },
         domains: BTreeMap::new(),
         roots: Vec::new(),
@@ -903,7 +907,7 @@ fn claim_at(location: Location) -> ValueClaim {
         site: ClaimSite {
             location,
             bound: SiteBound::Own(ValueType::Integer),
-            path_condition: Vec::new(),
+            path_condition: SharedPath::default(),
         },
         domains: BTreeMap::new(),
         roots: Vec::new(),
@@ -1419,6 +1423,6 @@ fn tc_160_rr_14_query_binder_roots() {
             "{needle}"
         );
         assert_eq!(record.result_bound().value_type(), &bound, "{needle}");
-        assert_eq!(record.path_condition(), [], "{needle}");
+        assert!(record.path_condition().is_empty(), "{needle}");
     }
 }
