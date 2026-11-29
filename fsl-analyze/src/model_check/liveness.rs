@@ -3827,14 +3827,23 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             }
             edges.push(outgoing);
         }
-        let acceptance_set_count = run.product.automaton.borrow().acceptance_set_count();
+        let acceptance_set_count = {
+            let automaton = run.product.automaton.borrow();
+            automaton.acceptance_set_count()
+        };
         let mut acceptance = Vec::with_capacity(acceptance_set_count);
         for set in 0..acceptance_set_count {
             let mut members = Vec::new();
             for (index, _) in graph.states().iter().enumerate() {
                 let state = run.state_at(ProductStateId(index))?;
-                if matches!(&state.property, Property::After(at) if run.product.automaton.borrow().is_accepting_in(set, *at))
-                {
+                let is_accepting = match &state.property {
+                    Property::After(at) => {
+                        let automaton = run.product.automaton.borrow();
+                        automaton.is_accepting_in(set, *at)
+                    }
+                    Property::Undefined { .. } => false,
+                };
+                if is_accepting {
                     members.push(ProductStateId(index));
                 }
             }
@@ -3968,13 +3977,22 @@ impl FairModel {
                     .map_err(|_| fault("an-edge-joins-two-vertices"))?;
             }
         }
-        let acceptance_set_count = run.product.automaton.borrow().acceptance_set_count();
+        let acceptance_set_count = {
+            let automaton = run.product.automaton.borrow();
+            automaton.acceptance_set_count()
+        };
         for set in 0..acceptance_set_count {
             let mut members = Vec::new();
             for (index, _) in graph.states().iter().enumerate() {
                 let state = run.state_at(ProductStateId(index))?;
-                if matches!(&state.property, Property::After(at) if run.product.automaton.borrow().is_accepting_in(set, *at))
-                {
+                let is_accepting = match &state.property {
+                    Property::After(at) => {
+                        let automaton = run.product.automaton.borrow();
+                        automaton.is_accepting_in(set, *at)
+                    }
+                    Property::Undefined { .. } => false,
+                };
+                if is_accepting {
                     members.push(
                         vertices
                             .get(index)

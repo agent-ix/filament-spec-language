@@ -23,6 +23,7 @@ use fsl_replay::{
     ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
     Translation,
 };
+use ix_trace_rs::implements;
 
 /// One binding's product states written as the checker writes them.
 type Refs = Vec<ProductStateRef>;
@@ -84,6 +85,7 @@ impl<S: LiveSubject> Run<'_, S> {
     }
 
     /// The product states of `run`, indexed as its graph's vertices.
+    #[implements("FR-126-AC-27")]
     fn product_refs(
         &self,
         run: &Explored<'_, S>,
@@ -93,7 +95,6 @@ impl<S: LiveSubject> Run<'_, S> {
             return Err(fault("a-liveness-instance-has-a-liveness-translation"));
         };
         let keys = translation.keys();
-        let automaton = run.product.automaton.borrow();
         run.graph
             .states()
             .iter()
@@ -103,9 +104,12 @@ impl<S: LiveSubject> Run<'_, S> {
                 let Property::After(at) = &rebuilt.property else {
                     return Err(fault("a-proved-product-state-has-a-letter"));
                 };
-                let structural = automaton
-                    .buchi_state(*at, keys.max_key_bytes())
-                    .map_err(ModelCheckRefusal::Translation)?;
+                let structural = {
+                    let automaton = run.product.automaton.borrow();
+                    automaton
+                        .buchi_state(*at, keys.max_key_bytes())
+                        .map_err(ModelCheckRefusal::Translation)?
+                };
                 Ok(ProductStateRef {
                     model_state: {
                         let (bytes, _) = self.system.state_key(&rebuilt.model)?;
