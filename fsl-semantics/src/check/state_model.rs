@@ -359,7 +359,13 @@ impl FamilyContract for StateModelFamily {
                                 field: field.as_str().into(),
                                 span: *member_span,
                             };
-                            if *derefed && !scope.relationships().declares_role(field) {
+                            if *derefed
+                                && !scope.relationships().declares_role_for(
+                                    scope.types(),
+                                    object.clone(),
+                                    field,
+                                )
+                            {
                                 return Err(refuse_absent_dereferenced_model_field(
                                     location,
                                     unknown_field,
