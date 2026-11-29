@@ -37,8 +37,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{SafetyState, SafetyTranslation};
 use fsl_eval::simulation::model::{
-    guard_stop, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
-    UndefinedSite as GuardSite,
+    guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
     ConstraintValue, ExpansionStop, InitialStateRefusal, SubjectSystem, SymmetryGroup,

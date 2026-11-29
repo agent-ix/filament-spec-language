@@ -12,12 +12,12 @@
 
 use ix_trace_rs::implements;
 
-use super::{ModelFinding, UndecidedSuccessor, UndefinedContract};
+use super::{ModelFinding, UndefinedContract};
 use crate::temporal::UndefinedCause;
 
 /// The first undefined finding of an expansion.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum UndefinedSite {
+pub enum GuardSite {
     /// A contract conjunction with no value, with its clause, the transition
     /// it guards (a precondition) and its cause.
     Contract(UndefinedContract),
@@ -34,7 +34,7 @@ pub enum UndefinedSite {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GuardStop {
     /// A conjunction or expression has no value: the route refutes (UE-6).
-    Undefined(UndefinedSite),
+    Undefined(GuardSite),
     /// A conjunction was refused and none is undefined: the successors are
     /// unknown and the route is undecided (V-6).
     Refused,
@@ -48,11 +48,11 @@ pub enum GuardStop {
 pub fn guard_stop(findings: &[ModelFinding]) -> Option<GuardStop> {
     let undefined = findings.iter().find_map(|finding| {
         if let Some(contract) = finding.undefined_contract() {
-            return Some(UndefinedSite::Contract(contract));
+            return Some(GuardSite::Contract(contract));
         }
         finding
             .undefined_protocol_expression()
-            .map(|(node, cause)| UndefinedSite::Protocol { node, cause })
+            .map(|(node, cause)| GuardSite::Protocol { node, cause })
     });
     match undefined {
         Some(site) => Some(GuardStop::Undefined(site)),
@@ -60,16 +60,6 @@ pub fn guard_stop(findings: &[ModelFinding]) -> Option<GuardStop> {
             .iter()
             .any(ModelFinding::is_refused_contract)
             .then_some(GuardStop::Refused),
-    }
-}
-
-impl UndecidedSuccessor {
-    /// This state's stop: the undefined contract it carries, else refused.
-    pub fn stop(&self) -> GuardStop {
-        match &self.undefined {
-            Some(contract) => GuardStop::Undefined(UndefinedSite::Contract(contract.clone())),
-            None => GuardStop::Refused,
-        }
     }
 }
 
@@ -117,8 +107,8 @@ mod tests {
 
     fn named(stop: Option<GuardStop>) -> Option<String> {
         match stop? {
-            GuardStop::Undefined(UndefinedSite::Contract(contract)) => Some(contract.clause),
-            GuardStop::Undefined(UndefinedSite::Protocol { node, .. }) => Some(node),
+            GuardStop::Undefined(GuardSite::Contract(contract)) => Some(contract.clause),
+            GuardStop::Undefined(GuardSite::Protocol { node, .. }) => Some(node),
             GuardStop::Refused => None,
         }
     }
@@ -145,7 +135,7 @@ mod tests {
     fn an_undefined_conjunction_alone_is_undefined() {
         assert_eq!(
             guard_stop(&[undefined_clause("A")]),
-            Some(GuardStop::Undefined(UndefinedSite::Contract(
+            Some(GuardStop::Undefined(GuardSite::Contract(
                 UndefinedContract {
                     clause: "A".to_owned(),
                     guard_of: Some(transition()),
@@ -191,7 +181,7 @@ mod tests {
         let refused = protocol("m", ClauseOutcome::NotBoolean);
         assert_eq!(
             guard_stop(&[refused.clone(), undefined.clone()]),
-            Some(GuardStop::Undefined(UndefinedSite::Protocol {
+            Some(GuardStop::Undefined(GuardSite::Protocol {
                 node: "n".to_owned(),
                 cause: UndefinedCause::Kernel(DIVISION),
             }))
@@ -207,31 +197,6 @@ mod tests {
                 protocol("n", ClauseOutcome::KernelUndefined(DIVISION))
             ])),
             Some("U".to_owned())
-        );
-    }
-
-    /// `UndecidedSuccessor::stop` reads its `undefined` field.
-    #[trace("FR-187-AC-7", "FR-187-AC-8")]
-    #[test]
-    fn an_undecided_successor_stops_by_its_undefined_field() {
-        let key = crate::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
-        let refused = UndecidedSuccessor {
-            state: key.clone(),
-            undefined: None,
-        };
-        assert_eq!(refused.stop(), GuardStop::Refused);
-        let contract = UndefinedContract {
-            clause: "A".to_owned(),
-            guard_of: None,
-            cause: UndefinedCause::Kernel(DIVISION),
-        };
-        let undefined = UndecidedSuccessor {
-            state: key,
-            undefined: Some(contract.clone()),
-        };
-        assert_eq!(
-            undefined.stop(),
-            GuardStop::Undefined(UndefinedSite::Contract(contract))
         );
     }
 }

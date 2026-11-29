@@ -13,9 +13,7 @@ use filament_exact::Rational;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
-use fsl_eval::simulation::model::{
-    guard_stop, GuardStop, ModelFinding, UndefinedSite as GuardSite,
-};
+use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop, ModelFinding};
 use fsl_eval::simulation::protocol::{BlockedThread, ThreadPath, WaitCause};
 use fsl_eval::simulation::Location;
 use fsl_eval::simulation::StateKey;
@@ -699,9 +697,29 @@ mod tests {
         })
     }
 
+    /// Every permutation of `items`.
+    fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
+        if items.len() <= 1 {
+            return vec![items.to_vec()];
+        }
+        let mut all = Vec::new();
+        for at in 0..items.len() {
+            let mut rest = items.to_vec();
+            let head = rest.remove(at);
+            for mut tail in permutations(&rest) {
+                tail.insert(0, head.clone());
+                all.push(tail);
+            }
+        }
+        all
+    }
+
     /// `undefined_finding` over `guard_stop` equals the earlier rule on every
-    /// order of an undefined and a refused contract and protocol finding.
-    #[trace("FR-187-AC-7")]
+    /// subset of an undefined guard, an undefined postcondition, a refused
+    /// contract, an undefined and a refused protocol finding, in every
+    /// permutation. The earlier rule is copied above as the oracle; no
+    /// acceptance criterion asserts this equivalence, so the test carries no
+    /// tag.
     #[test]
     fn undefined_finding_is_unchanged_over_guard_stop() {
         use fsl_eval::simulation::model::ClauseOutcome;
@@ -739,16 +757,7 @@ mod tests {
                 .filter(|at| mask & (1 << at) != 0)
                 .map(|at| pool[at].clone())
                 .collect();
-            // Every order of the chosen findings.
-            let mut orders = vec![chosen.clone()];
-            if chosen.len() > 1 {
-                let mut reversed = chosen.clone();
-                reversed.reverse();
-                orders.push(reversed);
-                let mut rotated = chosen;
-                rotated.rotate_left(1);
-                orders.push(rotated);
-            }
+            let orders = permutations(&chosen);
             for findings in orders {
                 assert_eq!(
                     undefined_finding(&findings),

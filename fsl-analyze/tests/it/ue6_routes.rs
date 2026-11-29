@@ -109,6 +109,37 @@ fn ue6_state_graph_undefined_postcondition_refutes() {
     assert_eq!(undefined.cause, DIVISION_BY_ZERO);
 }
 
+/// FR-187-AC-7: the state graph reports the first undefined conjunction of
+/// the expansion in the order the expansion records them (ADR-018 UE-4,
+/// UE-6), whether it is a postcondition or a precondition. Two objects, `a`
+/// at 1 and `b` at 2, in one state: `a`'s only transition has the candidate
+/// 2, at which the postcondition `Ratio` (`2 div (2 - value)`) has no value;
+/// `b`'s only transition has no value at its precondition `Guard` (value 2).
+/// `a` comes before `b`, so the refutation is `a`'s postcondition: no
+/// transition, where the earlier rule (the first undefined precondition)
+/// named `b`'s `inc`. The stem is empty: the state is the initial one.
+#[trace("FR-187-AC-7")]
+#[test]
+fn ue6_state_graph_first_undefined_is_a_postcondition_before_a_guard() {
+    let world = crate::graph_world::config_kernel_world_over(
+        "pre Guard using v on Config::ConfigVersion::attemptUpdate { \
+         quotient(2 - self.versionNumber) >= 0 }\n\
+         post Ratio using v on Config::ConfigVersion::attemptUpdate { \
+         quotient(2 - self.versionNumber) >= 0 }\n",
+        crate::graph_world::REACHES_THREE,
+        &["a", "b"],
+        &[vec![1, 2]],
+    );
+    let result = run(world.request(&["a", "b"], vec![world.item("ReachesThree")], no_samples()));
+    let StateGraphOutcome::Undefined { stem, undefined } = &result.items[0][0].outcome else {
+        panic!("UE-6: {:?}", result.items[0][0].outcome);
+    };
+    assert!(stem.steps.is_empty());
+    assert!(undefined.locus.is_some());
+    assert_eq!(undefined.transition, None);
+    assert_eq!(undefined.cause, DIVISION_BY_ZERO);
+}
+
 /// FR-187-AC-8: a refused `pre` conjunction at value 2 opens that node
 /// `UndecidedSuccessor`; the item is not refuted.
 #[trace("FR-187-AC-8")]
@@ -352,6 +383,69 @@ fn ue6_liveness_undefined_beats_refused_in_either_order() {
     }
 }
 
+// ---- the carrier at ModelSystem (FR-187-AC-7, FR-187-AC-8) ----
+
+/// What `actions` and `weighted_steps` return at the counter's value-2
+/// state of a model with `contract` and a workload that weights `inc`: the
+/// `UndecidedSuccessor` of each, which must be the same.
+fn undecided_at_two(contract: &str) -> fsl_eval::simulation::model::UndecidedSuccessor {
+    use fsl_eval::simulation::model::Unsteppable;
+    let world = counter_kernel_world(
+        "",
+        &format!("{contract}workload Steady on C {{ weight Counter::inc = 1; }}\n"),
+    );
+    let system = crate::state_graph::system(&world, &["c"]);
+    let (states, _) = crate::state_graph::reachable(&world, &["c"]);
+    let state = states
+        .values()
+        .find(|state| world.value(state, "c", "value") == 2)
+        .expect("the counter reaches 2");
+    let by_actions = system
+        .actions(state)
+        .expect("expands")
+        .expect_err("a stopped state");
+    let workload = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .workload("Steady")
+        .expect("declared");
+    let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) = system.weighted_steps(state, workload)
+    else {
+        panic!("weighted_steps gives an UndecidedSuccessor");
+    };
+    assert_eq!(by_actions, by_steps);
+    by_actions
+}
+
+/// FR-187-AC-7: at a state where one contract conjunction has no value and
+/// another is refused, in either clause-name order, `actions` and
+/// `weighted_steps` return an `UndecidedSuccessor` whose `undefined` names
+/// the undefined clause, no guarded transition (a postcondition) and the
+/// division by zero.
+#[trace("TC-622", "FR-187-AC-7")]
+#[test]
+fn ue6_model_system_names_the_undefined_conjunction_in_either_order() {
+    for (undefined, refused) in ORDERS {
+        let carried = undecided_at_two(&both("C", undefined, refused));
+        let site = carried.undefined.expect("the undefined conjunction");
+        assert_eq!(site.clause, undefined);
+        assert_eq!(site.guard_of, None);
+        assert_eq!(site.cause, DIVISION_BY_ZERO);
+    }
+}
+
+/// FR-187-AC-8: at a state where the only stopped conjunction is refused,
+/// `actions` and `weighted_steps` return an `UndecidedSuccessor` whose
+/// `undefined` is `None`.
+#[trace("TC-622", "FR-187-AC-8")]
+#[test]
+fn ue6_model_system_refused_only_carries_no_undefined_contract() {
+    let carried =
+        undecided_at_two("post Post2 using v on C::Counter::inc { narrow(self.value) >= 0 }\n");
+    assert_eq!(carried.undefined, None);
+}
+
 // ---- source scan ----
 
 /// The source files of fsl-eval, fsl-analyze and fsl-replay under `src/`.
@@ -466,36 +560,91 @@ const PENDING_ADOPTION: &[(&str, &str)] = &[
     ("fsl-analyze/src/model_check/liveness.rs", "dead_walk"),
 ];
 
-/// FR-187-AC-7, FR-187-AC-8: no function outside `guard.rs` re-derives the
-/// undefined-before-refused rule. A new copy of the pair, or a new route
-/// that re-derives it, fails here. The scan finds a re-derived pair; it
-/// cannot find a site that omits an arm (refused handled, undefined
-/// forgotten): the behaviour table above covers omission, one row per
-/// route.
-#[trace("FR-187-AC-7", "FR-187-AC-8")]
-#[test]
-fn ue6_routes_scan_no_site_re_derives_the_precedence() {
+/// The functions among `files` (`(path, text)` pairs) that re-derive the
+/// precedence and are listed nowhere, and the entries of `allowed` that no
+/// function matched: a stale entry would let a copy back in unseen. A
+/// function matches an entry by its exact workspace-relative file and its
+/// name; a second pair inside an already listed function is not seen.
+fn scan(files: &[(String, String)], allowed: &[&[(&str, &str)]]) -> (Vec<String>, Vec<String>) {
     let mut copies = Vec::new();
-    for (file, text) in sources() {
+    let mut matched = std::collections::BTreeSet::new();
+    for (file, text) in files {
         if file.ends_with("simulation/model/guard.rs") {
             continue;
         }
-        for function in pair_functions(&text) {
-            let allowed =
-                UNIONS
-                    .iter()
-                    .chain(PENDING_ADOPTION)
-                    .any(|(allowed_file, allowed_function)| {
-                        file.ends_with(allowed_file) && function == *allowed_function
-                    });
-            if !allowed {
-                copies.push(format!("{file}::{function}"));
+        for function in pair_functions(text) {
+            let entry = allowed.iter().flat_map(|list| list.iter()).find(
+                |(allowed_file, allowed_function)| {
+                    file == allowed_file && function == *allowed_function
+                },
+            );
+            match entry {
+                Some(entry) => {
+                    matched.insert(*entry);
+                }
+                None => copies.push(format!("{file}::{function}")),
             }
         }
     }
+    let stale = allowed
+        .iter()
+        .flat_map(|list| list.iter())
+        .filter(|entry| !matched.contains(*entry))
+        .map(|(file, function)| format!("{file}::{function}"))
+        .collect();
+    (copies, stale)
+}
+
+/// FR-187-AC-7, FR-187-AC-8: no function outside `guard.rs` re-derives the
+/// undefined-before-refused rule. A new copy of the pair, or a new route
+/// that re-derives it, fails here; so does a list entry that matches no
+/// function. The scan finds a re-derived pair; it cannot find a site that
+/// omits an arm (refused handled, undefined forgotten): the behaviour table
+/// above covers omission, one row per route.
+#[trace("FR-187-AC-7", "FR-187-AC-8")]
+#[test]
+fn ue6_routes_scan_no_site_re_derives_the_precedence() {
+    let (copies, stale) = scan(&sources(), &[UNIONS, PENDING_ADOPTION]);
     assert!(
         copies.is_empty(),
         "these functions re-derive undefined-before-refused; read the findings through \
          `guard_stop` (or list a union with its reason): {copies:#?}"
+    );
+    assert!(
+        stale.is_empty(),
+        "these list entries match no function (renamed, or adopted: remove them): {stale:#?}"
+    );
+}
+
+/// FR-187-AC-7, FR-187-AC-8: the scan itself turns red on a hand-written
+/// pair in an unlisted function, and on a list entry that matches nothing;
+/// a listed function and a function that only names one reader do not.
+#[trace("FR-187-AC-7", "FR-187-AC-8")]
+#[test]
+fn ue6_routes_scan_reports_a_hand_written_pair_and_a_stale_entry() {
+    let pair = "fn hand_written(findings: &[F]) {\n\
+                let u = findings.iter().find_map(F::undefined_contract);\n\
+                let r = findings.iter().any(F::is_refused_contract);\n}\n";
+    let reader_only = "fn reads(f: &F) { f.undefined_contract(); }\n";
+    let files = vec![
+        ("fsl-eval/src/a.rs".to_owned(), pair.to_owned()),
+        ("fsl-eval/src/b.rs".to_owned(), reader_only.to_owned()),
+    ];
+    let (copies, stale) = scan(&files, &[]);
+    assert_eq!(copies, vec!["fsl-eval/src/a.rs::hand_written".to_owned()]);
+    assert!(stale.is_empty());
+    let listed: &[(&str, &str)] = &[
+        ("fsl-eval/src/a.rs", "hand_written"),
+        ("fsl-eval/src/a.rs", "renamed"),
+        ("other/fsl-eval/src/a.rs", "hand_written"),
+    ];
+    let (copies, stale) = scan(&files, &[listed]);
+    assert!(copies.is_empty());
+    assert_eq!(
+        stale,
+        vec![
+            "fsl-eval/src/a.rs::renamed".to_owned(),
+            "other/fsl-eval/src/a.rs::hand_written".to_owned()
+        ]
     );
 }

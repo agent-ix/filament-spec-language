@@ -10,7 +10,7 @@ use filament_exact::Meter;
 use fsl_eval::hyper::{
     judge_closed_tuple, ClosedExecution, ClosedInputs, ClosedStep, ClosedVerdict,
 };
-use fsl_eval::simulation::model::{guard_stop, GuardStop, UndefinedSite as GuardSite};
+use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{HyperCounterexample, HyperCounterexampleKind, HyperOutcome, ModelCheckLimit};
 use ix_trace_rs::implements;

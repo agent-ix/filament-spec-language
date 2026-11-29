@@ -28,7 +28,7 @@ use crate::temporal::{
     TemporalOutcome, TemporalPosition, TupleLetters,
 };
 
-use crate::simulation::model::{guard_stop, GuardStop, ModelSimState, ModelSystem, UndefinedSite};
+use crate::simulation::model::{guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem};
 use crate::simulation::{EncodingRefusal, ExpansionStop, StateKey, TransitionSystem};
 
 /// One step of a closed execution: the transition taken and its post-state's
@@ -245,7 +245,7 @@ pub fn closed_executions(
             } else {
                 let expansion = system.successors(last).map_err(ClosedStop::Expansion)?;
                 match guard_stop(&expansion.findings) {
-                    Some(GuardStop::Undefined(UndefinedSite::Contract(contract))) => {
+                    Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
                         // The shortest prefix with such a state is the first refuting
                         // evidence (ADR-018 UE-4), not the first the depth-first walk meets.
                         let (prefix, contract) =
@@ -256,7 +256,7 @@ pub fn closed_executions(
                             contract: Box::new(contract),
                         });
                     }
-                    Some(GuardStop::Undefined(UndefinedSite::Protocol { .. })) => {
+                    Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
                         return Err(model_has_no_protocol_finding());
                     }
                     Some(GuardStop::Refused) => return Err(ClosedStop::Refused),
@@ -379,7 +379,7 @@ pub fn shortest_undefined(
                 .successors(&node.state)
                 .map_err(ClosedStop::Expansion)?;
             match guard_stop(&expansion.findings) {
-                Some(GuardStop::Undefined(UndefinedSite::Contract(contract))) => {
+                Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
                     let mut chain = vec![index];
                     while let Some(parent) = chain
                         .last()
@@ -404,7 +404,7 @@ pub fn shortest_undefined(
                     };
                     return Ok(Some((reached, contract)));
                 }
-                Some(GuardStop::Undefined(UndefinedSite::Protocol { .. })) => {
+                Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
                     return Err(model_has_no_protocol_finding());
                 }
                 Some(GuardStop::Refused) => continue,

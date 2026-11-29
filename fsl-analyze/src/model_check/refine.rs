@@ -47,8 +47,7 @@ use fsl_eval::fairness::{
 };
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
-    check_model_bounds, guard_stop, GuardStop, ModelFinding, ModelSimState, ModelSystem,
-    UndefinedSite as GuardSite,
+    check_model_bounds, guard_stop, GuardSite, GuardStop, ModelFinding, ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{

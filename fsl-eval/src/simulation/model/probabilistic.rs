@@ -837,6 +837,7 @@ impl ModelSystem<'_> {
         self.enabled_actions_impl(state, None, None)
     }
 
+    #[implements("FR-187-AC-7", "FR-187-AC-8")]
     fn enabled_actions_impl(
         &self,
         state: &ModelSimState,
@@ -861,10 +862,8 @@ impl ModelSystem<'_> {
         if let Some(classified) = super::guard_stop(&expansion.findings) {
             // A model expansion records no protocol finding.
             let undefined = match classified {
-                super::GuardStop::Undefined(super::UndefinedSite::Contract(contract)) => {
-                    Some(contract)
-                }
-                super::GuardStop::Undefined(super::UndefinedSite::Protocol { .. }) => {
+                super::GuardStop::Undefined(super::GuardSite::Contract(contract)) => Some(contract),
+                super::GuardStop::Undefined(super::GuardSite::Protocol { .. }) => {
                     return Err(stop(BROKEN));
                 }
                 super::GuardStop::Refused => None,
