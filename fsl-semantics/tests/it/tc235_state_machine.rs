@@ -327,11 +327,8 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
     );
 
     let operation_postcondition = mutate_k2(|document| {
-        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] = json!([{
-            "language": "quire",
-            "text": "self.placed",
-            "origin": origin("OrderLifecycle/place"),
-        }]);
+        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] =
+            json!(["NotYetPlaced"]);
     });
     let package = read_k2(&operation_postcondition).expect("operation postcondition is valid");
     // "no added declaration": the same 21 charges as K2 itself.
@@ -344,8 +341,10 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
 #[test]
 fn tc235_m06_run7_postcondition_is_bound_to_place() {
     let document = mutate_k2(|document| {
-        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] = json!([{
+        type_named_mut(document, "OrderLifecycle")["clauses"] = json!([{
+            "identity": id("OrderLifecycle/Placed"),
             "language": "quire",
+            "clauseId": "Placed",
             "text": "self.placed",
             "origin": {"source": {
                 "sourceIdentity": "ix://test/orders/source",
@@ -354,6 +353,7 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
                 "startColumn": 3,
             }},
         }]);
+        type_named_mut(document, "OrderLifecycle")["operations"][0]["post"] = json!(["Placed"]);
     });
     let package = read_k2(&document).expect("operation postcondition is valid");
     let place = package
@@ -383,28 +383,20 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
     record_charges(&package, 21);
 }
 
-/// FR-103-AC-13: `pre` entries are kept as `requires`, in declared order, and
-/// an operation that declares neither list keeps both empty. A language the
-/// semantic-IR reader does not admit ends intake.
+/// FR-103-AC-13: operation contract ids resolve against the owning type's
+/// clause table and keep the declared text in list order.
 #[trace("FR-103-AC-13", "TC-993")]
 #[test]
 fn operation_pre_is_kept_as_requires_in_order() {
-    let with_second_language = |language: &str| {
-        mutate_k2(|document| {
-            type_named_mut(document, "OrderLifecycle")["operations"][0]["pre"] = json!([
-                {"language": "quire", "text": "not self.placed", "origin": origin("OrderLifecycle/place")},
-                {"language": language, "text": "anything", "origin": origin("OrderLifecycle/place")},
-            ]);
-        })
-    };
-    let refusals = intake_refusals(&with_second_language("other"));
-    assert_eq!(refusals.len(), 1, "{refusals:?}");
-    assert_malformed_at(
-        &refusals[0],
-        &id("OrderLifecycle/place"),
-        "Operation.pre[1].language",
-    );
-    let package = read_k2(&with_second_language("ocl")).expect("operation precondition is valid");
+    let document = mutate_k2(|document| {
+        type_named_mut(document, "OrderLifecycle")["clauses"] = json!([
+            clause("OrderLifecycle", "BeforePlace", "not self.placed"),
+            clause("OrderLifecycle", "AfterPlace", "self.placed"),
+        ]);
+        type_named_mut(document, "OrderLifecycle")["operations"][0]["pre"] =
+            json!(["BeforePlace", "AfterPlace"]);
+    });
+    let package = read_k2(&document).expect("operation precondition ids resolve");
     let place = package
         .records
         .iter()
@@ -433,6 +425,56 @@ fn operation_pre_is_kept_as_requires_in_order() {
         [(0, "quire", "not self.placed"), (1, "ocl", "anything")]
     );
     assert!(place.ensures.is_empty());
+}
+
+/// FR-103-AC-13: an unresolved operation clause id refuses at its exact list
+/// entry rather than guessing from another type or inventing clause text.
+#[trace("FR-103-AC-13", "TC-993")]
+#[test]
+fn operation_clause_id_missing_from_owner_refuses_at_entry() {
+    for (member, path) in [("pre", "Operation.pre[0]"), ("post", "Operation.post[0]")] {
+        let document = mutate_k2(|document| {
+            type_named_mut(document, "OrderLifecycle")["operations"][0][member] =
+                json!(["MissingClause"]);
+        });
+        let refusals = intake_refusals(&document);
+        assert_eq!(refusals.len(), 1, "{member}: {refusals:?}");
+        assert_malformed_at(&refusals[0], &id("OrderLifecycle/place"), path);
+    }
+}
+
+/// FR-103-AC-13: the retained language comes from the declaration matched by
+/// clause id.
+#[trace("FR-103-AC-13", "TC-993")]
+#[test]
+fn operation_clause_language_is_copied_from_declared_clause() {
+    let document = mutate_k2(|document| {
+        let declared = clause("OrderLifecycle", "External", "ocl expression");
+        type_named_mut(document, "OrderLifecycle")["clauses"] = json!([{
+            "identity": declared["identity"],
+            "language": "ocl",
+            "clauseId": "External",
+            "text": "ocl expression",
+            "origin": declared["origin"],
+        }]);
+        type_named_mut(document, "OrderLifecycle")["operations"][0]["pre"] = json!(["External"]);
+    });
+    let package = read_k2(&document).expect("the clause reference resolves");
+    let place = package
+        .records
+        .iter()
+        .find_map(|record| match record {
+            DomainPackageRecord::OperationMember(operation)
+                if operation.key.node == id("OrderLifecycle/place") =>
+            {
+                Some(operation)
+            }
+            _ => None,
+        })
+        .expect("K2 declares OrderLifecycle/place");
+    assert_eq!(place.requires.len(), 1);
+    assert_eq!(place.requires[0].language, "ocl");
+    assert_eq!(place.requires[0].text, "ocl expression");
 }
 
 /// M11: only object/event/record/state-machine/process meanings admit
