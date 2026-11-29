@@ -383,11 +383,11 @@ fn a_run_request_given_to_export_lacks_the_export_member() {
             let (value, exit) = refusal(Entry::Export(*selection), &document);
             assert_eq!(exit, 20, "{value}");
             let message = value["message"].as_str().expect("a message");
-            let named = format!("unknown field `{defect}`");
-            assert!(message.contains(&named), "{value}");
-            for member in ["`call`", "`sources`", "/request/sources"] {
-                assert!(!message.contains(member), "{value}");
-            }
+            // The run reading's expected list names `call` and `sources`;
+            // neither is the refused member, and no sources rule is applied.
+            let named = format!("invalid request: unknown field `{defect}`,");
+            assert!(message.starts_with(&named), "{value}");
+            assert!(!message.contains("/request/sources"), "{value}");
             assert!(value["details"].get("missing").is_none(), "{value}");
         }
     }
