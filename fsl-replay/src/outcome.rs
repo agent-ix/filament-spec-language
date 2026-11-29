@@ -374,32 +374,56 @@ pub fn claim_locus_wire(
     serde_json::to_value(WireLocus::of(claim))
 }
 
-/// FSpec FR-412's structural `CertificateIdentity` `{node_id, model,
-/// ordinal}` of the obligation `claim` names over the subject model
-/// `model`: `node_id` the claim's node, `model` the owning model's identity
-/// text and `ordinal` the claim
-/// occurrence's ordinal (FSpec FR-418-AC-9), the identity
-/// [`crate::ObligationIdentity`] mints for a claim occurrence.
+/// Why a certificate identity could not be represented on the wire.
+#[derive(Debug)]
+pub enum CertificateIdentityWireError {
+    /// The source occurrence ordinal exceeds O-09's representable range.
+    ObligationIdentity(fsl_package::ObligationIdentityError),
+    /// The wire value could not be serialized.
+    Json(serde_json::Error),
+}
+
+impl From<fsl_package::ObligationIdentityError> for CertificateIdentityWireError {
+    fn from(error: fsl_package::ObligationIdentityError) -> Self {
+        Self::ObligationIdentity(error)
+    }
+}
+
+impl std::fmt::Display for CertificateIdentityWireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ObligationIdentity(error) => std::fmt::Display::fmt(error, f),
+            Self::Json(error) => std::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for CertificateIdentityWireError {}
+
+/// Write the FSpec certificate identity for a claim occurrence.
 ///
 /// # Errors
 ///
-/// When the node key has no wire spelling.
+/// Returns the typed O-09 ordinal error when the occurrence ordinal exceeds
+/// `u32::MAX`, or the JSON serialization error for an invalid node key.
+#[implements("FR-201-AC-87")]
 pub fn certificate_identity_wire(
     claim: &fsl_foundation::source::provenance::OccurrenceKey,
     model: &str,
-) -> Result<serde_json::Value, serde_json::Error> {
+) -> Result<serde_json::Value, CertificateIdentityWireError> {
     #[derive(Serialize)]
     struct Identity<'a> {
         node_id: WireNode,
         model: &'a str,
         ordinal: u32,
     }
-    let identity = crate::ObligationIdentity::from_claim_occurrence(claim);
+    let identity = crate::ObligationIdentity::from_claim_occurrence(claim)?;
     serde_json::to_value(Identity {
         node_id: WireNode::of(identity.node()),
         model,
         ordinal: identity.ordinal(),
     })
+    .map_err(CertificateIdentityWireError::Json)
 }
 
 /// The value of an item cause's `limit` member.
