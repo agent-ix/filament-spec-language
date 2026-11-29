@@ -367,7 +367,7 @@ use crate::probability_certificate::document::{
 use crate::probability_certificate::{
     end_components, CheckerGraph, CheckerState, ComponentKind, ExactProbabilityCertificate,
     ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ProbabilityBoundSide,
-    ProbabilityProductKey, RewardValues,
+    ProbabilityObjective, ProbabilityProductKey, RewardValues,
 };
 use filament_exact::{Cancel, Identifier, Value};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedSystem};
@@ -888,9 +888,10 @@ pub(super) fn check_with(
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let (graph, terminals) = rebuild(
+    let rebuilt = rebuild(
         system, claim, &measure, timed, scale, limits, cancel, meter, storage,
-    )?;
+    );
+    let (graph, terminals) = rebuilt?;
     let residual = graph.states.values().any(|state| state.choices.len() > 1);
     let optimization = super::workload_objective_for(&measure.bound, residual);
     if document.optimization != optimization {
@@ -915,6 +916,11 @@ pub(super) fn check_with(
     };
     let objective = super::scheduler_objective(optimization);
     let checked = if measure.mean {
+        // A chain has one choice per state, whose expectation is its minimum.
+        let objective = match objective {
+            ProbabilityObjective::Workload => ProbabilityObjective::Minimum,
+            other => other,
+        };
         let rewards = terminals
             .into_iter()
             .map(|(key, (value, _))| (key, value))

@@ -1700,41 +1700,20 @@ impl<'c> Builder<'_, '_, 'c> {
             (Form::Elapsed { .. }, Some(limit)) => Some((limit, state.deadline)),
             _ => None,
         };
-        if let (Form::Window(window), Some(control)) = (&self.form, &state.window) {
-            if self.subdivisions != 1 || !state.tied.is_empty() {
-                return Err(fault("a-window-key-is-digital-and-untied").into());
+        // FR-920: a time-window measure keys its window clock in the claim
+        // clock slot, with its own monitor and accumulator members.
+        let window_key = match (&self.form, &state.window) {
+            (Form::Window(window), Some(control)) => {
+                if self.subdivisions != 1 || !state.tied.is_empty() {
+                    return Err(fault("a-window-key-is-digital-and-untied").into());
+                }
+                let horizon = self.bound_units(&window.horizon)?;
+                let (monitor, accumulator) =
+                    window_members(control, &window.measure, self.window_reward.as_ref())?;
+                Some((monitor, accumulator, (horizon, state.deadline.unwrap_or(0))))
             }
-            let horizon = self.bound_units(&window.horizon)?;
-            let (monitor, accumulator) =
-                window_members(control, &window.measure, self.window_reward.as_ref())?;
-            return digital_probability_product_key(DigitalProductKeyInput {
-                binding,
-                discrete,
-                unit,
-                scale: self.base_scale,
-                clocks: clocks
-                    .into_iter()
-                    .map(|(identity, value, cap)| DigitalClockKey {
-                        identity,
-                        value,
-                        cap,
-                    })
-                    .collect(),
-                deadline: None,
-                tail: match state.tail {
-                    Tail::Running => DigitalTail::Running,
-                    Tail::IdleReady => DigitalTail::IdleReady,
-                    Tail::IdleDelayed => DigitalTail::IdleDelayed,
-                    Tail::IdleEntry => DigitalTail::IdleEntry,
-                },
-                monitor: Some(monitor),
-                accumulator: Some(accumulator),
-                pending: None,
-                elapsed: None,
-                window: Some((horizon, state.deadline.unwrap_or(0))),
-            })
-            .map_err(|_| fault("window-key-encodes").into());
-        }
+            _ => None,
+        };
         let deadline = match state.deadline.filter(|_| measure.is_none()) {
             Some(elapsed) => {
                 let limit = self
@@ -1815,13 +1794,20 @@ impl<'c> Builder<'_, '_, 'c> {
                         cap,
                     })
                     .collect(),
-                deadline: deadline.map(|(limit, elapsed)| DigitalDeadlineKey { limit, elapsed }),
+                deadline: deadline
+                    .filter(|_| window_key.is_none())
+                    .map(|(limit, elapsed)| DigitalDeadlineKey { limit, elapsed }),
                 tail,
-                monitor,
-                accumulator: None,
+                monitor: match &window_key {
+                    Some((monitor, _, _)) => Some(monitor.clone()),
+                    None => monitor,
+                },
+                accumulator: window_key
+                    .as_ref()
+                    .map(|(_, accumulator, _)| accumulator.clone()),
                 pending: self.tied_pending(&state.tied)?,
                 elapsed: measure,
-                window: None,
+                window: window_key.as_ref().map(|(_, _, clock)| *clock),
             })
         } else {
             let boundary_region = matches!(&self.form, Form::MeanTime { .. });
