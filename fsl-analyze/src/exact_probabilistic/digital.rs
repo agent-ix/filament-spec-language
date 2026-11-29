@@ -754,6 +754,10 @@ fn monitor_decided(monitor: Option<&MonitorState>) -> bool {
 struct DState {
     model: ModelSimState,
     clocks: Vec<u64>,
+    /// A boundary-region corner for expected-elapsed claims. The model reads
+    /// `clocks` at its region representative; this vector records the closure
+    /// vertex carried by the boundary-region product key.
+    corner: Option<Vec<u64>>,
     deadline: Option<u64>,
     tail: Tail,
     /// At a tie decision state (FR-204 "Ties under every scheduler"), the
@@ -830,6 +834,7 @@ struct DelayMove<'a> {
     state: &'a DState,
     choice: ProductAction,
     delayed: (Vec<u64>, Option<u64>),
+    corner: Option<Vec<u64>>,
     tail: Tail,
     elapsed_ticks: u64,
     planned: &'a [Planned],
@@ -1302,7 +1307,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(Some(json!(["tied", remaining])))
     }
 
-    #[implements("FR-196-AC-6", "FR-196-AC-10")]
+    #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-922-AC-5")]
     fn certificate_key(
         &self,
         state: &DState,
@@ -1465,7 +1470,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 unit,
                 scale: self.base_scale,
                 corner: boundary_region.then(|| Corner {
-                    coordinates: state.clocks.clone(),
+                    coordinates: state
+                        .corner
+                        .clone()
+                        .unwrap_or_else(|| state.clocks.clone()),
                     ticks_per_unit: self.subdivisions,
                 }),
                 clocks,
@@ -1805,13 +1813,17 @@ impl<'c> Builder<'_, '_, 'c> {
         let mut starts = Vec::new();
         for (position, initial) in self.timed.initial().into_iter().enumerate() {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
-            let state = DState {
+            let mut state = DState {
                 model: initial.discrete().clone(),
                 clocks: self.digital(initial.clocks())?,
+                corner: None,
                 deadline,
                 tail: Tail::Running,
                 tied: Vec::new(),
             };
+            if matches!(self.form, Form::MeanTime { .. }) {
+                state.corner = Some(state.clocks.clone());
+            }
             for binding in 0..self.bindings.len() {
                 let truths = match self.truths(&state.model, binding)? {
                     Ok(truths) => truths,
@@ -2147,6 +2159,7 @@ impl<'c> Builder<'_, '_, 'c> {
             state,
             choice,
             delayed,
+            corner,
             tail,
             elapsed_ticks,
             planned,
@@ -2154,7 +2167,12 @@ impl<'c> Builder<'_, '_, 'c> {
         } = movement;
         let reached = DState {
             model: state.model.clone(),
-            clocks: delayed.0,
+            clocks: delayed.0.clone(),
+            corner: if matches!(self.form, Form::MeanTime { .. }) {
+                Some(corner.unwrap_or_else(|| delayed.0.clone()))
+            } else {
+                None
+            },
             deadline: delayed.1,
             tail,
             tied: Vec::new(),
@@ -2180,7 +2198,7 @@ impl<'c> Builder<'_, '_, 'c> {
             rewards: self.system.zero_rewards(),
             elapsed_ticks,
             step: Some(taken),
-            zero_delay: false,
+            zero_delay: elapsed_ticks == 0,
         })
     }
 
@@ -2192,13 +2210,12 @@ impl<'c> Builder<'_, '_, 'c> {
     /// passing the region between. Packed at their ranks, the fractions leave
     /// that unit free, since there are fewer of them than subdivisions.
     ///
-    /// A mean-time claim keys concrete corner values. A nested formula keeps
-    /// its absolute monitor clock, while its model clocks still use a packed
-    /// representative of the same region.
+    /// A mean-time claim keys a separate boundary corner, so its simulation
+    /// clocks can use the packed representative of the same region.
     #[implements("FR-922-AC-4")]
     fn packed_representative(&self, state: &DState) -> Step<DState> {
         let parts = self.subdivisions;
-        if parts == 1 || matches!(self.form, Form::MeanTime { .. }) {
+        if parts == 1 {
             return Ok(state.clone());
         }
         // The deadline or measure clock has a fraction while it is inside the
@@ -2296,6 +2313,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     state,
                     choice: ProductAction::UnitDelay,
                     delayed: first_delay.clone(),
+                    corner: None,
                     tail: Tail::Running,
                     elapsed_ticks: 1,
                     planned,
@@ -2320,6 +2338,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     state,
                     choice: ProductAction::EnterIdleDelay,
                     delayed: first_delay,
+                    corner: None,
                     tail: Tail::IdleDelayed,
                     elapsed_ticks: 1,
                     planned,
@@ -2427,6 +2446,7 @@ impl<'c> Builder<'_, '_, 'c> {
             state,
             choice: ProductAction::UnitDelay,
             delayed: (reached.clocks, reached.deadline),
+            corner: None,
             tail: Tail::Running,
             elapsed_ticks,
             planned,
@@ -2482,6 +2502,9 @@ impl<'c> Builder<'_, '_, 'c> {
         tail: Tail,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
+        if matches!(self.form, Form::MeanTime { .. }) {
+            return self.mean_time_corner_successor(at, state, local, tail, planned);
+        }
         // From a state already under `tail` the region it is in is its own key.
         let stay = if state.tail == tail {
             self.nodes[at].key.clone()
@@ -2505,6 +2528,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 state: &cursor,
                 choice: choice.clone(),
                 delayed: delayed.clone(),
+                corner: None,
                 tail,
                 elapsed_ticks,
                 planned,
@@ -2528,6 +2552,97 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    /// Add the boundary-region delay choices for expected elapsed time. The
+    /// simulation clocks stay at a representative inside the successor
+    /// region; the product key and elapsed reward use each closure corner.
+    fn mean_time_corner_successor(
+        &mut self,
+        at: usize,
+        state: &DState,
+        local: &Local,
+        tail: Tail,
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        if local.urgent {
+            return Ok(());
+        }
+        // Idle-tail expansion enters this route directly, without passing
+        // through `running_delays`, so canonicalize the grid here as well.
+        let packed = self.packed_representative(state)?;
+        let region = self.region_of(&packed)?;
+        let next = region.successor();
+        let unbounded = next == region;
+        let representative = self.state_in(&next, &packed);
+        let valuation = self.valuation(&representative.clocks)?;
+        if !local.invariants.iter().all(|bound| bound.holds(&valuation)) {
+            return Ok(());
+        }
+        let source_corner = state.corner.as_deref().unwrap_or(&state.clocks);
+        if unbounded {
+            let moved = self.delay_move(DelayMove {
+                at,
+                state,
+                choice: ProductAction::UnitDelay,
+                delayed: (representative.clocks, representative.deadline),
+                corner: Some(source_corner.to_vec()),
+                tail,
+                elapsed_ticks: self.subdivisions,
+                planned,
+                omit_unchanged: false,
+            })?;
+            let mut moved = moved;
+            moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
+            planned.push(moved);
+            return Ok(());
+        }
+
+        let places = region.places();
+        for corner in next.corners() {
+            self.poll()?;
+            let corner: Vec<u64> = corner
+                .into_iter()
+                .map(|value| value.saturating_mul(self.subdivisions))
+                .collect();
+            let mut delta = None;
+            let mut compatible = true;
+            for (index, (from, to)) in source_corner.iter().zip(&corner).enumerate() {
+                if places.get(index) == Some(&ClockPlace::Saturated) {
+                    continue;
+                }
+                let Some(elapsed) = to.checked_sub(*from) else {
+                    compatible = false;
+                    break;
+                };
+                if delta.is_some_and(|previous| previous != elapsed) {
+                    compatible = false;
+                    break;
+                }
+                delta = Some(elapsed);
+            }
+            if !compatible {
+                continue;
+            }
+            let Some(elapsed_ticks) = delta else {
+                continue;
+            };
+            let moved = self.delay_move(DelayMove {
+                at,
+                state,
+                choice: ProductAction::UnitDelay,
+                delayed: (representative.clocks.clone(), representative.deadline),
+                corner: Some(corner),
+                tail,
+                elapsed_ticks,
+                planned,
+                omit_unchanged: false,
+            })?;
+            let mut moved = moved;
+            moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
+            planned.push(moved);
+        }
+        Ok(())
+    }
+
     fn idle_moves(&mut self, at: usize, state: &DState) -> Step<Vec<Planned>> {
         let local = self.local(&state.model)?;
         let mut planned = Vec::new();
@@ -2546,6 +2661,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 state,
                 choice: ProductAction::IdleDelay,
                 delayed,
+                corner: None,
                 tail: Tail::IdleDelayed,
                 elapsed_ticks: 1,
                 planned: &planned,
@@ -2894,6 +3010,16 @@ impl<'c> Builder<'_, '_, 'c> {
             let post = |model: &ModelSimState, clocks: &[u64]| DState {
                 model: model.clone(),
                 clocks: clocks.to_vec(),
+                corner: state.corner.as_ref().map(|corner| {
+                    corner
+                        .iter()
+                        .zip(&state.clocks)
+                        .zip(clocks)
+                        .map(|((corner, before), after)| {
+                            if before == after { *corner } else { *after }
+                        })
+                        .collect()
+                }),
                 deadline: state.deadline,
                 tail: Tail::Running,
                 tied: Vec::new(),
@@ -3556,6 +3682,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     reached.push(DState {
                         model: model.clone(),
                         clocks: clocks.clone(),
+                        corner: current.corner.clone(),
                         deadline: current.deadline,
                         tail: Tail::Running,
                         tied: Vec::new(),
