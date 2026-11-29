@@ -15,9 +15,9 @@ use fsl_analyze::analyze::{
 };
 use fsl_analyze::provider;
 use fsl_eval::simulation::Limits;
+use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckLimit, ProofRefusalCause, TerminalRecord,
