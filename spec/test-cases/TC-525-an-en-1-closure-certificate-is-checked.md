@@ -33,11 +33,13 @@ are prospective qualification procedures; this artifact claims no execution.
    octets and the stated exact state-body octets. Construct equivalent
    subsets and window debts in reverse insertion/materialization order.
    For a nested eventually/always probability formula, independently derive
-   each complete context-bearing member `K_C` key, embed its UTF-8 text as a
-   JSON string, sort by complete member-key octets, and compare the complete
-   outer qualified-formula-state key. Check the empty member set and the
-   settled-true decision body as well. Changing one member key changes the
-   outer bytes; reversing member insertion order does not.
+   each complete member `K_P` key under the property-automaton context,
+   distinct from the outer item context `C`; embed its UTF-8 text as a JSON
+   string, sort by complete member-key octets, and compare the complete outer
+   qualified-formula-state key under `C`. Also compare the exact
+   two-context encoding oracle in FR-338, then check the empty member set and
+   settled-true decision body. Changing one member key changes the outer
+   bytes; reversing member insertion order does not.
 6. Supply every listed malformed/context negative, including the unguarded
    `on each` TP-4 waiting/active `each-buchi` forms and a profile-appropriate
    rejection of a `buchi` key under the timed profile. For the waiting-window
@@ -156,8 +158,9 @@ Tag the tests `#[trace("TC-525", "FR-338-AC-n")]`.
 - Step 4: `BadState` at `t1`.
 - Step 5: exact authored octets, including distinct origin `buchi` and
   unguarded-`on each` `each-buchi` state forms; reversed materialization
-  yields equal keys. Qualified formula member keys are complete context-
-  bearing UTF-8 keys embedded as JSON strings and sorted by their octets;
+  yields equal keys. Qualified formula member keys use the distinct
+  property-automaton context `P`, are complete UTF-8 keys embedded as JSON
+  strings, and sort by their octets; the outer key uses item context `C`.
   the empty member set and settled-true decision have their specified bodies.
   Reversing member insertion order yields equal full keys and changing a
   member changes them. Different counters, paths, past memory and acceptance
