@@ -32,9 +32,8 @@ use std::collections::BTreeSet;
 
 use filament_exact::{LimitKind, Meter};
 use fsl_eval::hyper::{
-    closed_executions, closed_found_state_key, horizon, judge_closed_tuple, match_closed_step,
-    read_closed_undefined, search_partner, ClosedExecution, ClosedInputs, ClosedLocus, ClosedRead,
-    ClosedStop, ClosedUndefined, ClosedVerdict, MatchPart, MatchReading, ParameterBinding,
+    closed_executions, horizon, judge_closed_tuple, match_closed_step, search_partner,
+    ClosedExecution, ClosedInputs, ClosedLocus, ClosedStop, ClosedUndefined, ClosedVerdict, MatchPart, MatchReading, ParameterBinding,
     PartnerSearch, Tuples,
 };
 use fsl_eval::simulation::{ConstraintValue, TransitionSystem};
@@ -45,6 +44,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
+use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};
 use super::{
     ends_search, exhausted, fault, restated, stopped, widen, Ending, HyperRefusal, Run, Totals,
 };

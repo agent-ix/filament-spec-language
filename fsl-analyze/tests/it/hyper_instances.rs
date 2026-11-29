@@ -1304,3 +1304,79 @@ fn an_hp5_item_with_an_undefined_read_is_refuted_with_its_evaluation() {
         "{item}"
     );
 }
+
+/// FR-125-AC-22 over both derivations (FR-1051, QSL-3659): the producer and
+/// the product-closure checker each derive the instance tuples with their own
+/// code. Over `v, w: M::Thing` with `l` then `k` admitted, the first parameter
+/// varies slowest, so the tuples are `(l, l)`, `(l, k)`, `(k, l)`, `(k, k)`.
+/// The engine certifies them in that order and the checker accepts that
+/// scope; it refuses the scope with two certificates swapped, and a
+/// certificate for the key `z`, which no initial state holds.
+#[trace("TC-3219", "FR-125-AC-22")]
+#[test]
+fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
+    let held = world(&[("pets", &["Thing"])], &[("pets", &[("l", "Lamp"), ("k", "Lamp")])]);
+    let listed: &[(&str, &[&str])] = &[("pets", &["l", "k", "z"])];
+    let package = checked(
+        &held,
+        "hyper H using t0 over behaviours (v: M::Thing, w: M::Thing) \
+         forall trace a of M forall trace b of M { always holds((v = v) @ a) }\n",
+    );
+    let outcome = run_universal(&held, &package, listed).expect("the run is not refused");
+    let HyperOutcome::Holds { certificates, .. } = &outcome else {
+        panic!("the body holds of every instance: {outcome:?}");
+    };
+    let certified: Vec<_> = certificates
+        .iter()
+        .map(|certificate| certificate.instance.clone())
+        .collect();
+    let pair = |v: &str, w: &str| vec![("v".to_owned(), v.to_owned()), ("w".to_owned(), w.to_owned())];
+    assert_eq!(
+        certified,
+        [pair("l", "l"), pair("l", "k"), pair("k", "l"), pair("k", "k")],
+        "the engine's tuples"
+    );
+    let [clause] = package.graph().hyper_clauses() else {
+        panic!("one hyper clause");
+    };
+    let subjects = [held.subject(&package, universes(listed))];
+    let request = ProductClosureRequest {
+        package: &package,
+        clause: ProductClosureClause::Hyper(clause),
+        subjects: &subjects,
+        meter: UNLIMITED,
+    };
+    let settle = |outcome: &HyperOutcome| {
+        fsl_replay::settle_hyper_check(
+            outcome,
+            &ModelCheckLimits::default(),
+            &[],
+            Some(&request),
+            &Cancel::new(),
+            |_| unreachable!("a holding outcome has no counterexample"),
+        )
+    };
+    let record = settle(&outcome).expect("the checker's scope is the engine's");
+    assert_eq!(record.label, ResultLabel::Proved);
+
+    let mut unheld = certificates[0].clone();
+    unheld.instance = pair("z", "l");
+    let mut swapped = outcome.clone();
+    if let HyperOutcome::Holds { certificates, .. } = &mut swapped {
+        certificates.swap(1, 2);
+    }
+    assert!(
+        !matches!(settle(&swapped), Ok(record) if record.label == ResultLabel::Proved),
+        "a scope out of FR-125 order"
+    );
+
+    assert!(matches!(
+        fsl_replay::check_product_closure(
+            &request,
+            &unheld,
+            &ModelCheckLimits::default(),
+            &Cancel::new()
+        ),
+        Err(ProductClosureRefusal::Input("instance-key"))
+    ));
+}

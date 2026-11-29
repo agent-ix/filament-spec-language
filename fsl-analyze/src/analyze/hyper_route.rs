@@ -629,7 +629,7 @@ impl<'a> PackageRelationSubject<'a> {
 }
 
 /// The instance a counterexample names: the tuple of FR-125 "Instancing" over
-/// the clause's parameters (the one derivation of `claim_instance_tuples`)
+/// the clause's parameters (the producer's one derivation, `claim_instance_tuples`)
 /// whose keys are the counterexample's. `None` when no tuple matches or the
 /// clause has no instance.
 pub(super) fn counterexample_instance(
@@ -640,14 +640,14 @@ pub(super) fn counterexample_instance(
 ) -> Option<Vec<fsl_eval::hyper::ParameterBinding>> {
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
-        requests.push(fsl_eval::hyper::ParameterRequest {
+        requests.push(crate::model_check::ParameterRequest {
             name: parameter.name.as_str(),
             object: &parameter.object,
             system: owned.get(slot_of(parameter.alias.as_str())?)?,
         });
     }
     let subjects: Vec<_> = owned.iter().collect();
-    fsl_eval::hyper::claim_instance_tuples(&subjects, &requests)
+    crate::model_check::claim_instance_tuples(&subjects, &requests)
         .ok()?
         .into_iter()
         .find(|tuple| {

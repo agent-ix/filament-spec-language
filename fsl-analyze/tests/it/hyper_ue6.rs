@@ -9,10 +9,10 @@
 //! `step(0)` never does.
 
 use filament_exact::{Cancel, Undefined};
-use fsl_analyze::model_check::ModelCheckRefusal;
+use fsl_analyze::model_check::{read_closed_undefined, ClosedRead, ModelCheckRefusal};
 use fsl_eval::hyper::{
-    read_closed_undefined, ClosedExecution, ClosedInputs, ClosedLocus, ClosedRead, ClosedStep,
-    MatchReading, ParameterBinding, StepLabel, StepMatch,
+    ClosedExecution, ClosedInputs, ClosedLocus, ClosedStep, MatchReading, ParameterBinding,
+    StepLabel, StepMatch,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
@@ -1378,4 +1378,82 @@ fn a_body_meter_stop_ranks_before_an_undefined_match_at_joint_1() {
         settled.starts_with("Stopped(Incomplete") && settled.contains("position: 0"),
         "{settled}"
     );
+}
+
+/// FR-173-AC-7 over both readers (FR-1051, QSL-3659): the producer and the
+/// replay each read the first expression with no value, and the state it
+/// names, with their own code. From `(0, 0)` the body `v.h @ a = v.h @ b` has
+/// a value everywhere, `h` staying 0; `step(1)` enters `(0, 1)` at position 1,
+/// where `Guard`'s `quotient(1 - 1 + 0)` has none. So both readings name that
+/// contract at position 1, read at one component's state. A claim at another
+/// position, or naming the initial state, does not replay.
+#[trace("TC-2243", "FR-173-AC-7")]
+#[test]
+fn the_producer_and_the_replay_each_read_the_closed_finding() {
+    use fsl_eval::simulation::TransitionSystem;
+    use fsl_replay::{ModelTraceSettlement, ModelTraceValue};
+    let world = World::new_with_kernel_function(
+        GUARDED,
+        false,
+        &[(0, 0)],
+        &universal("ep", "", "eventually [0, 3] holds(v.h @ a = v.h @ b)"),
+        QUOTIENT,
+    );
+    let outcome = world
+        .run(ModelCheckLimits::default(), &Cancel::new())
+        .expect("not refused");
+    let HyperOutcome::Violated { counterexample, .. } = outcome else {
+        panic!("expected a counterexample, got {outcome:?}");
+    };
+    let HyperCounterexampleKind::Undefined(claimed) = &counterexample.kind else {
+        panic!("expected undefined, got {:?}", counterexample.kind);
+    };
+    let guard = HyperLocus::Contract("Guard".to_owned());
+    assert_eq!(
+        (&claimed.locus, claimed.position, claimed.state_keys.len()),
+        (&guard, 1, 1),
+        "the producer's reading"
+    );
+    match world.replay(&counterexample).expect("replays") {
+        ModelTraceSettlement::Reproduced {
+            value: ModelTraceValue::HyperUndefined(read),
+            trace_position,
+        } => {
+            assert_eq!(
+                (&read.locus, read.position, read.state_keys.len()),
+                (&guard, 1, 1),
+                "the replay's reading"
+            );
+            assert_eq!(trace_position, Some(1));
+        }
+        other => panic!("expected the finding to replay, got {other:?}"),
+    }
+    let seams = world.seams();
+    let system = seams.per_trace()[0];
+    let initial = system.initial().into_iter().next().expect("an initial state");
+    let (_, initial_key) = system
+        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .expect("the state has a key");
+    for wrong in [
+        |undefined: &mut fsl_replay::HyperUndefined, _: &fsl_eval::simulation::StateKey| {
+            undefined.position = 2;
+        },
+        |undefined: &mut fsl_replay::HyperUndefined, key: &fsl_eval::simulation::StateKey| {
+            undefined.state_keys = vec![key.clone()];
+        },
+    ] {
+        let mut altered = counterexample.clone();
+        let HyperCounterexampleKind::Undefined(undefined) = &mut altered.kind else {
+            unreachable!("checked above");
+        };
+        wrong(undefined, &initial_key);
+        assert!(
+            !matches!(
+                world.replay(&altered),
+                Ok(ModelTraceSettlement::Reproduced { .. })
+            ),
+            "{:?}",
+            altered.kind
+        );
+    }
 }
