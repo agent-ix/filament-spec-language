@@ -126,8 +126,15 @@ fn package_input_and_admission_parse_each_document_once() {
         fsl_foundation::IntakeLimits::default(),
     )
     .expect("package admits");
+    let (_, reused) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the cached package admits again");
 
     assert_eq!(packages.parse_count(), 1);
+    assert!(std::sync::Arc::ptr_eq(&document, &reused));
     assert_eq!(document.tree()["package"]["identity"], "acme/orders");
 }
 

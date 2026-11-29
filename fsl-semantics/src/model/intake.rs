@@ -737,7 +737,10 @@ impl PackageDocument {
             }
         };
         let document = Self {
-            bundle: Arc::new(agent_ix_semantic_ir::json::Json::Object(vec![("ir".to_owned(), ir)])),
+            bundle: Arc::new(agent_ix_semantic_ir::json::Json::Object(vec![(
+                "ir".to_owned(),
+                ir,
+            )])),
             tree,
         };
         document.check_collection_maxima(limits.sequence_maximum)?;
@@ -1329,13 +1332,14 @@ fn json_of(
 }
 
 /// Builds the admission view from the cached semantic tree without recursion.
+#[implements("NFR-141-AC-28")]
 fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<Value, BuildFault<&str>> {
     use agent_ix_semantic_ir::json::Json;
 
     enum Work<'a> {
         Visit(&'a Json),
         Array(usize),
-        Object(Vec<String>),
+        Object(&'a [(String, Json)]),
     }
 
     let mut work = vec![Work::Visit(root)];
@@ -1346,23 +1350,20 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<Value, Bui
             Work::Visit(Json::Bool(value)) => values.push(Value::Bool(*value)),
             Work::Visit(Json::Str(value)) => values.push(Value::String(value.clone())),
             Work::Visit(Json::Number(lexeme)) => {
-                let number = match lexeme.parse::<serde_json::Number>() {
-                    Ok(number) if number.is_f64() => {
-                        let Some(float) = lexeme
-                            .parse::<f64>()
-                            .ok()
-                            .and_then(serde_json::Number::from_f64)
-                        else {
-                            values.into_iter().for_each(quire_canonical::drop_value);
-                            return Err(BuildFault::Scalar(lexeme));
-                        };
-                        float
-                    }
-                    Ok(number) => number,
-                    Err(_) => {
-                        values.into_iter().for_each(quire_canonical::drop_value);
-                        return Err(BuildFault::Scalar(lexeme));
-                    }
+                let number = if lexeme
+                    .bytes()
+                    .any(|byte| matches!(byte, b'.' | b'e' | b'E'))
+                {
+                    lexeme
+                        .parse::<f64>()
+                        .ok()
+                        .and_then(serde_json::Number::from_f64)
+                } else {
+                    lexeme.parse::<serde_json::Number>().ok()
+                };
+                let Some(number) = number else {
+                    values.into_iter().for_each(quire_canonical::drop_value);
+                    return Err(BuildFault::Scalar(lexeme));
                 };
                 values.push(Value::Number(number));
             }
@@ -1371,20 +1372,18 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<Value, Bui
                 work.extend(items.iter().rev().map(Work::Visit));
             }
             Work::Visit(Json::Object(members)) => {
-                work.push(Work::Object(
-                    members.iter().map(|(key, _)| key.clone()).collect(),
-                ));
+                work.push(Work::Object(members));
                 work.extend(members.iter().rev().map(|(_, value)| Work::Visit(value)));
             }
             Work::Array(length) => {
                 let children = values.split_off(values.len() - length);
                 values.push(Value::Array(children));
             }
-            Work::Object(keys) => {
-                let children = values.split_off(values.len() - keys.len());
+            Work::Object(members) => {
+                let children = values.split_off(values.len() - members.len());
                 let mut object = serde_json::Map::new();
-                for (key, value) in keys.into_iter().zip(children) {
-                    object.insert(key, value);
+                for ((key, _), value) in members.iter().zip(children) {
+                    object.insert(key.clone(), value);
                 }
                 values.push(Value::Object(object));
             }
@@ -1500,13 +1499,25 @@ impl PackageInput {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(cached) = parsed.get_mut(identity) {
             if let Some(document) = cached.document.upgrade() {
+                drop(parsed);
                 document.check_collection_maxima(limits.sequence_maximum)?;
                 return Ok(document);
             }
-            let document = Arc::new(PackageDocument::from_bundle(
-                Arc::clone(&cached.bundle),
-                limits,
-            )?);
+            let bundle = Arc::clone(&cached.bundle);
+            drop(parsed);
+            let document = Arc::new(PackageDocument::from_bundle(bundle, limits)?);
+            let mut parsed = self
+                .parsed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(cached) = parsed.get_mut(identity) else {
+                return Ok(document);
+            };
+            if let Some(existing) = cached.document.upgrade() {
+                drop(parsed);
+                existing.check_collection_maxima(limits.sequence_maximum)?;
+                return Ok(existing);
+            }
             cached.document = Arc::downgrade(&document);
             return Ok(document);
         }
@@ -14010,16 +14021,16 @@ mod tests {
     /// recursive builders built: the `serde_json` tree `serde_json` reads
     /// from the text, and a `Json` with members in document order and each
     /// number by its lexeme.
-    #[trace("TC-730", "FR-260-AC-5")]
+    #[trace("TC-730", "FR-260-AC-5", "NFR-141-AC-28")]
     #[test]
     fn tc_730_a_shallow_document_builds_the_same_trees() {
         use agent_ix_semantic_ir::json::Json;
         let text = r#"{"a":[1,2.50,"x\\n",null,true,[],{}],"b":{"c":[[false]]},"z":0}"#;
         let document = read_text(text);
-        assert_eq!(
-            value_of(document.root()).expect("builds"),
-            serde_json::from_str::<Value>(text).expect("serde_json reads it")
-        );
+        let expected = serde_json::from_str::<Value>(text).expect("serde_json reads it");
+        assert_eq!(value_of(document.root()).expect("builds"), expected);
+        let semantic = json_of(document.root()).expect("builds semantic JSON");
+        assert_eq!(value_from_json(&semantic), Ok(expected));
         let number = |lexeme: &str| Json::Number(lexeme.to_owned());
         assert_eq!(
             json_of(document.root()),
