@@ -3659,7 +3659,7 @@ pub(super) fn admitted_over(
 ///
 /// An empty claim cannot validate a recorded object binding. Preserve the
 /// engine's simulation refusal; report empty instancing as an invalid binding.
-pub(super) fn claim_instances_for_replay(
+pub(crate) fn claim_instances_for_replay(
     system: &ModelSystem<'_>,
     over: &ValueType,
 ) -> Result<ClaimInstances, ReplayRefusal> {
