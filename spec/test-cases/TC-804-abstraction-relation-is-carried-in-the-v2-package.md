@@ -41,4 +41,5 @@ Scope: FR-306-AC-1, FR-306-AC-2, FR-306-AC-5, FR-306-AC-6.
 4. Each binding and each check refuses `invalid_model_binding`/
    `malformed-declaration` naming the key and the empty segment (FR-304-AC-6;
    a check names its span); the refused binding leaves the package
-   unchanged.
+   unchanged. This step checks the FR-304 refusal at binding admission:
+   no admitted binding reaches a derivation refusal (FR-306-AC-6).
