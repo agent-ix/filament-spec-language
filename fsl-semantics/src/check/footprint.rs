@@ -1370,7 +1370,7 @@ impl<'a> AtomNode<'a> for CheckedNode<'a> {
     }
 }
 
-/// FR-156 "Atom footprints" over any [`AtomNode`] tree: [`derive_atom_reads`]
+/// FR-156 "Atom footprints" over any [`ReadNode`] tree: [`derive_atom_reads`]
 /// and the package route's derivation for a state-graph predicate's reader
 /// projection are this one function.
 ///
