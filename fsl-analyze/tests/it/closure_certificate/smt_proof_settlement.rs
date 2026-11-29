@@ -725,7 +725,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     ] {
         let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
             &bound_request,
-            Err(fsl_analyze::model_check::smt::SolverStatus::StoppedAtMemoryLimit),
+            Err(fsl_replay::SolverStatus::StoppedAtMemoryLimit),
             vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
                 tool: "z3".to_owned(),
                 verdict,

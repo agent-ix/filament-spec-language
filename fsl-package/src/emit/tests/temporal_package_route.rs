@@ -52,6 +52,45 @@ fn sequence_authority(row: &filament_contract_model::TemporalBinding) -> &str {
 
 const BODY: &str = "eventually[0,1] holds(true)";
 
+/// FR-940-AC-39: a package selecting a built-in temporal profile is admitted
+/// by the checked package route with the package's model evidence.
+#[trace("FR-940-AC-39")]
+#[test]
+fn checked_package_admission_recognizes_builtin_temporal_selections() {
+    let compiled = compile_with(&unit(EVENT, &declared("Only", BODY)), &authority);
+    let mut wire: Value = serde_json::from_slice(compiled.emission.package.bytes())
+        .expect("emitted checked package JSON");
+    let selections = wire["lock"]["definition_selections"]
+        .as_array_mut()
+        .expect("definition selections");
+    for role in fsl_semantics::value::TemporalRole::ALL {
+        let identity = role.identity();
+        if !selections.iter().any(|selection| {
+            selection["authority"] == "agent-ix" && selection["identity"] == identity
+        }) {
+            selections.push(serde_json::json!({
+                "authority": "agent-ix",
+                "identity": identity,
+            }));
+        }
+    }
+    let bytes = serde_json::to_vec(&wire).expect("checked package JSON");
+    let mut budget = filament_contract_model::NativeJoinBudget::new(100_000_000, 100_000_000)
+        .with_read_storage_limit(100_000_000);
+    let admitted = crate::package_admission::admit_checked_package_with_catalog(
+        &bytes,
+        &evidence(&compiled.wire),
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        V2ReadLimits::fixture(),
+        &mut budget,
+    );
+
+    assert!(
+        admitted.is_ok(),
+        "built-in temporal selection should be admitted: {admitted:?}"
+    );
+}
+
 /// The two structurally equal clauses `First` and `Second` in `order`.
 fn twins(order: [&str; 2]) -> String {
     unit(

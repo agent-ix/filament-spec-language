@@ -316,6 +316,7 @@ fn refute(request: Refutation<'_>) -> EngineReport {
 }
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-940-AC-39")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -338,9 +339,7 @@ pub(super) fn run(
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let Some(source_package) = simulation.source_package() else {
-        return not_yet();
-    };
+    let claims = simulation.input.probabilistic.claims();
     let work = WorkScope::new(simulation.meter);
     let limits = request.limits;
     let meter = simulation.meter;
@@ -500,7 +499,7 @@ pub(super) fn run(
         let bytes = write_probability_certificate(&document, document_limits, cancel)?;
         fsl_replay::check_probability_certificate_document_as_with_work_scope(
             &system,
-            source_package.graph().probabilistic_model().claims(),
+            claims,
             &identity,
             &bytes,
             fsl_replay::CertificateRole::Claim,
