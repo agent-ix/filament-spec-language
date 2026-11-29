@@ -346,7 +346,8 @@ fn the_operation_contract_arm_runs_a_relations_code_claim() {
     let world = claims_world();
     let (_, code) = relation_claims(&world.package);
     let request = select_contract(&world.package, &code).map(|selected| ContractRequest {
-        package: &world.package,
+        package: Some(&world.package),
+        input: None,
         claim: selected,
         subject: world.subject(&["a"], crate::counter::UNLIMITED).simulation,
         abstract_subject: None,

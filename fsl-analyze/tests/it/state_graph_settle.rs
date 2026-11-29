@@ -1217,10 +1217,19 @@ fn a_replayed_trap_and_path_pair_refute() {
 /// `inconclusive`, `BoundReached{depth: 3}`, execution `completed`, truth
 /// `pending`, the record stating horizon 3 as a method parameter and no
 /// limit reached. A run `max_states` stopped settles `incomplete`,
-/// `LimitReached`, naming `max_states`; a node whose guard has no value,
-/// with no decisive evidence, settles `inconclusive`, `UndecidedSuccessor`;
-/// a subject with no initial state settles `inconclusive`,
-/// `NoInitialState`.
+/// `LimitReached`, naming `max_states`; an undecided node with no decisive
+/// evidence settles `inconclusive`, `UndecidedSuccessor`; a subject with no
+/// initial state settles `inconclusive`, `NoInitialState`.
+///
+/// The undecided node is a refused guard: §7.1's `Advance` steps
+/// `versionNumber` through 0, 1 and 2, and `Guard` calls `narrow`, whose
+/// result type `Int[0, 2]` refuses `narrow(3)`. At `versionNumber = 2` the
+/// guard is refused, no conjunction is false and none has no value, so that
+/// node's successor stays unknown (FR-187-AC-8, ADR-018 V-6): `ReachesThree`
+/// has no witness and no trap, and the run ends `NoDecision` with
+/// `UndecidedSuccessor`. A guard with no value
+/// instead refutes the item (FR-187-AC-7, ADR-018 UE-6), which `ue6_routes`
+/// asserts.
 #[trace("TC-594", "FR-169-AC-1", "FR-169-AC-4")]
 #[test]
 fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
@@ -1302,8 +1311,9 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
     );
 
     let guarded = config_kernel_world_over(
-        "post Guard using v on Config::ConfigVersion::attemptUpdate { \
-         quotient(2 - self.versionNumber) >= 1 }\n",
+        "function narrow using v(n: Integer): Int[0, 2] pure { n }\n\
+         pre Guard using v on Config::ConfigVersion::attemptUpdate { \
+         narrow(self.versionNumber + 1) >= 0 }\n",
         REACHES_THREE,
         &["a"],
         &[vec![0]],
