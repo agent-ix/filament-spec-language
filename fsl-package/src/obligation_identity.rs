@@ -91,6 +91,7 @@ mod tests {
     use alloc::vec;
     use filament_exact::{Origin, PathSegment, Role};
     use fsl_foundation::source::provenance::OccurrenceKey;
+    use ix_trace_rs::trace;
 
     fn node(ordinal: u64) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text("claim".to_owned())], ordinal).unwrap()
@@ -114,6 +115,25 @@ mod tests {
         assert_eq!(
             ObligationIdentity::from_claim_occurrence(&claim),
             ObligationIdentity::new(node(3), None, 17)
+        );
+    }
+
+    #[test]
+    #[trace("FR-201-AC-87")]
+    fn claim_occurrence_ordinals_above_u32_are_not_aliased() {
+        let node = node(3);
+        let max = OccurrenceKey::new(
+            node.clone(),
+            Origin::new(Role::new("claim"), u64::from(u32::MAX)),
+        );
+        let overflow = OccurrenceKey::new(
+            node,
+            Origin::new(Role::new("claim"), u64::from(u32::MAX) + 1),
+        );
+
+        assert_ne!(
+            ObligationIdentity::from_claim_occurrence(&max),
+            ObligationIdentity::from_claim_occurrence(&overflow)
         );
     }
 }
