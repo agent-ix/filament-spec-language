@@ -240,7 +240,7 @@ fn visit_original_pair<E>(
 }
 
 pub(super) enum StreamingBody<'a> {
-    Typed(CheckedTerm),
+    Typed(Box<CheckedTerm>),
     Correspondence {
         literal_types: Vec<CheckedNodeId>,
         type_refs: Vec<(LiteralKind, u32)>,
@@ -248,6 +248,7 @@ pub(super) enum StreamingBody<'a> {
     },
 }
 
+#[implements("FSpec-FR-322-AC-553")]
 pub(super) fn streaming_body<'a>(
     term: CheckedTerm,
     view: Option<&'a fsl_semantics::model::normalize::EffectiveView>,
@@ -257,7 +258,7 @@ pub(super) fn streaming_body<'a>(
         return if matches!(term, CheckedTerm::ModelCorrespondence { .. }) {
             Err(EmitRefusal::SourceMapInvariant)
         } else {
-            Ok(StreamingBody::Typed(term))
+            Ok(StreamingBody::Typed(Box::new(term)))
         };
     };
     let CheckedTerm::ModelCorrespondence { literal_types, .. } = term else {
