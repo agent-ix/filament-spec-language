@@ -166,6 +166,32 @@ impl Region {
             .collect()
     }
 
+    /// The integer vertices of the closure of this region, in clock order.
+    /// Open fraction classes form an ordered simplex: each closure vertex
+    /// places a prefix of classes at its lower integer and the suffix at its
+    /// upper integer. Saturated clocks stay at their cap.
+    pub(super) fn corners(&self) -> Vec<Vec<u64>> {
+        (0..=self.open.len())
+            .map(|split| {
+                (0..self.caps.len())
+                    .map(|clock| {
+                        if self.saturated.contains(&clock) {
+                            self.caps[clock]
+                        } else if let Some(class) = self
+                            .open
+                            .iter()
+                            .position(|members| members.contains(&clock))
+                        {
+                            self.integer[clock] + u64::from(class >= split)
+                        } else {
+                            self.integer[clock]
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     fn normalized(mut self) -> Self {
         self.open.retain(|class| !class.is_empty());
         self
@@ -254,6 +280,33 @@ mod tests {
         if let Some(outcome) = run_fixture(Region::successor) {
             outcome.expect("every hand path is followed");
         }
+    }
+
+    #[trace("FR-922-AC-5")]
+    #[test]
+    fn region_closure_corners_follow_fraction_class_order() {
+        let region = Region::of(
+            &[3, 3, 3, 3],
+            &[
+                ClockPlace::Integer(0),
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 1,
+                    class: 2,
+                },
+                ClockPlace::Saturated,
+            ],
+        )
+        .expect("ordered open classes form a region");
+
+        assert_eq!(
+            region.corners(),
+            vec![vec![0, 1, 2, 3], vec![0, 0, 2, 3], vec![0, 0, 1, 3]],
+            "each vertex switches the ordered open classes from upper to lower",
+        );
     }
 
     /// A successor that jumps every clock to its next integer skips the
