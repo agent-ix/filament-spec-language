@@ -1127,7 +1127,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn monitor_only_corpus(fspec: &std::path::Path) -> tempfile::TempDir {
-        let fixtures = fspec.join("conformance-corpus-v1/fixtures");
+        let fixtures = fspec.join("proposals/conformance-corpus-v1/fixtures");
         let corpus_root = tempfile::tempdir().expect("a corpus scratch directory");
         std::fs::create_dir(corpus_root.path().join("inputs"))
             .expect("the fixture input directory");
