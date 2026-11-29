@@ -2553,6 +2553,33 @@ fn state_graph_evidence_binds_the_admitted_member_type() {
     );
 }
 
+/// FSpec FR-393: the evidence of a clause with no object parameter carries
+/// `parameter` and `key` both `null` and is one `ItemEvidence` entry, which
+/// the schema refuses with exactly one of the two `null`.
+#[trace("FSpec-FR-393-AC-8")]
+#[test]
+fn graph_evidence_of_a_clause_with_no_object_parameter_validates() {
+    let run = analyze_over_pets(
+        "instances-state-graph-no-object-parameter",
+        "possible P using v { true }\n",
+        json!({"claim": "P", "temporal": {"witness_samples": 0}}),
+    );
+    assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
+    let evidence = run.item(0)["record"]["evidence"].clone();
+    let none = json!({"type": "instance", "parameter": null, "key": null});
+    assert_eq!(evidence["instance"], none, "{}", run.document());
+    let compiled = crate::provider_schema_support::provider_definition("ItemEvidence");
+    crate::provider_schema_support::assert_valid(&compiled, &json!([evidence]), "the evidence");
+    for (member, value) in [("parameter", json!("x")), ("key", the_admitted_lamp())] {
+        let mut half = evidence.clone();
+        half["instance"][member] = value;
+        assert!(
+            !compiled.is_valid(&json!([half])),
+            "only {member} bound: {half}"
+        );
+    }
+}
+
 /// FR-125 "Instancing": a refuted temporal `over_binding` of
 /// `over (x: M::Thing)` names the admitted `Lamp`, not the declared `over`
 /// type.
