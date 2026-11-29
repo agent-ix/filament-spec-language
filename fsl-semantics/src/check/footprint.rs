@@ -948,7 +948,6 @@ impl<'a> Reader<'a> {
                     }
                 }
                 NodeKind::ImportedCall { .. } => return Err(unsupported("function call")),
-                NodeKind::Dispatch { .. } => return Err(unsupported("dispatched call")),
                 NodeKind::ReachesEnd { .. } => {
                     return Err(unsupported("relationship reachability"))
                 }
@@ -1392,8 +1391,8 @@ impl<'a> AtomNode<'a> for CheckedNode<'a> {
 /// As [`derive_atom_reads`].
 #[implements("FR-156-AC-6")]
 pub fn derive_atom_reads_over<'a, N: ReadNode<'a>>(
-    types: &TypeEnvironment,
-    model: &StateModel,
+    types: &'a TypeEnvironment,
+    model: &'a StateModel,
     receivers: &[usize],
     root: N,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
