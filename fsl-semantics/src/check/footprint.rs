@@ -961,18 +961,6 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn local_slot<N: ReadNode<'a>>(&self, mut node: N) -> Option<usize> {
-        loop {
-            match node.kind() {
-                NodeKind::Value(operand) | NodeKind::Coerce(operand, _) => {
-                    node = node.at(*operand);
-                }
-                NodeKind::Local(slot) => return Some(*slot),
-                _ => return None,
-            }
-        }
-    }
-
     /// The populations that can hold an object of `target` or of a subtype
     /// of it.
     fn populations_relating(&self, target: EffectiveId) -> impl Iterator<Item = &DeclarationKey> {

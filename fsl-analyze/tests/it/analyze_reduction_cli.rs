@@ -80,7 +80,8 @@ fn a_partial_order_counterexample_is_concrete() {
 #[test]
 fn an_atom_pure_call_preserves_the_verdict_and_replayed_refutations() {
     let ws = Workspace::new("pure-call-por");
-    let body = "function same_truth using v(c: M::Counter): Boolean pure { c.value <= 2 }\n"
+    let body = "profile m = \"filament.model.complete/v1\";\n\
+                  function same_truth using m(c: M::Counter): Boolean pure { c.value <= 2 }\n"
         .to_owned()
         + &clause("Fails", "", "always holds(same_truth(c))");
     let run = analyze(&request(
