@@ -49,6 +49,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::bound::DomainKind;
+use ix_trace_rs::implements;
 
 /// The observation a clause of `kind` reads (FR-104, FR-107): `current`
 /// for an invariant or constraint, `pre` for a precondition, `post` for a
@@ -617,6 +618,12 @@ impl PopulationDomain {
     /// from the subject's universe (FR-125 Instancing).
     pub fn object(&self) -> EffectiveId {
         self.object.clone()
+    }
+
+    /// The authored maximum that makes this population domain bounded.
+    #[implements("FR-940-AC-54")]
+    pub fn maximum(&self) -> Option<u64> {
+        self.maximum
     }
 }
 
