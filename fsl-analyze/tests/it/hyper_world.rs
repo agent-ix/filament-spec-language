@@ -1296,7 +1296,7 @@ impl World {
             .map(|(index, _)| {
                 exploration
                     .graph
-                    .state_at(&product, ProductStateId(index))
+                    .state_at(&product, ProductStateId::from_index(index))
                     .expect("the retained product path replays")
             })
             .collect();
@@ -1378,7 +1378,7 @@ impl World {
             .map(|(index, _)| {
                 exploration
                     .graph
-                    .state_at(&product, ProductStateId(index))
+                    .state_at(&product, ProductStateId::from_index(index))
                     .expect("the retained product path replays")
             })
             .collect();

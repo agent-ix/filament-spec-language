@@ -110,11 +110,12 @@ fn run(model: &Model) -> Graph {
     result.graph
 }
 
-fn retained(graph: &Graph, model: &Model, id: ProductStateId) -> usize {
-    graph.state_at(model, id).expect("the model path replays")
+fn retained(graph: &Graph, _model: &Model, id: ProductStateId) -> usize {
+    serde_json::from_slice(&graph.state(id).expect("graph retains the key").key)
+        .expect("usize key is JSON encoded")
 }
 
-fn edges(graph: &Graph, model: &Model) -> Vec<(usize, &str, usize)> {
+fn edges<'a>(graph: &'a Graph, model: &Model) -> Vec<(usize, &'a str, usize)> {
     graph
         .edges()
         .iter()
@@ -168,7 +169,7 @@ fn coalescing_retains_incoming_back_self_parallel_and_repeated_edges() {
             .states()
             .iter()
             .enumerate()
-            .map(|(index, _)| retained(&graph, &model, ProductStateId(index)))
+            .map(|(index, _)| retained(&graph, &model, ProductStateId::from_index(index)))
             .collect::<Vec<_>>(),
         [0, 8, 1, 2]
     );
@@ -193,7 +194,7 @@ fn coalescing_retains_incoming_back_self_parallel_and_repeated_edges() {
         assert!(state.state.is_none(), "expanded payloads are released");
         assert_eq!(
             state.findings,
-            [retained(&graph, &model, ProductStateId(index))]
+            [retained(&graph, &model, ProductStateId::from_index(index))]
         );
         let id = graph
             .initial()
@@ -581,7 +582,7 @@ fn product_preserves_distinct_property_states_and_all_model_edges() {
         .enumerate()
         .map(|(index, _)| {
             let state = graph
-                .state_at(&product, ProductStateId(index))
+                .state_at(&product, ProductStateId::from_index(index))
                 .expect("the product path replays");
             (state.model, state.property)
         })
@@ -941,12 +942,16 @@ fn model_step_anchors_reach_the_property_component_even_at_the_same_model_state(
             .enumerate()
             .map(|(index, _)| {
                 let state = graph
-                    .state_at(&product, ProductStateId(index))
+                    .state_at(&product, ProductStateId::from_index(index))
                     .expect("the product path replays");
-                (state.model, state.property.as_str())
+                (state.model, state.property)
             })
             .collect::<Vec<_>>(),
-        [(0, "initialization"), (0, "a"), (0, "b")]
+        [
+            (0, "initialization".to_owned()),
+            (0, "a".to_owned()),
+            (0, "b".to_owned()),
+        ]
     );
     assert_eq!(graph.edges().len(), 6);
     for edge in graph.edges() {

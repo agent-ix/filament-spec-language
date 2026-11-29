@@ -2210,7 +2210,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         .map(|(index, _)| {
             let state = explored
                 .graph
-                .state_at(&product, ProductStateId(index))
+                .state_at(&product, ProductStateId::from_index(index))
                 .expect("the retained product path replays");
             product_state_key(&product.key(&state)).expect("key")
         })

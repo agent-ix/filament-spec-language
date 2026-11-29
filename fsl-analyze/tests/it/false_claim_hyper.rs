@@ -95,7 +95,10 @@ fn seed_qsl_923_a_certificate_that_the_lasso_misses_the_acceptance_set_is_reject
         .map(|(index, _)| {
             let state = explored
                 .graph
-                .state_at(&product, fsl_analyze::model_check::ProductStateId(index))
+                .state_at(
+                    &product,
+                    fsl_analyze::model_check::ProductStateId::from_index(index),
+                )
                 .expect("the retained product path replays");
             product_state_key(&product.key(&state)).expect("a product key")
         })

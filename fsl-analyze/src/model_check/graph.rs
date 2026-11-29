@@ -54,6 +54,11 @@ pub trait Ample<S: TransitionSystem> {
 pub struct ProductStateId(pub(super) usize);
 
 impl ProductStateId {
+    /// Construct a handle for a state's zero-based discovery index.
+    pub const fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+
     /// Zero-based discovery index; meaningful only within its graph.
     pub const fn index(self) -> usize {
         self.0
