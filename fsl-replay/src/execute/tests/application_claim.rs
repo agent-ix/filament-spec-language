@@ -628,7 +628,7 @@ fn tc_1784_replay_never_rechecks_a_claim_under_another_mode() {
         SourceIdentity::new(AUTHORITY, IDENTITY),
         IDENTITY,
         unguarded.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &crate::spine::DependencyInput::default(),
         SpineLimits::default(),
     );
@@ -639,7 +639,7 @@ fn tc_1784_replay_never_rechecks_a_claim_under_another_mode() {
     let source = format!(
         "{header}function g using v(x: Int[0, 9], y: Int[1, 9]): Integer pure {{ x mod y }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let key = record(&compiled, &source, "g", "x mod y", 0);
     let x = parameter(&compiled, "g", 0);
     let y = parameter(&compiled, "g", 1);
@@ -694,7 +694,7 @@ fn kernel_spine(
         SourceIdentity::new(AUTHORITY, IDENTITY),
         IDENTITY,
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &crate::spine::DependencyInput::default(),
         SpineLimits::default(),
         crate::spine::ComposeModes {

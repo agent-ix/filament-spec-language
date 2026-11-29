@@ -1276,7 +1276,7 @@ fn run_clause_reports_missing_import_when_no_package_bytes_are_supplied() {
     });
     // No snapshot bytes are inserted either: the request never gets past
     // compile, so nothing would be read even if a snapshot were named.
-    request.packages = BTreeMap::new();
+    request.packages = fsl_semantics::model::intake::PackageInput::new();
     let report = run_clause(request).unwrap();
     match &report.disposition {
         ClauseDisposition::Compile(refusal) => {
@@ -3628,7 +3628,7 @@ mod extracted {
 
         let (mut missing, _) = no_cycle_request(&[("a", None)]);
         missing.source = ClauseRunSource::Extracted(extracted());
-        missing.packages = BTreeMap::new();
+        missing.packages = fsl_semantics::model::intake::PackageInput::new();
         let report = run_clause(missing).expect("a well-formed request always reports");
         assert_eq!(report.disposition.stage(), ClauseRunStage::Compile);
     }

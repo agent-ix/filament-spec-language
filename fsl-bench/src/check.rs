@@ -26,7 +26,6 @@ use fsl_semantics::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
 };
 use fsl_semantics::value::{NodeOwner, OwnerSelection, OwnerSubject};
-use ix_trace_rs::trace;
 
 /// One pre-admitted source unit and model selection for measuring type
 /// assembly independently of source parsing and model intake.
@@ -418,6 +417,7 @@ pub fn admit_object_types(
 
 #[cfg(test)]
 mod tests {
+    use ix_trace_rs::trace;
     use super::*;
 
     #[trace("NFR-141-AC-16")]

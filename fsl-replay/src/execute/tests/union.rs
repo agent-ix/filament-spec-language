@@ -186,7 +186,7 @@ const SHAPE_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[trace("FR-321-AC-3", "FR-320-AC-1", "TC-830")]
 #[test]
 fn a_union_input_evaluates_a_checked_case_through_replay() {
-    let compiled = spine(SHAPE_UNIT, &std::collections::BTreeMap::new());
+    let compiled = spine(SHAPE_UNIT, &fsl_semantics::model::intake::PackageInput::new());
     let graph = compiled.package.graph();
     let types = graph.scope().types();
     let shape = types
