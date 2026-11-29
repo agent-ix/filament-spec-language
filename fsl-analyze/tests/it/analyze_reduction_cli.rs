@@ -11,7 +11,7 @@ use crate::analyze_cli_support::{
     analyze, clause, counter_request_with, counter_snapshot, label, package_selection,
     request_members, Workspace, HANDOFF,
 };
-use crate::counter::{document, symmetric_document};
+use crate::counter::{document, symmetric_document, unit_text_with_profiles, CONTRACT, PACKAGE};
 
 fn request(ws: &Workspace, body: &str, items: Value, symmetric: bool) -> std::path::PathBuf {
     let path = counter_request_with(ws, body, request_members(Some(items)));
@@ -80,19 +80,27 @@ fn a_partial_order_counterexample_is_concrete() {
 #[test]
 fn an_atom_pure_call_preserves_the_verdict_and_replayed_refutations() {
     let ws = Workspace::new("pure-call-por");
-    let body = "profile m = \"filament.model.complete/v1\";\n\
-                  function same_truth using m(c: M::Counter): Boolean pure { c.value <= 2 }\n"
+    let body = "function same_truth using m(c: M::Counter): Boolean pure { c.value <= 2 }\n"
         .to_owned()
         + &clause("Fails", "", "always holds(same_truth(c))");
-    let run = analyze(&request(
-        &ws,
-        &body,
-        json!([
+    let program = unit_text_with_profiles(
+        PACKAGE,
+        "profile m = \"filament.model.complete/v1\";\n",
+        &(CONTRACT.to_owned() + &body),
+    );
+    ws.write("program.fsl", program.as_bytes());
+    ws.write("model.json", &document(false));
+    ws.write("start.json", &counter_snapshot(&[("a", 0), ("b", 0)]));
+    let request_path = ws.write(
+        "analyze.json",
+        json!({"format": "native-analyze/1", "request": request_members(Some(json!([
             {"claim": "Fails"},
             {"claim": "Fails", "reductions": {"partial_order": true}}
-        ]),
-        true,
-    ));
+        ])))})
+        .to_string()
+        .as_bytes(),
+    );
+    let run = analyze(&request_path);
     let document = run.document();
     assert_eq!(
         document["items"].as_array().map(Vec::len),
