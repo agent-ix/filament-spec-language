@@ -80,10 +80,20 @@ value, ADR-038 RL-7):
    delay edge's elapsed time;
 4. each race's drawn vectors with their exact probabilities, conditioned on
    their windows, from the checked `delay_distribution` nodes, and the
-   scheduler's remaining choices (FR-923);
+   scheduler's remaining choices (FR-923); under every scheduler, the one race
+   choice of a race state and each tie decision state with its picks (FR-204
+   "The every-scheduler race" and "Ties under every scheduler"), by a race
+   enumeration of its own;
 5. the maximal end components whose actions take zero time, their exits, their
    progress and the time-locks, each found by its own code (FR-924); a locked
-   state's value is the shared mapping's;
+   state's value is the shared mapping's. Each end component with an exit is
+   valued at its best exit for the objective by one checker function, which
+   every form's check calls; and with each such component taken as one state
+   whose choices are its exits, every state SHALL reach a terminal state under
+   every choice with probability 1 (each state has, for every choice, an edge
+   of positive probability into the states already known to reach one), and a
+   rebuilt product where some state does not is refused as unsupported,
+   never accepted;
 6. the deadline and elapsed clocks, activation, completion, censoring and the
    quantile transform's terminal reward (FR-877);
 7. the claim monitor of every other bounded-window formula, nested interval
@@ -165,6 +175,8 @@ threshold; the first failure or instancing outcome is the result.
 | FR-921-AC-5 | For each row of the route admission table and each entry of the locked-run value mapping, EN-5 and the checker each give the route or value the test states by hand, none derived from the shared declaration. | Test (TC-2490) |
 | FR-921-AC-6 | FR-920-AC-5's document with one value row added, or with one ranking row added, is rejected `Malformed`; the document of the proved claim `expected elapsed until holds(c.late) >= 1 ms`, whose least expected time is `10/9 ms`, with its `values` and `ranking` emptied is rejected `Malformed`. | Test (TC-2490) |
 | FR-921-AC-7 | Under a workload, FR-204-AC-24's delay-independent infinite expected-time documents are accepted `AcceptedInfinite` only when the checker independently rebuilds the workload product and proves the target unreachable for every scheduler-chosen free delay, including `ClosesBeforeFiring` and `ManyFreeEnabled`; a false-infinity document for a workload that can reach the target is rejected `Malformed`, and a value row added to a value-free infinity document is rejected. | Test (TC-2490) |
+| FR-921-AC-9 | Over FR-204-AC-30, AC-33 and AC-34's fixtures, each document altered as stated and checked directly: FSpec FR-421-AC-18's `steps ... within 12 ms <= 2` document with `optimization` `workload`, and FR-204-AC-30's (`r = 1`) `>= 0.7` document, whose `optimization` is `minimum`, stating `maximum`, are each refused `OptimizationMismatch` before any value is read; FR-204-AC-33's `>= 2` document (with `retry`) with one member of the `retry` self-loop valued 0, where the member's best exit gives 1, is rejected `InequalityFails` at that member; and FR-204-AC-34's `<= 0.8` document with the state of `phase = 1`, `x = 3` and window clock 2 valued 1 is rejected `InequalityFails` at whichever of that state and its predecessor at `x = 2` comes first in canonical key order: the checker values the first `max(3/4, 0) = 3/4`, and the second's maximum reads the forged 1. | Test (TC-2490) |
+| FR-921-AC-10 | FR-204-AC-30's (`r = 1`) `<= 0.78` refutation whose witness picks `reply` first at the tie decision state, inducing the value `3/4`, which is not past `0.78`, and FR-204-AC-34's (with `retry`) `>= 0.5` refutation whose witness takes `retry` at a member of the self-loop, inducing a chain that is not absorbing, each settle `inconclusive`, `replay-parity`; the honest `<= 0.78` subsystem certificate stated `upper` is rejected `Malformed` at `kind`. A hand-built product in which a state's only choice is a positive-time self-loop is refused as unsupported by item 5's check, and a zero-delay end component with an exit passes that check once taken as one state whose choices are its exits, and not before. | Test (TC-2490) |
 
 ## Dependencies
 

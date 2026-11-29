@@ -141,6 +141,17 @@ would have refused the certificate before reading a value.
   capped at `W + 1`. The monitor member SHALL be FR-196's
   `["measure",remaining,phase]` with `remaining` `null`, because the measure's
   window is the clock, not a count of positions.
+- Over every scheduler, a tie decision state (FR-204 "Ties under every
+  scheduler") SHALL be keyed by the complete key of the state it is, with
+  FR-196's `pending` member `["tied",remaining]`: `remaining` is the
+  non-empty array of the tied identities not yet applied that are still
+  enabled at that state, each written as FR-196's `schedule`
+  `[operation,receiver,arguments]`, in FR-187's canonical order. The drawn
+  delay is not a member, because the clocks and the deadline, elapsed or
+  window clock of the key already include it. Every other timed key has
+  `pending` `null`, and a key whose `remaining` is empty, out of canonical
+  order or names an identity that race did not tie or that is not enabled
+  there names a state the checker does not rebuild.
 - Two keys differing in any member are different states; replacing any key
   with its model state key alone, or a region key with the digital key of the
   same integer parts, fails comparison.
