@@ -44,7 +44,7 @@ use std::convert::Infallible;
 use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex};
 
 use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
 pub use agent_ix_extraction_frontend::ArtifactInput;
@@ -1362,7 +1362,7 @@ fn view_refusal(fault: BuildFault<&str>) -> ModelRefusal {
 /// that identity alone.
 pub struct PackageInput {
     bytes: BTreeMap<String, Vec<u8>>,
-    parsed: RwLock<HashMap<String, Arc<PackageDocument>>>,
+    parsed: Mutex<HashMap<String, Arc<PackageDocument>>>,
     parse_count: AtomicUsize,
 }
 
@@ -1371,7 +1371,7 @@ impl PackageInput {
     pub fn new() -> Self {
         Self {
             bytes: BTreeMap::new(),
-            parsed: RwLock::new(HashMap::new()),
+            parsed: Mutex::new(HashMap::new()),
             parse_count: AtomicUsize::new(0),
         }
     }
@@ -1383,7 +1383,7 @@ impl PackageInput {
 
     fn cache(&self, identity: String, document: Arc<PackageDocument>) {
         self.parsed
-            .write()
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(identity, document);
     }
@@ -1401,7 +1401,7 @@ impl PackageInput {
     ) -> Result<Arc<PackageDocument>, ModelRefusal> {
         let mut parsed = self
             .parsed
-            .write()
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(document) = parsed.get(identity) {
             document.check_collection_maxima(limits.sequence_maximum)?;
@@ -1456,9 +1456,9 @@ impl Clone for PackageInput {
     fn clone(&self) -> Self {
         Self {
             bytes: self.bytes.clone(),
-            parsed: RwLock::new(
+            parsed: Mutex::new(
                 self.parsed
-                    .read()
+                    .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone(),
             ),
