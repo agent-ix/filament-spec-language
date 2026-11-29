@@ -25,7 +25,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::model_check::{
     alias_provisions, alias_system, check_hyper, check_single_existential, retain,
-    HyperCheckRequest, ModelCheckRefusal, RetainedGraph, SingleExistentialRequest,
+    HyperCheckRequest, ModelCheckRefusal, ProductStateId, RetainedGraph, SingleExistentialRequest,
     SingleExistentialRun,
 };
 use fsl_eval::fairness::{analyze, EdgeLabel, Graph, Identity, Outcome as FairnessOutcome, Vertex};
@@ -1174,6 +1174,7 @@ pub(crate) const STARTS: [(i64, i64); 2] = [(0, 0), (1, 0)];
 pub(crate) struct Explored {
     pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding>,
     pub(crate) accepting: Vec<Vec<usize>>,
+    pub(crate) states: Vec<HyperState>,
 }
 
 /// The one instance of `NonInterference`'s object parameter `v`: the vault.
@@ -1287,6 +1288,18 @@ impl World {
             || false,
         )
         .expect("the keys encode");
+        let states: Vec<_> = exploration
+            .graph
+            .states()
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                exploration
+                    .graph
+                    .state_at(&product, ProductStateId(index))
+                    .expect("the retained product path replays")
+            })
+            .collect();
         let automaton = product.automaton();
         let accepting = (0..automaton.acceptance_set_count())
             .map(|set| {
@@ -1295,8 +1308,8 @@ impl World {
                     .states()
                     .iter()
                     .enumerate()
-                    .filter(|(_, state)| {
-                        matches!(&state.state.property,
+                    .filter(|(index, _)| {
+                        matches!(&states[*index].property,
                             Property::After(at) if automaton.is_accepting_in(set, *at))
                     })
                     .map(|(index, _)| index)
@@ -1307,6 +1320,7 @@ impl World {
         Explored {
             graph: exploration.graph,
             accepting,
+            states,
         }
     }
 }
@@ -1316,6 +1330,7 @@ impl World {
 pub(crate) struct WitnessExplored {
     pub(crate) graph: RetainedGraph<HyperState, HyperTransition, HyperFinding>,
     pub(crate) automaton_states: usize,
+    pub(crate) states: Vec<HyperState>,
 }
 
 impl World {
@@ -1355,10 +1370,23 @@ impl World {
             || false,
         )
         .expect("the keys encode");
+        let states = exploration
+            .graph
+            .states()
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                exploration
+                    .graph
+                    .state_at(&product, ProductStateId(index))
+                    .expect("the retained product path replays")
+            })
+            .collect();
         let automaton_states = product.automaton().reached_states();
         WitnessExplored {
             graph: exploration.graph,
             automaton_states,
+            states,
         }
     }
 }

@@ -292,8 +292,11 @@ fn run_protocol(
             fsl_eval::simulation::Limits::default().max_states,
         )
         .expect("finite protocol reachability");
+    let initial = graph
+        .state_at(&system, 0)
+        .expect("initial protocol state replays from its root");
     let capture = system
-        .capture_bytes(&graph.states[0].state)
+        .capture_bytes(&initial)
         .expect("initial captures have typed canonical forms");
     let (_, bytes) = capture.first().expect("one protocol instance");
     let captures = serde_json::from_slice(bytes).expect("captures are canonical JSON");

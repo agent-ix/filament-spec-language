@@ -2689,6 +2689,7 @@ where
     /// Recover an expanded product node's model payload from its canonical
     /// first-parent path. The cached copy is used only while the node is on
     /// the BFS frontier.
+    #[implements("FR-126-AC-27")]
     fn state_at(&self, index: usize) -> Step<S::State> {
         let Some(node) = self.nodes.get(index) else {
             return Err(fault("a-parent-path-names-a-node").into());

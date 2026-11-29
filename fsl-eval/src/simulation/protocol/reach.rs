@@ -28,17 +28,20 @@ use crate::simulation::explore::TransitionSystem;
 use crate::simulation::frontier::Limit;
 use crate::simulation::key::{EncodingRefusal, StateKey};
 use crate::simulation::subject::{InitialStateRefusal, SubjectSystem};
+use ix_trace_rs::implements;
 
 /// One reachable state: the state, its canonical state key, and each of its
 /// successors' transition and state index, in transition-identity order.
 #[derive(Clone, Debug)]
 pub struct ReachedState<M: MemoryModel> {
-    /// The state.
-    pub state: ProtocolState<M>,
+    /// Live payload while the state waits for expansion.
+    pub state: Option<ProtocolState<M>>,
     /// The state's canonical state key.
     pub key: StateKey,
     /// Each successor's transition and its index in the reachable states.
     pub steps: Vec<(ProtocolTransition, usize)>,
+    /// The first-discovery parent and transition, absent for initial states.
+    pub parent: Option<(usize, ProtocolTransition)>,
 }
 
 /// The reachable states of a protocol system in breadth-first admission
@@ -50,6 +53,55 @@ pub struct Reachable<M: MemoryModel> {
     /// The greatest number of worker threads spawned for one level: 1 when
     /// every level expanded on the calling thread.
     pub workers: usize,
+}
+
+impl<M: MemoryModel> Reachable<M> {
+    /// Recreate a state's protocol payload by replaying its first-parent path.
+    #[implements("FR-126-AC-27")]
+    pub fn state_at(
+        &self,
+        system: &ProtocolSystem<'_, M>,
+        index: usize,
+    ) -> Result<ProtocolState<M>, ReachRefusal> {
+        let Some(node) = self.states.get(index) else {
+            return Err(ReachRefusal::Replay("state index is outside the graph"));
+        };
+        if let Some(state) = &node.state {
+            return Ok(state.clone());
+        }
+        let mut path = Vec::new();
+        let mut root = index;
+        while let Some((parent, transition)) = &self.states[root].parent {
+            path.push((root, transition.clone()));
+            root = *parent;
+        }
+        let root_key = &self.states[root].key;
+        let mut state = None;
+        for initial in system.initial_iter() {
+            let initial = initial.map_err(ReachRefusal::Initial)?;
+            if system.canonical_state_key(&initial)? == *root_key {
+                state = Some(initial);
+                break;
+            }
+        }
+        let mut state = state.ok_or(ReachRefusal::Replay("root key is not an initial state"))?;
+        for (child, transition) in path.into_iter().rev() {
+            let target_key = &self.states[child].key;
+            let expansion = system.successors(&state)?;
+            let mut replayed = None;
+            for (candidate, successor) in expansion.successors {
+                if candidate == transition && system.canonical_state_key(&successor)? == *target_key
+                {
+                    replayed = Some(successor);
+                    break;
+                }
+            }
+            state = replayed.ok_or(ReachRefusal::Replay(
+                "parent transition no longer reaches its child key",
+            ))?;
+        }
+        Ok(state)
+    }
 }
 
 /// Why the reachable states could not be computed.
@@ -64,6 +116,9 @@ pub enum ReachRefusal {
     /// A state's expansion stopped.
     #[error("the expansion stopped: {0:?}")]
     Expansion(ExpansionStop),
+    /// Replaying a retained parent path no longer matches the graph.
+    #[error("the retained path could not be replayed: {0}")]
+    Replay(&'static str),
     /// A state or transition has no canonical encoding.
     #[error(transparent)]
     Encoding(#[from] EncodingRefusal),
@@ -170,6 +225,7 @@ where
             state: node.state,
             key: node.key,
             steps: node.steps,
+            parent: node.parent,
         })
         .collect();
     Ok(Reachable { states, workers })
@@ -184,9 +240,10 @@ type Successors<T, S> = Vec<(T, S, StateKey)>;
 
 /// One reached state of [`search`].
 struct Node<S, T> {
-    state: S,
+    state: Option<S>,
     key: StateKey,
     steps: Vec<(T, usize)>,
+    parent: Option<(usize, T)>,
 }
 
 /// The states each worker expands between two admissions: the most work done
@@ -211,6 +268,7 @@ type Outcome<T, S> = Result<Expanded<T, S>, Box<dyn Any + Send>>;
 /// position by position and finished before admission takes the nodes for
 /// writing, so a chunk costs two channel hand-offs per worker, not a thread
 /// spawn.
+#[implements("FR-126-AC-26")]
 fn search<S, T, F>(
     initial: impl IntoIterator<Item = Result<(StateKey, S), ReachRefusal>>,
     expand: F,
@@ -219,7 +277,7 @@ fn search<S, T, F>(
 ) -> Result<(Vec<Node<S, T>>, usize), ReachRefusal>
 where
     S: Sync + Send,
-    T: Send + Sync,
+    T: Clone + Send + Sync,
     F: Fn(&S) -> Expanded<T, S> + Sync,
 {
     // State identity is the full canonical key, so equality cannot collapse
@@ -231,6 +289,7 @@ where
     let mut workers = 1;
     let admit = |state: S,
                  key: StateKey,
+                 parent: Option<(usize, T)>,
                  nodes: &mut Vec<Node<S, T>>,
                  frontier: &mut Vec<usize>,
                  known: &mut BTreeMap<StateKey, usize>| {
@@ -243,9 +302,10 @@ where
         let index = nodes.len();
         known.insert(key.clone(), index);
         nodes.push(Node {
-            state,
+            state: Some(state),
             key,
             steps: Vec::new(),
+            parent,
         });
         frontier.push(index);
         Ok(index)
@@ -253,7 +313,7 @@ where
     for entry in initial {
         let (key, state) = entry?;
         let mut guard = nodes.write().unwrap_or_else(PoisonError::into_inner);
-        admit(state, key, &mut guard, &mut frontier, &mut known)?;
+        admit(state, key, None, &mut guard, &mut frontier, &mut known)?;
     }
     // A level is expanded and admitted a chunk at a time, so a level that
     // overruns `max_states` refuses within one chunk of the state that
@@ -280,7 +340,11 @@ where
                             };
                             let outcome = {
                                 let nodes = nodes.read().unwrap_or_else(PoisonError::into_inner);
-                                catch_unwind(AssertUnwindSafe(|| expand(&nodes[at].state)))
+                                catch_unwind(AssertUnwindSafe(|| {
+                                    expand(
+                                        nodes[at].state.as_ref().expect("frontier payload exists"),
+                                    )
+                                }))
                             };
                             if results.send((position, outcome)).is_err() {
                                 return;
@@ -301,7 +365,9 @@ where
                     let nodes = nodes.read().unwrap_or_else(PoisonError::into_inner);
                     positions
                         .iter()
-                        .map(|&at| expand(&nodes[at].state))
+                        .map(|&at| {
+                            expand(nodes[at].state.as_ref().expect("frontier payload exists"))
+                        })
                         .collect()
                 } else {
                     let job = (Arc::new(positions.to_vec()), Arc::new(AtomicUsize::new(0)));
@@ -334,8 +400,16 @@ where
                 // released them by answering its last claimed position.
                 let mut guard = nodes.write().unwrap_or_else(PoisonError::into_inner);
                 for (&at, successors) in positions.iter().zip(expanded) {
+                    guard[at].state.take();
                     for (transition, state, key) in successors? {
-                        let next = admit(state, key, &mut guard, &mut frontier, &mut known)?;
+                        let next = admit(
+                            state,
+                            key,
+                            Some((at, transition.clone())),
+                            &mut guard,
+                            &mut frontier,
+                            &mut known,
+                        )?;
                         guard[at].steps.push((transition, next));
                     }
                 }
@@ -388,6 +462,60 @@ mod tests {
 
     fn workers(limit: usize) -> NonZeroUsize {
         NonZeroUsize::new(limit).expect("a positive worker count")
+    }
+
+    struct DropState {
+        value: u8,
+        drops: Arc<AtomicUsize>,
+    }
+
+    impl Clone for DropState {
+        fn clone(&self) -> Self {
+            Self {
+                value: self.value,
+                drops: Arc::clone(&self.drops),
+            }
+        }
+    }
+
+    impl Drop for DropState {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// FR-126-AC-26: a completed reach search releases expanded state
+    /// payloads while retaining the graph's keys and edges.
+    #[trace("FR-126-AC-26")]
+    #[test]
+    fn expanded_reach_payloads_are_dropped() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let initial = vec![Ok((
+            key(0),
+            DropState {
+                value: 0,
+                drops: Arc::clone(&drops),
+            },
+        ))];
+        let expand = |state: &DropState| {
+            Ok(if state.value == 0 {
+                vec![(
+                    1,
+                    DropState {
+                        value: 1,
+                        drops: Arc::clone(&state.drops),
+                    },
+                    key(1),
+                )]
+            } else {
+                Vec::new()
+            })
+        };
+        let (nodes, _) =
+            search(initial, expand, workers(1), 2).expect("the two-state chain fits its limit");
+
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
     }
 
     /// Each reached state's key and successor indices.
@@ -507,7 +635,10 @@ mod tests {
         let (sequential, used) = search(initial(), |state| successors(*state), workers(1), 15)
             .expect("the system expands");
         assert_eq!(used, 1);
-        let order: Vec<u64> = sequential.iter().map(|node| node.state).collect();
+        let order: Vec<u64> = sequential
+            .iter()
+            .map(|node| *node.state.as_ref().expect("completed states were expanded"))
+            .collect();
         assert_eq!(order, (0..STATES).collect::<Vec<_>>());
         assert_eq!(sequential[1].steps, vec![(3, 3), (4, 4), (0, 0)]);
         assert_eq!(sequential[14].steps, vec![(0, 0)]);

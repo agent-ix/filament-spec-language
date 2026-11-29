@@ -878,7 +878,22 @@ pub(crate) fn reachable_with_workers<M: Explored>(
     worker_limit: NonZeroUsize,
 ) -> (Vec<Reached<M>>, usize) {
     let reached = M::reach(system, worker_limit);
-    (reached.states, reached.workers)
+    let states = reached
+        .states
+        .iter()
+        .enumerate()
+        .map(|(index, node)| ReachedState {
+            state: Some(
+                reached
+                    .state_at(system, index)
+                    .expect("the retained protocol path replays"),
+            ),
+            key: node.key.clone(),
+            steps: node.steps.clone(),
+            parent: node.parent.clone(),
+        })
+        .collect();
+    (states, reached.workers)
 }
 
 /// Every maximal behaviour's projection onto its event steps (ADR-027

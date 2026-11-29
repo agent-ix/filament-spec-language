@@ -2262,6 +2262,14 @@ struct Explored<'r, S: LiveSubject> {
     dead_cut: bool,
 }
 
+impl<S: LiveSubject> Explored<'_, S> {
+    fn state_at(&self, id: ProductStateId) -> Result<LState<S::State>, ModelCheckRefusal> {
+        self.graph
+            .state_at(&self.product, id)
+            .map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
+    }
+}
+
 /// A built counterexample, or the stop that ended its concretisation
 /// (FR-161 "Length and limits").
 enum Built<T: SubjectTransition> {
@@ -2484,10 +2492,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         if let Ending::Stopped(cause, limit) = &run.ending {
             // A stopped binding can still settle its own canonical
             // finding, but cannot be used to rank or cap another binding.
-            let canonical = live.as_ref().is_some_and(|(depth, _)| {
-                run.graph.states().iter().all(|state| {
-                    state.state.depth >= *depth
-                        || state.findings.iter().any(|finding| {
+            let mut canonical = live.is_some();
+            if let Some((depth, _)) = &live {
+                for (index, state) in run.graph.states().iter().enumerate() {
+                    let rebuilt = run.state_at(ProductStateId(index))?;
+                    if rebuilt.depth < *depth
+                        && !state.findings.iter().any(|finding| {
                             matches!(
                                 finding,
                                 Finding::Enabled(_)
@@ -2495,8 +2505,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                                     | Finding::ConstraintUndefined(_)
                             )
                         })
-                })
-            });
+                    {
+                        canonical = false;
+                        break;
+                    }
+                }
+            }
             return match live {
                 Some((depth, hit)) if canonical => {
                     // The binding's model-only pass has not run: a dead
@@ -2608,7 +2622,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut message_limited = self.dead_message_limited.take();
         let mut constrained = self.dead_constrained.take();
         let mut instance_limited = BTreeSet::new();
-        for state in run.graph.states() {
+        for (index, state) in run.graph.states().iter().enumerate() {
             for (finding, set) in [
                 (&Finding::BoundLimited, &mut limited),
                 (&Finding::MessagesBoundLimited, &mut message_limited),
@@ -2616,7 +2630,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 (&Finding::InstanceBoundLimited, &mut instance_limited),
             ] {
                 if state.findings.contains(finding) {
-                    set.insert(self.state_key(&state.state.model)?);
+                    set.insert(self.state_key(&run.state_at(ProductStateId(index))?.model)?);
                 }
             }
         }
@@ -2789,11 +2803,19 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let automaton_states = widen(product.automaton.borrow().reached_states());
         totals.add::<S>(&exploration.graph, transitions, automaton_states);
-        for state in exploration.graph.states() {
+        for (index, state) in exploration.graph.states().iter().enumerate() {
             if state.findings.contains(&Finding::InstanceBoundLimited) {
                 let (_, state_key) = self
                     .system
-                    .state_key(&state.state.model)
+                    .state_key(
+                        &exploration
+                            .graph
+                            .state_at(&product, ProductStateId(index))
+                            .map_err(|error| {
+                                error.model_refusal(fsl_foundation::IdentityLimits::default())
+                            })?
+                            .model,
+                    )
                     .map_err(ModelCheckRefusal::Encoding)?;
                 totals.instance_limited.insert(state_key);
             }
@@ -2914,12 +2936,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut refused = false;
         for (index, state) in run.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
+            let rebuilt = run.state_at(id)?;
             let violated = |kind| -> Result<Option<Ranked<Tr<S>>>, ModelCheckRefusal> {
                 let built = self.prefix_counterexample(run, id, kind)?;
-                Ok(Some((state.state.depth, FirstHit::from(built))))
+                Ok(Some((rebuilt.depth, FirstHit::from(built))))
             };
-            if let Property::Undefined { locus, cause } = &state.state.property {
-                let site = self.site(&state.state, locus.clone(), None)?;
+            if let Property::Undefined { locus, cause } = &rebuilt.property {
+                let site = self.site(&rebuilt, locus.clone(), None)?;
                 return violated(CounterexampleKind::UndefinedEvaluation(
                     UndefinedEvaluation {
                         site,
@@ -2931,11 +2954,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 if let (Finding::ConstraintUndefined(cause), Some(name)) =
                     (finding, self.constraint)
                 {
-                    let site = self.site(
-                        &state.state,
-                        UndefinedLocus::Constraint(name.to_owned()),
-                        None,
-                    )?;
+                    let site =
+                        self.site(&rebuilt, UndefinedLocus::Constraint(name.to_owned()), None)?;
                     return violated(CounterexampleKind::UndefinedEvaluation(
                         UndefinedEvaluation {
                             site,
@@ -2949,7 +2969,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 match guard_stop(std::slice::from_ref(contract)) {
                     Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
                         let site = self.site(
-                            &state.state,
+                            &rebuilt,
                             UndefinedLocus::Contract(contract.clause),
                             contract.guard_of,
                         )?;
@@ -2961,7 +2981,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         ));
                     }
                     Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
-                        let site = self.site(&state.state, UndefinedLocus::Protocol(node), None)?;
+                        let site = self.site(&rebuilt, UndefinedLocus::Protocol(node), None)?;
                         return violated(CounterexampleKind::UndefinedEvaluation(
                             UndefinedEvaluation { site, cause },
                         ));
@@ -2971,7 +2991,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }
             }
             if refused {
-                return Ok(Some((state.state.depth, FirstHit::Undecided)));
+                return Ok(Some((rebuilt.depth, FirstHit::Undecided)));
             }
         }
         Ok(None)
@@ -3059,10 +3079,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let mut examined = Depths::default();
         let mut live: BTreeMap<(StateKey, StateId), ProductStateId> = BTreeMap::new();
-        for (index, state) in run.graph.states().iter().enumerate() {
-            let state_key = self.state_key(&state.state.model)?;
-            examined.reach(state_key.clone(), state.depth);
-            if let Property::After(at) = &state.state.property {
+        for (index, _state) in run.graph.states().iter().enumerate() {
+            let rebuilt = run.state_at(ProductStateId(index))?;
+            let state_key = self.state_key(&rebuilt.model)?;
+            examined.reach(state_key.clone(), rebuilt.depth);
+            if let Property::After(at) = &rebuilt.property {
                 live.insert((state_key.clone(), *at), ProductStateId(index));
             }
         }
@@ -3435,15 +3456,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         run: &Explored<'_, S>,
         root: ProductStateId,
     ) -> Result<(usize, Lift<'r, S>), LiftStop> {
-        let state = run
-            .graph
-            .state(root)
-            .ok_or_else(|| fault("a-path-starts-at-a-retained-state"))?;
+        let state = run.state_at(root).map_err(LiftStop::from)?;
         Lift::start(
             self.system,
             self.system.permuter(),
             &run.binding.group,
-            &state.state.model,
+            &state.model,
             self.concrete_budget(),
         )
     }
@@ -3460,11 +3478,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             let ProductTransition::Model(transition) = &edge.transition else {
                 continue;
             };
-            let target = run
-                .graph
-                .state(edge.target)
-                .ok_or_else(|| fault("an-edge-targets-a-retained-state"))?;
-            lift.edge(transition, &target.state.model, &edge.permutation)?;
+            let target = run.state_at(edge.target).map_err(LiftStop::from)?;
+            lift.edge(transition, &target.model, &edge.permutation)?;
         }
         Ok(())
     }
@@ -3784,20 +3799,18 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             edges.push(outgoing);
         }
         let automaton = run.product.automaton.borrow();
-        let acceptance = (0..automaton.acceptance_set_count())
-            .map(|set| {
-                graph
-                    .states()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, state)| {
-                        matches!(&state.state.property,
-                            Property::After(at) if automaton.is_accepting_in(set, *at))
-                    })
-                    .map(|(index, _)| ProductStateId(index))
-                    .collect()
-            })
-            .collect();
+        let mut acceptance = Vec::with_capacity(automaton.acceptance_set_count());
+        for set in 0..automaton.acceptance_set_count() {
+            let mut members = Vec::new();
+            for (index, _) in graph.states().iter().enumerate() {
+                let state = run.state_at(ProductStateId(index))?;
+                if matches!(&state.property, Property::After(at) if automaton.is_accepting_in(set, *at))
+                {
+                    members.push(ProductStateId(index));
+                }
+            }
+            acceptance.push(members.into_iter().collect());
+        }
         let generators = reduce::generators(&run.binding.group);
         let mut constraints = Vec::new();
         for constraint in self.fairness {
@@ -3928,17 +3941,19 @@ impl FairModel {
         }
         let automaton = run.product.automaton.borrow();
         for set in 0..automaton.acceptance_set_count() {
-            let members: Vec<Vertex> = graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| {
-                    matches!(&state.state.property,
-                        Property::After(at) if automaton.is_accepting_in(set, *at))
-                })
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<_>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))?;
+            let mut members = Vec::new();
+            for (index, _) in graph.states().iter().enumerate() {
+                let state = run.state_at(ProductStateId(index))?;
+                if matches!(&state.property, Property::After(at) if automaton.is_accepting_in(set, *at))
+                {
+                    members.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
             fair.add_acceptance_set(members)
                 .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
         }

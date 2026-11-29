@@ -2155,7 +2155,7 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
 #[test]
 fn hyper_product_closure_is_checked_before_a_projected_violation() {
     use crate::hyper_world::{instance, Vault, World};
-    use fsl_analyze::model_check::retain;
+    use fsl_analyze::model_check::{retain, ProductStateId};
     use fsl_eval::hyper::{
         CheckedHyperLetters, CheckedStepMatch, ProjectedInputs, ProjectedProduct,
     };
@@ -2206,7 +2206,14 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
         .graph
         .states()
         .iter()
-        .map(|member| product_state_key(&product.key(&member.state)).expect("key"))
+        .enumerate()
+        .map(|(index, _)| {
+            let state = explored
+                .graph
+                .state_at(&product, ProductStateId(index))
+                .expect("the retained product path replays");
+            product_state_key(&product.key(&state)).expect("key")
+        })
         .collect::<Vec<_>>();
     closure.sort();
     let mut proof = ProductClosureCertificate {
@@ -2295,16 +2302,17 @@ fn hyper_product_zero_universal_keys_preserve_their_witness_sets() {
     for (vault, empty) in [(Vault::Secure, false), (Vault::Leaky, true)] {
         let world = World::new(vault, false, &STARTS, declaration);
         let explored = world.explore_witness();
-        let member = explored
+        let (index, member) = explored
             .graph
             .states()
             .iter()
-            .find(|member| {
-                matches!(&member.state.property, Property::Witnesses(set)
+            .enumerate()
+            .find(|(index, _member)| {
+                matches!(&explored.states[*index].property, Property::Witnesses(set)
                 if set.members().is_empty() == empty)
             })
             .expect("the product reaches the expected witness set");
-        assert!(member.state.components.is_empty());
+        assert!(explored.states[index].components.is_empty());
         let key = ProductStateKey(StateKey::from_canonical_bytes(member.key.clone()));
         let bytes = serde_json::to_vec(&key).expect("serialize actual product key");
         let read: serde_json::Value = serde_json::from_slice(&bytes).expect("read key document");

@@ -95,7 +95,7 @@ fn the_leaky_vault_exhausts_the_witness_set_at_position_one() {
         .initial()
         .iter()
         .map(|id| {
-            let state = &explored.graph.state(*id).expect("retained").state;
+            let state = &explored.states[id.index()];
             (
                 (high(&state.components[0]), low(&state.components[0])),
                 members(state),
@@ -105,17 +105,19 @@ fn the_leaky_vault_exhausts_the_witness_set_at_position_one() {
     // `X_0` of `a = (0, 0)` holds the partner with the other secret, and of
     // `a = (1, 0)` the symmetric one.
     assert_eq!(initial, [((0, 0), vec![(1, 0)]), ((1, 0), vec![(0, 0)])]);
-    let empty = states
+    let empty = explored
+        .states
         .iter()
-        .filter(|state| members(&state.state).is_empty())
+        .filter(|state| members(state).is_empty())
         .count();
     assert_eq!(
         empty, 4,
         "after one step every member has left the automaton"
     );
-    assert!(states
+    assert!(explored
+        .states
         .iter()
-        .all(|state| state.depth == 0 || members(&state.state).is_empty()));
+        .all(|state| state.depth == 0 || members(state).is_empty()));
 
     let outcome = run(&world, ModelCheckLimits::default());
     let HyperOutcome::Violated { stats, .. } = &outcome else {
@@ -200,13 +202,10 @@ fn the_secure_vault_keeps_a_singleton_witness_set_over_four_states() {
     let states = explored.graph.states();
     assert_eq!(states.len(), 4);
     let mut seen = Vec::new();
-    for state in states {
-        let universal = (
-            high(&state.state.components[0]),
-            low(&state.state.components[0]),
-        );
+    for state in &explored.states {
+        let universal = (high(&state.components[0]), low(&state.components[0]));
         assert_eq!(
-            members(&state.state),
+            members(state),
             [(1 - universal.0, universal.1)],
             "X of {universal:?}"
         );
@@ -238,7 +237,8 @@ fn a_clause_with_no_universal_variable_holds_exactly_when_the_witness_set_never_
         .graph
         .states()
         .iter()
-        .map(|state| match &state.state.property {
+        .enumerate()
+        .map(|(index, _)| match &explored.states[index].property {
             Property::Witnesses(set) => set.members().len(),
             other => panic!("an HP-3 state holds a witness set, not {other:?}"),
         })
@@ -963,10 +963,9 @@ fn two_universal_variables_each_have_a_trace_in_the_counterexample() {
     assert_eq!(counterexample.traces[1].steps.len(), 1);
     let explored = world.explore_witness();
     assert!(explored
-        .graph
-        .states()
+        .states
         .iter()
-        .all(|state| state.state.components.len() == 2));
+        .all(|state| state.components.len() == 2));
 }
 
 /// `max_automaton_states` bounds the safety automaton of the witness product:

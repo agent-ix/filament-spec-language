@@ -488,15 +488,16 @@ fn complete_fixture_graph(
         assert!(key_bytes <= MAX_KEY_BYTES, "fixture key budget exceeded");
         known.insert(key.clone(), states.len());
         states.push(ReachedState {
-            state,
+            state: Some(state),
             key,
             steps: Vec::new(),
+            parent: None,
         });
     }
     let mut at = 0;
     while at < states.len() {
         let expansion = system
-            .successors(&states[at].state)
+            .successors(states[at].state.as_ref().expect("fixture retains states"))
             .expect("fixture expands completely");
         for (transition, state) in expansion.successors {
             let key = system
@@ -511,9 +512,10 @@ fn complete_fixture_graph(
                 let index = states.len();
                 known.insert(key.clone(), index);
                 states.push(ReachedState {
-                    state,
+                    state: Some(state),
                     key,
                     steps: Vec::new(),
+                    parent: None,
                 });
                 index
             };

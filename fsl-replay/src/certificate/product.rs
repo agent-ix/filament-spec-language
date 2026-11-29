@@ -778,7 +778,7 @@ fn check(
             };
             edges.push((source, target, transition));
         }
-        retained.push((key, state, expansion.findings));
+        retained.push((key, state.property, expansion.findings));
     }
     // FR-163 checks the complete closure before letters, then the component
     // partition and witnesses before the form-specific violation rule.
@@ -1095,8 +1095,8 @@ impl TransitionSystem for Product<'_, '_> {
     }
 }
 
-/// One retained product member, its canonical key and recorded findings.
-pub type HyperProductMember = (ProductStateKey, HyperState, Vec<HyperFinding>);
+/// One retained product member, its canonical key, property summary and findings.
+pub type HyperProductMember = (ProductStateKey, Property, Vec<HyperFinding>);
 
 /// The retained graph and checked inputs from which the engine writes evidence.
 pub struct ProductEvidence<'a, 's> {
@@ -1393,8 +1393,8 @@ fn fairness_graph(
             members
                 .iter()
                 .enumerate()
-                .filter(|(_, (_, state, _))| {
-                    matches!(&state.property, Property::Witnesses(witnesses) if witnesses.members().is_empty())
+                .filter(|(_, (_, property, _))| {
+                    matches!(property, Property::Witnesses(witnesses) if witnesses.members().is_empty())
                 })
                 .map(|(index, _)| vertices[index]),
         )
@@ -1406,7 +1406,7 @@ fn fairness_graph(
                     members
                         .iter()
                         .enumerate()
-                        .filter(|(_, (_, state, _))| matches!(state.property, Property::After(_)))
+                        .filter(|(_, (_, property, _))| matches!(property, Property::After(_)))
                         .map(|(index, _)| vertices[index]),
                 )
                 .map_err(|_| ProductClosureRefusal::Recompute("live-acceptance"))?;
@@ -1416,8 +1416,8 @@ fn fairness_graph(
                 members
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, state, _))| {
-                        matches!(&state.property, Property::After(at) if automaton.is_accepting_in(set, *at))
+                    .filter(|(_, (_, property, _))| {
+                        matches!(property, Property::After(at) if automaton.is_accepting_in(set, *at))
                     })
                     .map(|(index, _)| vertices[index]),
             )

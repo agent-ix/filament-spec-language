@@ -387,12 +387,16 @@ pub fn check_model_relation_input(
             .enumerate()
             .map(|(index, edge)| {
                 let subject_index = execution_subjects[index];
+                let system = RelationSystem {
+                    system: &systems[subject_index],
+                    cancel,
+                };
                 graphs[subject_index]
-                    .state(edge.source)
-                    .ok_or_else(|| InternalFault::new("S6a", "relation-pre-state-exists"))
+                    .state_at(&system, edge.source)
+                    .map_err(|_| InternalFault::new("S6a", "relation-pre-state-replays"))
                     .and_then(|state| {
                         systems[subject_index]
-                            .observe(state.state.state())
+                            .observe(state.state())
                             .map_err(|_| InternalFault::new("S6a", "relation-pre-state-observes"))
                     })
             })
@@ -403,12 +407,16 @@ pub fn check_model_relation_input(
             .enumerate()
             .map(|(index, edge)| {
                 let subject_index = execution_subjects[index];
+                let system = RelationSystem {
+                    system: &systems[subject_index],
+                    cancel,
+                };
                 graphs[subject_index]
-                    .state(edge.target)
-                    .ok_or_else(|| InternalFault::new("S6a", "relation-post-state-exists"))
+                    .state_at(&system, edge.target)
+                    .map_err(|_| InternalFault::new("S6a", "relation-post-state-replays"))
                     .and_then(|state| {
                         systems[subject_index]
-                            .observe(state.state.state())
+                            .observe(state.state())
                             .map_err(|_| InternalFault::new("S6a", "relation-post-state-observes"))
                     })
             })

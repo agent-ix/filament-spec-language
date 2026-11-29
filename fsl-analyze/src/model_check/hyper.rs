@@ -648,6 +648,18 @@ enum Built<'r, 's> {
 }
 
 impl Built<'_, '_> {
+    fn state_at(
+        &self,
+        graph: &HyperGraph,
+        id: ProductStateId,
+    ) -> Result<HyperState, ModelCheckRefusal> {
+        let rebuilt = match self {
+            Self::Universal(product) => graph.state_at(product, id),
+            Self::Witness(product) => graph.state_at(product, id),
+            Self::Projected(product) => graph.state_at(product, id),
+        };
+        rebuilt.map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
+    }
     fn key(&self, state: &HyperState) -> fsl_eval::hyper::HyperKey {
         match self {
             Self::Universal(product) => product.key(state),
@@ -710,6 +722,12 @@ struct Explored<'r, 's> {
     reduced: bool,
     /// Whether the search horizon cut the exploration short.
     bounded: bool,
+}
+
+impl Explored<'_, '_> {
+    fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
+        self.product.state_at(&self.graph, id)
+    }
 }
 
 /// What the first phase found at a state.
@@ -972,10 +990,12 @@ impl<'a> Run<'_, 'a> {
                     .graph
                     .states()
                     .iter()
-                    .map(|member| {
-                        let key = fsl_replay::product_state_key(&run.product.key(&member.state))
+                    .enumerate()
+                    .map(|(index, member)| {
+                        let state = run.state_at(ProductStateId(index))?;
+                        let key = fsl_replay::product_state_key(&run.product.key(&state))
                             .map_err(|_| fault("hyper-product-certificate-key"))?;
-                        Ok((key, member.state.clone(), member.findings.clone()))
+                        Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
                 let edges = run
@@ -1287,15 +1307,13 @@ impl<'a> Run<'_, 'a> {
         totals: &Totals,
     ) -> Result<Exhausted, ModelCheckRefusal> {
         let graph = &run.graph;
-        let is_empty = |id: ProductStateId| {
-            graph.state(id).is_some_and(
-                |state| matches!(&state.state.property, Property::Witnesses(set) if set.is_empty()),
-            )
-        };
-        let empty: BTreeSet<ProductStateId> = (0..graph.states().len())
-            .map(ProductStateId)
-            .filter(|id| is_empty(*id))
-            .collect();
+        let mut empty = BTreeSet::new();
+        for index in 0..graph.states().len() {
+            let id = ProductStateId(index);
+            if matches!(&run.state_at(id)?.property, Property::Witnesses(set) if set.is_empty()) {
+                empty.insert(id);
+            }
+        }
         if empty.is_empty() {
             return Ok(Exhausted::NoneFair);
         }
@@ -1391,7 +1409,7 @@ impl<'a> Run<'_, 'a> {
         positions.extend(path.iter().map(|edge| edge.target));
         let position = positions
             .iter()
-            .position(|id| is_empty(*id))
+            .position(|id| empty.contains(id))
             .ok_or_else(|| fault("a-lasso-through-an-empty-set-has-one"))?;
         let mut entry_at = stem.len();
         let mut length = path.len();
@@ -1401,14 +1419,10 @@ impl<'a> Run<'_, 'a> {
             let (Some(last), Some(left)) = (path.get(length - 1), path.get(entry_at - 1)) else {
                 return Err(fault("a-lasso-step-is-a-path-edge"));
             };
-            let (from_last, from_left) = (graph.state(last.source), graph.state(left.source));
+            let from_last = run.state_at(last.source)?;
+            let from_left = run.state_at(left.source)?;
             let same = last.transition == left.transition
-                && match (from_last, from_left) {
-                    (Some(a), Some(b)) => {
-                        self.state_keys(&a.state)? == self.state_keys(&b.state)?
-                    }
-                    _ => return Err(fault("a-lasso-step-leaves-a-retained-state")),
-                };
+                && self.state_keys(&from_last)? == self.state_keys(&from_left)?;
             if !same {
                 break;
             }
@@ -1969,7 +1983,8 @@ impl<'a> Run<'_, 'a> {
         };
         for (index, state) in run.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            match &state.state.property {
+            let rebuilt = run.state_at(id)?;
+            match &rebuilt.property {
                 Property::Undefined {
                     atom,
                     cause,
@@ -2645,32 +2660,38 @@ impl<'a> Run<'_, 'a> {
         let automaton = run.product.automaton();
         let vertices: Vec<Vertex> = graph.vertices().collect();
         if automaton.acceptance_set_count() == 0 {
-            let live = run
-                .graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| matches!(state.state.property, Property::After(_)))
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))?;
+            let mut live = Vec::new();
+            for (index, _) in run.graph.states().iter().enumerate() {
+                if matches!(
+                    run.state_at(ProductStateId(index))?.property,
+                    Property::After(_)
+                ) {
+                    live.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
             graph
                 .add_acceptance_set(live)
                 .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
         }
         for set in 0..automaton.acceptance_set_count() {
-            let members: Vec<Vertex> = run
-                .graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| {
-                    matches!(&state.state.property,
-                        Property::After(at) if automaton.is_accepting_in(set, *at))
-                })
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<_>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))?;
+            let mut members = Vec::new();
+            for (index, _) in run.graph.states().iter().enumerate() {
+                if matches!(&run.state_at(ProductStateId(index))?.property,
+                    Property::After(at) if automaton.is_accepting_in(set, *at))
+                {
+                    members.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
             graph
                 .add_acceptance_set(members)
                 .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
@@ -2721,10 +2742,7 @@ impl<'a> Run<'_, 'a> {
         let (root, stem) = tree_path(&run.graph, ProductStateId(entry.index()));
         // Under the copy group the loop may close on a permuted state, and is
         // then traversed until the concrete tuple closes (FR-174).
-        let components = run
-            .graph
-            .state(root)
-            .map_or(0, |state| state.state.components.len());
+        let components = run.state_at(root)?.components.len();
         let repeats = self.repeats(&loop_path, components)?;
         let loop_len = loop_path.len().saturating_mul(repeats);
         let mut path = stem.clone();
