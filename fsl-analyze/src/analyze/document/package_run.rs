@@ -36,13 +36,13 @@ use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingP
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AnalysisView, BarePackage, CheckedNodeId, UnreadModelForm};
-use fsl_replay::TerminalRecord;
 use fsl_replay::value_check::ValueTarget;
+use fsl_replay::TerminalRecord;
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{CandidateOutcome, Registry};
 use fsl_semantics::check::{Capability, DeclarationFamily};
 use ix_trace_rs::implements;
-use serde_json::{Map, json};
+use serde_json::{json, Map};
 
 use super::super::hyper_route::PackageRelationSubject;
 use super::super::package_hyper::PackageHyperSubject;
@@ -59,10 +59,10 @@ mod probability;
 mod schedule;
 
 use super::{
-    AnalyzeDocumentError, ItemReads, ItemSelection, Negotiate, Negotiation, ResolvedClaim,
-    ResolvedItem, SettledParts, SettledRun, SubjectSelection, candidate_list, invalid_kind,
-    negotiate_items, negotiated_routes, temporal_settings, unknown_claim, unknown_option,
-    write_run,
+    candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
+    unknown_claim, unknown_option, write_run, AnalyzeDocumentError, ItemReads, ItemSelection,
+    Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledParts, SettledRun,
+    SubjectSelection,
 };
 
 /// A `package` request (FR-850) whose item names a family the package route
@@ -1629,11 +1629,9 @@ fn resolve_names<'s>(
                 selection,
                 ..
             } if selection.kind.as_deref() == Some(Capability::OperationContract.to_wire()) => {
-                let occurrences = fsl_replay::package_operation_contract_simulation_occurrences(
-                    view,
-                    &declaration,
-                )
-                .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+                let occurrences =
+                    super::package_operation_contract_simulation_occurrences(view, &declaration)
+                        .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
                 for occurrence in occurrences {
                     let index = RequestIndex::new(named.len());
                     named.push(Named::RefinementOperationContract {
@@ -1860,12 +1858,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         {
             return Err(fault());
         }
-        let input = match occurrence.origin().role().as_str() {
-            "declaration" if occurrence.origin().ordinal() == 0 => {
+        let role = fsl_package::occurrence_role(occurrence.origin().role().as_str());
+        let input = match role {
+            Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
+                if occurrence.origin().ordinal() == 0 =>
+            {
                 PackageOperationContractInput::not_step_simulatable(occurrence.clone())
             }
-            "generated" => {
-                let input = self.input.ok_or_else(|| fault())?;
+            Some(filament_contract_model::CheckedOccurrenceRole::Generated) => {
+                let input = self.input.ok_or_else(fault)?;
                 let abstract_initial = selection
                     .temporal
                     .as_ref()
@@ -1893,7 +1894,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let extent = input.extent().unwrap_or(ExtentClassification::Bounded);
         let (claim, simulation) = input.into_parts();
         let claim = claim.map_err(|_| fault())?;
-        if occurrence.origin().role().as_str() == "declaration" && claim.refusal().is_none() {
+        if role == Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
+            && claim.refusal().is_none()
+        {
             return Err(fault());
         }
         let input = match simulation {

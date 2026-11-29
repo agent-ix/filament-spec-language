@@ -4,15 +4,15 @@
 //! The checker establishes every condition of the route admission table with
 //! its own code, and its own time-lock search over the region graph of the
 //! model, then looks the row up in the one declared table
-//! ([`fsl_eval::simulation::model::en5_admission`]). The producer's reading
+//! ([`fsl_eval::simulation::model::en5_route`]). The producer's reading
 //! and its zone search are not read, and the document's route member is
 //! never authoritative.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use fsl_eval::simulation::model::{
-    en5_admission, workload_mean_time, Admission, ClaimForm, DelayClass, PredicateReading,
-    ReadFrom, RegionCause, RouteConditions,
+    en5_route, workload_mean_time, ClaimForm, DelayClass, PredicateReading, ReadFrom, RouteChoice,
+    RouteConditions,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedTemporalFormula, ClaimActivation,
@@ -50,16 +50,17 @@ pub(super) fn certificate_route(
         read_from: position_of(system, timed, claim, cancel)?,
         takes_event_maximum,
         workload_mean_time: workload_mean_time(claim),
+        workload: matches!(
+            claim.scheduler,
+            fsl_semantics::check::ProbScheduler::Workload(_)
+        ),
     };
-    match en5_admission(conditions) {
-        Admission::Digital => Ok(TimedProbabilityRoute::Digital),
-        Admission::Region(RegionCause::Strict) => Ok(TimedProbabilityRoute::Region),
-        Admission::DigitalIfNoTimeLock if !time_lock_reachable(system, timed, limits, cancel)? => {
-            Ok(TimedProbabilityRoute::Digital)
-        }
-        Admission::DigitalIfNoTimeLock | Admission::Region(_) => {
-            Err(ProbabilityDocumentError::ObjectiveMismatch)
-        }
+    match en5_route(conditions, || {
+        time_lock_reachable(system, timed, limits, cancel)
+    })? {
+        RouteChoice::Digital => Ok(TimedProbabilityRoute::Digital),
+        RouteChoice::Region => Ok(TimedProbabilityRoute::Region),
+        RouteChoice::NotBuilt(_) => Err(ProbabilityDocumentError::ObjectiveMismatch),
     }
 }
 
@@ -250,10 +251,12 @@ fn single_event(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, SingleEv
         None => ClaimForm::Reachability,
         Some(CheckedInterval::Timed(window)) => {
             let from_zero = window.lower() == &Rational::from_integer(Integer::from(0_i64));
-            if !from_zero || window.upper().is_none() {
-                return None;
+            window.upper()?;
+            if from_zero {
+                ClaimForm::DeadlineEvent
+            } else {
+                ClaimForm::SingleWindow
             }
-            ClaimForm::DeadlineEvent
         }
         Some(CheckedInterval::Steps(_)) => return None,
     };
@@ -626,6 +629,7 @@ fn time_lock_reachable(
 /// `Unsupported` for a subject with no timed reading or a continuous delay,
 /// and the time-lock search's limit, cancellation or reading failure.
 #[implements("FR-921-AC-5")]
+#[cfg(feature = "test-support")]
 pub fn timed_certificate_route(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

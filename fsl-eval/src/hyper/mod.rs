@@ -37,10 +37,9 @@ pub use checked::CheckedStepMatch;
 #[cfg(feature = "test-support")]
 pub use closed::shortest_undefined;
 pub use closed::{
-    closed_executions, closed_found_state_key, closed_state_key, horizon, judge_closed_tuple,
-    match_closed_step, read_closed_undefined, search_partner, ClosedExecution, ClosedInputs,
-    ClosedLocus, ClosedRead, ClosedStep, ClosedStop, ClosedUndefined, ClosedVerdict, PartnerSearch,
-    Tuples,
+    closed_executions, closed_state_key, horizon, judge_closed_tuple, match_closed_step,
+    search_partner, ClosedExecution, ClosedInputs, ClosedLocus, ClosedStep, ClosedStop,
+    ClosedUndefined, ClosedVerdict, PartnerSearch, Tuples,
 };
 pub use copy_swap::{
     copy_population, copy_symmetry, fairness_preserving_copy_group, CopySwapInputs,
@@ -57,8 +56,8 @@ pub use product::{
 };
 pub use projected::{ProjectedInputs, ProjectedProduct};
 pub use seam::{
-    claim_instance_tuples, HyperLetters, HyperSlot, MatchIncomplete, MatchPart, MatchReading,
-    ParameterBinding, ParameterRequest, StepLabel, StepMatch,
+    HyperLetters, HyperSlot, MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel,
+    StepMatch,
 };
 pub(crate) use step_value::{decode, slot_value};
 pub use witness::{Partner, PartnerStep, WitnessInputs, WitnessMember, WitnessProduct, WitnessSet};

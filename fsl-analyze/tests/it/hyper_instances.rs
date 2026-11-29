@@ -1168,12 +1168,11 @@ fn a_temporal_item_reports_the_first_refuted_instance_in_universe_order() {
     }
 }
 
-/// FR-181-AC-12: the source item of a clause with two object parameters has no
-/// evidence shape, so it is not yet implemented, with no verdict and no
-/// instance.
+/// FR-181-AC-12: a source counterexample for two object parameters carries
+/// both bindings in FR-393's declaration-ordered instance list.
 #[trace("TC-3219", "FR-181-AC-12")]
 #[test]
-fn a_two_parameter_hp5_item_is_not_implemented() {
+fn a_two_parameter_hp5_item_reports_its_refuting_tuple() {
     let pair = Pets {
         populations: &[("pets", &["Thing"])],
         held: &[("pets", &[("l", "Lamp"), ("k", "Lamp")])],
@@ -1183,13 +1182,49 @@ fn a_two_parameter_hp5_item_is_not_implemented() {
         exists trace a of M { always holds((v = w) @ a) }\n";
     let run = pair.analyze("hyper-two-parameters-exists", declaration, claim(), false);
     let text = run.document().to_string();
-    assert_eq!(run.exit, 21, "{text}");
-    assert!(text.contains("unsupported_construct"), "{text}");
-    assert!(text.contains("not-yet-implemented"), "{text}");
+    assert_eq!(run.exit, 10, "{text}");
     let item = run.item(0);
-    assert_eq!(item["record"]["result"], "unsupported", "{text}");
-    assert!(item["axes"]["truth"].is_null(), "{text}");
-    assert!(!text.contains("\"instance\""), "{text}");
+    assert_eq!(label(&item), "refuted", "{text}");
+    assert_eq!(item["record"]["result"], "refuted", "{text}");
+    assert_eq!(
+        item["counterexample"]["instance"],
+        json!([
+            {"parameter": "v", "key": thing_reference("l", "Lamp")},
+            {"parameter": "w", "key": thing_reference("k", "Lamp")},
+        ]),
+        "{text}"
+    );
+
+    let proved_declaration = "hyper H using t0 over behaviours (v: M::Thing, w: M::Thing) \
+        exists trace a of M { always holds((v = v) @ a) }\n";
+    let proved = pair.analyze(
+        "hyper-two-parameters-proved",
+        proved_declaration,
+        claim(),
+        false,
+    );
+    let proved_text = proved.document().to_string();
+    assert_eq!(proved.exit, 0, "{proved_text}");
+    let proved_item = proved.item(0);
+    assert_eq!(label(&proved_item), "proved", "{proved_text}");
+    let evidence = proved_item["record"]["evidence"]
+        .as_array()
+        .unwrap_or_else(|| panic!("an evidence array: {proved_text}"));
+    assert_eq!(evidence.len(), 4, "{proved_text}");
+    for (witness, (v, w)) in evidence
+        .iter()
+        .zip([("l", "l"), ("l", "k"), ("k", "l"), ("k", "k")])
+    {
+        assert_eq!(witness["arm"], "witness", "{proved_text}");
+        assert_eq!(
+            witness["instance"],
+            json!([
+                {"parameter": "v", "key": thing_reference(v, "Lamp")},
+                {"parameter": "w", "key": thing_reference(w, "Lamp")},
+            ]),
+            "{proved_text}"
+        );
+    }
 }
 
 /// The `Counter` of FR-176-AC-8 from `p` at 0 and `q` at 2, with `idle`
@@ -1402,4 +1437,93 @@ fn an_hp5_item_with_an_undefined_read_is_refuted_with_its_evaluation() {
         counterexample["undefined"]["where"]["position"], 1,
         "{item}"
     );
+}
+
+/// FR-125-AC-22 over both derivations (FR-1051, QSL-3659): the producer and
+/// the product-closure checker each derive the instance tuples with their own
+/// code. Over `v, w: M::Thing` with `l` then `k` admitted, the first parameter
+/// varies slowest, so the tuples are `(l, l)`, `(l, k)`, `(k, l)`, `(k, k)`.
+/// The engine certifies them in that order and the checker accepts that
+/// scope; it refuses the scope with two certificates swapped, and a
+/// certificate for the key `z`, which no initial state holds.
+#[trace("TC-3219", "FR-125-AC-22")]
+#[test]
+fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
+    let held = world(
+        &[("pets", &["Thing"])],
+        &[("pets", &[("l", "Lamp"), ("k", "Lamp")])],
+    );
+    let listed: &[(&str, &[&str])] = &[("pets", &["l", "k", "z"])];
+    let package = checked(
+        &held,
+        "hyper H using t0 over behaviours (v: M::Thing, w: M::Thing) \
+         forall trace a of M forall trace b of M { always holds((v = v) @ a) }\n",
+    );
+    let outcome = run_universal(&held, &package, listed).expect("the run is not refused");
+    let HyperOutcome::Holds { certificates, .. } = &outcome else {
+        panic!("the body holds of every instance: {outcome:?}");
+    };
+    let certified: Vec<_> = certificates
+        .iter()
+        .map(|certificate| certificate.instance.clone())
+        .collect();
+    let pair = |v: &str, w: &str| {
+        vec![
+            ("v".to_owned(), v.to_owned()),
+            ("w".to_owned(), w.to_owned()),
+        ]
+    };
+    assert_eq!(
+        certified,
+        [
+            pair("l", "l"),
+            pair("l", "k"),
+            pair("k", "l"),
+            pair("k", "k")
+        ],
+        "the engine's tuples"
+    );
+    let [clause] = package.graph().hyper_clauses() else {
+        panic!("one hyper clause");
+    };
+    let subjects = [held.subject(&package, universes(listed))];
+    let request = ProductClosureRequest {
+        package: &package,
+        clause: ProductClosureClause::Hyper(clause),
+        subjects: &subjects,
+        meter: UNLIMITED,
+    };
+    let settle = |outcome: &HyperOutcome| {
+        fsl_replay::settle_hyper_check(
+            outcome,
+            &ModelCheckLimits::default(),
+            &[],
+            Some(&request),
+            &Cancel::new(),
+            |_| unreachable!("a holding outcome has no counterexample"),
+        )
+    };
+    let record = settle(&outcome).expect("the checker's scope is the engine's");
+    assert_eq!(record.label, ResultLabel::Proved);
+
+    let mut unheld = certificates[0].clone();
+    unheld.instance = pair("z", "l");
+    let mut swapped = outcome.clone();
+    if let HyperOutcome::Holds { certificates, .. } = &mut swapped {
+        certificates.swap(1, 2);
+    }
+    assert!(
+        !matches!(settle(&swapped), Ok(record) if record.label == ResultLabel::Proved),
+        "a scope out of FR-125 order"
+    );
+
+    assert!(matches!(
+        fsl_replay::check_product_closure(
+            &request,
+            &unheld,
+            &ModelCheckLimits::default(),
+            &Cancel::new()
+        ),
+        Err(ProductClosureRefusal::Input("instance-key"))
+    ));
 }

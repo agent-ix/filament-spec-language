@@ -815,7 +815,8 @@ fn assert_no_per_step_reading(
     for ordinal in [0, 1] {
         let claim = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), ordinal));
         let request = select_contract(package, &claim).map(|selected| ContractRequest {
-            package,
+            package: Some(package),
+            input: None,
             claim: selected,
             subject: subject.clone(),
             abstract_subject: Some(AbstractSubject {

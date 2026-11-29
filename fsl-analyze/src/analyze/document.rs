@@ -22,7 +22,8 @@ use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, TerminalRecord, TerminalValue,
+    CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, SmtCrossCheckTool,
+    TerminalRecord, TerminalValue,
 };
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::Disposition;
@@ -31,7 +32,7 @@ use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -1021,7 +1022,8 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
                 }
                 if temporal.profile.is_some() || temporal.max_history.is_some() {
                     return Err(ItemSelectionReadError {
-                        message: "a non-protocol item carries an unsupported protocol member or count",
+                        message:
+                            "a non-protocol item carries an unsupported protocol member or count",
                     });
                 }
             }
@@ -1872,30 +1874,115 @@ fn refinement_operation_contract_occurrences(
     if selection.kind.as_deref() != Some(Capability::OperationContract.to_wire()) {
         return None;
     }
-    let Some(name) = selection.claim.as_deref() else {
-        return None;
-    };
+    let name = selection.claim.as_deref()?;
     let declarations = declarations(package);
-    let Some(node) = declarations.get(name) else {
-        return None;
-    };
-    let Some(refinement) = package.graph().refinements().iter().find(|refinement| {
+    let node = declarations.get(name)?;
+    let refinement = package.graph().refinements().iter().find(|refinement| {
         refinement
             .requirement_occurrence()
             .is_some_and(|occurrence| occurrence.node() == node)
-    }) else {
-        return None;
-    };
+    })?;
     if refinement.proof_eligible() {
-        Some(fsl_replay::operation_contract_simulation_occurrences(
-            node, refinement,
-        ))
+        Some(operation_contract_simulation_occurrences(node, refinement))
     } else {
         refinement
             .requirement_occurrence()
             .cloned()
             .map(|occurrence| vec![occurrence])
     }
+}
+
+/// The exact generated operation-contract occurrences owned by a refinement,
+/// in ordinal order, shared by source and admitted-package selection.
+#[implements("FR-940-AC-54")]
+fn operation_contract_simulation_occurrences(
+    owner: &filament_exact::NodeKey,
+    refinement: &dyn fsl_replay::RefinementRead,
+) -> Vec<OccurrenceKey> {
+    generated_operation_contract_occurrences(
+        owner,
+        (0..=refinement.steps().count()).filter_map(|ordinal| u64::try_from(ordinal).ok()),
+    )
+}
+
+/// The admitted occurrence keys selected for one named refinement's
+/// operation-contract item. Proof-eligible refinements return their generated
+/// simulation occurrences; a typed refinement with no generated occurrences
+/// returns its admitted declaration occurrence.
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-55")]
+#[implements("FR-940-AC-57")]
+fn package_operation_contract_simulation_occurrences(
+    package: &fsl_package::BarePackage<'_>,
+    declaration: &fsl_package::CheckedNodeId,
+) -> Option<Vec<OccurrenceKey>> {
+    let owner = package.node_key(declaration)?;
+    let checked_node = package
+        .package()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == *declaration)?;
+    let declaration_ordinal = checked_node
+        .occurrences
+        .iter()
+        .find(|occurrence| {
+            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration
+        })?
+        .ordinal;
+    if !matches!(
+        package.package().term(declaration),
+        Some(filament_contract_model::CheckedTerm::Refinement { .. })
+    ) {
+        return None;
+    }
+    let generated: Vec<_> = checked_node
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Generated
+        })
+        .map(|occurrence| occurrence.ordinal)
+        .collect();
+    if generated.is_empty() {
+        return Some(vec![OccurrenceKey::new(
+            owner,
+            filament_exact::Origin::new(
+                filament_exact::Role::new("declaration"),
+                declaration_ordinal,
+            ),
+        )]);
+    }
+    let filament_contract_model::CheckedTerm::Refinement { steps, .. } =
+        package.package().term(declaration)?
+    else {
+        return None;
+    };
+    let expected: Vec<_> = (0..=steps.len())
+        .filter_map(|ordinal| u64::try_from(ordinal).ok())
+        .collect();
+    if generated != expected {
+        return None;
+    }
+    Some(generated_operation_contract_occurrences(&owner, generated))
+}
+
+#[implements("FR-940-AC-54")]
+fn generated_operation_contract_occurrences(
+    owner: &filament_exact::NodeKey,
+    ordinals: impl IntoIterator<Item = u64>,
+) -> Vec<OccurrenceKey> {
+    let mut generated: Vec<_> = ordinals
+        .into_iter()
+        .map(|ordinal| {
+            OccurrenceKey::new(
+                owner.clone(),
+                filament_exact::Origin::new(filament_exact::Role::new("generated"), ordinal),
+            )
+        })
+        .collect();
+    generated.sort_by_key(|occurrence| occurrence.origin().ordinal());
+    generated
 }
 
 mod composition_item;
@@ -1907,8 +1994,8 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    PackageRun, PackageRunError, PendingFamily, PendingPackageFamily, settle_package_call,
-    settle_package_run,
+    settle_package_call, settle_package_run, PackageRun, PackageRunError, PendingFamily,
+    PendingPackageFamily,
 };
 
 /// One requirement item of a run call (FR-395 "Item of the call") with the
@@ -3248,7 +3335,11 @@ fn read_identities<'p>(
                 .any(|universe| universe.population.package == *identity)
         })
         .collect();
-    if read.is_empty() { all } else { read }
+    if read.is_empty() {
+        all
+    } else {
+        read
+    }
 }
 
 fn candidate_list(candidates: &CandidateOutcome) -> Vec<fsl_route::Candidate> {
@@ -4045,11 +4136,9 @@ impl ClaimItem {
                     );
                     member.insert(
                         "max_witnesses".to_owned(),
-                        json!(
-                            probabilistic
-                                .max_witnesses
-                                .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)
-                        ),
+                        json!(probabilistic
+                            .max_witnesses
+                            .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)),
                     );
                     member.insert(
                         "workers".to_owned(),
@@ -4426,7 +4515,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
             CrossCheckRun::Absent { tool } => tool,
         });
         if let Some(tool) = tool {
-            if tool != "z3" {
+            if SmtCrossCheckTool::from_name(tool).is_none() {
                 return Err(TemporalSmtOutcomeRefusal::UnexpectedCrossCheckTool {
                     request_index: *index,
                     tool: tool.clone(),
@@ -4692,7 +4781,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
             .first()
             .cloned()
             .unwrap_or_else(|| CrossCheckRun::Absent {
-                tool: "z3".to_owned(),
+                tool: SmtCrossCheckTool::Z3.name().to_owned(),
             });
         record = record.with_cross_check(run).map_err(|refused| {
             if let Some(status) = evidence.non_proof_status() {

@@ -97,6 +97,8 @@
 //! `fsl_replay::replay_hyper_trace_tuple`.
 
 mod closed;
+mod closed_read;
+mod instance_tuples;
 mod lift;
 mod reductions;
 
@@ -163,6 +165,9 @@ mod projected;
 mod single;
 
 pub use alias::{alias_provisions, alias_system};
+#[cfg(feature = "test-support")]
+pub use closed_read::{read_closed_undefined, ClosedRead};
+pub(crate) use instance_tuples::{claim_instance_tuples, ParameterRequest};
 
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 
@@ -506,14 +511,14 @@ fn instances(
         let system = systems
             .get(slot_of(parameter.alias.as_str())?)
             .ok_or_else(|| fault("a-parameter-names-an-alias-of-the-clause"))?;
-        requests.push(fsl_eval::hyper::ParameterRequest {
+        requests.push(ParameterRequest {
             name: parameter.name.as_str(),
             object: &parameter.object,
             system,
         });
     }
     let subjects: Vec<&ModelSystem<'_>> = systems.iter().collect();
-    match fsl_eval::hyper::claim_instance_tuples(&subjects, &requests) {
+    match claim_instance_tuples(&subjects, &requests) {
         Ok(tuples) => Ok(Ok(tuples)),
         Err(NoClaimInstances::NotSimulated(refusal)) => Err(not_simulated(refusal)),
         Err(NoClaimInstances::NoInitialState) => Ok(Err(EmptyClaim::NoInitialState)),
@@ -545,6 +550,10 @@ impl Totals {
     }
 
     #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats(&self) -> RunStats {
         RunStats {
             #[cfg(feature = "test-support")]
@@ -559,6 +568,7 @@ impl Totals {
             bound_limited: 0,
             message_bound_limited: 0,
             instance_limited: 0,
+            ..RunStats::default()
         }
     }
 

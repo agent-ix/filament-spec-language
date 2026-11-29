@@ -8,12 +8,28 @@
 //! settle `refuted` only when FR-202 replay independently reproduces the
 //! native path set or subsystem certificate; a solved value alone never does.
 
+mod bound_members;
 mod candidate;
+mod chain_search;
+mod claim_subject;
+mod cyclic_admission;
 mod elapsed;
+mod fairness_records;
 mod instances;
+mod keys;
 mod long_run;
+mod long_run_document;
+mod long_run_subject;
 mod measure;
+mod measure_document;
+mod model_graph;
+mod on_each;
+mod partial_document;
+mod proof_document;
+mod proof_mdp;
 mod region_walk;
+mod reward_admission;
+mod subject_shape;
 mod subsystem;
 mod undefined;
 
@@ -23,31 +39,62 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
-    check_probability_certificate_document_as_with_work_scope, claim_binding,
-    partial_lower_probability_proof_document_with_work_scope,
-    probability_proof_document_with_work_scope, write_probability_certificate,
-    write_probability_proof_document_with_work_scope, ExactProbBuildIssue, ExactProbBuildRecord,
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
-    ExactProbabilityValue, Extremum, ModelCheckLimit, ProbabilityBoundSide,
-    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimits,
-    ProbabilityObjective, ProbabilityProductKey, TerminalRecord, TimedProbabilityForm,
+    write_probability_certificate, write_probability_proof_document_with_work_scope,
+    ExactProbBuildIssue, ExactProbBuildRecord, ExactProbabilityCertificate,
+    ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ExactProbabilityValue, Extremum,
+    ModelCheckLimit, ProbabilityBoundSide, ProbabilityCertificateDocument, ProbabilityCheckSubject,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityObjective,
+    ProbabilityProductKey, ProbabilitySubjectInput, TerminalRecord, TimedProbabilityForm,
     TimedProbabilityObjective, TimedProbabilityRoute,
-};
-use fsl_replay::{
-    replay_probabilistic_witness_from_package_with_work_scope,
-    replay_probabilistic_witness_with_work_scope, ProbabilisticCounterexample,
-    ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessReplay,
-    ProbabilityWitnessStep, ReproducedProbabilityWitness,
 };
 use fsl_replay::{CertificateLocus, CertificateRule};
 use fsl_replay::{InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule};
+use fsl_replay::{
+    ProbabilisticCounterexample, ProbabilityWitnessError, ProbabilityWitnessPath,
+    ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
+};
 use fsl_route::Mode;
 use fsl_semantics::check::{
     Bound, Capability, CheckedInterval, DeclarationFamily, Event, FormulaNode, ProbForm,
     ProbScheduler, ReachTarget, UnaryTemporal,
 };
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
+
+#[cfg(feature = "test-support")]
+pub use bound_members::proof_members;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use claim_subject::{claim_binding, claim_identity};
+#[cfg(feature = "test-support")]
+pub use claim_subject::{claim_binding, claim_identity, monitor_context};
+#[cfg(feature = "test-support")]
+pub use cyclic_admission::{
+    admit_cyclic_eventual_subject, admit_cyclic_eventual_subject_with_identity,
+};
+#[cfg(feature = "test-support")]
+pub use fairness_records::{admit_fair_profile, fairness_records, write_timed_fair_document};
+#[cfg(feature = "test-support")]
+pub use long_run_document::{long_run_document, weighted_long_run_document};
+#[cfg(feature = "test-support")]
+pub use long_run_subject::{long_run_subject, LongRunSubject};
+#[cfg(feature = "test-support")]
+pub use measure_document::{
+    measure_objective, measure_product_key, measure_rank, MeasureSelection,
+};
+pub(crate) use on_each::{on_each_has_instance, OnEachInstances};
+#[cfg(feature = "test-support")]
+pub use on_each::{on_each_outcome, OnEach};
+#[cfg(feature = "test-support")]
+pub use partial_document::partial_lower_proof_document;
+#[cfg(feature = "test-support")]
+pub use proof_document::{cyclic_mdp_proof_document, probability_proof_document};
+#[cfg(feature = "test-support")]
+pub use reward_admission::{
+    admit_expected_reward_subject, admit_expected_reward_subject_with_identity,
+};
+#[cfg(feature = "test-support")]
+pub use subject_shape::{acyclic_model_graph, acyclic_model_graph_with_identity};
 
 use region_walk::initial_walk;
 
@@ -55,10 +102,11 @@ use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
-    admit_in_scope, build_retaining_monitor_in_scope, decide_always, decide_bounded_event,
-    decide_expected_reward, decide_reachability, decide_until, manifest as en5,
-    settle_product_refusal, timed_route, ExtRational, FhError, FhResult, ProbBuild, ProbProduct,
-    ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
+    admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
+    decide_always, decide_bounded_event, decide_expected_reward, decide_reachability, decide_until,
+    manifest as en5, settle_product_refusal, timed_route, ExtRational, FhError, FhResult,
+    ProbBuild, ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute,
+    UnboundedError, UnboundedObjective,
 };
 
 /// The certificate EN-5 produced and the core's checker accepted for a
@@ -150,6 +198,9 @@ pub(crate) type SpelledWitness = (Box<ReproducedProbabilityWitness>, Probability
 pub(crate) enum ExactReport {
     /// Only independently reproduced path evidence can settle refuted.
     Refuted(Box<ReproducedProbabilityWitness>, Box<ProbabilityWire>),
+    /// The checker accepted a refuting chain of an expected-elapsed claim
+    /// (FR-922-AC-6).
+    RefutedByChain(Box<fsl_replay::ReproducedTimedChain>),
     /// The `on each` claim has no instance to read (FR-875).
     NoInstance,
     /// The subject has no initial state (FR-125, FR-201 "Instancing outcomes").
@@ -236,6 +287,16 @@ impl ExactReport {
                     None,
                     Some((reproduced, *wire)),
                 );
+            }
+            Self::RefutedByChain(reproduced) => {
+                let record = TerminalRecord::refuted_by_timed_chain(
+                    index,
+                    backend.clone(),
+                    reproduced.item(),
+                    &reproduced,
+                )
+                .unwrap_or_else(|| TerminalRecord::failed_with(index, backend, BROKEN));
+                return (record, None, None);
             }
             Self::NoInstance => (
                 TerminalRecord::inconclusive(index, backend, InconclusiveCause::NoInstance),
@@ -358,7 +419,7 @@ pub fn exact_probabilistic_item<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, None, None),
+        move |cancel| run(request, cancel, None, None, None),
     )
 }
 
@@ -376,7 +437,7 @@ pub fn settle_exact_engine_report(
         RequestIndex::new(0),
         Capability::ProbabilisticSatisfaction,
         engine,
-        run(request, cancel, None, None),
+        run(request, cancel, None, None, None),
     )
 }
 
@@ -395,7 +456,26 @@ pub fn exact_probabilistic_item_tampered<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, Some(&tamper), None),
+        move |cancel| run(request, cancel, Some(&tamper), None, None),
+    )
+}
+
+/// [`exact_probabilistic_item`] whose refuting chain `tamper` alters after the
+/// producer's search and before the checker's replay: the way a test shows a
+/// chain the checker refuses never settles `refuted`.
+#[cfg(feature = "test-support")]
+pub fn exact_probabilistic_item_chain_tampered<'a>(
+    index: RequestIndex,
+    request: ProductRequest<'a>,
+    tamper: impl Fn(&mut fsl_replay::TimedChain) + 'a,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new(
+        index,
+        Capability::ProbabilisticSatisfaction,
+        Some(DeclarationFamily::Probabilistic),
+        Mode::Unbounded,
+        en5::BACKEND_ID,
+        move |cancel| run(request, cancel, None, None, Some(&tamper)),
     )
 }
 
@@ -711,6 +791,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    decided: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
@@ -741,12 +822,18 @@ fn run_timed(
     let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
     let work = WorkScope::new(meter);
     let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
+    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
+    };
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        None => return broken(),
     };
     let timed = match fsl_eval::simulation::model::TimedSystem::new(
         &system,
@@ -755,13 +842,17 @@ fn run_timed(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let route = if crate::exact_probabilistic::timed_region_route(&timed, claim) {
+    let region = match region_of(decided, &system, &timed, claim, &limits, cancel) {
+        Ok(region) => region,
+        Err(stop) => return settled(&stop_issue(stop), subject),
+    };
+    let route = if region {
         TimedProbabilityRoute::Region
     } else {
         TimedProbabilityRoute::Digital
     };
     let certificate_scale =
-        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim) {
+        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, region) {
             Ok(scale) => scale,
             Err(refusal) => return build_refusal(refusal, subject),
         };
@@ -770,7 +861,8 @@ fn run_timed(
         claim,
         limits,
     };
-    let built = match build_retaining_monitor_in_scope(product_request, work.clone(), cancel) {
+    let built = match build_retaining_monitor_routed(product_request, work.clone(), region, cancel)
+    {
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
     };
@@ -822,7 +914,7 @@ fn run_timed(
         .into_iter()
         .map(ExtRational::Finite)
         .collect::<Vec<_>>();
-    let identity = match fsl_replay::probabilistic_claim_identity(claim) {
+    let identity = match claim_subject::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -841,6 +933,7 @@ fn run_timed(
         }
         return replay_timed_refutation(
             &system,
+            &checker,
             claim,
             &product,
             &policy,
@@ -905,6 +998,7 @@ fn run_timed(
                     unit: timed.source().unit_node.clone(),
                     scale: certificate_scale,
                     form: TimedProbabilityForm::Deadline,
+                    chain: None,
                 }),
                 values: certificate.values.clone(),
                 ranking: Vec::new(),
@@ -912,13 +1006,24 @@ fn run_timed(
             };
             checked = (|| {
                 let bytes = match side {
-                    Some(side) => {
-                        fsl_replay::write_value_bounds_certificate(&document, side, limits, cancel)?
-                    }
+                    Some(side) => fsl_replay::write_value_bounds_certificate(
+                        &document,
+                        side,
+                        bound_members::members(
+                            bound_members::Base {
+                                timed: true,
+                                fair: false,
+                                reward: false,
+                                optimization,
+                            },
+                            side,
+                        )?,
+                        limits,
+                        cancel,
+                    )?,
                     None => write_probability_certificate(&document, limits, cancel)?,
                 };
-                fsl_replay::check_probability_certificate_document_as_with_work_scope(
-                    &system,
+                checker.check_document_as_with_work_scope(
                     source_package.graph().probabilistic_model().claims(),
                     &identity,
                     &bytes,
@@ -1161,7 +1266,9 @@ fn same_mean_time_choice(
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    decided: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::MeanTime { bound, .. } = &claim.form else {
@@ -1189,6 +1296,11 @@ fn run_timed_mean(
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
     };
+    let checker = match check_subject(&simulation, cancel) {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        None => return broken(),
+    };
     let timed = match fsl_eval::simulation::model::TimedSystem::new(
         &system,
         claim.subject.alias.as_str(),
@@ -1196,24 +1308,30 @@ fn run_timed_mean(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let route = if crate::exact_probabilistic::timed_region_route(&timed, claim) {
+    let region = match region_of(decided, &system, &timed, claim, &limits, cancel) {
+        Ok(region) => region,
+        Err(stop) => return settled(&stop_issue(stop), subject),
+    };
+    let route = if region {
         TimedProbabilityRoute::Region
     } else {
         TimedProbabilityRoute::Digital
     };
-    let scale = match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim) {
-        Ok(scale) => scale,
-        Err(refusal) => {
-            return build_refusal(refusal, subject);
-        }
-    };
-    let built = match build_retaining_monitor_in_scope(
+    let scale =
+        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, region) {
+            Ok(scale) => scale,
+            Err(refusal) => {
+                return build_refusal(refusal, subject);
+            }
+        };
+    let built = match build_retaining_monitor_routed(
         ProductRequest {
             subject: request.subject,
             claim,
             limits,
         },
         work.clone(),
+        region,
         cancel,
     ) {
         Ok((built, _)) => built,
@@ -1295,10 +1413,43 @@ fn run_timed_mean(
         (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
         _ => false,
     };
+    // FR-922-AC-6: where the grid does not state the dense value (a region
+    // route: it proves 39/10 for `<= 3.9` where a dense run reaches 98/25) or
+    // the bound already fails, a finite chain the checker solves itself
+    // refutes the bound, or the value route decides. A bound the grid holds
+    // on a closed route is never searched.
+    let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
+    let identity = claim_subject::claim_identity(claim);
+    let binding = claim_binding(&system, claim);
+    if !workload && !fair && !unreachable_minimum && (region || !holds) {
+        // Without an identity or a binding there is no chain document to
+        // write; the value route below reports the failure.
+        if let (Ok(identity), Ok(binding)) = (&identity, &binding) {
+            let refutation = chain_search::Refutation {
+                system: &system,
+                checker: &checker,
+                timed: &timed,
+                claim,
+                identity,
+                binding: binding.as_ref().map(|binding| &binding.reference),
+                route,
+                limits: &limits,
+                document_limits,
+                work: &work,
+                cancel,
+                subject,
+                required: !holds,
+                tamper: tamper_chain,
+            };
+            if let Some(report) = chain_search::refute(&refutation) {
+                return report;
+            }
+        }
+    }
     if !holds {
         return not_yet();
     }
-    let identity = match fsl_replay::probabilistic_claim_identity(claim) {
+    let identity = match identity {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -1373,6 +1524,7 @@ fn run_timed_mean(
             unit: timed.source().unit_node.clone(),
             scale,
             form: TimedProbabilityForm::ExpectedElapsed,
+            chain: None,
         }),
         values: certificate.values.clone(),
         ranking,
@@ -1380,10 +1532,9 @@ fn run_timed_mean(
     };
     let checked = (|| {
         let bytes = if fair {
-            fsl_replay::write_timed_fair_probability_certificate(
+            fairness_records::write_timed_fair_document(
                 &system,
-                claims,
-                &identity,
+                claim,
                 &document,
                 document_limits,
                 cancel,
@@ -1391,8 +1542,7 @@ fn run_timed_mean(
         } else {
             write_probability_certificate(&document, document_limits, cancel)?
         };
-        fsl_replay::check_probability_certificate_document_as_with_work_scope(
-            &system,
+        checker.check_document_as_with_work_scope(
             claims,
             &identity,
             &bytes,
@@ -1402,7 +1552,7 @@ fn run_timed_mean(
             &work,
         )
     })();
-    let binding = match claim_binding(&system, claim) {
+    let binding = match binding {
         Ok(binding) => binding,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -1427,12 +1577,15 @@ fn run_timed_mean(
     "FSpec-FR-421-AC-13",
     "FR-940-AC-39"
 )]
-fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
+fn region_not_built(
+    request: &ProductRequest<'_>,
+    cancel: &Cancel,
+) -> Result<Option<bool>, Box<EngineReport>> {
     // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
     // delay-weighted guard stays `unsupported` from `long_run`), so the
     // region route does not override it.
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
-        return None;
+        return Ok(None);
     }
     let simulation = request.subject.simulation.clone();
     let meter = simulation.meter;
@@ -1440,21 +1593,47 @@ fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Eng
         expansion: simulation.expansion,
         meter: &meter,
     };
-    let system = ModelSystem::new_with_cancel(simulation, cancel).ok()?;
-    let timed = TimedSystem::new(&system, &request.claim.subject.alias).ok()?;
-    let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel)? {
-        TimedRoute::Product => return None,
-        TimedRoute::RegionNotBuilt(cause) => ExactProbBuildIssue::RegionNotBuilt(cause),
-        TimedRoute::Stopped(ProductStop::Limit { limit, value }) => {
-            ExactProbBuildIssue::Limit { limit, value }
-        }
-        TimedRoute::Stopped(ProductStop::Cancelled(cause)) => ExactProbBuildIssue::Cancelled(cause),
+    let Ok(system) = ModelSystem::new_with_cancel(simulation, cancel) else {
+        return Ok(None);
     };
-    Some(settled(&issue, subject))
+    let Ok(timed) = TimedSystem::new(&system, &request.claim.subject.alias) else {
+        return Ok(None);
+    };
+    let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
+        None => return Ok(None),
+        Some(TimedRoute::Product { region }) => return Ok(Some(region)),
+        Some(TimedRoute::RegionNotBuilt(cause)) => ExactProbBuildIssue::RegionNotBuilt(cause),
+        Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
+    };
+    Err(Box::new(settled(&issue, subject)))
+}
+
+/// The route of a timed claim: the one `region_not_built` already read, or the
+/// strict reading where the table does not apply.
+fn region_of(
+    decided: Option<bool>,
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    cancel: &Cancel,
+) -> Result<bool, ProductStop> {
+    match decided {
+        Some(region) => Ok(region),
+        None => crate::exact_probabilistic::region_product(system, timed, claim, limits, cancel),
+    }
+}
+
+/// The issue a stopped time-lock search settles.
+fn stop_issue(stop: ProductStop) -> ExactProbBuildIssue {
+    match stop {
+        ProductStop::Limit { limit, value } => ExactProbBuildIssue::Limit { limit, value },
+        ProductStop::Cancelled(cause) => ExactProbBuildIssue::Cancelled(cause),
+    }
 }
 
 pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) -> EngineReport {
-    run(request, cancel, None, None)
+    run(request, cancel, None, None, None)
 }
 
 /// The report of an `over` claim with no admitted instance, by the one
@@ -1490,15 +1669,18 @@ fn run(
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
     // claim predicate at a timed state's clocks, so none is read as discrete.
     if request.claim.reads_clock() {
         return not_yet();
     }
-    if let Some(report) = region_not_built(&request, cancel) {
-        return report;
-    }
+    // The one reading of the route, and so of the time-lock search, per claim.
+    let region = match region_not_built(&request, cancel) {
+        Ok(region) => region,
+        Err(report) => return *report,
+    };
     // Every `on each` form is settled by its instances first (FR-875), so an
     // empty instance set is `no-instance` whatever the form.
     if matches!(
@@ -1525,7 +1707,7 @@ fn run(
         return measure::run(request, cancel, tamper, tamper_witness);
     }
     if matches!(&request.claim.form, ProbForm::MeanTime { .. }) {
-        return run_timed_mean(request, cancel, tamper);
+        return run_timed_mean(request, cancel, region, tamper, tamper_chain);
     }
     if matches!(
         &request.claim.form,
@@ -1538,7 +1720,7 @@ fn run(
             ..
         } if timed_horizon.is_some() || is_nested_timed_profile(formula)
     ) {
-        return run_timed(request, cancel, tamper, tamper_witness);
+        return run_timed(request, cancel, region, tamper, tamper_witness);
     }
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
         return long_run::run(request, cancel, tamper, tamper_witness);
@@ -1622,10 +1804,9 @@ fn run(
     let mut reward_subject_undefined = None;
     let mut reward_subject_stopped = None;
     let reward_system = if expected_reward {
-        let item = match fsl_replay::probabilistic_claim_identity(claim) {
-            Ok(item) => item,
-            Err(error) => return graph_failure(error, &limits, subject),
-        };
+        if let Err(error) = claim_subject::claim_identity(claim) {
+            return graph_failure(error, &limits, subject);
+        }
         let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
         if let Some(cause) = cancel.tripped() {
             return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
@@ -1634,13 +1815,9 @@ fn run(
             Ok(system) => system,
             Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
         };
-        if let Err(error) = fsl_replay::admit_expected_reward_certificate_subject(
-            &system,
-            probabilistic.claims(),
-            &item,
-            document_limits,
-            cancel,
-        ) {
+        if let Err(error) =
+            reward_admission::admit_expected_reward_subject(&system, claim, document_limits, cancel)
+        {
             match error {
                 error @ ProbabilityDocumentError::UndefinedPredicate(_) => {
                     // Let the product builder confirm that this is its first
@@ -2209,7 +2386,7 @@ fn run(
     {
         return document_failure(ProbabilityDocumentError::MixedInfiniteCoverage, subject);
     }
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -2217,10 +2394,14 @@ fn run(
         Some(system) => Ok(system),
         None => ModelSystem::new_with_cancel(simulation.clone(), cancel),
     };
+    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let Ok(system) = admitted else {
+        return broken();
+    };
+    let Some(Ok(checker)) = checker else {
         return broken();
     };
     let binding = match claim_binding(&system, claim) {
@@ -2240,24 +2421,24 @@ fn run(
                     .collect::<Vec<_>>();
                 let certificate =
                     candidate::values(&product, reference, &values, candidate_budget)?;
-                let document = probability_proof_document_with_work_scope(
+                let document = proof_document::probability_proof_document(
                     &system,
-                    probabilistic.claims(),
+                    claim,
                     &item,
                     &certificate,
                     document_limits,
                     cancel,
-                    &work,
+                    Some(&work),
                 )?;
-                let bytes = fsl_replay::write_value_bounds_proof_document_with_work_scope(
+                let bytes = fsl_replay::write_value_bounds_proof_document(
                     &document,
                     side,
+                    bound_members::proof_members(&document, side)?,
                     document_limits,
                     cancel,
-                    &work,
+                    Some(&work),
                 )?;
-                let check = check_probability_certificate_document_as_with_work_scope(
-                    &system,
+                let check = checker.check_document_as_with_work_scope(
                     probabilistic.claims(),
                     &item,
                     &bytes,
@@ -2300,14 +2481,14 @@ fn run(
             Ok(certificate) => certificate,
             Err(error) => return document_failure(error, subject),
         };
-        let checked = probability_proof_document_with_work_scope(
+        let checked = proof_document::probability_proof_document(
             &system,
-            probabilistic.claims(),
+            claim,
             &item,
             &certificate,
             document_limits,
             cancel,
-            &work,
+            Some(&work),
         )
         .and_then(|document| {
             write_probability_proof_document_with_work_scope(
@@ -2318,8 +2499,7 @@ fn run(
             )
         })
         .and_then(|bytes| {
-            fsl_replay::check_probability_certificate_document_as_with_work_scope(
-                &system,
+            checker.check_document_as_with_work_scope(
                 probabilistic.claims(),
                 &item,
                 &bytes,
@@ -2344,25 +2524,25 @@ fn run(
             if let Some(tamper) = tamper {
                 tamper(&mut certificate);
             }
-            let document = partial_lower_probability_proof_document_with_work_scope(
+            let document = partial_document::partial_lower_proof_document(
                 &system,
-                probabilistic.claims(),
+                claim,
                 &item,
                 &certificate,
                 document_limits,
                 cancel,
-                &work,
+                Some(&work),
             )?;
             certificate.values = document.document().values.clone();
-            let bytes = fsl_replay::write_value_bounds_proof_document_with_work_scope(
+            let bytes = fsl_replay::write_value_bounds_proof_document(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
+                bound_members::proof_members(&document, fsl_replay::SubsystemBoundKind::Lower)?,
                 document_limits,
                 cancel,
-                &work,
+                Some(&work),
             )?;
-            let check = check_probability_certificate_document_as_with_work_scope(
-                &system,
+            let check = checker.check_document_as_with_work_scope(
                 probabilistic.claims(),
                 &item,
                 &bytes,
@@ -2422,11 +2602,10 @@ fn run(
         if let Some(fair_policy) = fair_policy.as_deref() {
             let bounded_monitor = match (bounded_formula, monitor) {
                 (Some(formula), Some(monitor)) => {
-                    let context =
-                        match fsl_replay::probabilistic_formula_monitor_context(claim, reference) {
-                            Ok(context) => context,
-                            Err(error) => return graph_failure(error, &limits, subject),
-                        };
+                    let context = match claim_subject::monitor_context(claim, reference) {
+                        Ok(context) => context,
+                        Err(error) => return graph_failure(error, &limits, subject),
+                    };
                     match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
                         formula.formula(),
                         &context,
@@ -2444,6 +2623,7 @@ fn run(
             // induced randomized chain, including cyclic subjects.
             return replay_fair_refutation(
                 &system,
+                &checker,
                 claim,
                 &product,
                 fair_policy,
@@ -2468,6 +2648,7 @@ fn run(
             };
             subsystem::refute(
                 &system,
+                &checker,
                 claim,
                 &product,
                 &policy,
@@ -2496,11 +2677,10 @@ fn run(
         }
         let bounded_monitor = match (bounded_formula, monitor) {
             (Some(formula), Some(monitor)) => {
-                let context =
-                    match fsl_replay::probabilistic_formula_monitor_context(claim, reference) {
-                        Ok(context) => context,
-                        Err(error) => return graph_failure(error, &limits, subject),
-                    };
+                let context = match claim_subject::monitor_context(claim, reference) {
+                    Ok(context) => context,
+                    Err(error) => return graph_failure(error, &limits, subject),
+                };
                 match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
                     formula.formula(),
                     &context,
@@ -2516,6 +2696,7 @@ fn run(
         };
         return replay_refutation(
             &system,
+            &checker,
             claim,
             &product,
             &policy,
@@ -2533,11 +2714,10 @@ fn run(
     if let Some(interval) = interval {
         let qualified_monitor = match (bounded_formula, monitor) {
             (Some(formula), Some(monitor)) => {
-                let context =
-                    match fsl_replay::probabilistic_formula_monitor_context(claim, reference) {
-                        Ok(context) => context,
-                        Err(error) => return graph_failure(error, &limits, subject),
-                    };
+                let context = match claim_subject::monitor_context(claim, reference) {
+                    Ok(context) => context,
+                    Err(error) => return graph_failure(error, &limits, subject),
+                };
                 match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
                     formula.formula(),
                     &context,
@@ -2553,7 +2733,9 @@ fn run(
         };
         let subject_of = IntervalSubject {
             system: &system,
+            checker: &checker,
             claims: probabilistic.claims(),
+            claim,
             item: &item,
             product: &product,
             reference,
@@ -2590,35 +2772,37 @@ fn run(
     }
     record_work_checkpoint(ExactWorkPhase::Product, &work, true);
     record_work_checkpoint(ExactWorkPhase::CertificateProduction, &work, false);
-    let certificate = match (bounded_formula, monitor) {
+    let qualified = match (bounded_formula, monitor) {
         (Some(formula), Some(monitor)) => {
-            let context = match fsl_replay::probabilistic_formula_monitor_context(claim, reference)
-            {
+            let context = match claim_subject::monitor_context(claim, reference) {
                 Ok(context) => context,
                 Err(error) => return graph_failure(error, &limits, subject),
             };
-            let monitor = match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
+            match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
                 formula.formula(),
                 &context,
                 monitor,
                 limits.model.max_automaton_states,
             ) {
-                Ok(monitor) => monitor,
+                Ok(monitor) => Some(monitor),
                 Err(error) => return bounded_monitor_failure(error, subject),
-            };
-            bounded_certificate_of(
-                &product,
-                reference,
-                &values,
-                &monitor,
-                fsl_replay::ProbabilityDocumentIoLimits {
-                    bytes: document_limits.bytes,
-                    storage_bytes: document_limits.storage_bytes,
-                },
-                cancel,
-                candidate_budget.as_mut(),
-            )
+            }
         }
+        _ => None,
+    };
+    let certificate = match (bounded_formula, qualified.as_ref()) {
+        (Some(_), Some(monitor)) => bounded_certificate_of(
+            &product,
+            reference,
+            &values,
+            monitor,
+            fsl_replay::ProbabilityDocumentIoLimits {
+                bytes: document_limits.bytes,
+                storage_bytes: document_limits.storage_bytes,
+            },
+            cancel,
+            candidate_budget.as_mut(),
+        ),
         (None, _) if candidate_budget.is_some() => candidate::values(
             &product,
             reference,
@@ -2652,15 +2836,29 @@ fn run(
     }
     let checked = (|| {
         let claims = probabilistic.claims();
-        let document = probability_proof_document_with_work_scope(
-            &system,
-            claims,
-            &item,
-            &certificate,
-            document_limits,
-            cancel,
-            &work,
-        )?;
+        let document = match qualified.as_ref() {
+            Some(monitor) => proof_document::bounded_proof_document(
+                &system,
+                claim,
+                &item,
+                &product,
+                monitor,
+                reference,
+                &certificate,
+                document_limits,
+                cancel,
+                Some(&work),
+            )?,
+            None => proof_document::probability_proof_document(
+                &system,
+                claim,
+                &item,
+                &certificate,
+                document_limits,
+                cancel,
+                Some(&work),
+            )?,
+        };
         certificate.values = document.document().values.clone();
         let bytes = write_probability_proof_document_with_work_scope(
             &document,
@@ -2670,8 +2868,7 @@ fn run(
         )?;
         record_work_checkpoint(ExactWorkPhase::CertificateProduction, &work, true);
         record_work_checkpoint(ExactWorkPhase::CertificateCheck, &work, false);
-        let check = check_probability_certificate_document_as_with_work_scope(
-            &system,
+        let check = checker.check_document_as_with_work_scope(
             claims,
             &item,
             &bytes,
@@ -2698,7 +2895,7 @@ fn acyclic_subject(
 ) -> Result<bool, Box<EngineReport>> {
     let system = admit_in_scope(simulation, work, cancel)
         .map_err(|refusal| Box::new(build_refusal(refusal, subject)))?;
-    fsl_replay::admit_acyclic_probabilistic_refutation_subject(&system, limits, cancel)
+    subject_shape::acyclic_model_graph(&system, limits, cancel)
         .map_err(|error| Box::new(document_failure(error, subject)))
 }
 
@@ -2863,6 +3060,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
         | ProbabilityDocumentError::IdentityMismatch
         | ProbabilityDocumentError::ObjectiveMismatch
         | ProbabilityDocumentError::OptimizationMismatch
+        | ProbabilityDocumentError::Chain(_)
         | ProbabilityDocumentError::Graph(_) => broken(),
     }
 }
@@ -2888,7 +3086,9 @@ fn complement_dyadic(
 /// What a bounded interval's two documents are written and checked over.
 struct IntervalSubject<'a> {
     system: &'a ModelSystem<'a>,
+    checker: &'a ProbabilityCheckSubject<'a>,
     claims: &'a [fsl_semantics::check::CheckedProbabilisticClaim],
+    claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
     item: &'a fsl_package::ObligationIdentity,
     product: &'a ProbProduct,
     reference: Option<&'a ObjectReference>,
@@ -2993,25 +3193,39 @@ fn settle_interval(
             if let Some(tamper) = tamper {
                 tamper(&mut certificate);
             }
-            let document = probability_proof_document_with_work_scope(
-                subject_of.system,
-                subject_of.claims,
-                subject_of.item,
-                &certificate,
-                limits,
-                cancel,
-                subject_of.work,
-            )?;
+            let document = match subject_of.monitor {
+                Some(monitor) => proof_document::bounded_proof_document(
+                    subject_of.system,
+                    subject_of.claim,
+                    subject_of.item,
+                    subject_of.product,
+                    monitor,
+                    subject_of.reference,
+                    &certificate,
+                    limits,
+                    cancel,
+                    Some(subject_of.work),
+                )?,
+                None => proof_document::probability_proof_document(
+                    subject_of.system,
+                    subject_of.claim,
+                    subject_of.item,
+                    &certificate,
+                    limits,
+                    cancel,
+                    Some(subject_of.work),
+                )?,
+            };
             certificate.values = document.document().values.clone();
-            let bytes = fsl_replay::write_value_bounds_proof_document_with_work_scope(
+            let bytes = fsl_replay::write_value_bounds_proof_document(
                 &document,
                 side,
+                bound_members::proof_members(&document, side)?,
                 limits,
                 cancel,
-                subject_of.work,
+                Some(subject_of.work),
             )?;
-            let check = check_probability_certificate_document_as_with_work_scope(
-                subject_of.system,
+            let check = subject_of.checker.check_document_as_with_work_scope(
                 subject_of.claims,
                 subject_of.item,
                 &bytes,
@@ -3202,7 +3416,7 @@ fn bounded_certificate_of(
                 let key = bounded_monitor_key(state, monitor)?;
                 let identity = budget.identity;
                 let mut admission = budget.admission();
-                ProbabilityProductKey::for_formula_state_with_budget(
+                keys::formula_state_key_with_budget(
                     binding,
                     &state.model,
                     &key,
@@ -3244,7 +3458,7 @@ fn bounded_product_key(
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let key = bounded_monitor_key(state, monitor)?;
-    ProbabilityProductKey::for_formula_state(binding, &state.model, &key, io, cancel)
+    keys::formula_state_key(binding, &state.model, &key, io, cancel)
 }
 
 fn bounded_monitor_key(
@@ -3319,7 +3533,7 @@ fn certificate_of(
         };
         let key = match &state.certificate_state {
             Some(key) => key.clone(),
-            None => ProbabilityProductKey::for_model_state_with_limits(
+            None => keys::model_state_key(
                 binding,
                 &state.model,
                 fsl_replay::ProbabilityDocumentIoLimits {
@@ -3474,6 +3688,7 @@ fn witness_charge(
 #[implements("FR-203-AC-31")]
 fn replay_refutation(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -3734,6 +3949,7 @@ fn replay_refutation(
     record_work_checkpoint(ExactWorkPhase::WitnessReplay, work, false);
     let replayed = replay_produced_witness(
         system,
+        checker,
         claim,
         product,
         produced,
@@ -3793,6 +4009,7 @@ fn reach_accepting(product: &ProbProduct, bound: &Bound, target: &[bool]) -> (Ve
 #[implements("FR-203-AC-31")]
 fn replay_fair_refutation(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<crate::exact_probabilistic::SchedulerChoice>],
@@ -3876,6 +4093,7 @@ fn replay_fair_refutation(
             );
             return subsystem::refute(
                 system,
+                checker,
                 claim,
                 product,
                 &deterministic,
@@ -3896,6 +4114,7 @@ fn replay_fair_refutation(
     };
     replay_produced_witness(
         system,
+        checker,
         claim,
         product,
         produced,
@@ -3916,6 +4135,7 @@ fn replay_fair_refutation(
 #[implements("FR-203-AC-32")]
 fn replay_produced_witness(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     produced: impl Into<crate::exact_probabilistic::ProducedRandomizedWitness>,
@@ -3933,7 +4153,7 @@ fn replay_produced_witness(
     let produced = produced.into();
     use crate::exact_probabilistic::ProductAction;
     let measure = claim.bounded_measure();
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, limits, subject),
     };
@@ -3948,12 +4168,7 @@ fn replay_produced_witness(
         if let Some(monitor) = monitor {
             bounded_product_key(state, binding, monitor, limits.document, cancel)
         } else {
-            ProbabilityProductKey::for_model_state_with_limits(
-                binding,
-                &state.model,
-                limits.document,
-                cancel,
-            )
+            keys::model_state_key(binding, &state.model, limits.document, cancel)
         }
     };
     let replay_choice = |choice: &ProductAction| canonical_action(system, product, choice, &key_of);
@@ -4274,7 +4489,7 @@ fn replay_produced_witness(
         tamper(&mut witness);
     }
     finish_replay(
-        replay_witness_with_work_scope(system, &item, &witness, limits, cancel, work),
+        checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)),
         claim,
         system,
         &witness,
@@ -4284,38 +4499,40 @@ fn replay_produced_witness(
     )
 }
 
-fn replay_witness_with_work_scope(
-    system: &ModelSystem<'_>,
-    item: &fsl_package::ObligationIdentity,
-    witness: &ProbabilisticCounterexample,
-    limits: &crate::exact_probabilistic::ExactProbLimits,
+/// The checker's own subject over the package `simulation` is over
+/// (FR-1051 "No producer objects"): the producer hands the checker the
+/// package and the request's inputs, and the checker builds its own
+/// `ModelSystem` from them. The source route builds from the checked package,
+/// the package route from the admitted package's owner; `None` when the
+/// request is over neither.
+///
+/// The build polls `cancel` as the producer's own admission does, and the
+/// caller settles its failure as it settles that admission's. Like that
+/// admission (`ModelSystem::new_with_cancel` at the same call sites), it runs
+/// on its own meter, not on the item's work scope, so the item's work total
+/// is the one the producer's product, production and replay charge.
+pub(super) fn check_subject<'p>(
+    simulation: &ModelSimulationRequest<'p>,
     cancel: &Cancel,
-    work: &WorkScope,
-) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    if let Some(package) = system.source_package() {
-        return replay_probabilistic_witness_with_work_scope(
-            package,
-            system,
-            item,
-            witness,
-            limits,
-            cancel,
-            Some(work),
-        );
+) -> Option<Result<ProbabilityCheckSubject<'p>, AdmissionFailure>> {
+    let input = ProbabilitySubjectInput {
+        packages: simulation.packages,
+        normalization: simulation.normalization,
+        snapshots: simulation.snapshots,
+        initial: simulation.initial.clone(),
+        universes: simulation.universes.clone(),
+        observation: simulation.observation,
+        expansion: simulation.expansion,
+        meter: simulation.meter,
+        emit: simulation.emit,
+    };
+    if let Some(package) = simulation.source_package() {
+        return Some(ProbabilityCheckSubject::from_checked(
+            package, input, cancel,
+        ));
     }
-    let owner = system
-        .input()
-        .package_owner()
-        .ok_or(ProbabilityWitnessError::Refused)?;
-    replay_probabilistic_witness_from_package_with_work_scope(
-        owner,
-        system,
-        item,
-        witness,
-        limits,
-        cancel,
-        Some(work),
-    )
+    let owner = simulation.input.package_owner()?;
+    Some(ProbabilityCheckSubject::from_package(owner, input, cancel))
 }
 
 /// The report a witness replay settles: refuted on a reproduction, otherwise
@@ -4448,7 +4665,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, None, Some(&tamper)),
+        move |cancel| run(request, cancel, None, Some(&tamper), None),
     )
 }
 
@@ -4464,6 +4681,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
 #[allow(clippy::too_many_arguments)]
 fn replay_timed_refutation(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -4539,7 +4757,8 @@ fn replay_timed_refutation(
         Err(report) => return *report,
     };
     replay_timed_paths(
-        system, claim, product, produced, initial, binding, limits, cancel, subject, tamper, work,
+        system, checker, claim, product, produced, initial, binding, limits, cancel, subject,
+        tamper, work,
     )
 }
 
@@ -4550,6 +4769,7 @@ fn replay_timed_refutation(
 #[allow(clippy::too_many_arguments)]
 fn replay_timed_paths(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     produced: crate::exact_probabilistic::ProducedWitness,
@@ -4562,7 +4782,7 @@ fn replay_timed_paths(
     work: &WorkScope,
 ) -> EngineReport {
     use crate::exact_probabilistic::ProductAction;
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, limits, subject),
     };
@@ -4597,7 +4817,11 @@ fn replay_timed_paths(
             None
         };
         let mut steps = Vec::with_capacity(path.steps.len());
+        let mut from = initial;
         for mut step in path.steps {
+            // Read before the realiser replaces the product's stated delay.
+            let runs = step_runs(product, from, &step);
+            from = step.to;
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
                     return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
@@ -4624,51 +4848,73 @@ fn replay_timed_paths(
                 Err(error) => return document_failure(error, subject),
             };
             let (action, transition, draw, post, resume) = match &step.action {
-                ProductAction::Identity(identity)
-                | ProductAction::WorkloadResolve { identity, .. } => {
+                ProductAction::Identity(_)
+                | ProductAction::WorkloadResolve { .. }
+                | ProductAction::FreeDelays(_) => {
+                    // One product edge resolves all tied operations of an
+                    // instant, so its model state may be several transitions
+                    // beyond the source state's discrete value.
                     let wanted = timed_key_discrete(&post_key);
-                    let result = system.actions_with_cancel(&state, cancel);
-                    if let Some(cause) = cancel.tripped() {
-                        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
-                    }
-                    let actions = match result {
-                        Ok(Ok(actions)) => actions,
-                        Err(stop) => {
-                            return settled(&ExactProbBuildIssue::Expansion(stop), subject);
+                    // A free-delays step records no operation; it still runs
+                    // the one its edge runs, for that operation's resets.
+                    let records = !matches!(step.action, ProductAction::FreeDelays(_));
+                    // The transitions of the operation the edge runs, and the
+                    // first of them that reaches the wanted state unaided.
+                    let mut found = None;
+                    let own = match &runs {
+                        None => None,
+                        Some(ran) => {
+                            let result = system.actions_with_cancel(&state, cancel);
+                            if let Some(cause) = cancel.tripped() {
+                                return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+                            }
+                            let actions = match result {
+                                Ok(Ok(actions)) => actions,
+                                Err(stop) => {
+                                    return settled(&ExactProbBuildIssue::Expansion(stop), subject);
+                                }
+                                Ok(Err(_)) => return broken(),
+                            };
+                            let draws = actions
+                                .into_iter()
+                                .filter(|action| &action.identity == ran)
+                                .flat_map(|action| action.draws)
+                                .filter(|draw| {
+                                    step.draw.as_ref().is_none_or(|expected| {
+                                        fsl_eval::simulation::model::same_values(
+                                            expected,
+                                            &draw.random,
+                                        )
+                                    })
+                                });
+                            let mut own = Vec::new();
+                            for draw in draws {
+                                for (transition, post) in draw.successors {
+                                    let reaches = found.is_none()
+                                        && system
+                                            .state_key(
+                                                &post,
+                                                fsl_foundation::IdentityLimits::default(),
+                                            )
+                                            .ok()
+                                            .and_then(|key| serde_json::from_slice(&key.0).ok())
+                                            .is_some_and(|discrete: serde_json::Value| {
+                                                Some(&discrete) == wanted.as_ref()
+                                            });
+                                    if reaches {
+                                        found =
+                                            Some((transition.clone(), draw.random.clone(), post));
+                                    }
+                                    own.push(transition);
+                                }
+                            }
+                            Some(own)
                         }
-                        Ok(Err(_)) => return broken(),
                     };
-                    let found = actions
-                        .into_iter()
-                        .filter(|action| &action.identity == identity)
-                        .flat_map(|action| action.draws)
-                        .filter(|draw| {
-                            step.draw.as_ref().is_none_or(|expected| {
-                                fsl_eval::simulation::model::same_values(expected, &draw.random)
-                            })
-                        })
-                        .find_map(|draw| {
-                            draw.successors.into_iter().find_map(|(transition, post)| {
-                                let key = system
-                                    .state_key(&post, fsl_foundation::IdentityLimits::default())
-                                    .ok()?
-                                    .0;
-                                let discrete: serde_json::Value =
-                                    serde_json::from_slice(&key).ok()?;
-                                (Some(&discrete) == wanted.as_ref())
-                                    .then(|| (transition, draw.random.clone(), post))
-                            })
-                        });
-                    match found.filter(|_| walk.is_none()) {
+                    match found.filter(|_| records && walk.is_none()) {
                         Some((transition, random, post)) => {
                             let resume = post.clone();
-                            (
-                                Some(identity.clone()),
-                                Some(transition),
-                                Some(random),
-                                post,
-                                resume,
-                            )
+                            (runs.clone(), Some(transition), Some(random), post, resume)
                         }
                         None => {
                             // A clock-guarded operation is not enabled at the bare
@@ -4680,7 +4926,7 @@ fn replay_timed_paths(
                                 &state,
                                 &previous_key,
                                 walk.as_ref().map(|walk| &walk.clocks),
-                                Some(identity),
+                                own.as_deref(),
                                 &step.elapsed,
                                 wanted.as_ref(),
                             ) {
@@ -4690,36 +4936,13 @@ fn replay_timed_paths(
                                 }
                             };
                             stepped = Some(clocks);
-                            (
-                                Some(identity.clone()),
-                                transition,
-                                step.draw.clone(),
-                                post,
-                                resume,
-                            )
+                            if records {
+                                (runs.clone(), transition, step.draw.clone(), post, resume)
+                            } else {
+                                (None, None, None, post, resume)
+                            }
                         }
                     }
-                }
-                ProductAction::FreeDelays(_) => {
-                    // One product edge resolves all tied operations of an
-                    // instant, so its model state may be several transitions
-                    // beyond the source state's discrete value.
-                    let wanted = timed_key_discrete(&post_key);
-                    let (_, post, resume, clocks) = match timed_step_for(
-                        system,
-                        claim,
-                        &state,
-                        &previous_key,
-                        walk.as_ref().map(|walk| &walk.clocks),
-                        None,
-                        &step.elapsed,
-                        wanted.as_ref(),
-                    ) {
-                        Ok(found) => found,
-                        Err(failure) => return timed_step_failure(failure, cancel, subject),
-                    };
-                    stepped = Some(clocks);
-                    (None, None, None, post, resume)
                 }
                 _ => (None, None, None, state.clone(), state.clone()),
             };
@@ -4777,7 +5000,7 @@ fn replay_timed_paths(
         tamper(&mut witness);
     }
     finish_replay(
-        replay_witness_with_work_scope(system, &item, &witness, limits, cancel, work),
+        checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)),
         claim,
         system,
         &witness,
@@ -4785,6 +5008,39 @@ fn replay_timed_paths(
         limits,
         subject,
     )
+}
+
+/// The operation the product edge behind a produced step runs, if it runs one.
+/// A race's choice names a representative identity and its edge may only pass
+/// time (a drawn delay, a tie's delay), so the edge's own operation is read,
+/// never the choice's. A merged `FreeDelays` step is matched by any of its
+/// rows; every other step copies its edge's probability and draw.
+fn step_runs(
+    product: &ProbProduct,
+    from: crate::exact_probabilistic::ProbStateId,
+    step: &crate::exact_probabilistic::ProducedStep,
+) -> Option<fsl_eval::simulation::model::ScheduledIdentity> {
+    use crate::exact_probabilistic::ProductAction;
+    product
+        .outgoing(from)
+        .iter()
+        .filter(|edge| edge.to == step.to && edge.elapsed == step.elapsed)
+        .filter(|edge| match (&edge.choice, &step.action) {
+            (ProductAction::FreeDelays(edge), ProductAction::FreeDelays(rows)) => {
+                edge.iter().all(|row| rows.contains(row))
+            }
+            (choice, action) => {
+                choice == action
+                    && edge.probability == step.probability
+                    && match (&edge.draw, &step.draw) {
+                        (Some(left), Some(right)) => {
+                            fsl_eval::simulation::model::same_values(left, right)
+                        }
+                        (left, right) => left.is_none() && right.is_none(),
+                    }
+            }
+        })
+        .find_map(|edge| edge.action.clone())
 }
 
 /// The discrete model-state component of a timed product-state key.
@@ -4799,12 +5055,15 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 ///
 /// The product resolves every tied zero-time operation of an instant in one
 /// step, so the step's model state can lie several operations after the first.
-/// The search follows a chain whose FIRST operation is `identity`'s and
-/// returns that operation's transition, the model state right after it (what a
-/// single recorded transition produces) and the model state at the end of the
-/// chain (what the product key names, and where the next step starts).
-/// When a timed edge leaves the discrete state unchanged, it returns no
-/// transition.
+/// The search follows a chain whose FIRST transition is one of `runs` (the
+/// edge's own operation with its arguments and draw) and returns it, the model
+/// state right after it (what a single recorded transition produces) and the
+/// model state at the end of the chain (what the product key names, and where
+/// the next step starts).
+/// An edge that runs no operation (`runs` is none: a drawn delay) and leaves
+/// the discrete state unchanged returns no transition. An edge that runs one
+/// takes it even when the discrete state is unchanged, so the returned clocks
+/// carry its resets.
 /// A region key names a region, not a valuation (D-001): the caller threads the
 /// valuation itself through `threaded`, recomputed from the stated delays. A
 /// previous digital key is read as before. A chain still open after `CHAIN`
@@ -4819,7 +5078,7 @@ fn timed_step_for(
     state: &fsl_eval::simulation::model::ModelSimState,
     previous: &ProbabilityProductKey,
     threaded: Option<&fsl_eval::simulation::model::ClockValuation>,
-    identity: Option<&fsl_eval::simulation::model::ScheduledIdentity>,
+    runs: Option<&[filament_semantic_value::model_transition::ModelTransition]>,
     elapsed: &Rational,
     wanted: Option<&serde_json::Value>,
 ) -> Result<
@@ -4859,10 +5118,12 @@ fn timed_step_for(
         for level in 0..CHAIN {
             let mut next = Vec::new();
             for (at, first) in frontier {
-                // A free-delay product edge may advance only the clocks. Its
+                // A delay product edge may advance only the clocks. Its
                 // discrete model state is unchanged, even when an operation
-                // happens to be enabled at the resulting time.
-                if first.is_none() {
+                // happens to be enabled at the resulting time. An edge that
+                // runs an operation always takes it: one that only resets
+                // clocks also leaves the discrete state unchanged.
+                if first.is_none() && runs.is_none() {
                     let key = system
                         .state_key(at.discrete(), fsl_foundation::IdentityLimits::default())
                         .map_err(|error| {
@@ -4879,10 +5140,7 @@ fn timed_step_for(
                 let steps = timed.steps(&at).map_err(TimedStepFailure::Stopped)?;
                 for (step, post) in steps {
                     let first = if level == 0 {
-                        if identity.is_some_and(|identity| {
-                            step.operation() != identity.operation
-                                || step.receiver() != &identity.receiver
-                        }) {
+                        if runs.is_some_and(|runs| !runs.contains(step.transition())) {
                             continue;
                         }
                         Some((step.transition().clone(), post.discrete().clone()))

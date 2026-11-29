@@ -1036,6 +1036,13 @@ impl<'a> ProbabilisticInput<'a> {
     }
 }
 
+impl<'a> Seen<'a> {
+    /// The source unit in which this probabilistic declaration was written.
+    pub(crate) fn source(self) -> Option<&'a fsl_foundation::source::provenance::RawSourceRef> {
+        self.0
+    }
+}
+
 /// The refusal of an operation name that resolves to no single operation.
 pub(super) fn unresolved(unresolved: Unresolved, written: &NameForm) -> ProbabilisticCause {
     match unresolved {

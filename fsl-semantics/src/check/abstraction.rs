@@ -450,7 +450,6 @@ pub enum AbstractionRefusal {
 impl AbstractionRefusal {
     /// A relation with no nodes: the one mapping of `reason`, for `check` and
     /// for a binding.
-    #[implements("FR-306-AC-6")]
     pub(super) fn of_nodes(reason: AbstractionNodeRefusal) -> Self {
         match classify_node_refusal(reason) {
             Err(fault) => Self::Internal(fault),
@@ -755,8 +754,9 @@ impl CheckedGraph {
                         defect,
                     ));
                 }
-                let receiver_valid = form.receiver.text == "self"
-                    || super::identifier_defect(&form.receiver.text).is_none();
+                let receiver_valid =
+                    matches!(receiver_of(&form.receiver.text), RustReceiver::SelfValue)
+                        || super::identifier_defect(&form.receiver.text).is_none();
                 if !receiver_valid {
                     return Err(invalid_rust_spelling(
                         abstraction_key.clone(),

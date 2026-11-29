@@ -1634,6 +1634,33 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure>;
 
+    /// [`Self::evaluate`] with the caller's live-occurrence bound for any
+    /// applications reached from the expression.
+    fn evaluate_with_session_limits(
+        &self,
+        expression: &CheckedExpression,
+        arguments: Vec<Value>,
+        objects: &ObjectEnvironment,
+        session: SessionLimits,
+        meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure>;
+
+    /// Evaluate a checked expression as an independent `execute` entry.
+    /// This applies standalone-entry rules before evaluation, including
+    /// refusing `pre(...)` expressions that require a value-family context.
+    /// Implementations without a separate standalone-entry policy inherit
+    /// [`Self::evaluate_with_session_limits`].
+    fn evaluate_execute_expression_with_session_limits(
+        &self,
+        expression: &CheckedExpression,
+        arguments: Vec<Value>,
+        objects: &ObjectEnvironment,
+        session: SessionLimits,
+        meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure> {
+        self.evaluate_with_session_limits(expression, arguments, objects, session, meter)
+    }
+
     /// FR-390: select and evaluate one checked expression stored on a V2
     /// protocol node, admitting only the expression's exact binder sources
     /// before the shared S6a evaluator runs.
@@ -2332,13 +2359,16 @@ fn resolve_quantifier<'g>(
 /// [`CheckedPackageEvaluation::evaluate`], admitting the object environment
 /// at entry when `admit_environment`. The one caller that does not is
 /// [`evaluate_over_admitted_environment`].
+#[implements("FR-279-AC-6", "FR-403-AC-13")]
 fn evaluate_expression(
     package: &CheckedPackage,
     expression: &CheckedExpression,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
+    session_limits: SessionLimits,
     meter: &mut Meter,
     admit_environment: bool,
+    reject_pre_outside_value_family: bool,
 ) -> Result<Evaluation, CallFailure> {
     if !expression.is_from_graph(package.graph()) {
         return Err(protocol_slot::resolve::refused(
@@ -2349,6 +2379,12 @@ fn evaluate_expression(
                 index: None,
             },
         ));
+    }
+    if reject_pre_outside_value_family && expression_has_pre(expression) {
+        return Err(CallFailure::Fault(InternalFault::new(
+            "filament-eval",
+            "outside-value-family",
+        )));
     }
     let mut run = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Cancel::new())
         .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
@@ -2372,7 +2408,6 @@ fn evaluate_expression(
     }
     // An expression root incurs no call charge unless it reaches an
     // application (FR-262).
-    let session_limits = SessionLimits::default();
     let peak_live_occurrences = Arc::new(AtomicU64::new(0));
     let mut registry = Registry::new(
         PackageClosure::<&CheckedPackage, &CheckedExpression>::pre_admitted_with_session_limits(
@@ -2388,6 +2423,20 @@ fn evaluate_expression(
         .peak_live_occurrences
         .max(peak_live_occurrences.load(Ordering::Relaxed));
     Ok(evaluation)
+}
+
+#[implements("FR-279-AC-6", "FR-403-AC-13")]
+fn expression_has_pre(expression: &CheckedExpression) -> bool {
+    use filament_checked::node::NodeKind;
+
+    let mut pending = vec![expression.root()];
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), NodeKind::Pre(_)) {
+            return true;
+        }
+        pending.extend(node.children());
+    }
+    false
 }
 
 /// Evaluate the clause function of an authored source operation contract
@@ -2492,7 +2541,16 @@ pub(crate) fn evaluate_over_admitted_environment(
     objects: &ObjectEnvironment,
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
-    evaluate_expression(package, expression, arguments, objects, meter, false)
+    evaluate_expression(
+        package,
+        expression,
+        arguments,
+        objects,
+        SessionLimits::default(),
+        meter,
+        false,
+        false,
+    )
 }
 
 /// Evaluate one hyper atom with the model subject's reference table for each
@@ -2713,7 +2771,41 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
-        evaluate_expression(self, expression, arguments, objects, meter, true)
+        self.evaluate_with_session_limits(
+            expression,
+            arguments,
+            objects,
+            SessionLimits::default(),
+            meter,
+        )
+    }
+
+    #[implements("FR-279-AC-6", "FR-403-AC-13")]
+    fn evaluate_with_session_limits(
+        &self,
+        expression: &CheckedExpression,
+        arguments: Vec<Value>,
+        objects: &ObjectEnvironment,
+        session: SessionLimits,
+        meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure> {
+        evaluate_expression(
+            self, expression, arguments, objects, session, meter, true, false,
+        )
+    }
+
+    #[implements("FR-279-AC-6", "FR-403-AC-13")]
+    fn evaluate_execute_expression_with_session_limits(
+        &self,
+        expression: &CheckedExpression,
+        arguments: Vec<Value>,
+        objects: &ObjectEnvironment,
+        session: SessionLimits,
+        meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure> {
+        evaluate_expression(
+            self, expression, arguments, objects, session, meter, true, true,
+        )
     }
 
     fn evaluate_protocol_slot(
