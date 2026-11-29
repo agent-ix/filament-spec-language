@@ -608,7 +608,7 @@ fn quantity_bound(
         span: bound.span,
     })?
     .completed()
-    .ok_or_else(|| TypeFormError {
+    .ok_or(TypeFormError {
         fault: TypeFormFault::Malformed,
         span: bound.span,
     })?;
