@@ -899,7 +899,7 @@ fn row_3447_steps_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3531: en-5 settles a steps measure within a time horizon unsupported"]
+#[trace("FSpec-FR-421-AC-8")]
 fn row_3447_steps_routes() {
     assert_routes(&two_steps().exact_route());
 }
@@ -988,7 +988,7 @@ fn row_254_elapsed_from_the_first_a_hand() {
 }
 
 #[test]
-#[ignore = "QSL-3531: en-5 settles an elapsed event unsupported"]
+#[trace("FR-254-AC-9")]
 fn row_254_elapsed_within_ten_routes() {
     assert_routes(&elapsed_ten().exact_route());
 }
@@ -1000,7 +1000,7 @@ fn row_254_elapsed_within_ten_sampled() {
 }
 
 #[test]
-#[ignore = "QSL-3531: en-5 settles an elapsed event unsupported"]
+#[trace("FR-254-AC-9")]
 fn row_254_elapsed_within_nine_routes() {
     assert_routes(&elapsed_nine().exact_route());
 }
@@ -1012,7 +1012,7 @@ fn row_254_elapsed_within_nine_sampled() {
 }
 
 #[test]
-#[ignore = "QSL-3531: en-5 settles an elapsed event unsupported"]
+#[trace("FR-254-AC-9")]
 fn row_254_elapsed_reply_one_routes() {
     assert_routes(&elapsed_one().exact_route());
 }
@@ -1085,7 +1085,7 @@ fn row_3463_at_least_four_after_three_sampled() {
 }
 
 #[test]
-#[ignore = "QSL-3531: en-5 settles an elapsed quantile unsupported"]
+#[trace("FR-254-AC-3")]
 fn row_3463_quantile_routes() {
     assert_routes(&quantile_three().exact_route());
 }

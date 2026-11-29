@@ -13,9 +13,11 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FSpec-FR-421-AC-8")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    region: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
@@ -76,38 +78,41 @@ pub(super) fn run(
         Ok(selected) => selected,
         Err(error) => return document_failure(error, subject),
     };
-    let (mut product, lower_product) =
-        match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
-            Ok((ProbBuild::Built(product), _)) => (product, None),
-            Ok((
-                ProbBuild::Partial {
-                    product,
-                    lower_product,
-                },
-                _,
-            )) => {
-                if matches!(claim.form, ProbForm::MeanOfFraction { .. })
-                    && matches!(claim.scheduler, ProbScheduler::Workload(_))
-                {
-                    return max_states_limit(&limits, subject);
-                }
-                (product, Some(lower_product))
+    let built = match region {
+        Some(region) => build_retaining_monitor_routed(request, work.clone(), region, cancel),
+        None => build_retaining_monitor_in_scope(request, work.clone(), cancel),
+    };
+    let (mut product, lower_product) = match built {
+        Ok((ProbBuild::Built(product), _)) => (product, None),
+        Ok((
+            ProbBuild::Partial {
+                product,
+                lower_product,
+            },
+            _,
+        )) => {
+            if matches!(claim.form, ProbForm::MeanOfFraction { .. })
+                && matches!(claim.scheduler, ProbScheduler::Workload(_))
+            {
+                return max_states_limit(&limits, subject);
             }
-            Ok((ProbBuild::Undefined(path), monitor)) => {
-                return undefined::run(
-                    simulation,
-                    claim,
-                    path,
-                    monitor,
-                    &limits,
-                    cancel,
-                    subject,
-                    tamper_witness,
-                    &work,
-                );
-            }
-            Err(error) => return build_refusal(error, subject),
-        };
+            (product, Some(lower_product))
+        }
+        Ok((ProbBuild::Undefined(path), monitor)) => {
+            return undefined::run(
+                simulation,
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
+        Err(error) => return build_refusal(error, subject),
+    };
     let Some((_, _, initial)) = product.initial.first() else {
         return broken();
     };

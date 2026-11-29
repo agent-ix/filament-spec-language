@@ -1631,7 +1631,7 @@ fn run(
         return elapsed::run(request, cancel, tamper, tamper_witness);
     }
     if request.claim.bounded_measure() {
-        return measure::run(request, cancel, tamper, tamper_witness);
+        return measure::run(request, cancel, region, tamper, tamper_witness);
     }
     if matches!(&request.claim.form, ProbForm::MeanTime { .. }) {
         return run_timed_mean(request, cancel, region, tamper, tamper_chain);
