@@ -566,6 +566,7 @@ impl StatisticalVerdict {
     /// its tests, its provenance's tests and each witness with its steps,
     /// draws, drawn values and rewards, and the spelled JSON each witness
     /// and test binding holds (FR-069-AC-4).
+    #[implements("FR-069-AC-4")]
     pub(crate) fn measured_bytes(&self) -> usize {
         let step = |step: &SampledStep| {
             size_of::<SampledStep>()
