@@ -11,7 +11,7 @@
 //! placeholder `when (true)` and the guard's reading is the test's own
 //! (FR-126-AC-16), given to the engine directly.
 //!
-//! Not covered here: FR-126-AC-1, AC-3 to AC-5, AC-7 and AC-8 rest on TP-4
+//! Not covered here: FR-126-AC-1, AC-3 to AC-5 and AC-8 rest on TP-4
 //! claims (QSL-530); AC-9's TP-4 row has no fixture in this module. AC-6's
 //! refused-contract row has none in this crate: every kernel refusal a
 //! contract can raise is proved away by S3, a family refusal needs a
@@ -40,6 +40,8 @@ use fsl_replay::{
 use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use crate::counter::{CONTRACT, UNLIMITED};
 use crate::model_settle_support::{envelope_at, request};
@@ -112,6 +114,145 @@ fn holds(outcome: &ModelCheckOutcome) -> u64 {
         ModelCheckOutcome::Holds { stats, .. } => stats.product_states,
         other => panic!("expected Holds, got {other:?}"),
     }
+}
+
+struct CountingLetters {
+    atoms: Vec<FormulaNodeId>,
+    evaluations: Mutex<BTreeMap<(String, usize, i64, i64), usize>>,
+}
+
+impl CountingLetters {
+    fn new(clause: &fsl_semantics::check::CheckedTemporalClause) -> Self {
+        let atoms = translate(clause, 1 << 20)
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
+        Self {
+            atoms,
+            evaluations: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn evaluation_counts(&self) -> BTreeMap<(String, usize, i64, i64), usize> {
+        self.evaluations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl ModelLetters for CountingLetters {
+    crate::letters::unguarded!();
+
+    fn reads(&self, _atom: FormulaNodeId) -> crate::letters::Reads {
+        crate::letters::unread()
+    }
+
+    fn atom(
+        &self,
+        atom: FormulaNodeId,
+        instance: &ModelInstance,
+        state: &ModelSimState,
+        _meter: &mut Meter,
+    ) -> Result<AtomReading, AtomStop> {
+        let index = self
+            .atoms
+            .iter()
+            .position(|candidate| *candidate == atom)
+            .expect("the engine reads only this clause's atoms");
+        *self
+            .evaluations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry((
+                instance.key.clone(),
+                index,
+                crate::counter::value(state, "a"),
+                crate::counter::value(state, "b"),
+            ))
+            .or_default() += 1;
+        let holds = (instance.key == "a" && index == 0) || (instance.key == "b" && index == 1);
+        Ok(if holds {
+            AtomReading::True
+        } else {
+            AtomReading::False
+        })
+    }
+}
+
+/// FR-126-AC-7 (TC-521): a repeated model key under distinct bounded
+/// product states reads each atom once per binding, while repeated runs keep
+/// equal outcomes.
+#[trace("TC-521", "FR-126-AC-7")]
+#[test]
+fn safety_atoms_are_memoized_by_model_key_and_instance() {
+    let world = model_world::World::new(
+        model_world::counter(),
+        "post Toggle using v on M::Counter::inc { self.value = (pre(self.value) + 1) mod 2 }\n",
+        BOUNDED,
+        &[model_world::Clause {
+            activation: ORIGIN,
+            formula: "always[0,2] (holds(c.value = 0) or holds(c.value = 1))",
+        }],
+        &[("a", json!({"value": 0})), ("b", json!({"value": 0}))],
+    );
+
+    let decide = || {
+        let letters = CountingLetters::new(&world.clauses[0]);
+        let temporal_clock_selections =
+            crate::fill::tcb_01_event_position_selection(&world.package);
+        let outcome = check_model(
+            ModelCheckRequest {
+                workers: 1,
+                temporal_clock_selections: &temporal_clock_selections,
+                subject: world.subject(&["a", "b"], UNLIMITED),
+                item: ModelCheckItem::Clause {
+                    clause: &world.clauses[0],
+                    letters: &letters,
+                },
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+                reductions: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect("the bounded model check completes");
+        (outcome, letters.evaluation_counts())
+    };
+
+    let (first, evaluations) = decide();
+    let (second, _) = decide();
+    assert_eq!(first, second);
+    let ModelCheckOutcome::Holds { stats, .. } = first else {
+        panic!("the always clause should hold: {first:?}");
+    };
+    assert!(
+        stats.product_states > 4,
+        "the bounded monitor advances over repeated model keys"
+    );
+    assert_eq!(
+        evaluations,
+        BTreeMap::from([
+            (("a".to_owned(), 0, 0, 0), 1),
+            (("a".to_owned(), 1, 0, 0), 1),
+            (("b".to_owned(), 0, 0, 0), 1),
+            (("b".to_owned(), 1, 0, 0), 1),
+            (("a".to_owned(), 0, 0, 1), 1),
+            (("a".to_owned(), 1, 0, 1), 1),
+            (("b".to_owned(), 0, 0, 1), 1),
+            (("b".to_owned(), 1, 0, 1), 1),
+            (("a".to_owned(), 0, 1, 0), 1),
+            (("a".to_owned(), 1, 1, 0), 1),
+            (("b".to_owned(), 0, 1, 0), 1),
+            (("b".to_owned(), 1, 1, 0), 1),
+            (("a".to_owned(), 0, 1, 1), 1),
+            (("a".to_owned(), 1, 1, 1), 1),
+            (("b".to_owned(), 0, 1, 1), 1),
+            (("b".to_owned(), 1, 1, 1), 1),
+        ])
+    );
 }
 
 /// The integer field `field` of `object` at each position of

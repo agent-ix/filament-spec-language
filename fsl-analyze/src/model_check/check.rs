@@ -516,6 +516,9 @@ type Finding = (CounterexampleKind, usize);
 /// position, and what the read found.
 type Reading = (Vec<StateId>, Vec<BoundedState>, Option<Finding>);
 
+/// Each instance's atom observations by canonical model state.
+type AtomReadings = BTreeMap<StateKey, BTreeMap<usize, Vec<Option<AtomReading>>>>;
+
 /// One successor of an expansion: the transition identity's order bytes, the
 /// successor's state-key bytes and state key, the transition (none for the
 /// terminal stutter), the canonical state and the permutation that
@@ -990,6 +993,7 @@ fn check_safety(
         retained,
         nodes: Vec::new(),
         canonical: Vec::new(),
+        atom_readings: BTreeMap::new(),
         known: BTreeMap::new(),
         uncounted_edges: Vec::new(),
         enabled: BTreeMap::new(),
@@ -1639,6 +1643,7 @@ impl ProtocolRun<'_> {
             retained: self.retained,
             nodes: Vec::new(),
             canonical: Vec::new(),
+            atom_readings: BTreeMap::new(),
             known: BTreeMap::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
@@ -1889,6 +1894,7 @@ fn check_reduced(
             retained,
             nodes: Vec::new(),
             canonical: Vec::new(),
+            atom_readings: BTreeMap::new(),
             known: BTreeMap::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
@@ -2624,6 +2630,8 @@ struct Run<'r, S: SubjectSystem> {
     /// For each node, each instance's canonical bounded state after reading
     /// its position; empty unless the item has canonical translations.
     canonical: Vec<Vec<BoundedState>>,
+    /// Atom values already read, by model state and instance.
+    atom_readings: AtomReadings,
     /// Each product state's index by its key: the model state's key bytes
     /// and the monitor state of each instance.
     known: BTreeMap<ProductKey, usize>,
@@ -4040,6 +4048,7 @@ where
     /// from `from`, evaluating every atom of the clause when the claim reads
     /// `node`'s position and none otherwise, and what the read found: an
     /// undefined atom, or a rejecting monitor state.
+    #[implements("FR-126-AC-7")]
     fn read(
         &mut self,
         node: &Node<S::State, S::TransitionId>,
@@ -4151,32 +4160,55 @@ where
         for (index, formula_atom) in read.iter().enumerate() {
             let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
-            #[cfg(feature = "engine-probe")]
-            if let Some(probe) = self.probe {
-                probe.safety_atom();
-            }
-            let reading = letters
-                .atom(
-                    *formula_atom,
-                    binding,
-                    &self.system.atom_state(
-                        node.state
-                            .as_ref()
-                            .expect("new nodes retain their state while read"),
-                    ),
-                    &mut meter,
-                )
-                .map_err(|stop| match atom_refusal(stop) {
-                    Ok(refusal) => Halt::Refusal(refusal),
-                    Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                    .into(),
-                })?;
+            let cached = self
+                .atom_readings
+                .get(&node.state_key)
+                .and_then(|instances| instances.get(&instance))
+                .and_then(|readings| readings.get(index))
+                .and_then(Option::as_ref)
+                .cloned();
+            let reading = match cached {
+                Some(reading) => reading,
+                None => {
+                    let mut meter = Meter::new(self.meter);
+                    #[cfg(feature = "engine-probe")]
+                    if let Some(probe) = self.probe {
+                        probe.safety_atom();
+                    }
+                    let reading = letters
+                        .atom(
+                            *formula_atom,
+                            binding,
+                            &self.system.atom_state(
+                                node.state
+                                    .as_ref()
+                                    .expect("new nodes retain their state while read"),
+                            ),
+                            &mut meter,
+                        )
+                        .map_err(|stop| match atom_refusal(stop) {
+                            Ok(refusal) => Halt::Refusal(refusal),
+                            Err(incomplete) => Self::stopped(
+                                ModelCheckLimit::EvaluationMeter {
+                                    counter: incomplete.limit_kind,
+                                },
+                                incomplete.limit,
+                            )
+                            .into(),
+                        })?;
+                    let readings = self
+                        .atom_readings
+                        .entry(node.state_key.clone())
+                        .or_default()
+                        .entry(instance)
+                        .or_insert_with(|| vec![None; atoms.len()]);
+                    let slot = readings
+                        .get_mut(index)
+                        .ok_or_else(|| fault("a-clause-atom-has-a-cache-slot"))?;
+                    *slot = Some(reading.clone());
+                    reading
+                }
+            };
             match reading {
                 AtomReading::True => {
                     letter = letter.with(atom);
