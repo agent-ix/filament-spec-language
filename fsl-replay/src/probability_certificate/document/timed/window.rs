@@ -660,12 +660,13 @@ mod tests {
         assert_eq!(query.locked(&window), Payoff::Value(int(0)));
     }
 
-    /// FR-204-AC-28's leaky cycle: `3/4` for every number `k` of cost-0
-    /// retries; `steps <= 2` pays 1 only at `k = 0`; with retry cost 1 the
-    /// value is `(k + 3)/(k + 4)`.
+    /// FR-204-AC-28's tie at 2 ms: `reply` first (`k = 0`) or `retry` then
+    /// `reply` (`k = 1`), each order one edge, no cycle. `3/4` in both orders
+    /// at retry cost 0; `steps <= 2` pays 1 only at `k = 0`; with retry cost
+    /// 1 the orders give `3/4` and `4/5` (even mean `31/40`).
     #[test]
     #[trace("FR-204-AC-28")]
-    fn checker_send_zero_delay_cycle_rows() {
+    fn checker_send_tied_zero_delay_rows() {
         let walk = |query: &WindowQuery, read: &dyn Fn(u8) -> Observed, cost: i64, k: i64| {
             let mut events = vec![Event::Wait(2), Event::Fire(1, read(1))];
             events.extend((0..k).map(|_| Event::Fire(cost, read(1))));
@@ -674,14 +675,14 @@ mod tests {
         };
         let query = fraction(5, true);
         let p = |phase: u8| at(phase == 1);
-        for k in 0..4 {
+        for k in 0..2 {
             assert_eq!(paid(&query, &walk(&query, &p, 0, k)), ratio(3, 4));
             assert_eq!(paid(&query, &walk(&query, &p, 1, k)), ratio(k + 3, k + 4));
         }
         let query = steps(5, 2);
         let interval = |phase: u8| ab(phase == 0, phase == 2);
         assert_eq!(paid(&query, &walk(&query, &interval, 0, 0)), int(1));
-        for k in 1..4 {
+        for k in 1..2 {
             assert_eq!(paid(&query, &walk(&query, &interval, 0, k)), int(0));
         }
     }

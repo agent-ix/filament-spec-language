@@ -166,9 +166,14 @@ pub(crate) fn component_is_progressive(
         }
     }
     if has_deadline {
-        // The deadline or window clock is never reset; it is at its cap only
-        // past the limit, where the state is decided and belongs to no
-        // component.
+        // The deadline or window clock is never reset. A deadline state at
+        // its cap is past the limit, decided, and belongs to no component.
+        // A window state at its cap `w = H + 1` can still be undecided: a
+        // weighted fraction waiting for the step that leaves its last window
+        // position. Counting it as capped is sound: every discrete step from
+        // it completes the fraction, so it leaves the component, and every
+        // delay it takes inside the component raises a model clock, or is no
+        // edge, so the model-clock test above already judges the component.
         let crosses = edges.iter().any(|(from, to)| {
             matches!(
                 (&views[*from].deadline, &views[*to].deadline),

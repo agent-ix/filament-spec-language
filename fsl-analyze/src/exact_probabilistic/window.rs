@@ -840,14 +840,15 @@ mod tests {
         assert_eq!(steps.locked_payoff(&state), WindowPayoff::Value(n(0)));
     }
 
-    /// FR-204-AC-28's leaky cycle: `retry` and `reply` race at 0 ms, so `k`
-    /// retries (cost 0) precede `reply` (cost 3). The fraction is `3/4` for
-    /// every `k`; `steps ... <= 2` counts `k + 2` and pays 1 only at `k = 0`.
-    /// With `retry` at cost 1 the value is `(k + 3)/(k + 4)`, a new state for
-    /// every `k`.
+    /// FR-204-AC-28's tie: `retry` and `reply` both draw 0 ms at 2 ms and fire
+    /// once each still enabled, in one order: `reply` first (`k = 0` retries)
+    /// or `retry` then `reply` (`k = 1`). There is no cycle. The fraction is
+    /// `3/4` in both orders at `retry` cost 0; `steps ... <= 2` counts
+    /// `k + 2` and pays 1 only at `k = 0`. With `retry` at cost 1 the orders
+    /// give `3/4` and `4/5`, whose even mean is the item's `31/40`.
     #[test]
     #[trace("FR-204-AC-28")]
-    fn send_world_zero_delay_cycle_rows() {
+    fn send_world_tied_zero_delay_rows() {
         let run =
             |measure: &WindowMeasure, read: &dyn Fn(u8) -> Reading, retry_cost: i64, k: i64| {
                 let mut moves = vec![Move::Delay(2), Move::Step(1, read(1))];
@@ -857,7 +858,7 @@ mod tests {
             };
         let fraction = mean(FractionWeight::Reward);
         let holds = |phase: u8| p(phase == 1);
-        for k in 0..4 {
+        for k in 0..2 {
             assert_eq!(
                 value(fraction.payoff(&run(&fraction, &holds, 0, k))),
                 q(3, 4)
@@ -870,7 +871,7 @@ mod tests {
         let steps = steps_at_most(2);
         let interval = |phase: u8| ab(phase == 0, phase == 2);
         assert_eq!(value(steps.payoff(&run(&steps, &interval, 0, 0))), n(1));
-        for k in 1..4 {
+        for k in 1..2 {
             assert_eq!(value(steps.payoff(&run(&steps, &interval, 0, k))), n(0));
         }
     }
