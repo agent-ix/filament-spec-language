@@ -32,7 +32,9 @@
 //! crates (outside `spine`) whose signature or body names a `pub` function
 //! or `pub` inherent method of `fsl-source`, `fsl-cst` or `fsl-forms`, or
 //! any S3 entry point (`S3_ENTRY_NAMES`), is a `reconstruction` finding, whatever its own
-//! signature. A qualified-self path (`<PackageDeclarations>::check`) names its
+//! signature. A method of a configuration type whose return type names no
+//! pre-check representation (`ParserContext::new`) builds configuration and
+//! is not a stage function. A qualified-self path (`<PackageDeclarations>::check`) names its
 //! self type as the owner. A method call named like an S3 entry point
 //! (`.check(..)`, `.check_with_protocol_results(..)`) is a finding too, whatever the receiver's type, since the
 //! receiver can come from a `pub` function that returns the S3 input
@@ -208,7 +210,9 @@ struct PreCheckCollector {
     /// Names the parameter types of `pub` free functions mention.
     stage_parameters: BTreeSet<String>,
     functions: BTreeSet<String>,
-    methods: BTreeSet<(String, String)>,
+    /// `pub` inherent method (`Self` type, name) -> the names its return
+    /// type mentions, `Self` resolved.
+    methods: BTreeMap<(String, String), BTreeSet<String>>,
     /// The inherent `impl` block's `Self` type, if inside one.
     inherent_self: Option<String>,
 }
@@ -222,14 +226,16 @@ impl PreCheckCollector {
         }
     }
 
-    fn returns(&mut self, output: &syn::ReturnType, self_type: Option<&str>) {
-        if let syn::ReturnType::Type(_, ty) = output {
-            let mut names = type_names(ty);
-            if names.remove("Self") {
-                names.extend(self_type.map(str::to_owned));
-            }
-            self.returned.extend(names);
+    fn returns(&mut self, output: &syn::ReturnType, self_type: Option<&str>) -> BTreeSet<String> {
+        let syn::ReturnType::Type(_, ty) = output else {
+            return BTreeSet::new();
+        };
+        let mut names = type_names(ty);
+        if names.remove("Self") {
+            names.extend(self_type.map(str::to_owned));
         }
+        self.returned.extend(names.iter().cloned());
+        names
     }
 }
 
@@ -317,9 +323,9 @@ impl<'ast> Visit<'ast> for PreCheckCollector {
         }
         if let (Some(self_type), syn::Visibility::Public(_)) = (&self.inherent_self, &node.vis) {
             let self_type = self_type.clone();
+            let returned = self.returns(&node.sig.output, Some(&self_type));
             self.methods
-                .insert((self_type.clone(), node.sig.ident.to_string()));
-            self.returns(&node.sig.output, Some(&self_type));
+                .insert((self_type, node.sig.ident.to_string()), returned);
         }
         let previous = self.inherent_self.take();
         syn::visit::visit_impl_item_fn(self, node);
@@ -369,7 +375,7 @@ impl PreCheck {
             .cloned()
             .collect();
         let mut pre_check = Self::default();
-        for (name, collector) in collectors {
+        for (name, collector) in &collectors {
             let fielded = collector
                 .definitions
                 .iter()
@@ -381,8 +387,23 @@ impl PreCheck {
                 .map(|(type_name, _)| type_name.clone())
                 .collect();
             pre_check.types.insert(name, fielded);
+        }
+        let representations: BTreeSet<&String> = pre_check.types.values().flatten().collect();
+        // A method of a configuration type that returns no pre-check
+        // representation (`ParserContext::new`) builds configuration, which
+        // is not a pre-check stage.
+        for (name, collector) in collectors {
+            let methods = collector
+                .methods
+                .into_iter()
+                .filter(|((owner, _), returned)| {
+                    !configuration.contains(owner)
+                        || returned.iter().any(|r| representations.contains(r))
+                })
+                .map(|(method, _)| method)
+                .collect();
             pre_check.functions.insert(name, collector.functions);
-            pre_check.methods.insert(name, collector.methods);
+            pre_check.methods.insert(name, methods);
         }
         Ok(pre_check)
     }
@@ -1189,6 +1210,20 @@ mod tests {
                 "PackageDeclarations::check"
             )]
         );
+        // A configuration type's method that returns a pre-check
+        // representation is still a stage function.
+        let context_parse = "fn plant(parser: &fsl_cst::ParserContext) {\n    \
+                             let _ = fsl_cst::ParserContext::parse_source(parser, source, limits);\n}\n";
+        assert_eq!(
+            scan_planted(&[(REPLAY_PLANT, context_parse)]),
+            vec![finding(
+                REPLAY_PLANT,
+                2,
+                Rule::Reconstruction,
+                "plant",
+                "fsl_cst::ParserContext::parse_source"
+            )]
+        );
         assert_eq!(
             scan_planted(&[("fsl-replay/src/spine/plant.rs", parse)]),
             vec![]
@@ -1263,6 +1298,13 @@ mod tests {
             ),
             // Configuration: a stage takes it and none returns it.
             (EVAL_PLANT, "pub fn plant(l: fsl_cst::Limits) {}\n"),
+            // Building configuration: a method of a configuration type that
+            // returns no pre-check representation.
+            (
+                REPLAY_PLANT,
+                "pub struct Owned {\n    parser: fsl_cst::ParserContext,\n}\n\
+                 fn plant() -> Owned {\n    Owned { parser: fsl_cst::ParserContext::new() }\n}\n",
+            ),
             // ADR-032 CK-2 (c): an addressing value into an admitted package.
             (
                 EVAL_PLANT,
