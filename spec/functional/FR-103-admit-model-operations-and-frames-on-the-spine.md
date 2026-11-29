@@ -158,8 +158,8 @@ evaluates it; it is not discarded and it is not shape-checked only.
 - Each `pre` and `post` entry is a clause id. Intake SHALL keep each `pre`
   entry as a `requires` clause and each `post`
   entry as an `ensures` clause of the operation's `OperationMemberRecord`,
-  in each list's declared order. Intake resolves each entry's `clauseId`;
-  intake SHALL resolve that id against the owning type's `clauses[]` and keep
+  in each list's declared order. Intake SHALL resolve each id against the
+  owning type's `clauses[]` and keep
   the declared clause's `language` and exact `text`, its kind (`requires` or
   `ensures`), its position in the operation's list, and its source identity:
   the operation's `DeclarationKey`, the artifact id and the span of the

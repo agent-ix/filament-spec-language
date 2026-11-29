@@ -384,8 +384,7 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
         fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::Limits::default())
     })
     .unwrap_or_else(|failure| panic!("a kept operation clause does not parse: {failure:?}"));
-    let raw = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let raw = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-620"),
         "unit.native",
         unit.as_bytes(),
@@ -935,8 +934,7 @@ fn exact_values_are_bounded_as_written() {
 fn a_bare_negative_weight_is_refused_at_s1() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, _) = service_unit("random Server::attempt(d) ~ { 1: -1 };");
-    let parsed = fsl_cst::parse(
-        &qsl3309_parser_context,
+    let parsed = fsl_cst::parse(&qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-620"),
         "unit.native",
         unit.as_bytes(),
@@ -4066,11 +4064,7 @@ fn a_bare_decimal_literal_is_typed_as_its_constructor() {
                     "function h using v(): Boolean pure {{ let x = {literal} in x > decimal(1, 1) }}"
                 ),
             )),
-            [(
-                Code::IllTyped,
-                Some("ambiguous-literal"),
-                literal.to_owned()
-            )],
+            [(Code::IllTyped, Some("ambiguous-literal"), literal.to_owned())],
             "{literal}"
         );
     }
