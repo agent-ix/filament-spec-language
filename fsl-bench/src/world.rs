@@ -34,7 +34,7 @@ pub const BOOLEAN: &str = "ix://filament/native/Boolean";
 
 /// The evaluation budget every axis runs under: ample, so a bench measures
 /// the engine and never a meter stop.
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
+pub const AMPLE: ScalarLimits = ScalarLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -508,7 +508,7 @@ impl World {
             expansion: ExpansionLimits {
                 max_candidates: MAX_CANDIDATES,
             },
-            meter: UNLIMITED,
+            meter: AMPLE,
         }
     }
 
