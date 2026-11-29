@@ -550,16 +550,6 @@ const UNIONS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Pair sites of the rest of QSL-3579 that wait for PR #4165 (QSL-3601) to
-/// merge, as they are edited there. Each leaves this list in the commit that
-/// adopts `guard_stop` at it.
-const PENDING_ADOPTION: &[(&str, &str)] = &[
-    ("fsl-analyze/src/model_check/hyper.rs", "first_phase"),
-    ("fsl-analyze/src/model_check/check.rs", "contracts"),
-    ("fsl-analyze/src/model_check/liveness.rs", "first_phase"),
-    ("fsl-analyze/src/model_check/liveness.rs", "dead_walk"),
-];
-
 /// The functions among `files` (`(path, text)` pairs) that re-derive the
 /// precedence and are listed nowhere, and the entries of `allowed` that no
 /// function matched: a stale entry would let a copy back in unseen. A
@@ -604,7 +594,7 @@ fn scan(files: &[(String, String)], allowed: &[&[(&str, &str)]]) -> (Vec<String>
 #[trace("FR-187-AC-7", "FR-187-AC-8")]
 #[test]
 fn ue6_routes_scan_no_site_re_derives_the_precedence() {
-    let (copies, stale) = scan(&sources(), &[UNIONS, PENDING_ADOPTION]);
+    let (copies, stale) = scan(&sources(), &[UNIONS]);
     assert!(
         copies.is_empty(),
         "these functions re-derive undefined-before-refused; read the findings through \
