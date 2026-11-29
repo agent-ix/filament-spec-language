@@ -83,9 +83,11 @@ mod determinism {
     use fsl_bench::prop;
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::{
-        self, default_accounting, Call, CallOutcome, CallValue, DependencyInput, SpineLimits,
+        self, default_accounting, Call, CallOutcome, CallValue, ClauseRunRequest,
+        ClauseRunSelection, ClauseRunSource, DependencyInput, SpineLimits,
     };
-    use fsl_replay::OutcomeDocument;
+    use fsl_replay::{OutcomeDocument, OutcomeStage};
+    use ix_trace_rs::trace;
     use proptest::prelude::*;
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
@@ -197,6 +199,129 @@ mod determinism {
         OutcomeDocument::from_run(&result)
             .to_bytes()
             .expect("encodes")
+    }
+
+    fn parent_order_violation_request() -> ClauseRunRequest {
+        const PACKAGE: &str = "example/config-version";
+        const MODEL: &str = include_str!("../../../examples/config-version/model.semantic-ir.json");
+        const POPULATION: &str = "ix://example/config-version/config_history";
+        const OBJECT: &str = "ix://example/config-version/ConfigVersion";
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+profile v = \"filament.model.complete/v1\";\n\
+model Config = {PACKAGE:?};\n\
+invariant ParentOrder using v on Config::ConfigVersion at current {{ \
+present(self.parent) implies deref(value(self.parent)).versionNumber < self.versionNumber }}\n"
+        );
+        let packages = fsl_semantics::model::intake::package_input([MODEL.as_bytes()])
+            .expect("the checked-in config-version model is valid");
+        let label = fsl_semantics::model::observation::DocumentRef {
+            authority: "test".to_owned(),
+            identity: "qsl-2063-parent-order".to_owned(),
+        };
+        let snapshot = serde_json::json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": label.authority, "identity": label.identity},
+            "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "model": {"identity": PACKAGE},
+            "populations": [{
+                "population": POPULATION,
+                "complete": true,
+                "objects": [
+                    {
+                        "key": "root",
+                        "type": OBJECT,
+                        "fields": {
+                            "versionNumber": {"integer": "1"},
+                            "parent": {"absent": {}}
+                        }
+                    },
+                    {
+                        "key": "child",
+                        "type": OBJECT,
+                        "fields": {
+                            "versionNumber": {"integer": "0"},
+                            "parent": {"present": {"reference": {
+                                "population": POPULATION,
+                                "key": "root"
+                            }}}
+                        }
+                    }
+                ]
+            }]
+        })
+        .to_string()
+        .into_bytes();
+        let snapshot_id = fsl_semantics::model::observation::document_reference(&snapshot)
+            .expect("the snapshot has its own identity");
+        let selection = fsl_semantics::model::observation::ClauseSelection {
+            name: "ParentOrder".to_owned(),
+            input: fsl_semantics::model::observation::ClauseSelectionInput::Current {
+                snapshot: label,
+                anchor: fsl_semantics::model::observation::SelectedAnchor {
+                    kind: fsl_semantics::model::observation::AnchorKind::Handler,
+                    name: "validate".to_owned(),
+                },
+                self_object: Some(fsl_semantics::model::observation::SelectedObject {
+                    population: POPULATION.to_owned(),
+                    key: "child".to_owned(),
+                }),
+            },
+        };
+        ClauseRunRequest {
+            source: ClauseRunSource::Program {
+                identity: SourceIdentity::new("agent-ix", "test:qsl-2063-determinism"),
+                path: "determinism.native".to_owned(),
+                bytes: source.into_bytes(),
+            },
+            package_name: "fixture".to_owned(),
+            packages,
+            dependencies: DependencyInput::default(),
+            snapshots: BTreeMap::from([(snapshot_id, snapshot)]),
+            invocations: BTreeMap::new(),
+            selection: ClauseRunSelection::Clause(selection),
+            limits: SpineLimits::default(),
+            observation_limits: Default::default(),
+            accounting: default_accounting(spine::DEFAULT_WORK_UNITS),
+            clocks: Default::default(),
+        }
+    }
+
+    /// Provenance: QSL-2063 P1. A real clause-run violation is re-evaluated and
+    /// both resulting outcome documents retain the same refuted-claim witness.
+    #[trace("TC-468", "FR-109-AC-1")]
+    #[test]
+    fn violating_clause_request_twice_gives_byte_identical_outcomes() {
+        let first = spine::run_clause(parent_order_violation_request())
+            .expect("the well-formed clause request produces a report");
+        let second = spine::run_clause(parent_order_violation_request())
+            .expect("the same well-formed clause request produces a second report");
+        assert_eq!(
+            first.disposition.category(),
+            filament_semantic_value::catalog::Category::Violation
+        );
+        assert_eq!(
+            second.disposition.category(),
+            filament_semantic_value::catalog::Category::Violation
+        );
+
+        let first_document =
+            OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("ParentOrder", &first)])
+                .expect("a violation settles as an outcome item");
+        let second_document =
+            OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("ParentOrder", &second)])
+                .expect("a violation settles as an outcome item");
+        let first_bytes = first_document.to_bytes().expect("encodes");
+        let second_bytes = second_document.to_bytes().expect("encodes");
+        assert_eq!(first_bytes, second_bytes);
+        let written: serde_json::Value = serde_json::from_slice(&first_bytes).expect("JSON");
+        assert_eq!(written["category"], "violation");
+        assert_eq!(written["items"][0]["result"], "refuted");
+        assert!(
+            !written["items"][0]["witness"].is_null(),
+            "the violation document carries its counterexample witness"
+        );
     }
 
     fn run_value(text: &str) -> Option<CallValue> {
