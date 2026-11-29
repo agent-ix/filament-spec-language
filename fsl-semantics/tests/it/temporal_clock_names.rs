@@ -178,7 +178,8 @@ fn forms_refusal(body: &str) -> (Code, Option<&'static str>, String) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = document();
     let (unit, _) = config_unit_with_profiles(&document, PROFILES, body);
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("test", "fr-612"),
         "unit.native",
         unit.as_bytes(),

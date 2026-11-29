@@ -756,7 +756,7 @@ pub(crate) fn evaluate_state_clause_with_types(
 /// the package form of the claim has already established.
 #[expect(
     clippy::too_many_arguments,
-    reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface",
+    reason = "these are distinct evaluator inputs; a wrapper would duplicate the shared interface"
 )]
 #[implements("FR-940-AC-39")]
 pub(crate) fn evaluate_state_graph_predicate(

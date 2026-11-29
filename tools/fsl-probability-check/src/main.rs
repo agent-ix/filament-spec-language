@@ -12,14 +12,14 @@ use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::SourceComponent;
 use fsl_replay::{
-    ByteProvision, DefinitionSourceRef, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
+    check_probability_certificate_package, check_probability_certificate_source, ByteProvision,
+    DefinitionSourceRef, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
     ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilitySourceError,
-    ProbabilitySourceLimits, ProbabilitySourceRequest, check_probability_certificate_package,
-    check_probability_certificate_source,
+    ProbabilitySourceLimits, ProbabilitySourceRequest,
 };
 use fsl_semantics::model::observation::DocumentRef;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

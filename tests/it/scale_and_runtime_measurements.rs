@@ -154,8 +154,14 @@ fn complete_v1_parse_and_forms(count: usize) -> std::time::Duration {
     };
     let identity = fsl_foundation::SourceIdentity::new("test", "nfr001-syntax-scaling");
     let started = Instant::now();
-    let parsed = fsl_cst::parse(&fsl_cst::ParserContext::new(), identity, "scale.native", source.as_bytes(), limits)
-        .expect("raised S1 limits admit the generated declarations");
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        identity,
+        "scale.native",
+        source.as_bytes(),
+        limits,
+    )
+    .expect("raised S1 limits admit the generated declarations");
     assert!(parsed.is_admissible());
     fsl_forms::build_unit(&parsed).expect("S2 builds all generated declarations");
     started.elapsed()

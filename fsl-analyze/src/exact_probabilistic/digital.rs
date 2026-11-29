@@ -24,16 +24,16 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::probabilistic::TimedOperatorState;
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::model::{
-    Action, ClockValuation, GuardedStep, LOCKED_RUN_TERMINAL, ModelSimState, ModelSystem,
-    NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
-    UndecidedSuccessor, same_rewards,
+    same_rewards, Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, NotMarkov,
+    PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
+    UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
+use fsl_eval::simulation::StateKey;
 use fsl_replay::{
-    ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
-    DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
-    RegionKey, digital_probability_product_key,
+    digital_probability_product_key, ClaimClock, ClockPlace, Corner, DigitalClockKey,
+    DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
+    ProbabilityProductKey, RegionClock, RegionKey,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
@@ -44,10 +44,10 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive, Zero};
-use serde_json::{Value as JsonValue, json};
+use serde_json::{json, Value as JsonValue};
 
 use super::region::Region;
-use super::unbounded::{Choice, Graph, maximal_end_components_from, same_action};
+use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
 use super::{
     DeadlineKind, DeadlinePhase, ExactProbLimits, FreeDelayRow, MeasurePhase, MonitorState,
     MonitorVerdict, PathStep, Pending, ProbBuild, ProbEdge, ProbKey, ProbProduct, ProbStateId,
@@ -288,10 +288,8 @@ impl<'c> Form<'c> {
                             Some(FormulaNode::Holds { .. }) => (
                                 kind,
                                 interval,
-                                vec![
-                                    holds(*operand)
-                                        .ok_or_else(|| shape_at(&[root_at, operand.index()]))?,
-                                ],
+                                vec![holds(*operand)
+                                    .ok_or_else(|| shape_at(&[root_at, operand.index()]))?],
                             ),
                             Some(FormulaNode::Unary {
                                 operator: inner_operator,
@@ -308,9 +306,7 @@ impl<'c> Form<'c> {
                                 let Some(inner_upper) = inner.upper() else {
                                     return Err(shape_at(&[root_at, operand.index()]));
                                 };
-                                if !interval.lower_closed()
-                                    || !interval.upper_closed()
-                                {
+                                if !interval.lower_closed() || !interval.upper_closed() {
                                     return Err(shape_at(&[root_at]));
                                 }
                                 if inner.lower() != inner_upper

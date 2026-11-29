@@ -8,13 +8,13 @@ use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use fsl_semantics::check::{ProbForm, ReachTarget};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
-    DocumentProvision, ObservationLimits, admit_trace_snapshot, document_reference,
+    admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::analyze_cli_support::{
-    HANDOFF, Workspace, analyze, label, package_selection, request_over,
+    analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
 use crate::counter::UNLIMITED;
 
@@ -24,7 +24,8 @@ const LINK_MODEL: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
 const LINK_START: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
-const TOO_LIKELY: &str = "probabilistic TooLikely using inf on M over (m: M::Msg) under Even on origin \
+const TOO_LIKELY: &str =
+    "probabilistic TooLikely using inf on M over (m: M::Msg) under Even on origin \
      { probability >= rational(99, 100) [ eventually holds(m.delivered) ] }";
 
 /// EN-5 refutes 99/100 because the exact probability is 391/400. Its
@@ -287,10 +288,10 @@ fn enum_draws_preserve_workload_package_refutation_parity() {
 #[test]
 fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     use filament_exact::Cancel;
-    use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::document::{
-        AnalyzeRun, ItemSelection, SubjectSelection, resolve_items, settle_run,
+        resolve_items, settle_run, AnalyzeRun, ItemSelection, SubjectSelection,
     };
+    use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{AnalyzeLimits, Counterexample, Engines, SubjectBinding};
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -519,15 +520,13 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         settled.document["items"][0]["counterexample"],
         source.item(0)["counterexample"]
     );
-    assert!(
-        actual["scheduler"]["entries"]
+    assert!(actual["scheduler"]["entries"]
+        .as_array()
+        .expect("written scheduler")
+        .iter()
+        .any(|entry| entry["choice"]["arguments"]
             .as_array()
-            .expect("written scheduler")
-            .iter()
-            .any(|entry| entry["choice"]["arguments"]
-                .as_array()
-                .is_some_and(|arguments| arguments.iter().any(|value| value["type"] == "enum")))
-    );
+            .is_some_and(|arguments| arguments.iter().any(|value| value["type"] == "enum"))));
 }
 
 fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde_json::Value {
@@ -734,12 +733,12 @@ fn every_scheduler_package_replay_authenticates_owner_ordinal_model_and_slice() 
 
 fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     use filament_exact::Cancel;
-    use fsl_analyze::analyze::{Engines, analyze_items, exact_probabilistic_item};
+    use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
     use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
     use fsl_foundation::RequestIndex;
     use fsl_replay::{
-        ModelCheckLimits, ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
-        replay_probabilistic_witness, replay_probabilistic_witness_from_package,
+        replay_probabilistic_witness, replay_probabilistic_witness_from_package, ModelCheckLimits,
+        ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
     };
 
     let world = crate::prob_world::World::new(&crate::prob_world::link(claim));

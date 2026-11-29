@@ -10,8 +10,8 @@ use std::path::Path;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::{
-    AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, PackageRun, PackageRunError,
-    SettledRun, SubjectSelection, resolve_items, settle_package_run, settle_run,
+    resolve_items, settle_package_run, settle_run, AnalyzeDocumentError, AnalyzeRun, ItemSelection,
+    Negotiate, PackageRun, PackageRunError, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::provider::ProviderOptions;
@@ -23,9 +23,8 @@ use ix_trace_rs::implements;
 use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
-    FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
     check_sources, intake_with_bytes, request, request_integer_division, require_native_header,
-    wire,
+    wire, FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
 };
 
 fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
@@ -687,9 +686,9 @@ mod package_intake_tests {
     use super::*;
     use filament_semantic_value::catalog::{CatalogCode, InternalFault};
     use fsl_eval::simulation::model::PendingPackageForm;
-    use fsl_foundation::Span;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::setting::Setting;
+    use fsl_foundation::Span;
     use fsl_semantics::check::{
         AssemblyCause, AssemblyError, AssemblyRefusal, PackageClauseRefusal,
     };
@@ -785,11 +784,9 @@ mod package_intake_tests {
             precondition.code(),
             fsl_foundation::Code::UnsupportedConstruct
         );
-        assert!(
-            precondition
-                .to_string()
-                .starts_with("unsupported_construct/ambiguous-timed-precondition:")
-        );
+        assert!(precondition
+            .to_string()
+            .starts_with("unsupported_construct/ambiguous-timed-precondition:"));
 
         let postcondition = package_input_refusal(
             PendingPackageForm::MultipleTimedPostconditions {
@@ -806,11 +803,9 @@ mod package_intake_tests {
             postcondition.code(),
             fsl_foundation::Code::UnsupportedConstruct
         );
-        assert!(
-            postcondition
-                .to_string()
-                .starts_with("unsupported_construct/ambiguous-timed-postcondition:")
-        );
+        assert!(postcondition
+            .to_string()
+            .starts_with("unsupported_construct/ambiguous-timed-postcondition:"));
     }
 
     /// A real builder domain limit retains its configured bound and limit class.

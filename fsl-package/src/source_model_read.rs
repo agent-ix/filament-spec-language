@@ -24,15 +24,15 @@ use filament_contract_model::{
 use filament_exact::{EffectiveId, Integer, IntegerInterval, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::{
-    SourceRowObject, SourceRowOperation, SourceRowParameter, package_of_source_rows,
-    source_identity, source_type_node_key,
+    package_of_source_rows, source_identity, source_type_node_key, SourceRowObject,
+    SourceRowOperation, SourceRowParameter,
 };
 use fsl_semantics::model::domain_package::{DomainPackage, OperationEffect, ValueTypeRef};
 use ix_trace_rs::implements;
 
-use crate::BarePackage;
 use crate::checked_v2::wire_graph;
-use crate::reader_protocol_projection::{TypeError, TypeReader, declared_value_type};
+use crate::reader_protocol_projection::{declared_value_type, TypeError, TypeReader};
+use crate::BarePackage;
 
 /// A package's source-object rows do not describe a source model.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]

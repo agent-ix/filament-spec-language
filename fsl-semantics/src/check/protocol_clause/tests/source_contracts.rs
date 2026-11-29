@@ -264,7 +264,8 @@ fn replicated_role_selects_the_declared_population_and_rejects_an_absent_one() {
             true,
         ),
     ] {
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("a", "u"),
             "unit.native",
             text.as_bytes(),

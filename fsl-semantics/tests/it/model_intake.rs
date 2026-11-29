@@ -910,7 +910,8 @@ fn assemble_model_document(
          profile v = \"filament.value.complete/v1\";\n\
          model M = {package:?};\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", source_name),
         format!("{source_name}.native"),
         source.as_bytes(),
@@ -2915,7 +2916,8 @@ fn a_map_keyed_by_an_unbounded_package_rational_is_refused() {
              model M = \"test/rational-value-type\";\n\
              {declarations}\n"
         );
-        let parsed = fsl_cst::parse(&qsl3309_parser_context,
+        let parsed = fsl_cst::parse(
+            &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "rational-map-key"),
             "rational-map-key.native",
             source.as_bytes(),
@@ -3652,7 +3654,8 @@ fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
          profile v = \"filament.value.complete/v1\";\n\
          model M = {package:?};\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "bare-native-model-members"),
         "bare-native-model-members.native",
         source.as_bytes(),
