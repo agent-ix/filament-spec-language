@@ -1783,7 +1783,7 @@ fn plan_paths(workspace_root: &Path, paths: &[String]) -> Result<Recipe> {
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("NFR-142-AC-12")]
+#[implements("NFR-142-AC-11", "NFR-142-AC-12")]
 fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<()> {
     if path == "Cargo.toml" || path == "Cargo.lock" {
         apply_manifest_rule(workspace_root, recipe)?;
@@ -1818,6 +1818,9 @@ fn plan_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<(
             add_all_it_modules(workspace_root, test_package(path), recipe)?;
         }
         return Ok(());
+    }
+    if path.starts_with("xtask/tests/") {
+        return plan_test_path(workspace_root, path, recipe);
     }
     if path.starts_with("xtask/") {
         if path.starts_with("xtask/src/")
@@ -1950,7 +1953,7 @@ fn plan_root_shared_test_file(
     )))
 }
 
-#[implements("NFR-142-AC-12")]
+#[implements("NFR-142-AC-11", "NFR-142-AC-12")]
 #[ix_trace_rs::string_edge]
 fn plan_test_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Result<()> {
     if path.starts_with("xtask/tests/") {
@@ -1975,6 +1978,23 @@ fn plan_test_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Res
             .ok_or_else(|| {
                 Error::MergeGateRecipe(format!("changed test path {path:?} is not Rust"))
             })?;
+        if target == "qualification_adapters" {
+            add_target_filter(
+                recipe,
+                TestSelector {
+                    package: "xtask".to_owned(),
+                    target: TestTarget::Integration(target.to_owned()),
+                    filter: None,
+                    exact: false,
+                    skip: Vec::new(),
+                    timed: false,
+                    threads: Some(2),
+                    no_match_is_note: false,
+                    features: Vec::new(),
+                },
+            );
+            return Ok(());
+        }
         for name in names {
             add_target_filter(
                 recipe,
@@ -4264,7 +4284,42 @@ mod tests {
         );
     }
 
-     #[test]
+    #[test]
+    #[trace("NFR-142-AC-11")]
+    fn qualification_adapter_tests_run_as_one_bounded_target() {
+        let workspace = tempfile::tempdir().expect("a temporary workspace");
+        write_files(
+            workspace.path(),
+            &[
+                (
+                    "xtask/src/lib.rs",
+                    "#[cfg(test)] mod tests { #[test] fn example() {} }\n",
+                ),
+                (
+                    "xtask/tests/qualification_adapters.rs",
+                    "#[test]\nfn one() {}\n#[test]\nfn two() {}\n",
+                ),
+            ],
+        );
+
+        let recipe = plan(workspace.path(), &["xtask/tests/qualification_adapters.rs"]);
+
+        assert_eq!(recipe.selectors.len(), 1);
+        let selector = recipe.selectors.iter().next().expect("target selector");
+        assert_eq!(selector.package, "xtask");
+        assert_eq!(
+            selector.target,
+            TestTarget::Integration("qualification_adapters".to_owned())
+        );
+        assert_eq!(selector.filter, None);
+        assert_eq!(selector.threads, Some(2));
+        assert_eq!(
+            selector.command(false).join(" "),
+            "test --locked -p xtask --test qualification_adapters -- --test-threads=2"
+        );
+    }
+
+    #[test]
     #[trace("NFR-142-AC-12")]
     fn a_live_root_support_file_selects_declaring_binaries_across_packages() {
         let recipe = plan(workspace_root(), &["tests/support/refinement_aux.rs"]);
