@@ -18,11 +18,13 @@ use serde_json::{json, Value as JsonValue};
 
 /// The places a region key names: the model clocks in
 /// [`TimedSystem::places`] order, then the deadline clock when the key has
-/// one; `caps` gives each clock's cap in the same order.
+/// one; `caps` gives each clock's cap in the same order. Places and caps count
+/// in ticks of the key's `scale`, `scale` ticks to the model's base unit.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct KeyPlaces {
     pub(super) places: Vec<ClockPlace>,
     pub(super) caps: Vec<u64>,
+    pub(super) scale: u64,
 }
 
 fn number(value: &JsonValue) -> Option<u64> {
@@ -69,6 +71,7 @@ pub(super) fn region_key_places(
     if keyed.get(0)?.as_str()? != "region" {
         return None;
     }
+    let scale = number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
     let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
     if listed.len() != timed.places().len() {
@@ -113,7 +116,11 @@ pub(super) fn region_key_places(
         )?);
         caps.push(cap);
     }
-    Some(KeyPlaces { places, caps })
+    Some(KeyPlaces {
+        places,
+        caps,
+        scale,
+    })
 }
 
 /// The concrete valuation threaded through a region path (D-001): the model
@@ -164,7 +171,11 @@ impl Walk {
                 if target.places.len() != values.len() {
                     return None;
                 }
-                realise_delay(&values, &target.caps, &target.places)
+                // The key counts in ticks; the valuation and the stated delay
+                // are in the model's base unit.
+                let scale = whole(target.scale);
+                let ticks: Vec<Rational> = values.iter().map(|value| value.mul(&scale)).collect();
+                realise_delay(&ticks, &target.caps, &target.places)?.div(&scale)
             }
             _ => Some(stated.clone()),
         }

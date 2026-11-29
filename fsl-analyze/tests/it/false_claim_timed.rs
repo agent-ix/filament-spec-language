@@ -5,15 +5,18 @@
 //! computed by the definitional reference from the checked package, never by
 //! the analyzer.
 
+use std::cell::RefCell;
+
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalyzeRecord,
-    Engines,
+    analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered,
+    exact_probabilistic_item_witness_tampered, AnalyzeRecord, Engines,
 };
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{CertificateRule, ExactProbabilityCertificate, InconclusiveCause, TerminalValue};
+use ix_trace_rs::trace;
 
 use crate::timed_world::{self, World};
 
@@ -116,6 +119,69 @@ fn seed_qsl_3444_the_reference_fires_the_strict_witness_and_analysis_refutes_the
         "value 1 exceeds 1/2, so the claim is refuted: {:?}",
         terminal.value()
     );
+}
+
+/// The refuting witness's stated delays meet every guard: each operation step
+/// names its transition, `first` fires with `x` strictly inside (0, 1) ms and
+/// resets it, `third` fires with `x < 1 ms`, `y` past the floor and `y` within
+/// the 3 ms invariant, inside the 4 ms window. `first` only resets `x`, so it
+/// leaves the discrete state unchanged. The floor of 3/2 ms keys the clocks in
+/// half-milliseconds, so the delays are also read back from a scale of two
+/// ticks. Both claims are false with value one, attained: `first` at t1 in
+/// (0, 1) and `third` at t with floor < t < t1 + 1.
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_strict_two_clock_refutation_carries_delays_that_meet_every_guard() {
+    let zero = rational(0, 1);
+    let one = rational(1, 1);
+    for (third_floor, floor) in [("1 ms", rational(1, 1)), ("1.5 ms", rational(3, 2))] {
+        let world = two_clock_world(third_floor);
+        let captured = RefCell::new(None);
+        let engines = Engines::fsl().expect("the linked engines are admitted");
+        let item = exact_probabilistic_item_witness_tampered(
+            RequestIndex::new(0),
+            product_request(&world, "Max"),
+            |witness| *captured.borrow_mut() = Some(witness.clone()),
+        );
+        let record = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        let terminal = record.terminal().expect("the claim settles");
+        assert!(
+            matches!(terminal.value(), TerminalValue::Refuted),
+            "{third_floor}: value 1 exceeds 1/2: {:?}",
+            terminal.value()
+        );
+        let witness = captured.into_inner().expect("a refutation has a witness");
+        assert!(!witness.paths.is_empty());
+        for path in &witness.paths {
+            // y is the time since the start; x since the last `first`.
+            let mut y = zero.clone();
+            let mut x = zero.clone();
+            let mut thirds = 0;
+            for step in &path.steps {
+                y = y.add(&step.elapsed);
+                x = x.add(&step.elapsed);
+                assert!(y <= rational(3, 1), "{third_floor}: invariant, y = {y:?}");
+                let Some(action) = &step.action else {
+                    continue;
+                };
+                assert!(step.transition.is_some(), "{third_floor}: {action:?}");
+                if action.operation.contains("Call/first") {
+                    assert!(x > zero && x < one, "{third_floor}: first at x = {x:?}");
+                    x = zero.clone();
+                } else {
+                    assert!(x < one && y > floor, "{third_floor}: third at {x:?}, {y:?}");
+                    thirds += 1;
+                }
+            }
+            assert_eq!(thirds, 1, "{third_floor}: third sets `late`");
+        }
+    }
 }
 
 /// The settlement of `claim` where the certificate of the claim's own graph

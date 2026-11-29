@@ -4676,7 +4676,17 @@ fn replay_timed_paths(
             None
         };
         let mut steps = Vec::with_capacity(path.steps.len());
+        let mut from = initial;
         for mut step in path.steps {
+            // A choice names a race by a representative identity, and its edge
+            // may only pass time (a drawn delay): the edge's own operation is
+            // the one that runs, if any does.
+            let runs = product.outgoing(from).iter().find_map(|edge| {
+                (edge.to == step.to && edge.choice == step.action)
+                    .then(|| edge.action.clone())
+                    .flatten()
+            });
+            from = step.to;
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
                     return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
@@ -4705,6 +4715,7 @@ fn replay_timed_paths(
             let (action, transition, draw, post, resume) = match &step.action {
                 ProductAction::Identity(identity)
                 | ProductAction::WorkloadResolve { identity, .. } => {
+                    let ran = runs.as_ref().unwrap_or(identity);
                     let wanted = timed_key_discrete(&post_key);
                     let result = system.actions_with_cancel(&state, cancel);
                     if let Some(cause) = cancel.tripped() {
@@ -4719,7 +4730,7 @@ fn replay_timed_paths(
                     };
                     let found = actions
                         .into_iter()
-                        .filter(|action| &action.identity == identity)
+                        .filter(|action| &action.identity == ran)
                         .flat_map(|action| action.draws)
                         .filter(|draw| {
                             step.draw.as_ref().is_none_or(|expected| {
@@ -4759,7 +4770,8 @@ fn replay_timed_paths(
                                 &state,
                                 &previous_key,
                                 walk.as_ref().map(|walk| &walk.clocks),
-                                Some(identity),
+                                Some(ran),
+                                runs.is_some(),
                                 &step.elapsed,
                                 wanted.as_ref(),
                             ) {
@@ -4791,6 +4803,7 @@ fn replay_timed_paths(
                         &previous_key,
                         walk.as_ref().map(|walk| &walk.clocks),
                         None,
+                        false,
                         &step.elapsed,
                         wanted.as_ref(),
                     ) {
@@ -4882,8 +4895,10 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 /// returns that operation's transition, the model state right after it (what a
 /// single recorded transition produces) and the model state at the end of the
 /// chain (what the product key names, and where the next step starts).
-/// When a timed edge leaves the discrete state unchanged, it returns no
-/// transition.
+/// An edge that runs no operation of its own (`fires` is false: a free or
+/// drawn delay) and leaves the discrete state unchanged returns no
+/// transition. An edge that runs one takes it even when the discrete state is
+/// unchanged, so the returned clocks carry its resets.
 /// A region key names a region, not a valuation (D-001): the caller threads the
 /// valuation itself through `threaded`, recomputed from the stated delays. A
 /// previous digital key is read as before. A chain still open after `CHAIN`
@@ -4899,6 +4914,7 @@ fn timed_step_for(
     previous: &ProbabilityProductKey,
     threaded: Option<&fsl_eval::simulation::model::ClockValuation>,
     identity: Option<&fsl_eval::simulation::model::ScheduledIdentity>,
+    fires: bool,
     elapsed: &Rational,
     wanted: Option<&serde_json::Value>,
 ) -> Result<
@@ -4938,10 +4954,12 @@ fn timed_step_for(
         for level in 0..CHAIN {
             let mut next = Vec::new();
             for (at, first) in frontier {
-                // A free-delay product edge may advance only the clocks. Its
+                // A delay product edge may advance only the clocks. Its
                 // discrete model state is unchanged, even when an operation
-                // happens to be enabled at the resulting time.
-                if first.is_none() {
+                // happens to be enabled at the resulting time. An edge that
+                // runs an operation always takes it: one that only resets
+                // clocks also leaves the discrete state unchanged.
+                if first.is_none() && !fires {
                     let key = system
                         .state_key(at.discrete(), fsl_foundation::IdentityLimits::default())
                         .map_err(|error| {
