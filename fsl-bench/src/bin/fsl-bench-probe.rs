@@ -15,7 +15,7 @@
 //! fsl-bench-probe mc <axis> <sizes...>      # one model-check, reach, key or sample run
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
-//! fsl-bench-probe package <emit|read|replay/request> <1|10|100> # isolated timed-package probe
+//! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! ```
 //!
