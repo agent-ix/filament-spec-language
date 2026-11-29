@@ -736,8 +736,7 @@ fn qsl_3324_interim_guard_holds_a_strict_nested_window_off_the_grid_walk() {
             "{claim}"
         );
         assert!(record.exact_probabilistic.is_none(), "{claim}");
-        let route = fsl_replay::probability_certificate::timed_certificate_route(
-            &world.system(),
+        let route = world.checker().timed_certificate_route(
             world
                 .package
                 .graph()

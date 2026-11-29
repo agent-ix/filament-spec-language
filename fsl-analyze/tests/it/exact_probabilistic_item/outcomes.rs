@@ -3,6 +3,7 @@
 //! own outcome, never as `unsupported`/`not-yet-implemented`.
 use super::*;
 use crate::long_run_certificate::availability_with_claims;
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::terminal_records;
 
 const NOT_YET: &str = "unsupported_construct/not-yet-implemented";
@@ -66,7 +67,7 @@ fn an_expected_reward_claim_with_an_undefined_predicate_replays_its_path() {
 #[trace("FSpec-FR-411-AC-12", "FSpec-FR-413-AC-7")]
 #[test]
 fn expected_reward_undefined_replay_rejects_a_path_after_until_decides() {
-    use fsl_replay::{replay_probabilistic_undefined, ProbabilityWitnessReplay};
+    use fsl_replay::ProbabilityWitnessReplay;
 
     let claims = "probabilistic Open using inf on M over (c: M::Coin) under Even on origin \
         { long_run_fraction holds(c.armed) >= 0.5 }\n\
@@ -78,13 +79,11 @@ fn expected_reward_undefined_replay_rejects_a_path_after_until_decides() {
     let mut witness = undefined_evidence(&world, "Open");
     assert_eq!(witness.evaluation.site.position, 2);
     assert_eq!(witness.path.paths[0].steps.len(), 2);
-    witness.path.item = fsl_replay::probabilistic_claim_identity(world.claim("Decided")).unwrap();
+    witness.path.item = claim_identity(world.claim("Decided")).unwrap();
     witness.evaluation.site.locus =
         fsl_replay::UndefinedLocus::ClaimPredicate(fsl_replay::ClaimPredicate::Until);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let replay = replay_probabilistic_undefined(
-        &world.package,
-        &system,
+    let subject = world.checker();
+    let replay = subject.replay_undefined(
         &witness.path.item,
         &witness,
         &world.request("Decided", ModelCheckLimits::default()).limits,
@@ -100,8 +99,8 @@ fn expected_reward_undefined_replay_rejects_a_path_after_until_decides() {
 fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_replay::{
-        replay_probabilistic_undefined, ExactProbabilityGraphError, ProbabilisticSchedulerChoice,
-        ProbabilityWitnessError, ProbabilityWitnessReplay, ProductAction, Schedule,
+        ExactProbabilityGraphError, ProbabilisticSchedulerChoice, ProbabilityWitnessError,
+        ProbabilityWitnessReplay, ProductAction, Schedule,
     };
 
     let claims =
@@ -122,6 +121,7 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
     );
     let world = World::new(&model);
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
 
     for claim in ["LongRun", "Reward"] {
         let witness = undefined_evidence(&world, claim);
@@ -129,14 +129,7 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
         let replay = |witness: &fsl_replay::ProbabilityUndefinedWitness,
                       limits: &fsl_analyze::exact_probabilistic::ExactProbLimits,
                       cancel: &Cancel| {
-            replay_probabilistic_undefined(
-                &world.package,
-                &system,
-                &witness.path.item,
-                witness,
-                limits,
-                cancel,
-            )
+            subject.replay_undefined(&witness.path.item, witness, limits, cancel)
         };
 
         let mut wrong_position = witness.clone();
@@ -238,10 +231,8 @@ fn assert_replayed_undefined(
         _ => panic!("unexpected undefined claim {claim}"),
     };
     assert_eq!(token.wire.as_ref().unwrap()["bound"], expected_bound);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let replay = fsl_replay::replay_probabilistic_undefined(
-        &world.package,
-        &system,
+    let subject = world.checker();
+    let replay = subject.replay_undefined(
         &undefined.path.item,
         undefined,
         &world.request(claim, ModelCheckLimits::default()).limits,

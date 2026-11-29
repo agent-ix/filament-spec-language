@@ -206,6 +206,7 @@ fn tight_policy(product: &ProbProduct, values: &[Rational]) -> Option<Vec<Option
 /// What `refute` reads: the claim over the built product and its transform values.
 struct Refutation<'a> {
     system: &'a ModelSystem<'a>,
+    checker: &'a ProbabilityCheckSubject<'a>,
     claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
     product: &'a ProbProduct,
     values: &'a [Rational],
@@ -224,6 +225,7 @@ fn refute(request: Refutation<'_>) -> EngineReport {
     use crate::exact_probabilistic::{produce_quantile_witness, WitnessError, WitnessScope};
     let Refutation {
         system,
+        checker,
         claim,
         product,
         values,
@@ -302,6 +304,7 @@ fn refute(request: Refutation<'_>) -> EngineReport {
     };
     replay_timed_paths(
         system,
+        checker,
         claim,
         product,
         produced,
@@ -356,12 +359,18 @@ pub(super) fn run(
         accounting: meter,
     };
     let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
+    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
+    };
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        None => return broken(),
     };
     let timed = match fsl_eval::simulation::model::TimedSystem::new(
         &system,
@@ -422,6 +431,7 @@ pub(super) fn run(
         };
         return refute(Refutation {
             system: &system,
+            checker: &checker,
             claim,
             product: &product,
             values: &values,
@@ -440,7 +450,7 @@ pub(super) fn run(
         .into_iter()
         .map(ExtRational::Finite)
         .collect::<Vec<_>>();
-    let identity = match fsl_replay::probabilistic_claim_identity(claim) {
+    let identity = match claim_subject::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -497,8 +507,7 @@ pub(super) fn run(
     };
     let checked = (|| {
         let bytes = write_probability_certificate(&document, document_limits, cancel)?;
-        fsl_replay::check_probability_certificate_document_as_with_work_scope(
-            &system,
+        checker.check_document_as_with_work_scope(
             claims,
             &identity,
             &bytes,

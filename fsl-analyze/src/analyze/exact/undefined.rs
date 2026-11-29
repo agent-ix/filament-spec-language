@@ -5,7 +5,7 @@ use super::*;
 use crate::exact_probabilistic::{PredicateRole, UndefinedPath, UndefinedRead};
 use fsl_eval::automaton::{Monitor, PropertyAutomaton, QualifiedBoundedMonitor};
 use fsl_eval::simulation::model::{ModelSimulationRequest, PredicateReading};
-use fsl_replay::{replay_probabilistic_undefined_with_work_scope, ProbabilityUndefinedWitness};
+use fsl_replay::ProbabilityUndefinedWitness;
 use ix_trace_rs::implements;
 
 #[allow(clippy::too_many_arguments)]
@@ -34,9 +34,15 @@ pub(super) fn run(
     ) {
         return not_yet();
     }
+    let checker = check_subject(&simulation, cancel);
     let system = match ModelSystem::new_with_cancel(simulation, cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+    };
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        None => return broken(),
     };
     record_work_checkpoint(ExactWorkPhase::UndefinedMaterialization, work, false);
     let built = materialize(&system, claim, &path, monitor, limits, cancel, work);
@@ -57,9 +63,7 @@ pub(super) fn run(
         return not_yet();
     };
     record_work_checkpoint(ExactWorkPhase::UndefinedReplay, work, false);
-    let replay = replay_probabilistic_undefined_with_work_scope(
-        package,
-        &system,
+    let replay = checker.replay_undefined_with_work_scope(
         &witness.path.item,
         &witness,
         limits,
@@ -162,8 +166,8 @@ fn materialize_inner(
 ) -> Result<(ProbabilityUndefinedWitness, SpelledScheduler), ProbabilityWitnessError> {
     let mut item_meter = work.meter().with_cancel(cancel.clone());
     charge_undefined_materialization(&mut item_meter, cancel)?;
-    let item = fsl_replay::probabilistic_claim_identity(claim)
-        .map_err(|_| ProbabilityWitnessError::Refused)?;
+    let item =
+        claim_subject::claim_identity(claim).map_err(|_| ProbabilityWitnessError::Refused)?;
     let binding = claim_binding(system, claim)?;
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let measured = claim.bounded_measure();
@@ -176,7 +180,7 @@ fn materialize_inner(
             ProbForm::MeanOfFraction { .. } => fsl_replay::MeasurePayoffKind::Fraction,
             _ => fsl_replay::MeasurePayoffKind::Event,
         };
-        fsl_replay::measure_probability_objective(
+        super::measure_document::measure_objective(
             system,
             claim,
             kind,
@@ -186,7 +190,8 @@ fn materialize_inner(
             &mut measure_storage,
         )
         .map_err(ProbabilityWitnessError::from)?
-        .1
+        .objective
+        .reward
     } else {
         None
     };
@@ -199,7 +204,7 @@ fn materialize_inner(
             },
             Some(monitor),
         ) => {
-            let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference)?;
+            let context = claim_subject::monitor_context(claim, reference)?;
             Some(
                 QualifiedBoundedMonitor::from_observation_monitor(
                     formula.formula(),
@@ -221,9 +226,9 @@ fn materialize_inner(
             None if measured => {
                 let mut scope=measure_scope.borrow_mut();
                 let (meter,storage)=&mut *scope;
-                fsl_replay::measure_probability_product_key(reference,&state.model,state.monitor.ok_or(ProbabilityWitnessError::Refused)?,state.accumulator.as_ref().ok_or(ProbabilityWitnessError::Refused)?,None,reward.as_ref(),document_limits,cancel,meter,storage).map_err(ProbabilityWitnessError::from)
+                super::measure_document::measure_product_key(reference,&state.model,state.monitor.ok_or(ProbabilityWitnessError::Refused)?,state.accumulator.as_ref().ok_or(ProbabilityWitnessError::Refused)?,None,reward.as_ref(),document_limits,cancel,meter,storage).map_err(ProbabilityWitnessError::from)
             },
-            None => ProbabilityProductKey::for_model_state_with_limits(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
+            None => keys::model_state_key(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
         }
     };
     let initials = system.initial();
@@ -237,7 +242,7 @@ fn materialize_inner(
                 let control = monitor
                     .unread_key()
                     .map_err(ProbabilityWitnessError::from)?;
-                ProbabilityProductKey::for_formula_state(
+                keys::formula_state_key(
                     reference,
                     &path.key.model,
                     &control,
@@ -256,7 +261,7 @@ fn materialize_inner(
         else {
             return Err(ProbabilityWitnessError::Refused);
         };
-        let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference)?;
+        let context = claim_subject::monitor_context(claim, reference)?;
         let mut initial_monitor = QualifiedBoundedMonitor::for_observations(
             formula.formula(),
             &context,
@@ -290,7 +295,7 @@ fn materialize_inner(
         let (raw, _) = system
             .state_key(initial, fsl_foundation::IdentityLimits::default())
             .map_err(|_| ProbabilityWitnessError::Refused)?;
-        ProbabilityProductKey::for_formula_state(reference, &raw, &control, limits.document, cancel)
+        keys::formula_state_key(reference, &raw, &control, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
     } else if measured {
         let mut scope = measure_scope.borrow_mut();
@@ -329,7 +334,7 @@ fn materialize_inner(
                 cancel,
             )
             .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
-        fsl_replay::measure_probability_product_key(
+        super::measure_document::measure_product_key(
             reference,
             &raw,
             control.ok_or(ProbabilityWitnessError::Refused)?,
@@ -346,7 +351,7 @@ fn materialize_inner(
         let (raw, _) = system
             .state_key(initial, fsl_foundation::IdentityLimits::default())
             .map_err(|_| ProbabilityWitnessError::Refused)?;
-        ProbabilityProductKey::for_model_state_with_limits(reference, &raw, limits.document, cancel)
+        keys::model_state_key(reference, &raw, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
     };
     let mut state = initial.clone();
@@ -453,7 +458,7 @@ fn materialize_inner(
                 )
                 .map_err(|error| ProbabilityWitnessError::from(admission.refusal(error)))?;
             drop(admission);
-            let pending = fsl_replay::measure_probability_product_key(
+            let pending = super::measure_document::measure_product_key(
                 reference,
                 &raw,
                 *control,

@@ -20,6 +20,7 @@ mod chain_replay;
 mod elapsed;
 mod region;
 mod tail;
+#[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
 #[implements("FR-203-AC-30", "FR-204-AC-21")]
