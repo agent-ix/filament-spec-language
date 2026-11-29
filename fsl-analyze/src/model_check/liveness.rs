@@ -1412,7 +1412,32 @@ struct LassoSystem<'r, S: LiveSubject> {
     /// state that would sit there or deeper ranks after it, so none is
     /// created (FR-126 ends the first phase at its finding).
     found: Cell<Option<usize>>,
+    /// Temporarily bypass first-finding truncation while replaying a retained
+    /// parent path. The graph has already admitted that edge before the
+    /// shallower finding was discovered.
+    replaying: Cell<bool>,
     halt: RefCell<Option<Halt>>,
+}
+
+struct ReplayGuard<'a> {
+    replaying: &'a Cell<bool>,
+    was_replaying: bool,
+}
+
+impl<'a> ReplayGuard<'a> {
+    fn enter(replaying: &'a Cell<bool>) -> Self {
+        let was_replaying = replaying.replace(true);
+        Self {
+            replaying,
+            was_replaying,
+        }
+    }
+}
+
+impl Drop for ReplayGuard<'_> {
+    fn drop(&mut self) {
+        self.replaying.set(self.was_replaying);
+    }
 }
 
 type RawExpansionKey = (StateKey, usize);
@@ -1965,6 +1990,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         }
     }
 
+    #[implements("FR-126-AC-27")]
     fn successors(
         &self,
         state: &Self::State,
@@ -2037,10 +2063,11 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         {
             self.found_at(state.depth);
         }
-        let met_finding = self
-            .found
-            .get()
-            .is_some_and(|found| state.depth.saturating_add(1) >= found);
+        let met_finding = !self.replaying.get()
+            && self
+                .found
+                .get()
+                .is_some_and(|found| state.depth.saturating_add(1) >= found);
         if met_finding || self.max_depth.is_some_and(|horizon| state.depth >= horizon) {
             // Every product state has an edge under infinite-trace: a
             // terminal model state steps by its stutter edge.
@@ -2263,7 +2290,9 @@ struct Explored<'r, S: LiveSubject> {
 }
 
 impl<S: LiveSubject> Explored<'_, S> {
+    #[implements("FR-126-AC-27")]
     fn state_at(&self, id: ProductStateId) -> Result<LState<S::State>, ModelCheckRefusal> {
+        let _replay = ReplayGuard::enter(&self.product.replaying);
         self.graph
             .state_at(&self.product, id)
             .map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
@@ -2781,6 +2810,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             enforce: self.request.partial_order,
             stutter_closure: self.request.stutter_closure,
             found: Cell::new(None),
+            replaying: Cell::new(false),
             halt: RefCell::new(None),
         };
         // The budgets are the run's, shared by every binding.
@@ -2805,17 +2835,16 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         totals.add::<S>(&exploration.graph, transitions, automaton_states);
         for (index, state) in exploration.graph.states().iter().enumerate() {
             if state.findings.contains(&Finding::InstanceBoundLimited) {
+                let _replay = ReplayGuard::enter(&product.replaying);
+                let state = exploration
+                    .graph
+                    .state_at(&product, ProductStateId(index))
+                    .map_err(|error| {
+                        error.model_refusal(fsl_foundation::IdentityLimits::default())
+                    })?;
                 let (_, state_key) = self
                     .system
-                    .state_key(
-                        &exploration
-                            .graph
-                            .state_at(&product, ProductStateId(index))
-                            .map_err(|error| {
-                                error.model_refusal(fsl_foundation::IdentityLimits::default())
-                            })?
-                            .model,
-                    )
+                    .state_key(&state.model)
                     .map_err(ModelCheckRefusal::Encoding)?;
                 totals.instance_limited.insert(state_key);
             }
@@ -3798,13 +3827,13 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             }
             edges.push(outgoing);
         }
-        let automaton = run.product.automaton.borrow();
-        let mut acceptance = Vec::with_capacity(automaton.acceptance_set_count());
-        for set in 0..automaton.acceptance_set_count() {
+        let acceptance_set_count = run.product.automaton.borrow().acceptance_set_count();
+        let mut acceptance = Vec::with_capacity(acceptance_set_count);
+        for set in 0..acceptance_set_count {
             let mut members = Vec::new();
             for (index, _) in graph.states().iter().enumerate() {
                 let state = run.state_at(ProductStateId(index))?;
-                if matches!(&state.property, Property::After(at) if automaton.is_accepting_in(set, *at))
+                if matches!(&state.property, Property::After(at) if run.product.automaton.borrow().is_accepting_in(set, *at))
                 {
                     members.push(ProductStateId(index));
                 }
@@ -3939,12 +3968,12 @@ impl FairModel {
                     .map_err(|_| fault("an-edge-joins-two-vertices"))?;
             }
         }
-        let automaton = run.product.automaton.borrow();
-        for set in 0..automaton.acceptance_set_count() {
+        let acceptance_set_count = run.product.automaton.borrow().acceptance_set_count();
+        for set in 0..acceptance_set_count {
             let mut members = Vec::new();
             for (index, _) in graph.states().iter().enumerate() {
                 let state = run.state_at(ProductStateId(index))?;
-                if matches!(&state.property, Property::After(at) if automaton.is_accepting_in(set, *at))
+                if matches!(&state.property, Property::After(at) if run.product.automaton.borrow().is_accepting_in(set, *at))
                 {
                     members.push(
                         vertices
