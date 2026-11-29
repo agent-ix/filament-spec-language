@@ -24,6 +24,7 @@ use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionUsage, DocumentProvision, ModelSelections, ObservationLimits,
 };
+use ix_trace_rs::implements;
 
 use super::super::model_trace::{behaviour_payload, expansion_stop, replay_refusal, universes};
 use super::super::trace_refusal::{PackageClauseSite, TraceSite};
@@ -390,6 +391,7 @@ fn finished(
 /// behaviour is re-executed over the model system the package and the
 /// universe snapshots define, and the clause evaluated over the reconstructed
 /// states through the package's evaluator.
+#[implements("FR-330-AC-20")]
 fn run_model(
     request: &PackageSnapshotRequest<'_, '_>,
     clause: &CheckedTemporalClause,

@@ -37,6 +37,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::smt::{Measure, Refusal as SmtRefusal, SmtEncodingRefusal};
 use fsl_semantics::check::HyperForm;
+use ix_trace_rs::implements;
 
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
@@ -729,6 +730,7 @@ fn check_item_match_witness(
     }
 }
 
+#[implements("FR-183-AC-13")]
 fn with_hyper_replay<T>(
     item: &HyperQueryRequest<'_>,
     run: impl FnOnce(&HyperReplay<'_, '_>) -> T,

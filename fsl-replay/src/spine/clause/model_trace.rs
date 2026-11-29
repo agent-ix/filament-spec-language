@@ -20,6 +20,7 @@ use fsl_eval::temporal::DecisiveStop;
 use fsl_eval::value::ObservationIdentity;
 use fsl_semantics::check::{FormulaNode, TemporalClauseNode};
 use fsl_semantics::model::observation::{admit_trace_snapshot, AdmissionUsage};
+use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::temporal::{decisive_over, observed_disposition, refused, OverObject, TraceInput};
@@ -136,6 +137,7 @@ pub(super) fn behaviour_payload(
 }
 
 /// FR-330 "Admit" and "Evaluate" for `TraceInput::Model`.
+#[implements("FR-330-AC-20")]
 pub(super) fn run_model(
     run: &CompiledRun<'_>,
     node: &TemporalClauseNode,

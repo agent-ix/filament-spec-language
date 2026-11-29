@@ -511,7 +511,7 @@ fn smt_counterexample_instance_must_match_the_outcome_identity() {
 
 /// A recorded instance over no initial state is refused as an instance
 /// binding, rather than surfacing as an internal replay fault.
-#[trace("TC-1190", "FR-182-AC-12")]
+#[trace("TC-1190", "FR-182-AC-12", "FR-183-AC-13")]
 #[test]
 fn smt_counterexample_over_no_initial_state_is_replay_refused() {
     let world = World::new(&["v"], false, &non_interference("", "")).without_initial_states();
