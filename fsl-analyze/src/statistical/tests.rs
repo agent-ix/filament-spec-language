@@ -179,7 +179,7 @@ impl<T: ClaimSampler> BehaviourSampler for T {
         self.read(test, seed, trace).map(|sample| Drawn {
             sample,
             steps: Vec::new(),
-            timed: false,
+            end: None,
         })
     }
 
