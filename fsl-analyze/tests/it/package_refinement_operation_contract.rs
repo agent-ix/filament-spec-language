@@ -20,6 +20,26 @@ fn refinement_request(
     Vec<u8>,
     refinement_fixture::World,
 ) {
+    refinement_request_with_items(
+        ws,
+        refinement,
+        json!([{
+            "claim": "CasRefinesCounter",
+            "kind": "operation-contract"
+        }]),
+    )
+}
+
+fn refinement_request_with_items(
+    ws: &Workspace,
+    refinement: &str,
+    items: Value,
+) -> (
+    crate::analyze_cli_support::Run,
+    Value,
+    Vec<u8>,
+    refinement_fixture::World,
+) {
     let variant = refinement_fixture::Variant::CAS;
     let world = refinement_fixture::World::with(variant, refinement);
     let domain_documents = refinement_fixture::documents(variant);
@@ -35,10 +55,7 @@ fn refinement_request(
             }})
         })
         .collect();
-    let mut request = request_members(Some(json!([{
-        "claim": "CasRefinesCounter",
-        "kind": "operation-contract"
-    }])));
+    let mut request = request_members(Some(items));
     request["models"] = Value::Array(model_files);
 
     let snapshots: Vec<Value> = world
@@ -266,6 +283,54 @@ fn any_refinement_operation_contract_is_unsupported_without_contract_reading() {
                 "no counterexample: {item}"
             );
         }
+    }
+    assert_eq!(source.stdout, package.stdout);
+}
+
+/// Expanding a refinement selector keeps later sibling selections ordered
+/// and assigns fresh contiguous indices on both routes.
+#[trace("FR-940-AC-54")]
+#[test]
+fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices() {
+    let ws = Workspace::new("refinement-operation-contract-sibling");
+    let refinement = refinement_fixture::cas_refines_counter();
+    let selection = json!({
+        "claim": "CasRefinesCounter",
+        "kind": "operation-contract"
+    });
+    let (source, members, _, world) = refinement_request_with_items(
+        &ws,
+        &refinement,
+        json!([selection.clone(), selection]),
+    );
+    let refinement_node = world
+        .refinement()
+        .v2_emission()
+        .expect("the refinement has a V2 package node")
+        .identity;
+    let ordinals = generated_operation_contract_ordinals(&world, &refinement_node);
+    let expected: Vec<_> = ordinals
+        .iter()
+        .chain(&ordinals)
+        .copied()
+        .collect();
+    let package = package_analyze(&ws, &members);
+    for run in [&source, &package] {
+        let items = run.document()["items"].as_array().expect("expanded items");
+        assert_eq!(items.len(), expected.len(), "{}", run.document());
+        let mut actual = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            assert_eq!(item["request_index"], json!(index), "{}", run.document());
+            let claim = &item["request"]["claim"];
+            assert_eq!(claim["node"]["path"], json!(["CasRefinesCounter"]));
+            assert_eq!(claim["occurrence"]["role"], "generated");
+            actual.push(
+                claim["occurrence"]["ordinal"]
+                    .as_u64()
+                    .expect("generated occurrence ordinal"),
+            );
+        }
+        assert_eq!(actual, expected, "{}", run.document());
     }
     assert_eq!(source.stdout, package.stdout);
 }
