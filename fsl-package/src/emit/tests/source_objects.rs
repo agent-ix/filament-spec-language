@@ -2048,6 +2048,7 @@ fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
         )
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("S4 emits the unit");
+    assert_published_checked_package_schema(emission.package().bytes());
     let wire = wire(&emission);
     let package = strict_read(emission.package().bytes(), &wire);
     let rows = emission
@@ -2058,6 +2059,32 @@ fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
         .expect("source identity rows join");
     let bytes = rows.to_bytes(&package).expect("identity rows encode");
     (wire, package, bytes)
+}
+
+/// The published checked-package-v2 schema admits raw writer output.
+fn assert_published_checked_package_schema(bytes: &[u8]) {
+    let package_schema: serde_json::Value = serde_json::from_slice(
+        filament_specification::published_file("proposals/checked-package-v2/schema.json")
+            .expect("the published checked-package-v2 schema exists"),
+    )
+    .expect("the published checked-package-v2 schema is JSON");
+    let schema = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&package_schema)
+        .expect("the published checked-package-v2 schema compiles");
+    let package_wire: serde_json::Value =
+        serde_json::from_slice(bytes).expect("the checked package is JSON");
+    if let Err(errors) = schema.validate(&package_wire) {
+        let errors = errors
+            .map(|error| {
+                format!(
+                    "{} at {}: {}",
+                    error.schema_path, error.instance_path, error
+                )
+            })
+            .collect::<Vec<_>>();
+        panic!("raw package emission violates the published schema: {errors:?}");
+    };
 }
 
 /// The strict read of `bytes`, which must admit them with no identity row.

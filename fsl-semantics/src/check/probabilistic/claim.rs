@@ -38,7 +38,7 @@ use filament_semantic_value::fairness::{
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::quantity::{
-    convert_quantity, ConvertedValue, QuantityTarget, QuantityUnit, UnitQuantity,
+    ConvertedValue, QuantityTarget, QuantityUnit, UnitQuantity, convert_quantity,
 };
 use fsl_forms::{
     ActivationForm, BoundOp, ClauseKind, EventForm, ExactValueForm, ExactValueKind,
@@ -47,27 +47,27 @@ use fsl_forms::{
     TemporalFormulaForm, TemporalNodeForm, TemporalNodeId, TemporalOperator, TemporalOperatorForm,
     WeightingForm,
 };
+use fsl_foundation::Span;
 use fsl_foundation::bound::{DomainKey, DomainKind};
 use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use super::super::capability::Capability;
-use super::super::check::{bind_parameters, Scope, StateContext, Typer};
+use super::super::check::{Scope, StateContext, Typer, bind_parameters};
 use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
 use super::super::ir::{CheckedBody, CheckedNode};
 use super::super::observation::Observations;
-use super::super::profile::{TemporalProfile, CLAUSE_PROFILE_AUTHORITY};
+use super::super::profile::{CLAUSE_PROFILE_AUTHORITY, TemporalProfile};
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
 use super::super::state_graph_claim::StatePredicate;
 use super::super::temporal_clause::{
-    build_formula, checked_constraint, checked_operators, horizon, CheckedFormula, CheckedInterval,
-    FormulaNode, HorizonFault, IntervalReading,
+    CheckedFormula, CheckedInterval, FormulaNode, HorizonFault, IntervalReading, build_formula,
+    checked_constraint, checked_operators, horizon,
 };
-use super::model::{literal, site_location, Pass, Site};
-use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
+use super::model::{Pass, Site, literal, site_location};
+use super::{ProbabilisticCause, TimeTypeMismatchReason, exact, exact_refusal, refusal};
 use crate::family::CheckContext;
 use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
 use crate::model::clause_observation::Observation;
@@ -202,6 +202,10 @@ impl StatePredicate for CheckedPredicate {
 
     fn package_claim(&self) -> Option<&OccurrenceKey> {
         Self::package_claim(self)
+    }
+
+    fn package_predicate_node(&self) -> Option<&NodeKey> {
+        Self::package_node(self)
     }
 
     fn slots(&self) -> usize {
@@ -579,9 +583,9 @@ impl StatePredicate for ActivationGuard<'_> {
     }
 }
 
-/// The admitted facts of an untimed, origin-activated exact eventuality.
-/// Its predicate is identified by its package node and owning claim, not by
-/// a reconstructed source body.
+/// The admitted facts of an origin-activated exact package claim. Its
+/// predicates are identified by package nodes and the owning claim, not by
+/// reconstructed source bodies.
 #[derive(Debug)]
 pub struct PackageProbabilityClaimForm {
     /// The owning claim's recorded occurrence.
@@ -600,23 +604,68 @@ pub struct PackageProbabilityClaimForm {
     pub scheduler: ProbScheduler,
     /// The authenticated fairness constraints for an every-scheduler claim.
     pub fairness: Vec<FairnessConstraint>,
+    /// The admitted declaration key for each fairness operation.
+    pub fairness_declaring: Vec<Option<DeclarationKey>>,
     /// The over binder and its admitted effective object type.
     pub over: Option<(String, EffectiveId)>,
     /// The admitted parameter node that declares the over binder.
     pub over_node: Option<NodeKey>,
-    /// The admitted predicate expression node.
-    pub predicate: NodeKey,
-    /// The predicate's evaluation slots.
-    pub slots: usize,
-    /// The exact probability comparison.
-    pub bound: Bound,
+    /// The timed subject's nominal unit, when the form measures elapsed time.
+    pub time_unit: Option<NodeKey>,
+    /// The admitted claim form and its already typed package predicates.
+    pub form: PackageProbabilityClaimBody,
+}
+
+/// One package claim body, retaining package predicate identities until the
+/// checked claim is built. New arms follow the same `ProbForm` consumed by
+/// both package and source analysis.
+#[derive(Debug)]
+pub enum PackageProbabilityClaimBody {
+    /// `probability op θ [eventually holds(P)]`.
+    Eventually {
+        /// The admitted predicate node.
+        predicate: NodeKey,
+        /// The predicate's evaluation slots.
+        slots: usize,
+        /// The exact probability comparison.
+        bound: Bound,
+    },
+    /// `quantile q of (elapsed from holds(A) until holds(B) within h) op c`.
+    ElapsedQuantile {
+        /// The quantile level.
+        q: Rational,
+        /// The admitted source predicate node.
+        from: NodeKey,
+        /// The source predicate's evaluation slots.
+        from_slots: usize,
+        /// The admitted target predicate node.
+        until: NodeKey,
+        /// The target predicate's evaluation slots.
+        until_slots: usize,
+        /// The source span of the measure.
+        span: Span,
+        /// The horizon in the subject's declared time unit.
+        within: Rational,
+        /// The threshold in the subject's declared time unit.
+        threshold: Box<Bound>,
+    },
+    /// `expected elapsed until holds(B) op c`.
+    MeanTime {
+        /// The admitted target predicate node.
+        until: NodeKey,
+        /// The predicate's evaluation slots.
+        slots: usize,
+        /// The bound converted to the selected model's time unit.
+        bound: Bound,
+    },
 }
 
 impl CheckedProbabilisticClaim {
-    /// Read an admitted exact eventuality without constructing a source body
-    /// or checked graph. The caller supplies facts from the strict package
+    /// Read an admitted exact claim without constructing a source body or
+    /// checked graph. The caller supplies facts from the strict package
     /// reader and retains this claim in its owning probabilistic model.
-    pub fn of_package_eventual(form: PackageProbabilityClaimForm) -> Self {
+    #[implements("FR-940-AC-39")]
+    pub fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
         let PackageProbabilityClaimForm {
             occurrence,
             name,
@@ -626,22 +675,58 @@ impl CheckedProbabilisticClaim {
             profile,
             scheduler,
             fairness,
+            fairness_declaring,
             over,
             over_node,
-            predicate,
-            slots,
-            bound,
+            time_unit,
+            form,
         } = form;
-        let target = CheckedPredicate {
+        let package_predicate = |node, slots| CheckedPredicate {
             body: PredicateBody::Package {
                 claim: occurrence.clone(),
-                node: predicate,
+                node,
             },
             slots,
             slot_names: Vec::new(),
             normal_form: None,
         };
-        let fairness_declaring = vec![None; fairness.len()];
+        let form = match form {
+            PackageProbabilityClaimBody::Eventually {
+                predicate,
+                slots,
+                bound,
+            } => ProbForm::Reach {
+                bound,
+                target: ReachTarget::Eventually(package_predicate(predicate, slots)),
+            },
+            PackageProbabilityClaimBody::MeanTime {
+                until,
+                slots,
+                bound,
+            } => ProbForm::MeanTime {
+                bound,
+                until: package_predicate(until, slots),
+            },
+            PackageProbabilityClaimBody::ElapsedQuantile {
+                q,
+                from,
+                from_slots,
+                until,
+                until_slots,
+                span,
+                within,
+                threshold,
+            } => ProbForm::Quantile {
+                q,
+                measure: BoundedMeasure::Elapsed {
+                    span,
+                    from: Box::new(package_predicate(from, from_slots)),
+                    until: Box::new(package_predicate(until, until_slots)),
+                    within,
+                },
+                threshold: *threshold,
+            },
+        };
         Self {
             name,
             span,
@@ -651,10 +736,7 @@ impl CheckedProbabilisticClaim {
             fairness,
             fairness_declaring,
             activation: ClaimActivation::Origin,
-            form: ProbForm::Reach {
-                bound,
-                target: ReachTarget::Eventually(target),
-            },
+            form,
             confidence: None,
             over: over.map(|(name, object)| OverBinding {
                 name,
@@ -665,7 +747,7 @@ impl CheckedProbabilisticClaim {
             declared: declaration_index,
             content: None,
             occurrence: Some(occurrence),
-            time_unit: None,
+            time_unit,
             statement: None,
         }
     }
@@ -801,6 +883,22 @@ pub(super) fn claim_expressions(form: &ProbabilisticForm) -> Vec<&ExpressionForm
         }
     }
     expressions
+}
+
+/// The threshold expressions of a claim's measures: a bound the measure is
+/// compared with, never a predicate or guard.
+fn claim_thresholds(form: &ProbabilisticForm) -> Vec<&ExpressionForm> {
+    match &form.body {
+        ProbabilisticBody::Probability {
+            event: EventForm::Compare { threshold, .. },
+            ..
+        }
+        | ProbabilisticBody::Quantile { threshold, .. }
+        | ProbabilisticBody::ExpectedUntil { threshold, .. } => vec![threshold],
+        ProbabilisticBody::Probability { .. }
+        | ProbabilisticBody::MeanOfFraction { .. }
+        | ProbabilisticBody::LongRunFraction { .. } => Vec::new(),
+    }
 }
 
 /// Every exact value a claim states -- its threshold or level, then each
@@ -1063,6 +1161,10 @@ impl Pass<'_, '_> {
             expressions: claim_expressions(form),
             exact_values: claim_exact_values(form),
         };
+        if let Some(refused) = self.clock_reading_predicate(&claim) {
+            refusals.push(refused);
+            return None;
+        }
         let activation = keep(
             refusals,
             self.activation(&claim, &form.activation, cx, nodes),
@@ -1111,6 +1213,85 @@ impl Pass<'_, '_> {
             time_unit,
             statement: None,
         })
+    }
+
+    /// FSpec FR-420 "Windows on an idle tail": a claim predicate, `when`
+    /// guard or measure `A` that reads a clock can start its window at an
+    /// idle-tail stutter position, which no checked route reads yet, so the
+    /// claim is refused `unsupported_construct`/`not-yet-implemented` at the
+    /// first such read. The sampler reads the discrete state only and would
+    /// otherwise end a run that starts no window `complete`.
+    fn clock_reading_predicate(&self, claim: &ClaimCx<'_>) -> Option<SemanticCheckRefusal> {
+        let subject = claim.subject;
+        let model = self.input.models.iter().find(|model| {
+            model.alias() == Some(subject.alias.as_str())
+                && model.selection().identity == subject.package.identity
+        })?;
+        let object_of = |value_type: &ValueType| match value_type {
+            ValueType::Reference(object) => Some(object.clone()),
+            _ => None,
+        };
+        let binders: Vec<(String, EffectiveId)> = claim
+            .over
+            .and_then(|over| Some((over.name.clone(), object_of(&over.value_type)?)))
+            .into_iter()
+            .collect();
+        // The `on each` binder is read by the guard alone.
+        let mut guard_binder = None;
+        let mut guard = None;
+        if let ActivationForm::Each { parameter, when } = &claim.form.activation {
+            guard = when.as_ref();
+            guard_binder = super::super::type_form::resolve_form(
+                &self.input.scope.for_declaration(claim.claim()),
+                &parameter.value_type,
+            )
+            .ok()
+            .and_then(|value_type| Some((parameter.name.name.clone(), object_of(&value_type)?)));
+        }
+        // Without an `over` binder a claim reads objects only through a
+        // population binder (`exists d in M::calls: d.x >= 2 ms`), which the
+        // detector reads against any object type of the model.
+        let population = model
+            .named_populations()
+            .find_map(|population| population.members.first().cloned());
+        let thresholds = claim_thresholds(claim.form);
+        claim
+            .expressions
+            .iter()
+            .filter(|expression| {
+                !thresholds
+                    .iter()
+                    .any(|threshold| std::ptr::eq(*threshold, **expression))
+            })
+            .find_map(|expression| {
+                let own = guard
+                    .is_some_and(|guard| std::ptr::eq(guard, *expression))
+                    .then_some(guard_binder.as_ref())
+                    .flatten();
+                let read = |binder: Option<&str>, object: &EffectiveId| {
+                    let span = super::super::timed_model::first_clock_read_of_binder(
+                        expression,
+                        binder,
+                        model,
+                        self.input.models,
+                        self.input.clock_reading,
+                        self.input.scope,
+                        object,
+                    )?;
+                    Some(SemanticCheckRefusal {
+                        location: claim.location(expression).ok()?,
+                        cause: Box::new(CheckCause::TimedNotChecked {
+                            construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
+                            span,
+                        }),
+                    })
+                };
+                binders
+                    .iter()
+                    .chain(own)
+                    .find_map(|(binder, object)| read(Some(binder), object))
+                    .or_else(|| read(None, population.as_ref()?))
+            })
     }
 
     /// Resolve and type an `on each` trigger and its optional Boolean guard.

@@ -22,6 +22,7 @@ pub(crate) mod false_extension;
 mod graph;
 mod hyper;
 mod initial;
+pub(crate) mod instance_end;
 mod liveness;
 pub mod manifest;
 mod product;
@@ -31,6 +32,8 @@ mod refine;
 mod relation;
 mod request;
 mod scc;
+#[cfg(test)]
+pub(crate) mod scripted;
 pub mod smt;
 mod state_graph;
 

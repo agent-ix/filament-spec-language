@@ -34,4 +34,5 @@ Tag the test `#[trace("FR-091-AC-20", "TC-402")]`.
 - The module is under the `check` core.
 - Step 2 finds no edge to `fsl_cst`, or to any type it re-exports.
 - Every step-3 edge is a call to `fsl_cst::parse` or `parse_source` that
-  feeds the S2 entry, or builds that call's `fsl_cst::Limits` argument.
+  feeds the S2 entry, or builds that call's `fsl_cst::Limits` or
+  `fsl_cst::ParserContext` argument.

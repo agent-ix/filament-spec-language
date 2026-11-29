@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, Meter, Undefined};
+use filament_exact::{Cancel, Integer, Meter, Rational, Undefined};
 use fsl_analyze::model_check::digital::{
-    check_digital, DigitalLimits, DigitalRefusal, DigitalRequest,
+    DigitalLimits, DigitalRefusal, DigitalRequest, check_digital,
 };
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -21,9 +21,9 @@ use fsl_replay::ZoneCertificateRefusal;
 use fsl_replay::{CounterexampleKind, ModelCheckOutcome};
 use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+use crate::analyze_cli_support::{Workspace, analyze, label, package_selection, request_over};
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit, rpc_unit_with};
 use crate::zone_replay::{replay, reproduced};
 use crate::zone_search::{assert_edges_cover, claim, operations, proved, violated};
@@ -337,6 +337,463 @@ fn a_state_graph_claim_over_a_timed_subject_proves_on_zones() {
         "{item}"
     );
     assert_eq!(run.exit, 0);
+}
+
+/// The package route's directly reconstructed timed subset needs the selected
+/// source unit to be direct; this is scale-equivalent to `timed_world::DENSE`.
+fn direct_package_milliseconds(unit: String) -> String {
+    unit.replacen(
+        crate::timed_world::DENSE,
+        "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n",
+        1,
+    )
+}
+
+/// FR-940-AC-39: selecting the same timed package by its handoff directory
+/// settles the state-graph claim the source route settles, with the same
+/// certified result.
+#[trace("FR-940-AC-39")]
+#[test]
+fn a_timed_state_graph_claim_is_decided_from_a_package_selection() {
+    let ws = Workspace::new("timed-package-state-graph");
+    let items = json!([{"claim": "Reaches"}]);
+    let source_path = request_over(
+        &ws,
+        &rpc_unit(
+            4,
+            "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+        ),
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": items.clone()}),
+    );
+    let source = analyze(&source_path);
+    let source_document: Value = source.document();
+    assert_eq!(label(&source.item(0)), "proved", "{source_document}");
+
+    let source_request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "package-analyze.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    let package_document: Value = package.document();
+    assert_eq!(package.exit, source.exit, "{package_document}");
+    assert_eq!(label(&package.item(0)), "proved", "{package_document}");
+    assert_eq!(
+        package.item(0)["record"],
+        source.item(0)["record"],
+        "{package_document}"
+    );
+    assert_eq!(
+        package.item(0)["certificate"],
+        source.item(0)["certificate"],
+        "{package_document}"
+    );
+}
+
+/// FR-940-AC-39, TC-2169: selected-package expected-elapsed analysis matches
+/// the source route for the timed Retx model and its operation effect.
+#[trace("FR-940-AC-39", "TC-2169")]
+#[test]
+fn package_retx_expected_elapsed_matches_source_route() {
+    package_retx_claim_matches_source_route(
+        "package-retx-2169",
+        "inf",
+        "every scheduler",
+        "MeanLate",
+        "expected elapsed until holds(c.late) <= 3 ms",
+        "proved",
+        0,
+    );
+}
+
+/// FR-940-AC-39, TC-639: timed Retx MeanTime has package/source result and
+/// certificate parity under the timed temporal profile.
+#[trace("FR-940-AC-39", "TC-639")]
+#[test]
+fn package_retx_mean_time_timed_profile_matches_source_route() {
+    package_retx_claim_matches_source_route(
+        "package-retx-639",
+        "ev",
+        "every scheduler",
+        "MeanLate",
+        "expected elapsed until holds(c.late) <= 3 ms",
+        "proved",
+        0,
+    );
+}
+
+/// FR-940-AC-39, TC-2494: elapsed quantiles retain package/source parity.
+#[trace("FR-940-AC-39", "TC-2494")]
+#[test]
+fn package_retx_elapsed_quantile_matches_source_route() {
+    package_retx_claim_matches_source_route(
+        "package-retx-2494",
+        "ev",
+        "every scheduler",
+        "MedianLate",
+        "quantile 0.5 of (elapsed from holds(not c.late) until holds(c.late) within 5 ms) <= 3 ms",
+        "proved",
+        0,
+    );
+}
+
+/// FR-940-AC-39, TC-633: fair timed Retx keeps package/source parity at the
+/// current typed-incomplete boundary. QSL-3496 adds region fairness support
+/// that will replace this current-parity expectation with the exact verdict.
+#[trace("FR-940-AC-39", "TC-633")]
+#[test]
+fn package_retx_fair_mean_time_matches_source_route() {
+    package_retx_claim_matches_source_route(
+        "package-retx-633",
+        "inf",
+        "every scheduler fair strong M::Call::send",
+        "MeanLow",
+        "expected elapsed until holds(c.late) >= 1 ms",
+        "incomplete",
+        22,
+    );
+}
+
+fn package_retx_claim_matches_source_route(
+    workspace: &str,
+    profile: &str,
+    scheduler: &str,
+    name: &str,
+    form: &str,
+    expected_label: &str,
+    expected_exit: i32,
+) {
+    let ws = Workspace::new(workspace);
+    let claim = format!(
+        "probabilistic {name} using {profile} on M over (c: M::Call) under {scheduler} on origin \
+         {{ {form} }}\n"
+    );
+    let profile_uri = if profile == "ev" {
+        "filament.temporal.timed/v1"
+    } else {
+        "filament.temporal.infinite-trace/v1"
+    };
+    let profiles = format!("profile {profile} = \"{profile_uri}\";\n");
+    let body = format!(
+        "dimension Time; unit ms : Time = rational(1, 1);\n\
+         time M dense unit ms;\n\
+         pre Send using v on M::Call::send {{ not self.late and self.x >= 1 ms }}\n\
+         post Sent using v on M::Call::send {{ self.late = not lost and self.x = 0 ms }}\n\
+         random M::Call::send(lost) ~ {{ true: 1, false: 9 }};\n\
+         time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n\
+         {claim}"
+    );
+    let unit = crate::timed_world::unit_text("test/timed", &profiles, &body);
+    let mut model: Value = serde_json::from_slice(&crate::timed_world::document(
+        &["x"],
+        &[("send", &["late", "x"])],
+    ))
+    .expect("the Retx model is JSON");
+    let call = model["types"]
+        .as_array_mut()
+        .expect("the Retx model has types")
+        .iter_mut()
+        .find(|ty| ty["kind"]["name"] == "object_type")
+        .expect("the Retx model has Call");
+    call["operations"][0]["params"] = json!([{
+        "identity": format!("{}/lost", crate::timed_world::ident("Call/send")),
+        "name": "lost", "typeRef": "ix://filament/native/Boolean",
+        "presence": "required", "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"source": {"sourceIdentity": crate::timed_world::ident("spec"),
+            "path": "spec.fspec", "startLine": 1, "startColumn": 1}},
+    }]);
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "start"},
+        "observation": "current",
+        "model": {"identity": crate::timed_world::PACKAGE},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [{"population": crate::timed_world::ident("calls"), "complete": true,
+            "objects": [{"key": "c", "type": crate::timed_world::ident("Call"),
+                "fields": {"phase": {"integer": "0"}, "inflight": {"boolean": false},
+                    "late": {"boolean": false}, "retried": {"boolean": false}}}]}],
+    });
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &model.to_string().into_bytes(),
+        &[snapshot.to_string().into_bytes()],
+        json!({"items": [{"claim": name}]}),
+    );
+    let source = analyze(&source_path);
+    let source_item = source.item(0);
+    assert_eq!(source.exit, expected_exit, "{}", source.document());
+    assert_eq!(label(&source_item), expected_label, "{}", source.document());
+    if expected_label == "incomplete" {
+        assert_eq!(
+            source_item["record"]["cause"]["kind"],
+            "bounded-search-incomplete",
+            "{}",
+            source.document()
+        );
+        assert_eq!(
+            source_item["record"]["cause"]["reason"],
+            "unresolved-dynamics",
+            "{}",
+            source.document()
+        );
+    }
+    let source_request: Value = serde_json::from_slice(
+        &std::fs::read(&source_path).expect("the source request is readable"),
+    )
+    .expect("the source request is JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "analyze-package.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    let package_item = package.item(0);
+    assert_eq!(package.exit, expected_exit, "{}", package.document());
+    assert_eq!(label(&package_item), expected_label, "{}", package.document());
+    if expected_label == "incomplete" {
+        assert_eq!(
+            package_item["record"]["cause"]["kind"],
+            "bounded-search-incomplete",
+            "{}",
+            package.document()
+        );
+        assert_eq!(
+            package_item["record"]["cause"]["reason"],
+            "unresolved-dynamics",
+            "{}",
+            package.document()
+        );
+    }
+    assert_eq!(package.item(0)["record"], source.item(0)["record"]);
+    assert_eq!(
+        package.item(0)["certificate"],
+        source.item(0)["certificate"]
+    );
+}
+
+/// FR-940-AC-39: each package guard disjunct keeps its own data predicate,
+/// matching the source route on the same timed model.
+#[trace("FR-940-AC-39")]
+#[test]
+fn package_timed_guard_parts_match_their_source_predicates() {
+    let ws = Workspace::new("timed-package-guard-parts");
+    let unit = direct_package_milliseconds(rpc_unit(
+        4,
+        "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+    ))
+    .replace(
+        "pre SendIdle using v on M::Call::send { self.phase = 0 }",
+        "pre SendIdle using v on M::Call::send { \
+                 (self.phase = 0 and self.x <= 0 ms) or \
+                 (self.phase = 1 and self.x >= 0 ms) }",
+    );
+    let items = json!([{"claim": "Reaches"}]);
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": items.clone()}),
+    );
+    let source = analyze(&source_path);
+    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+
+    let source_request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "package-guard-parts.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(package.item(0)["record"], source.item(0)["record"]);
+    assert_eq!(
+        package.item(0)["certificate"],
+        source.item(0)["certificate"]
+    );
+}
+
+/// FR-940-AC-39: each package guard part must retain its own data predicate;
+/// another disjunct cannot make its clock constraint effective.
+#[trace("FR-940-AC-39")]
+#[test]
+fn package_timed_guard_parts_do_not_share_the_disjunction_predicate() {
+    let ws = Workspace::new("timed-package-guard-part-identity");
+    let unit = direct_package_milliseconds(rpc_unit(
+        4,
+        "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+    ))
+    .replace(
+        "pre SendIdle using v on M::Call::send { self.phase = 0 }",
+        "pre SendIdle using v on M::Call::send { \
+                 (self.phase = 0 and self.x < 0 ms) or \
+                 (self.phase = 2 and self.x >= 0 ms) }",
+    );
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Reaches"}]}),
+    );
+    let source = analyze(&source_path);
+    let source_request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "package-guard-part-identity.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(label(&package.item(0)), label(&source.item(0)));
+    assert_eq!(package.item(0)["record"], source.item(0)["record"]);
+    assert_eq!(
+        package.item(0)["certificate"],
+        source.item(0)["certificate"]
+    );
+}
+
+/// FR-940-AC-39: multiple matching resets are identified as postcondition
+/// ambiguity by the package reader.
+#[trace("FR-940-AC-39")]
+#[test]
+fn package_timed_reset_ambiguity_names_postconditions() {
+    let ws = Workspace::new("timed-package-postcondition-ambiguity");
+    let unit = direct_package_milliseconds(rpc_unit(
+        4,
+        "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+    ))
+    .replace(
+        "post Send using v on M::Call::send { self.phase = 1 and self.inflight and not self.late and self.x = 0 ms }",
+        "post Send using v on M::Call::send { self.phase = 1 and self.inflight and not self.late and self.x = 0 ms }\n\
+         post SendAgain using v on M::Call::send { self.phase = 1 }",
+    );
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Reaches"}]}),
+    );
+    let source_request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "package-postcondition-ambiguity.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    let document = package.document();
+    assert_eq!(package.exit, 21, "{document}");
+    assert_eq!(
+        document["diagnostics"][0]["cause"],
+        "ambiguous-timed-postcondition"
+    );
+    assert_eq!(document["items"], json!([]));
+}
+
+/// FR-940-AC-39: a package guard joined to multiple preconditions refuses
+/// with its named typed cause at the command boundary.
+#[trace("FR-940-AC-39")]
+#[test]
+fn package_timed_precondition_ambiguity_names_preconditions() {
+    let ws = Workspace::new("timed-package-precondition-ambiguity");
+    let unit = direct_package_milliseconds(rpc_unit(
+        4,
+        "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+    ))
+    .replace(
+        "pre SendIdle using v on M::Call::send { self.phase = 0 }",
+        "pre SendIdle using v on M::Call::send { self.phase = 0 and self.x >= 0 ms }\n\
+         pre SendIdleAgain using v on M::Call::send { self.phase = 0 and self.x >= 1 ms }",
+    );
+    assert_eq!(unit.matches("pre SendIdle").count(), 2);
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Reaches"}]}),
+    );
+    let source_request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "package-precondition-ambiguity.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    let document = package.document();
+    assert_eq!(package.exit, 21, "{document}");
+    assert_eq!(
+        document["diagnostics"][0]["cause"],
+        "ambiguous-timed-precondition"
+    );
+    assert_eq!(document["items"], json!([]));
+}
+
+/// FR-940-AC-39: timed invariants of a package selection reach state-graph
+/// analysis and match the source route's result and certificate.
+#[trace("FR-940-AC-39")]
+#[test]
+fn package_timed_invariant_matches_its_source_route() {
+    let ws = Workspace::new("timed-package-strict-origin");
+    let unit = direct_package_milliseconds(rpc_unit(
+        4,
+        "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+    ))
+    .replace("self.x <= 3 ms", "self.x < 3 ms");
+    let items = json!([{"claim": "Reaches"}]);
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": items}),
+    );
+    let source = analyze(&source_path);
+    let source_request: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let package_path = ws.write(
+        "package-strict-origin.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    let package = analyze(&package_path);
+    let item = package.item(0);
+    let source_item = source.item(0);
+    assert_eq!(label(&item), "proved", "{item}");
+    assert_eq!(label(&source_item), "proved", "{source_item}");
+    assert_eq!(item["record"], source_item["record"]);
+    assert_eq!(item["certificate"], source_item["certificate"]);
 }
 
 /// An item carrying a member no route reads (`witness_samples` on a clause)
@@ -664,6 +1121,91 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
     );
 }
 
+/// The T5 world of QSL-3601 (derivation: Linear comment 33f09d4a): `a` is
+/// armed and can go to phase 1 (an undefined reading in a time lock) or to
+/// phase 2 (the claim false, a quiescent idle tail); `z` never moves.
+fn undefined_beside_a_refuted_branch(keys: &[&str]) -> crate::timed_world::World {
+    let body = format!(
+        "{}\
+         function q using v(x: Integer): Integer pure {{ 6 mod x }}\n\
+         pre Send using v on M::Call::send {{ self.phase = 0 and self.inflight }}\n\
+         post SendDone using v on M::Call::send {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre NoReply using v on M::Call::reply {{ self.phase = 0 and self.phase = 1 }}\n\
+         pre NoReset using v on M::Call::reset {{ self.phase = 0 and self.phase = 1 }}\n\
+         pre Timeout using v on M::Call::timeout {{ self.phase = 0 and self.inflight }}\n\
+         post TimeoutDone using v on M::Call::timeout {{ self.phase = 2 }}\n\
+         time invariant Lock when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
+         temporal Safe using tt over (c: M::Call) on origin \
+         {{ always holds(c.phase != 2 and q(c.phase - 1) >= 0) }}\n",
+        crate::timed_world::DENSE,
+    );
+    crate::timed_world::world_armed_with_mode(
+        &crate::timed_world::scoped_document(
+            &["x"],
+            &[
+                ("send", &["phase", "inflight", "late", "x"]),
+                ("reply", &["phase", "inflight", "late"]),
+                ("timeout", &["phase"]),
+                ("reset", &["phase"]),
+            ],
+        ),
+        &format!(
+            "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
+            crate::zone_search::TIMED
+        ),
+        &body,
+        keys,
+        &["a"],
+        filament_semantic_value::checking::CheckMode::Kernel,
+    )
+}
+
+/// FR-126 "TP-4 items" on the digital route (QSL-3601 FND-007): an undefined
+/// position whose state has no time-divergent continuation is pruned, not
+/// the end of its instance, so the refuting cycle on another branch of the
+/// same instance is found, whichever order the instances are decided in.
+#[trace("TC-2290", "FR-243-AC-10")]
+#[test]
+fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
+    for keys in [["a", "z"], ["z", "a"]] {
+        let world = undefined_beside_a_refuted_branch(&keys);
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("timed model");
+        let node = &world.package.graph().temporal_clauses()[0];
+        let letters = system.clause_letters(node).expect("clause letters");
+        let request = DigitalRequest {
+            subject: &timed,
+            clause: node.clause(),
+            letters: &letters,
+            limits: DigitalLimits {
+                max_states: u64::MAX,
+                max_transitions: u64::MAX,
+                max_automaton_states: u64::MAX,
+            },
+        };
+        let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
+            panic!("{keys:?}: the cycle at phase 2 refutes instance a: {outcome:?}");
+        };
+        assert_eq!(
+            counterexample.over_binding.as_ref().map(|b| b.key.as_str()),
+            Some("a"),
+            "{keys:?}"
+        );
+        assert!(
+            matches!(counterexample.kind, CounterexampleKind::Formula),
+            "{keys:?}: {counterexample:?}"
+        );
+        assert!(counterexample.lasso.is_some(), "{keys:?}");
+        assert_eq!(counterexample.prefix.len(), 1, "{keys:?}: Timeout(a)");
+        assert_eq!(
+            counterexample.prefix[0].delay,
+            Some(Rational::from_integer(Integer::from(0_u64))),
+            "{keys:?}"
+        );
+    }
+}
+
 /// QSL-2129: an item naming `options.method` `zones` negotiates to EN-6 and
 /// one naming a value no backend publishes has no candidate.
 #[trace("TC-2290", "FR-243-AC-4")]
@@ -868,7 +1410,7 @@ fn stalling(name: &str, resets: bool) -> Vec<(String, String, String)> {
 }
 
 fn stalling_items(name: &str, resets: bool) -> Vec<Value> {
-    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
+    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
     let (post, writes): (&str, &[&str]) = if resets {
         (
             "post Pinged using v on M::Call::ping { self.x = 0 ms }\n",
@@ -1008,7 +1550,7 @@ fn items_on_both_routes(
     snapshots: &[Vec<u8>],
     subject: Option<Value>,
 ) -> Vec<Value> {
-    use crate::timed_world::{unit_text, DENSE, PACKAGE};
+    use crate::timed_world::{DENSE, PACKAGE, unit_text};
     let temporal: String = claims
         .iter()
         .map(|(claim, formula)| {
@@ -1709,7 +2251,7 @@ fn no_fair_behaviour_comes_before_an_undefined_refutation() {
 /// `model` with `body`, no initial state and a universe snapshot listing no
 /// population: each item's result, diagnostic code and cause.
 fn over_no_universe(name: &str, model: &[u8], body: &str) -> Vec<(String, String, String)> {
-    use crate::timed_world::{unit_text, DENSE, PACKAGE};
+    use crate::timed_world::{DENSE, PACKAGE, unit_text};
     let unit = unit_text(
         PACKAGE,
         crate::zone_search::TIMED,
@@ -1850,10 +2392,12 @@ fn an_undefined_reading_only_at_a_time_lock_is_certified_without_fairness() {
     let world = locked_undefined_world("always eventually holds(mod_defined(c.phase))");
     let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
     assert_edges_cover(&world, &certificate);
-    assert!(certificate
-        .nodes
-        .iter()
-        .any(|node| node.automaton_state == fsl_replay::UNDEFINED_POSITION_STATE));
+    assert!(
+        certificate
+            .nodes
+            .iter()
+            .any(|node| node.automaton_state == fsl_replay::UNDEFINED_POSITION_STATE)
+    );
 }
 
 /// A node past an undefined reading is the checker's own reading: relabelling
@@ -1985,7 +2529,7 @@ fn zones_certify_a_safety_claim_under_a_resetting_deadline() {
 #[trace("FR-240-AC-4")]
 #[test]
 fn digital_invariant_stall_does_not_create_a_divergent_tail() {
-    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
+    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
 
     let unit = unit_text(
         PACKAGE,
@@ -2020,7 +2564,7 @@ fn digital_invariant_stall_does_not_create_a_divergent_tail() {
 #[trace("FR-243-AC-5")]
 #[test]
 fn digital_clocks_prove_a_true_always_inside_eventually() {
-    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
+    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
 
     let body = format!(
         "{DENSE}\
@@ -2059,7 +2603,7 @@ fn digital_clocks_prove_a_true_always_inside_eventually() {
 #[trace("FR-239-AC-10", "FR-243-AC-8")]
 #[test]
 fn an_initial_position_violation_is_refuted_on_both_timed_routes() {
-    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
+    use crate::timed_world::{DENSE, PACKAGE, document, unit_text};
 
     let body = format!(
         "{}\

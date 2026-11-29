@@ -62,7 +62,10 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::NotSimulated;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::source::Span;
-use fsl_replay::NotDigitisable;
+use fsl_replay::{Combined, InstanceFold, InstanceVerdict, NotDigitisable, Step};
+use std::num::NonZeroUsize;
+
+use super::instance_end::{instance_end, End};
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, Lasso, ModelCheckLimit, ModelCheckOutcome, ModelStep,
     NonZeno, ReachedLimit, RunStats, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
@@ -117,6 +120,8 @@ pub enum Strict {
     /// A strict clock constraint of a guard or a time invariant, by its
     /// source span.
     Constraint(Span),
+    /// A strict clock constraint read from a package, by its checked node.
+    PackageConstraint(filament_exact::NodeKey),
     /// A strict (open or half-open) timed interval of the claim, spelled in
     /// the clause's time unit.
     Interval(String),
@@ -222,7 +227,12 @@ fn strict_element(timed: &TimedSystem<'_, '_>, clause: &CheckedTemporalClause) -
         .into_iter()
         .find(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
     if let Some(constraint) = constraint {
-        return Some(Strict::Constraint(constraint.span()));
+        return Some(match constraint.site() {
+            fsl_semantics::check::TimedSite::Source(span) => Strict::Constraint(*span),
+            fsl_semantics::check::TimedSite::PackageOrigin(node) => {
+                Strict::PackageConstraint(node.clone())
+            }
+        });
     }
     clause.formula().nodes().iter().find_map(|node| match node {
         FormulaNode::Unary {
@@ -1175,7 +1185,13 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     /// is classified first, once, by the timed outcome layer: a subject with
     /// no admitted behaviour has no counterexample either, so no claim
     /// product is built over it.
-    #[implements("FR-125-AC-7", "FR-232-AC-3", "FR-240-AC-4", "FR-243-AC-8")]
+    #[implements(
+        "FR-125-AC-7",
+        "FR-232-AC-3",
+        "FR-240-AC-4",
+        "FR-243-AC-8",
+        "FR-243-AC-10"
+    )]
     fn decide(&mut self, automaton: &mut PositionAutomaton) -> Result<ModelCheckOutcome, Halt> {
         let system = self.timed().system();
         let initial_states = self.timed().initial().len();
@@ -1192,35 +1208,27 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         if let Err(vacuity) = start {
             return Ok(self.vacuous(vacuity));
         }
+        let count = NonZeroUsize::new(instances.as_slice().len())
+            .ok_or(DigitalRefusal::Fault("a-digital-run-has-an-instance"))?;
+        let mut fold = InstanceFold::new(count);
         for instance in instances.as_slice() {
-            if let Some(counterexample) = self.initial_bad_prefix(automaton, instance)? {
-                return Ok(self.violated(counterexample));
+            let verdict = match self.decide_instance(instance) {
+                Ok(verdict) => verdict,
+                Err(Halt::Refusal(refusal)) => return Err(refusal.into()),
+                Err(Halt::Outcome(outcome)) => Self::halt_verdict(*outcome),
+            };
+            if fold.push(verdict) == Step::Stop {
+                break;
             }
-            let mut product = Product::default();
-            let built = self.build(&mut product, automaton, false, instance)?;
-            let automaton_states: BTreeSet<usize> = product
-                .vertices
-                .iter()
-                .map(|vertex| vertex.q.index())
-                .collect();
-            self.stats.automaton_states = self
-                .stats
-                .automaton_states
-                .max(u64::try_from(automaton_states.len()).unwrap_or(u64::MAX));
-            if let Some(undefined) = built {
-                let found = self.undefined(&product, undefined)?;
-                return Ok(self.violated(found));
-            }
-            let model = self.fair_model(&product, automaton, false, true)?;
-            if let Some((entry, cycle)) = self.fair_cycle(&product, &model)? {
-                let found = self.lasso(&product, instance, entry, &cycle)?;
-                self.non_zeno = Some(NonZeno::Checked);
-                return Ok(self.violated(found));
-            }
-            let without_divergence = self.fair_model(&product, automaton, false, false)?;
-            if self.fair_cycle(&product, &without_divergence)?.is_some() {
-                self.non_zeno = Some(NonZeno::Assumed);
-            }
+        }
+        let combined = fold
+            .finish()
+            .map_err(|_| DigitalRefusal::Fault("every-instance-was-decided"))?;
+        if let Combined::Refuted { outcome, .. }
+        | Combined::Stopped { outcome, .. }
+        | Combined::NotProved { outcome, .. } = combined
+        {
+            return Ok(outcome.with_stats(self.stats));
         }
         if self.non_zeno.is_none() {
             self.non_zeno = Some(NonZeno::NotRequired);
@@ -1229,6 +1237,72 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             reductions: Vec::new(),
             stats: self.stats,
         })
+    }
+
+    /// One instance's verdict (FR-126 "TP-4 items"): a refutation, a proof,
+    /// a stop that ends only this instance, or a run-level end.
+    #[implements("FR-243-AC-10")]
+    fn decide_instance(
+        &mut self,
+        instance: &ModelInstance,
+    ) -> Result<InstanceVerdict<ModelCheckOutcome>, Halt> {
+        // The claim automaton is this instance's own, so a state limit is
+        // counted over what this instance's walk touches (arch ruling Q6).
+        let mut automaton = position_automaton(
+            self.request.clause,
+            self.request.limits.max_automaton_states,
+        )
+        .map_err(|error| match error {
+            AutomatonError::StateLimit { .. } => DigitalRefusal::Fault("automaton-initial"),
+            _ => DigitalRefusal::UnsupportedForm,
+        })?;
+        let automaton = &mut automaton;
+        if let Some(counterexample) = self.initial_bad_prefix(automaton, instance)? {
+            return Ok(InstanceVerdict::Refuted(self.violated(counterexample)));
+        }
+        let mut product = Product::default();
+        let built = self.build(&mut product, automaton, false, instance)?;
+        let automaton_states: BTreeSet<usize> = product
+            .vertices
+            .iter()
+            .map(|vertex| vertex.q.index())
+            .collect();
+        self.stats.automaton_states = self
+            .stats
+            .automaton_states
+            .max(u64::try_from(automaton_states.len()).unwrap_or(u64::MAX));
+        if let Some(undefined) = built {
+            let found = self.undefined(&product, undefined)?;
+            return Ok(InstanceVerdict::Refuted(self.violated(found)));
+        }
+        let model = self.fair_model(&product, automaton, false, true)?;
+        if let Some((entry, cycle)) = self.fair_cycle(&product, &model)? {
+            let found = self.lasso(&product, instance, entry, &cycle)?;
+            self.non_zeno = Some(NonZeno::Checked);
+            return Ok(InstanceVerdict::Refuted(self.violated(found)));
+        }
+        let without_divergence = self.fair_model(&product, automaton, false, false)?;
+        if self.fair_cycle(&product, &without_divergence)?.is_some() {
+            self.non_zeno = Some(NonZeno::Assumed);
+        }
+        Ok(InstanceVerdict::Proved(ModelCheckOutcome::HoldsReduced {
+            reductions: Vec::new(),
+            stats: self.stats,
+        }))
+    }
+
+    /// The verdict of an instance that ended in a stop: a run-level end
+    /// ends the run, any other stop only the instance (arch rulings Q1-Q3).
+    #[implements("FR-243-AC-10")]
+    fn halt_verdict(outcome: ModelCheckOutcome) -> InstanceVerdict<ModelCheckOutcome> {
+        let end = match &outcome {
+            ModelCheckOutcome::Stopped { cause, limit, .. } => instance_end(cause, limit.as_ref()),
+            _ => End::Instance,
+        };
+        match end {
+            End::Run { cancel } => InstanceVerdict::RunStop { outcome, cancel },
+            End::Instance => InstanceVerdict::NotProved(outcome),
+        }
     }
 
     /// FR-240 and FR-232 "Vacuity", this route's evidence: whether the

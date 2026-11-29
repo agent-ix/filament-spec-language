@@ -218,7 +218,7 @@ pub use probabilistic::{
     CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimMemberPath,
     ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault, Delay,
     DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler,
+    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler,
     ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation,
     QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
     TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
@@ -650,11 +650,11 @@ pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFormulaNode, PackagePropertyRefusal,
 };
 pub use timed_model::{
-    CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard, ClockId, ClockOp,
-    ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
+    invariant_site, CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard, ClockId,
+    ClockOp, ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
     ConstraintTargetNodes, ConvexPart, ElementBinding, GuardNodes, InvariantNodes, PartNodes,
     QuantifiedFamily, ResetNodes, ResetTargetNodes, SlotRef, SlotSelection, StateAlternative,
-    TimeInvariant, TimedClauseNodes, TimedModel, Urgency, Written,
+    TimeInvariant, TimedClauseNodes, TimedModel, TimedSite, Urgency, Written,
 };
 
 /// A checked function.
@@ -5376,6 +5376,7 @@ impl PackageDeclarations {
             signatures: &signatures,
             dispatch_tables: &dispatch_tables,
             models: &models,
+            clock_reading: &self.clock_reading,
             model_objects: &model_objects,
             object_types: &object_types,
             time_sources: &self.time_sources,

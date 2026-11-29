@@ -79,6 +79,22 @@ pub fn build_product_with_work_scope(
     build_retaining_monitor_in_scope(request, work, cancel).map(|(build, _)| build)
 }
 
+/// Build a timed product through the region construction for route comparisons.
+#[cfg(feature = "test-support")]
+pub fn build_product_with_region_route(
+    request: ProductRequest<'_>,
+    cancel: &Cancel,
+) -> Result<ProbBuild, ProductRefusal> {
+    let work = WorkScope::new(request.subject.simulation.meter);
+    match build_configured(request, work, cancel, None, true) {
+        Ok((build, _)) => Ok(build),
+        Err(BudgetedProductError::Product(error)) => Err(error),
+        Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => {
+            Err(fault("legacy-builder-does-not-use-key-admission"))
+        }
+    }
+}
+
 /// Retain the reached semantic owner for certificate key projection. The
 /// monitor cache moves once after exploration, never once per product node.
 pub(crate) fn build_retaining_monitor(
@@ -97,7 +113,7 @@ pub(crate) fn build_retaining_monitor_in_scope(
     work: WorkScope,
     cancel: &Cancel,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    match build_configured(request, work, cancel, None) {
+    match build_configured(request, work, cancel, None, false) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => {
@@ -138,7 +154,7 @@ pub(crate) fn build_retaining_monitor_with_budget_in_scope(
         identity,
         budget: RefCell::new(budget),
     };
-    build_configured(request, work, cancel, Some(&policy))
+    build_configured(request, work, cancel, Some(&policy), false)
 }
 
 /// Exercise the production budgeted builder without changing public requests.
@@ -195,6 +211,7 @@ fn build_configured(
     work: WorkScope,
     cancel: &Cancel,
     key_policy: Option<&KeyPolicy<'_>>,
+    force_region: bool,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
     let ProductRequest {
         subject,
@@ -212,7 +229,7 @@ fn build_configured(
                     ModelKeyError::Unsupported("untimed budgeted probabilistic product").into(),
                 );
             }
-            return super::digital::build(&system, timed, claim, &limits_all, cancel)
+            return super::digital::build(&system, timed, claim, &limits_all, cancel, force_region)
                 .map(|build| (build, None))
                 .map_err(BudgetedProductError::Product);
         }
@@ -247,9 +264,13 @@ fn build_configured(
             let ValueType::Reference(object) = &over.value_type else {
                 return Err(fault("over-is-an-object-type").into());
             };
+            // FR-125-AC-13: the empty claim (no initial state, no instance)
+            // is settled by the caller before this build reads a product,
+            // so only the instances of a non-empty claim are read here.
             system
-                .instances(&over.value_type)
+                .claim_bindings(&over.value_type)
                 .map_err(ProductRefusal::NotSimulated)?
+                .into_instances()
                 .into_iter()
                 .map(|instance| {
                     let reference = system

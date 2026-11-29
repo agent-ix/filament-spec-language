@@ -728,7 +728,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -794,7 +794,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=af3244ec0fc18536bbd18908aa26d7bd2045ccb5#af3244ec0fc18536bbd18908aa26d7bd2045ccb5"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=4b8328fc58bce6b9d0fbaa366e97324aa78b799c#4b8328fc58bce6b9d0fbaa366e97324aa78b799c"
 dependencies = [
  "filament-contract-ir",
  "filament-contract-model",
@@ -822,7 +822,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-ir"
 version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=4a45e6936141e161535a9af6e6d8d2cb51d7d5b9#4a45e6936141e161535a9af6e6d8d2cb51d7d5b9"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=df11db1544dfd5b68e1e19b98b21948f6da63e3d#df11db1544dfd5b68e1e19b98b21948f6da63e3d"
 dependencies = [
  "filament-contract-model",
  "ix-trace-rs",
@@ -834,7 +834,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=4a45e6936141e161535a9af6e6d8d2cb51d7d5b9#4a45e6936141e161535a9af6e6d8d2cb51d7d5b9"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=df11db1544dfd5b68e1e19b98b21948f6da63e3d#df11db1544dfd5b68e1e19b98b21948f6da63e3d"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -973,7 +973,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-specification?rev=d19b3a7e5ee71ed352a8c04137b8e44d3d5fbea6#d19b3a7e5ee71ed352a8c04137b8e44d3d5fbea6"
+source = "git+https://github.com/agent-ix/filament-specification?rev=ff70f0ebfcde6f38731ec0bbda8b2c0f94c530bb#ff70f0ebfcde6f38731ec0bbda8b2c0f94c530bb"
 
 [[package]]
 name = "filament-verification-contracts"
@@ -2662,7 +2662,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2991,7 +2991,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3462,7 +3462,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

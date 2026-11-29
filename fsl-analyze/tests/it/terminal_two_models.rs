@@ -262,6 +262,7 @@ pub(crate) struct Handoff {
     equality: fsl_package::ReadEqualityRows,
     identity_bytes: Vec<u8>,
     equality_bytes: Vec<u8>,
+    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
 }
 
 fn handoff(world: &Two) -> Handoff {
@@ -290,6 +291,7 @@ pub(crate) fn handoff_package(
         admitted,
         identities,
         equality,
+        definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog::default(),
     }
 }
 
@@ -311,6 +313,7 @@ impl Handoff {
             dependencies: &[],
             identities: &self.identity_bytes,
             equality: Some(&self.equality_bytes),
+            definition_catalog: &self.definition_catalog,
         }
     }
 }

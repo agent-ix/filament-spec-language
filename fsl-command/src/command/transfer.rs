@@ -123,7 +123,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         limits.spine,
         integer_division,
         None,
-        |_, checked, _, _, packages, _libraries, _, _, _, _| {
+        |_, checked, _, _, packages, _libraries, _, _, _, _, _| {
             Transfer {
                 member: &member,
                 checked: &checked,
@@ -747,6 +747,7 @@ impl Transfer<'_> {
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
             AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
         })?;
         analyzed
             .0

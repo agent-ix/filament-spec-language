@@ -31,13 +31,15 @@
 //! states through the permutations, as FR-161 lifts EN-1's.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, GuardedStep, ModelSimState,
-    PlaceConstraint, TerminalClass, TimedStop, TimedSystem, TimedVacuity, UndecidedReading,
+    NoClaimInstances, PlaceConstraint, TerminalClass, TimedStop, TimedSystem, TimedVacuity,
+    UndecidedReading,
 };
 use fsl_eval::simulation::{
     NotSimulated, Permutation, RequiresBound, SymmetryGroup, TransitionSystem,
@@ -45,9 +47,9 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::{ReductionKind, Setting};
 use fsl_replay::{
-    AppliedReduction, CounterexampleKind, Lasso, NonZeno, ReductionCause, SymmetryBrokenCause,
-    SymmetryRefusal, TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus,
-    UndefinedSite,
+    AppliedReduction, Combined, CounterexampleKind, InstanceFold, InstanceVerdict, Lasso, NonZeno,
+    ReductionCause, Step, SymmetryBrokenCause, SymmetryRefusal, TemporalCounterexample, TimedPoint,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{
     CheckedTemporalClause, ClockOp, FormulaNodeId, TemporalProfile, TimedPropertyForm,
@@ -62,6 +64,7 @@ use super::concretise::{concretise, Concrete, Target};
 use super::divergence::Escape;
 use super::liveness::Liveness;
 use super::{scale_constants, Bound, Dbm, DbmError};
+use crate::model_check::instance_end::End;
 use crate::model_check::{admit, closure_under_limit, instance_groups, ClosureRefusal};
 use fsl_eval::automaton::{
     position_automaton, AutomatonError, PositionAutomaton, Read, Stamp, WindowClaim, WindowFault,
@@ -766,7 +769,13 @@ impl From<DbmError> for Halt {
 /// [`ZoneCheckRefusal`] when the clause is of no form EN-6 decides, its
 /// automaton does not build, its instances are not finite, an atom gives
 /// no reading, or the engine breaks an invariant.
-#[implements("FR-239-AC-1", "FR-125-AC-7")]
+#[implements(
+    "FR-239-AC-1",
+    "FR-125-AC-7",
+    "FR-239-AC-13",
+    "FR-239-AC-14",
+    "FR-239-AC-15"
+)]
 pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
     cancel: &Cancel,
@@ -839,7 +848,7 @@ pub fn check_timed_model<S: Clone>(
         return Ok(reduced(ZoneReduction::SymmetryBroken { population, cause }));
     }
     // FR-151 "Instances": under symmetry, one run per orbit of the `over`
-    // binding, bound to its least key, under its stabiliser; otherwise one
+    // binding, bound to its first key in canonical instance order, under its stabiliser; otherwise one
     // run over every instance.
     let plans = match request.item {
         ZoneCheckItem::Clause { clause, .. } => {
@@ -878,9 +887,14 @@ pub fn check_timed_model<S: Clone>(
             orbit: Vec::new(),
         }],
     };
-    let mut applied = Vec::new();
+    // FR-239 "Instances and orbits": one verdict for each plan in canonical
+    // order, settled by the one fold of FR-126 "TP-4 items".
+    let Some(count) = NonZeroUsize::new(plans.len()) else {
+        return Err(ZoneCheckRefusal::Fault("zone-plan"));
+    };
+    let mut fold = InstanceFold::new(count);
     let mut total = ZoneStats::default();
-    let mut proved = None;
+    let mut spent = Spent::default();
     for plan in plans {
         let (judged, window, live) = judge_plan(&request, plan.instances)?;
         let automaton_constants = live
@@ -897,6 +911,7 @@ pub fn check_timed_model<S: Clone>(
         run.live = live;
         run.group = plan.group.clone();
         run.reduced = symmetric;
+        run.carry(spent);
         // A TT-1 or TT-2 claim decided on the product, for its fairness,
         // states no premise.
         let liveness_product = matches!(&run.judged, Judged::Liveness(claim)
@@ -906,67 +921,166 @@ pub fn check_timed_model<S: Clone>(
             Err(Halt::Outcome(searched)) => *searched,
             Err(Halt::Refusal(refusal)) => return Err(refusal),
         };
-        match searched {
+        spent = run.spent();
+        let verdict = match searched {
             Searched::Graph { .. } => {
                 return Err(ZoneCheckRefusal::Fault("unexpected-state-graph"));
             }
             Searched::Holds { proof, stats } => {
                 total = total.plus(stats);
-                proved = Some(proof);
+                InstanceVerdict::Proved(PlanEnd::Proof(proof))
             }
             Searched::HoldsReduced { stats } => {
                 total = total.plus(stats);
-                applied.push(AppliedReduction::Symmetry {
+                InstanceVerdict::Proved(PlanEnd::Reduced(AppliedReduction::Symmetry {
                     groups: group.classes.clone(),
                     orbit: plan.orbit,
                     stabiliser: plan.group.classes,
-                });
+                }))
             }
             Searched::Violated {
                 counterexample,
                 stats,
             } => {
+                total = total.plus(stats);
                 let non_zeno = (liveness_product
                     && matches!(&counterexample.kind, CounterexampleKind::Formula)
                     && counterexample.lasso.is_some())
                 .then_some(NonZeno::Checked);
-                return Ok(ZoneCheckOutcome::Violated {
+                InstanceVerdict::Refuted(PlanEnd::Violated {
                     counterexample,
                     non_zeno,
-                    stats: total.plus(stats),
-                });
+                })
             }
             Searched::Undecided { cause, stats } => {
+                total = total.plus(stats);
                 let non_zeno = (liveness_product
                     && matches!(&cause, ZoneUndecided::NoAdmittedBehaviour))
                 .then_some(NonZeno::Refuted);
-                return Ok(ZoneCheckOutcome::Undecided {
-                    cause,
-                    non_zeno,
-                    stats: total.plus(stats),
-                });
+                InstanceVerdict::NotProved(PlanEnd::Undecided { cause, non_zeno })
             }
             Searched::Stopped { cause, stats } => {
-                return Ok(ZoneCheckOutcome::Stopped {
-                    cause,
-                    stats: total.plus(stats),
-                });
+                total = total.plus(stats);
+                match zone_end(&cause) {
+                    End::Run { cancel } => InstanceVerdict::RunStop {
+                        outcome: PlanEnd::Stopped(cause),
+                        cancel,
+                    },
+                    End::Instance => InstanceVerdict::NotProved(PlanEnd::Stopped(cause)),
+                }
             }
+        };
+        if fold.push(verdict) == Step::Stop {
+            break;
         }
     }
-    Ok(match proved {
-        Some(proof) if !symmetric => ZoneCheckOutcome::Holds {
-            certificate: Box::new(proof.proving(request.obligation)),
-            stats: total,
+    let combined = fold
+        .finish()
+        .map_err(|_| ZoneCheckRefusal::Fault("instance-fold"))?;
+    settle_plans(combined, total, request.obligation, symmetric)
+}
+
+/// What an item's searches have charged against `max_symbolic_states`,
+/// `max_symbolic_transitions` and `max_zone_bytes`, which are one budget for
+/// the whole run (FR-239 "Instances and orbits").
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Spent {
+    states: u64,
+    edges: u64,
+    bytes: u64,
+}
+
+/// One plan's end, before the item's outcome is settled over every plan.
+enum PlanEnd {
+    /// The plan holds, with the certificate of its run.
+    Proof(Box<Proof>),
+    /// The plan holds in a symmetry-reduced graph.
+    Reduced(AppliedReduction),
+    Violated {
+        counterexample: Box<TemporalCounterexample>,
+        non_zeno: Option<NonZeno>,
+    },
+    Undecided {
+        cause: ZoneUndecided,
+        non_zeno: Option<NonZeno>,
+    },
+    Stopped(ZoneStop),
+}
+
+/// FR-239 "Instances and orbits": which stop ends the run and which only its
+/// orbit. `max_clocks` is a property of the subject, the same for every
+/// orbit; `max_automaton_states` counts one orbit's automaton.
+#[implements("FR-239-AC-14")]
+fn zone_end(cause: &ZoneStop) -> End {
+    match cause {
+        ZoneStop::Cancelled => End::Run { cancel: true },
+        ZoneStop::LimitReached(
+            ZoneCheckLimit::MaxSymbolicStates(_)
+            | ZoneCheckLimit::MaxSymbolicTransitions(_)
+            | ZoneCheckLimit::MaxZoneBytes(_)
+            | ZoneCheckLimit::MaxClocks(_),
+        ) => End::Run { cancel: false },
+        ZoneStop::LimitReached(ZoneCheckLimit::MaxAutomatonStates(_)) => End::Instance,
+    }
+}
+
+/// The item's outcome over its plans' ends, with the run's counts.
+#[implements("FR-239-AC-13")]
+fn settle_plans<S>(
+    combined: Combined<PlanEnd>,
+    stats: ZoneStats,
+    obligation: ItemObligation<S>,
+    symmetric: bool,
+) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
+    match combined {
+        Combined::Refuted { outcome, .. }
+        | Combined::Stopped { outcome, .. }
+        | Combined::NotProved { outcome, .. } => match outcome {
+            PlanEnd::Violated {
+                counterexample,
+                non_zeno,
+            } => Ok(ZoneCheckOutcome::Violated {
+                counterexample,
+                non_zeno,
+                stats,
+            }),
+            PlanEnd::Undecided { cause, non_zeno } => Ok(ZoneCheckOutcome::Undecided {
+                cause,
+                non_zeno,
+                stats,
+            }),
+            PlanEnd::Stopped(cause) => Ok(ZoneCheckOutcome::Stopped { cause, stats }),
+            PlanEnd::Proof(_) | PlanEnd::Reduced(_) => {
+                Err(ZoneCheckRefusal::Fault("instance-fold"))
+            }
         },
-        // Unreachable by design: a run under a selected symmetry sets
-        // `reduced`, whose proof is always `HoldsReduced`.
-        Some(_) => return Err(ZoneCheckRefusal::Fault("reduced-certificate")),
-        None => ZoneCheckOutcome::HoldsReduced {
-            reductions: applied,
-            stats: total,
-        },
-    })
+        Combined::Proved { proofs } => {
+            let mut proof = None;
+            let mut applied = Vec::new();
+            for end in proofs {
+                match end {
+                    PlanEnd::Proof(own) => proof = Some(own),
+                    PlanEnd::Reduced(reduction) => applied.push(reduction),
+                    PlanEnd::Violated { .. } | PlanEnd::Undecided { .. } | PlanEnd::Stopped(_) => {
+                        return Err(ZoneCheckRefusal::Fault("instance-fold"));
+                    }
+                }
+            }
+            Ok(match proof {
+                Some(proof) if !symmetric => ZoneCheckOutcome::Holds {
+                    certificate: Box::new(proof.proving(obligation)),
+                    stats,
+                },
+                // Unreachable by design: a run under a selected symmetry sets
+                // `reduced`, whose proof is always `HoldsReduced`.
+                Some(_) => return Err(ZoneCheckRefusal::Fault("reduced-certificate")),
+                None => ZoneCheckOutcome::HoldsReduced {
+                    reductions: applied,
+                    stats,
+                },
+            })
+        }
+    }
 }
 
 /// Whether `request`'s item admits no symmetry: the time-lock-freedom item,
@@ -986,14 +1100,16 @@ fn reads_unreduced_graph<S>(
             } else if fsl_eval::automaton::invariant_atom(clause).is_some() {
                 false
             } else {
-                let instances = request
-                    .subject
-                    .system()
-                    .instances(&clause.over().1)
-                    .map_err(not_simulated)?;
+                // One derivation of the instances (FR-125); none to read
+                // is an item `check_timed_model` settles undecided.
+                let instances = match request.subject.system().claim_instances(&clause.over().1) {
+                    Ok(instances) => instances.as_slice().len(),
+                    Err(NoClaimInstances::NotSimulated(error)) => return Err(not_simulated(error)),
+                    Err(NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance) => 0,
+                };
                 flat_window(
                     clause,
-                    instances.len(),
+                    instances,
                     request.subject.tick_period().cloned(),
                     request.limits.max_automaton_states,
                 )?
@@ -1228,6 +1344,9 @@ pub(super) struct Run<'r, 's, 'a> {
     /// The bytes of every zone stored, by the search and by its divergence
     /// checks.
     zone_bytes: u64,
+    /// What the item's earlier searches charged against the budgets this one
+    /// shares with them (FR-239 "Instances and orbits").
+    carried: Spent,
     /// The symbolic states and transitions the divergence checks stored,
     /// charged with the search's own against the same budgets.
     escape_states: u64,
@@ -1236,8 +1355,11 @@ pub(super) struct Run<'r, 's, 'a> {
     steps: BTreeMap<Vec<u8>, fsl_eval::simulation::model::GuardedSteps>,
     /// Undefined timed guards retained by state-graph exploration.
     undefined: Vec<(Vec<u8>, UndecidedReading)>,
-    /// The first instance an admitted behaviour read short of data for.
-    insufficient: Option<ModelInstance>,
+    /// The first cause, in breadth-first order, for which a node stayed
+    /// unexpanded and the search went on (FR-239 "Undecided nodes in one
+    /// search"): an expansion or reading with no value, or the first
+    /// instance an admitted behaviour read short of data for.
+    first_undecided: Option<ZoneUndecided>,
     /// The group the run's states are canonicalised under (FSpec FR-430).
     pub(super) group: SymmetryGroup,
     /// Whether the request selected symmetry, so a proof is `Reduced`.
@@ -1295,11 +1417,12 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             out: Vec::new(),
             passed: BTreeMap::new(),
             zone_bytes: 0,
+            carried: Spent::default(),
             escape_states: 0,
             escape_edges: 0,
             steps: BTreeMap::new(),
             undefined: Vec::new(),
-            insufficient: None,
+            first_undecided: None,
             group: SymmetryGroup::default(),
             reduced: false,
         }
@@ -1652,7 +1775,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             } else if let Some(node) = self.insert(discrete, q, zone, Some(index), None)? {
                 roots.push(node);
                 queue.push_back(node);
-                delayed_deadlock |= self.judge(node)?;
+                delayed_deadlock |= self.judged(node)?;
             }
         }
         if roots.is_empty() {
@@ -1660,9 +1783,13 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
         while let Some(node) = queue.pop_front() {
             self.poll()?;
-            for created in self.expand(node)? {
-                queue.push_back(created);
-                delayed_deadlock |= self.judge(created)?;
+            let mut created = Vec::new();
+            if let Err(halt) = self.expand(node, &mut created) {
+                self.keep_undecided(halt)?;
+            }
+            for new in created {
+                queue.push_back(new);
+                delayed_deadlock |= self.judged(new)?;
             }
         }
         if matches!(self.judged, Judged::StateGraph) {
@@ -1685,7 +1812,19 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         // behaviour, this route's evidence for the timed outcome layer.
         let admitted = admitted_start(roots.len(), || {
             for &root in &roots {
-                let escape = self.node_escape(root)?;
+                let escape = match self.node_escape(root) {
+                    Ok(escape) => escape,
+                    Err(halt) => {
+                        // The check meets a node the search left unexpanded:
+                        // the item is undecided by the first cause.
+                        self.keep_undecided(halt)?;
+                        let cause = self
+                            .first_undecided
+                            .take()
+                            .ok_or(ZoneCheckRefusal::Fault("undecided-cause"))?;
+                        return Err(self.undecided(cause));
+                    }
+                };
                 if escape.diverges {
                     return Ok(Some((root, escape.witness)));
                 }
@@ -1700,11 +1839,12 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             Ok(_) if delayed_deadlock => Err(self.undecided(ZoneUndecided::DeadlockAfterDelay)),
             // ADR-024 WA-4: an admitted behaviour read a window short of
             // data, which the evaluator reports `InsufficientData`.
-            Ok(_) if self.insufficient.is_some() => {
-                let instance = self.insufficient.take();
-                Err(self.undecided(ZoneUndecided::InsufficientData(
-                    instance.ok_or(ZoneCheckRefusal::Fault("insufficient-instance"))?,
-                )))
+            Ok(_) if self.first_undecided.is_some() => {
+                let cause = self
+                    .first_undecided
+                    .take()
+                    .ok_or(ZoneCheckRefusal::Fault("undecided-cause"))?;
+                Err(self.undecided(cause))
             }
             // FR-160: a symmetry-reduced graph has no certificate.
             Ok(_) if self.reduced && !matches!(self.judged, Judged::Liveness(_)) => {
@@ -1877,8 +2017,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
 
     /// Charge one stored symbolic state of `bytes` zone bytes against
     /// `max_symbolic_states` and `max_zone_bytes`.
+    #[implements("FR-239-AC-14")]
     pub(super) fn charge_vertex(&mut self, bytes: u64) -> Result<(), Halt> {
-        let states = widen(self.nodes.len()).saturating_add(self.escape_states);
+        let states = widen(self.nodes.len())
+            .saturating_add(self.escape_states)
+            .saturating_add(self.carried.states);
         if states >= self.limits.max_symbolic_states {
             return Err(
                 self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicStates(
@@ -1890,8 +2033,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     }
 
     /// Charge `bytes` of stored zones against `max_zone_bytes`.
+    #[implements("FR-239-AC-14")]
     pub(super) fn charge_bytes(&mut self, bytes: u64) -> Result<(), Halt> {
-        if self.zone_bytes.saturating_add(bytes) > self.limits.max_zone_bytes {
+        let held = self.zone_bytes.saturating_add(self.carried.bytes);
+        if held.saturating_add(bytes) > self.limits.max_zone_bytes {
             return Err(
                 self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(
                     self.limits.max_zone_bytes,
@@ -1904,8 +2049,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
 
     /// Charge one symbolic transition against `max_symbolic_transitions`,
     /// the search's and every divergence check's together.
+    #[implements("FR-239-AC-14")]
     pub(super) fn charge_edge(&mut self) -> Result<(), Halt> {
-        let edges = widen(self.edges.len()).saturating_add(self.escape_edges);
+        let edges = widen(self.edges.len())
+            .saturating_add(self.escape_edges)
+            .saturating_add(self.carried.edges);
         if edges >= self.limits.max_symbolic_transitions {
             return Err(self.stop(ZoneStop::LimitReached(
                 ZoneCheckLimit::MaxSymbolicTransitions(self.limits.max_symbolic_transitions),
@@ -1917,8 +2065,30 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// The symbolic transitions `max_symbolic_transitions` leaves, which
     /// FR-241's loop elimination may keep as constraints at once.
     pub(super) fn transitions_left(&self) -> u64 {
-        let used = widen(self.edges.len()).saturating_add(self.escape_edges);
+        let used = widen(self.edges.len())
+            .saturating_add(self.escape_edges)
+            .saturating_add(self.carried.edges);
         self.limits.max_symbolic_transitions.saturating_sub(used)
+    }
+
+    /// Charge against the shared budgets what the item's earlier searches
+    /// charged.
+    pub(super) fn carry(&mut self, spent: Spent) {
+        self.carried = spent;
+    }
+
+    /// What the item has charged against the shared budgets, this search's
+    /// and the earlier ones' together.
+    pub(super) fn spent(&self) -> Spent {
+        Spent {
+            states: widen(self.nodes.len())
+                .saturating_add(self.escape_states)
+                .saturating_add(self.carried.states),
+            edges: widen(self.edges.len())
+                .saturating_add(self.escape_edges)
+                .saturating_add(self.carried.edges),
+            bytes: self.zone_bytes.saturating_add(self.carried.bytes),
+        }
     }
 
     /// Count a state a divergence check stored, once charged.
@@ -1961,7 +2131,15 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             Some(finding) => Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
                 TimedStop::Undefined(Box::new(finding)),
             ))),
-            None => Ok(expanded.steps),
+            // A refused contract conjunction leaves the successor relation
+            // not exactly known (ADR-018 V-6): the node is undecided on
+            // every route, and nothing is settled from its steps.
+            None => match expanded.refused {
+                Some(finding) => Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
+                    TimedStop::Undefined(Box::new(finding)),
+                ))),
+                None => Ok(expanded.steps),
+            },
         }
     }
 
@@ -2002,7 +2180,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         if let Some(steps) = self.steps.get(&key) {
             return Ok(steps.clone());
         }
-        let mut steps = self.timed(self.timed.guarded_expansion(state))?;
+        let steps = self.timed(self.timed.guarded_expansion(state))?;
+        #[cfg(test)]
+        let steps = crate::model_check::scripted::apply_guarded(state, steps);
+        let mut steps = steps;
         if matches!(self.judged, Judged::StateGraph) {
             // The state-graph route retains the undefined guard and
             // explores no step past it.
@@ -2013,6 +2194,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                         steps = fsl_eval::simulation::model::GuardedSteps {
                             steps: Vec::new(),
                             undefined: None,
+                            refused: None,
                         };
                     }
                     stop => return self.timed(Err(stop)),
@@ -2032,17 +2214,17 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             .map_err(|_| ZoneCheckRefusal::Fault("state-key").into())
     }
 
-    /// Expand `node` once: the nodes it creates, in canonical order.
-    fn expand(&mut self, node: usize) -> Result<Vec<usize>, Halt> {
+    /// Expand `node` once, pushing the nodes it creates onto `created` in
+    /// canonical order: those pushed before a halt are kept.
+    fn expand(&mut self, node: usize, created: &mut Vec<usize>) -> Result<(), Halt> {
         if self.expanded[node] {
-            return Ok(Vec::new());
+            return Ok(());
         }
         self.expanded[node] = true;
         let state = self.nodes[node].state.clone();
         let zone = self.nodes[node].zone.clone();
         let q = self.nodes[node].q;
         let scale = self.scale.clone();
-        let mut created = Vec::new();
         // With no automaton, and once a TT-2 automaton state has decided
         // every obligation, past the formula's horizon (FR-242, ADR-026
         // EZ-9), a step reads no position: the automaton state stays, no
@@ -2068,7 +2250,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                     created.push(new);
                 }
             }
-            return Ok(created);
+            return Ok(());
         }
         let Some(window) = self.window.as_ref() else {
             return Err(ZoneCheckRefusal::Fault("window").into());
@@ -2150,7 +2332,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 }
             }
         }
-        Ok(created)
+        Ok(())
     }
 
     /// The automaton state a position reads from `q`.
@@ -2214,6 +2396,45 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         }
     }
 
+    /// [`Self::judge`], where a node that ends undecided stays unexpanded and
+    /// the search goes on (FR-239 "Undecided nodes in one search").
+    #[implements("FR-239-AC-15")]
+    fn judged(&mut self, node: usize) -> Result<bool, Halt> {
+        match self.judge(node) {
+            Ok(delayed) => Ok(delayed),
+            Err(halt) => {
+                self.keep_undecided(halt)?;
+                self.expanded[node] = true;
+                Ok(false)
+            }
+        }
+    }
+
+    /// Keep the first cause of an undecided node of a search that judges
+    /// each node alone, and let the search go on. Any other halt, and every
+    /// halt of a search that reads its whole graph, ends the search.
+    #[implements("FR-239-AC-15")]
+    fn keep_undecided(&mut self, halt: Halt) -> Result<(), Halt> {
+        if !matches!(self.judged, Judged::Claim(_) | Judged::DeadlockFreedom) {
+            return Err(halt);
+        }
+        match halt {
+            Halt::Outcome(searched) => match *searched {
+                Searched::Undecided {
+                    cause:
+                        cause @ (ZoneUndecided::UndecidedSuccessor(_)
+                        | ZoneUndecided::InsufficientData(_)),
+                    ..
+                } => {
+                    self.first_undecided.get_or_insert(cause);
+                    Ok(())
+                }
+                other => Err(Halt::Outcome(Box::new(other))),
+            },
+            refusal @ Halt::Refusal(_) => Err(refusal),
+        }
+    }
+
     /// Judge a new node: end the run on an admitted violation, mark a locked
     /// one. `true` when the node is a deadlock reached only after a delay.
     fn judge(&mut self, node: usize) -> Result<bool, Halt> {
@@ -2260,13 +2481,13 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             self.nodes[node].locked = true;
             return Ok(());
         };
-        if self.insufficient.is_none() {
+        if self.first_undecided.is_none() {
             let instance = self
                 .claim()
                 .and_then(|claim| claim.instances.get(at))
                 .cloned()
                 .ok_or(ZoneCheckRefusal::Fault("window-instance"))?;
-            self.insufficient = Some(instance);
+            self.first_undecided = Some(ZoneUndecided::InsufficientData(instance));
         }
         Ok(())
     }
@@ -3239,5 +3460,35 @@ fn flat_window(
         Ok(claim) => Ok(Some(claim)),
         Err(WindowRefusal::NestedWindow) => Ok(None),
         Err(refusal) => Err(refusal.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    /// FR-239-AC-14: the run-level ends are the symbolic-state,
+    /// symbolic-transition and zone-byte budgets, `max_clocks` and
+    /// cancellation; `max_automaton_states` ends its orbit only.
+    #[trace("FR-239-AC-13", "FR-239-AC-14")]
+    #[test]
+    fn only_the_shared_budgets_the_clock_bound_and_cancellation_end_the_run() {
+        for run in [
+            ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicStates(1)),
+            ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicTransitions(1)),
+            ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(1)),
+            ZoneStop::LimitReached(ZoneCheckLimit::MaxClocks(1)),
+        ] {
+            assert_eq!(zone_end(&run), End::Run { cancel: false }, "{run:?}");
+        }
+        assert_eq!(zone_end(&ZoneStop::Cancelled), End::Run { cancel: true });
+        assert_eq!(
+            zone_end(&ZoneStop::LimitReached(ZoneCheckLimit::MaxAutomatonStates(
+                1
+            ))),
+            End::Instance
+        );
     }
 }

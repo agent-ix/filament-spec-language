@@ -798,6 +798,7 @@ fn replay_both(
             dependencies: &[],
             identities: &identities,
             equality: Some(&equality),
+            definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         },
         &trace,
         &envelope,

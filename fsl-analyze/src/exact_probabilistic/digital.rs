@@ -24,16 +24,16 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::probabilistic::TimedOperatorState;
-use fsl_eval::simulation::model::{
-    same_rewards, Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, NotMarkov,
-    PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
-    UndecidedSuccessor, LOCKED_RUN_TERMINAL,
-};
 use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::model::{
+    Action, ClockValuation, GuardedStep, LOCKED_RUN_TERMINAL, ModelSimState, ModelSystem,
+    NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedStop, TimedSystem,
+    UndecidedSuccessor, same_rewards,
+};
 use fsl_replay::{
-    digital_probability_product_key, ClaimClock, ClockPlace, Corner, DigitalClockKey,
-    DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail, ModelCheckLimit,
-    ProbabilityProductKey, RegionClock, RegionKey,
+    ClaimClock, ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey,
+    DigitalProductKeyInput, DigitalTail, ModelCheckLimit, ProbabilityProductKey, RegionClock,
+    RegionKey, digital_probability_product_key,
 };
 use fsl_semantics::check::{
     BinaryTemporal, BoundedMeasure, CheckedInterval, CheckedPredicate, CheckedProbabilisticClaim,
@@ -44,10 +44,10 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive, Zero};
-use serde_json::{json, Value as JsonValue};
+use serde_json::{Value as JsonValue, json};
 
 use super::region::Region;
-use super::unbounded::{maximal_end_components_from, same_action, Choice, Graph};
+use super::unbounded::{Choice, Graph, maximal_end_components_from, same_action};
 use super::{
     DeadlineKind, DeadlinePhase, ExactProbLimits, FreeDelayRow, MeasurePhase, MonitorState,
     MonitorVerdict, PathStep, Pending, ProbBuild, ProbEdge, ProbKey, ProbProduct, ProbStateId,
@@ -65,29 +65,27 @@ pub(crate) const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 /// cancellation.
 #[implements("FR-204-AC-1")]
 #[implements("FR-125-AC-9")]
+#[implements("FR-940-AC-39")]
 pub(super) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    force_region: bool,
 ) -> Result<ProbBuild, ProductRefusal> {
-    let package = system
-        .source_package()
-        .ok_or_else(|| fault("the-product-reads-source-forms"))?;
+    let probabilistic = system.input().probabilistic;
     let workload = match &claim.scheduler {
         ProbScheduler::Workload(name) => Some(
-            package
-                .graph()
-                .probabilistic_model()
+            probabilistic
                 .workload(name)
                 .ok_or_else(|| fault("claim-workload-is-declared"))?,
         ),
         ProbScheduler::Every => None,
     };
     let form = Form::of(claim)?;
-    admit(system, package, claim)?;
-    let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form)?;
+    admit(system, claim)?;
+    let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form, force_region)?;
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
@@ -101,9 +99,13 @@ pub(super) fn build<'s, 'a>(
             let ValueType::Reference(object) = &over.value_type else {
                 return Err(fault("over-is-an-object-type"));
             };
+            // FR-125-AC-13: the empty claim (no initial state, no instance)
+            // is settled by the caller before this build reads a product,
+            // so only the instances of a non-empty claim are read here.
             system
-                .instances(&over.value_type)
+                .claim_bindings(&over.value_type)
                 .map_err(ProductRefusal::NotSimulated)?
+                .into_instances()
                 .into_iter()
                 .map(|instance| {
                     let reference = system
@@ -225,6 +227,7 @@ enum Form<'c> {
 
 impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
+    #[implements("FR-498-AC-3")]
     fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
         let shape = || ProductRefusal::TimedFormShape {
             span: claim.span,
@@ -281,8 +284,10 @@ impl<'c> Form<'c> {
                             Some(FormulaNode::Holds { .. }) => (
                                 kind,
                                 interval,
-                                vec![holds(*operand)
-                                    .ok_or_else(|| shape_at(&[root_at, operand.index()]))?],
+                                vec![
+                                    holds(*operand)
+                                        .ok_or_else(|| shape_at(&[root_at, operand.index()]))?,
+                                ],
                             ),
                             Some(FormulaNode::Unary {
                                 operator: inner_operator,
@@ -299,13 +304,16 @@ impl<'c> Form<'c> {
                                 let Some(inner_upper) = inner.upper() else {
                                     return Err(shape_at(&[root_at, operand.index()]));
                                 };
-                                if inner.lower() != inner_upper
-                                    || !interval.lower_closed()
+                                if !interval.lower_closed()
                                     || !interval.upper_closed()
+                                {
+                                    return Err(shape_at(&[root_at]));
+                                }
+                                if inner.lower() != inner_upper
                                     || !inner.lower_closed()
                                     || !inner.upper_closed()
                                 {
-                                    return Err(shape_at(&[root_at]));
+                                    return Err(shape_at(&[root_at, operand.index()]));
                                 }
                                 return Ok(Self::NestedDeadline(Box::new(NestedDeadline {
                                     outer_kind: kind,
@@ -432,12 +440,12 @@ pub(crate) fn model_constraints<'m>(
 }
 
 /// FR-204 "Admission": the delay distributions and the form shape.
+#[implements("FR-940-AC-39")]
 fn admit(
     system: &ModelSystem<'_>,
-    package: &fsl_package::CheckedPackage,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<(), ProductRefusal> {
-    let delays = package.graph().probabilistic_model().delays();
+    let delays = system.input().probabilistic.delays();
     for delay in delays
         .iter()
         .filter(|delay| delay.operation().model() == claim.subject.alias.as_str())
@@ -554,6 +562,7 @@ fn scale_of(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     form: &Form<'_>,
+    force_region: bool,
 ) -> Result<(u64, u64), ProductRefusal> {
     let mut denominators: Vec<BigInt> = Vec::new();
     let mut note = |value: &Rational| denominators.push(value.denominator().as_big().clone());
@@ -599,7 +608,7 @@ fn scale_of(
         .to_u64()
         .filter(|scale| *scale > 0)
         .ok_or_else(|| fault("digital-scale-fits-u64"))?;
-    if region_route(timed, claim) {
+    if force_region || region_route(timed, claim) {
         // For n model clocks plus the optional deadline clock, the standard
         // region partition has at most n+1 distinct fractional ranks. This
         // refinement gives each rank a representative on the integer grid,
@@ -659,7 +668,7 @@ pub(super) fn certificate_scale(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
-    let (base, subdivisions) = scale_of(system, timed, claim, &form)?;
+    let (base, subdivisions) = scale_of(system, timed, claim, &form, false)?;
     // A plain deadline form states the plain LCD (FR-920 "Keys"); the grid the
     // walk of the other forms refines is the producer's own representative.
     if plain_form(&form) {
@@ -720,6 +729,19 @@ enum Tail {
     IdleEntry,
 }
 
+/// Whether `monitor` has decided its claim, so that its state is terminal.
+fn monitor_decided(monitor: Option<&MonitorState>) -> bool {
+    match monitor {
+        Some(MonitorState::Deadline { phase, .. }) => *phase != DeadlinePhase::Pending,
+        Some(MonitorState::TimedFormula { root, .. }) => root.phase != DeadlinePhase::Pending,
+        Some(MonitorState::Measure { phase, .. }) => matches!(
+            phase,
+            MeasurePhase::Complete | MeasurePhase::Censored | MeasurePhase::Unactivated
+        ),
+        _ => false,
+    }
+}
+
 /// A digital timed state.
 #[derive(Clone)]
 struct DState {
@@ -727,6 +749,10 @@ struct DState {
     clocks: Vec<u64>,
     deadline: Option<u64>,
     tail: Tail,
+    /// At a tie decision state (FR-204 "Ties under every scheduler"), the
+    /// tied identities not yet applied that are still enabled; empty
+    /// elsewhere.
+    tied: Vec<ScheduledIdentity>,
 }
 
 /// What a discrete model state offers, computed once per state.
@@ -1246,6 +1272,29 @@ impl<'c> Builder<'_, '_, 'c> {
         })
     }
 
+    /// FR-920's `pending` member of a tie decision state,
+    /// `["tied",remaining]`: each identity of `tied` as FR-196's `schedule`,
+    /// in FR-187's canonical order; `None` for any other state.
+    fn tied_pending(&self, tied: &[ScheduledIdentity]) -> Step<Option<JsonValue>> {
+        if tied.is_empty() {
+            return Ok(None);
+        }
+        let mut ordered = Vec::with_capacity(tied.len());
+        for identity in tied {
+            let schedule = self
+                .system
+                .schedule_value(identity)
+                .map_err(|_| fault("tied-schedule-encodes"))?;
+            ordered.push((self.schedule_key(identity)?, schedule));
+        }
+        ordered.sort_by(|left, right| left.0.cmp(&right.0));
+        if ordered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(fault("tied-identities-are-distinct").into());
+        }
+        let remaining: Vec<JsonValue> = ordered.into_iter().map(|(_, schedule)| schedule).collect();
+        Ok(Some(json!(["tied", remaining])))
+    }
+
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
     fn certificate_key(
         &self,
@@ -1376,6 +1425,9 @@ impl<'c> Builder<'_, '_, 'c> {
             Tail::IdleDelayed => DigitalTail::IdleDelayed,
             Tail::IdleEntry => DigitalTail::IdleEntry,
         };
+        if self.subdivisions != 1 && !state.tied.is_empty() {
+            return Err(fault("a-region-key-has-no-tie-decision-state").into());
+        }
         let key = if self.subdivisions == 1 {
             digital_probability_product_key(DigitalProductKeyInput {
                 binding,
@@ -1394,7 +1446,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 tail,
                 monitor,
                 accumulator: None,
-                pending: None,
+                pending: self.tied_pending(&state.tied)?,
                 elapsed: measure,
             })
         } else {
@@ -1751,6 +1803,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 clocks: self.digital(initial.clocks())?,
                 deadline,
                 tail: Tail::Running,
+                tied: Vec::new(),
             };
             for binding in 0..self.bindings.len() {
                 let truths = match self.truths(&state.model, binding)? {
@@ -1968,6 +2021,10 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let source = self.nodes[at].key.monitor;
         let monitor = self.control_after(source, &mut reached, &letters)?;
+        if monitor_decided(monitor.as_ref()) {
+            // A decided state is terminal: no pick remains to be made there.
+            reached.tied.clear();
+        }
         let key = self.key_of(&reached, binding, monitor, None)?;
         if !reuse(&key) {
             self.admit_edge(planned.len())?;
@@ -2084,6 +2141,7 @@ impl<'c> Builder<'_, '_, 'c> {
             clocks: delayed.0,
             deadline: delayed.1,
             tail,
+            tied: Vec::new(),
         };
         let taken = TraceStep {
             action: None,
@@ -2484,7 +2542,11 @@ impl<'c> Builder<'_, '_, 'c> {
     ) -> Step<Vec<Planned>> {
         let mut planned = Vec::new();
         let enabled = self.enabled(local, &state.model, &state.clocks)?;
-        self.every_discrete_moves(at, state, local, &enabled, &mut planned)?;
+        if state.tied.is_empty() {
+            self.every_discrete_moves(at, state, local, &enabled, &mut planned)?;
+        } else {
+            self.tie_picks(at, state, &enabled, &mut planned)?;
+        }
         if planned.is_empty() {
             self.time_locked.push(at);
         }
@@ -2492,11 +2554,46 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(planned)
     }
 
+    /// The scheduler's picks at the tie decision state `state` (FR-204 "Ties
+    /// under every scheduler"): each tied identity still enabled is one
+    /// choice, applied alone with each of its draws and rewards at the same
+    /// instant; [`Self::identity_edges`] keeps the tied identities not yet
+    /// applied that are still enabled at the state each draw reaches.
+    #[implements("FR-204-AC-35")]
+    fn tie_picks(
+        &mut self,
+        at: usize,
+        state: &DState,
+        enabled: &[Enabled<'_>],
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        let start = DState {
+            tied: Vec::new(),
+            ..state.clone()
+        };
+        for identity in &state.tied {
+            let Some(action) = enabled
+                .iter()
+                .find(|candidate| candidate.identity == *identity)
+            else {
+                continue;
+            };
+            let rest: Vec<ScheduledIdentity> = state
+                .tied
+                .iter()
+                .filter(|other| *other != identity)
+                .cloned()
+                .collect();
+            self.picked_edges(at, &start, action, &rest, planned)?;
+        }
+        Ok(())
+    }
+
     /// Under every scheduler, given delays are drawn independently and the
     /// scheduler chooses among identities tied at the least sampled delay.
     /// Free-delay identities remain ordinary scheduler choices and are
     /// handled by the running clock moves until a discrete race is admitted.
-    #[implements("FR-204-AC-21")]
+    #[implements("FR-204-AC-21", "FR-204-AC-29")]
     fn every_discrete_moves(
         &mut self,
         at: usize,
@@ -2629,24 +2726,47 @@ impl<'c> Builder<'_, '_, 'c> {
                 });
                 continue;
             }
-            for first in 0..tied.len() {
-                let chosen = tied[first].clone();
-                let mut order = Vec::with_capacity(tied.len());
-                order.push(chosen.clone());
-                order.extend(
-                    tied.iter()
-                        .enumerate()
-                        .filter(|(position, _)| *position != first)
-                        .map(|(_, identity)| identity.clone()),
-                );
+            // A draw with one winner is an edge of the race's one choice
+            // (FR-204 "The every-scheduler race"); only a tie gives the
+            // scheduler a pick.
+            if let [winner] = tied.as_slice() {
+                let winner = winner.clone();
                 self.chain_edges(
                     at,
                     &start,
-                    &order,
-                    (probability.clone(), least == 0, least, &chosen),
+                    std::slice::from_ref(&winner),
+                    (probability.clone(), least == 0, least, &representative),
                     Edges { planned, scope: 0 },
                 )?;
+                continue;
             }
+            // A tie: the delay is taken once, to the tie decision state where
+            // the scheduler picks the tied identities one at a time (FR-204
+            // "Ties under every scheduler"). The region product has no such
+            // state yet.
+            if self.subdivisions != 1 {
+                return Err(ProductRefusal::RegionTie {
+                    state: Box::new(self.nodes[at].key.clone()),
+                }
+                .into());
+            }
+            let decision = DState {
+                tied: tied.clone(),
+                ..start.clone()
+            };
+            let target = self.arrive(at, decision, &[], Some(&delayed), planned, |_| false)?;
+            super::observe_edge_construction();
+            planned.push(Planned {
+                choice: ProductAction::Identity(representative.clone()),
+                action: None,
+                draw: None,
+                target,
+                probability,
+                rewards: self.system.zero_rewards(),
+                elapsed_ticks: least,
+                step: Some(delayed),
+                zero_delay: least == 0,
+            });
         }
         for action in enabled {
             if self.given(&action.identity.operation).is_none() {
@@ -2657,13 +2777,61 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// The edges of one enabled identity at `state`, scaled by `share`.
-    #[implements("FR-204-AC-3", "FR-204-AC-18", "FR-204-AC-19")]
     fn identity_edges(
         &mut self,
         at: usize,
         state: &DState,
         action: &Enabled<'_>,
         share: Rational,
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        self.picked_edges_scaled(at, state, action, share, &[], planned)
+    }
+
+    /// The edges of a tie decision state's pick of `action` at `state`:
+    /// [`Self::identity_edges`] that keeps `rest`, the tied identities not
+    /// yet applied, where they are still enabled.
+    fn picked_edges(
+        &mut self,
+        at: usize,
+        state: &DState,
+        action: &Enabled<'_>,
+        rest: &[ScheduledIdentity],
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        self.picked_edges_scaled(at, state, action, one(), rest, planned)
+    }
+
+    /// The identities of `rest` enabled at `state`, in order.
+    fn still_enabled(
+        &mut self,
+        state: &DState,
+        rest: &[ScheduledIdentity],
+    ) -> Step<Vec<ScheduledIdentity>> {
+        if rest.is_empty() {
+            return Ok(Vec::new());
+        }
+        let local = self.local(&state.model)?;
+        let enabled = self.enabled(&local, &state.model, &state.clocks)?;
+        Ok(rest
+            .iter()
+            .filter(|identity| {
+                enabled
+                    .iter()
+                    .any(|candidate| candidate.identity == **identity)
+            })
+            .cloned()
+            .collect())
+    }
+
+    #[implements("FR-204-AC-3", "FR-204-AC-18", "FR-204-AC-19")]
+    fn picked_edges_scaled(
+        &mut self,
+        at: usize,
+        state: &DState,
+        action: &Enabled<'_>,
+        share: Rational,
+        rest: &[ScheduledIdentity],
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let first = planned.len();
@@ -2679,9 +2847,11 @@ impl<'c> Builder<'_, '_, 'c> {
                 clocks: clocks.to_vec(),
                 deadline: state.deadline,
                 tail: Tail::Running,
+                tied: Vec::new(),
             };
             if let [(model, clocks)] = draw.posts.as_slice() {
-                let reached = post(model, clocks);
+                let mut reached = post(model, clocks);
+                reached.tied = self.still_enabled(&reached, rest)?;
                 let target = self.arrive(
                     at,
                     reached,
@@ -2721,7 +2891,24 @@ impl<'c> Builder<'_, '_, 'c> {
                 continue;
             }
             // Several post-states: the scheduler resolves them at an
-            // intermediate state keyed by the draw (SCH-2).
+            // intermediate state keyed by the draw (SCH-2). A pick inside a
+            // tie has no such intermediate.
+            if !rest.is_empty() {
+                let (_, source) = self
+                    .system
+                    .state_key(&state.model, fsl_foundation::IdentityLimits::default())
+                    .map_err(|_| fault("state-key-encodes"))?;
+                return Err(ProductRefusal::NotMarkov(Box::new(NotMarkov {
+                    state: source,
+                    transition: action.identity.clone(),
+                    drawn_transition: draw.transition.clone(),
+                    random: draw.random.clone(),
+                    post_states: u64::try_from(draw.posts.len())
+                        .expect("supported targets have at most 64-bit usize"),
+                    post_state_examples: self.not_markov_post_keys(&draw.posts)?,
+                }))
+                .into());
+            }
             let identity_bytes = self
                 .system
                 .transition_key(
@@ -3322,6 +3509,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         clocks: clocks.clone(),
                         deadline: current.deadline,
                         tail: Tail::Running,
+                        tied: Vec::new(),
                     });
                     next.push((
                         chain_probability.mul(&draw.probability),

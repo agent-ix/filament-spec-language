@@ -25,7 +25,7 @@ pub(super) mod instances;
 pub use fairness::BoundedFairProbabilityPhase;
 pub use instances::{
     on_each_has_instance, on_each_outcome, on_each_outcome_with_work_scope, replay_on_each_witness,
-    replay_on_each_witness_with_work_scope, OnEachOutcome,
+    replay_on_each_witness_with_work_scope, OnEachInstances, OnEachOutcome,
 };
 mod key;
 mod mdp;
@@ -73,6 +73,11 @@ pub use timed::{digital_key_clocks, timed_certificate_route};
 pub(super) use timed::{is_timed_witness_claim, replay_timed_witness};
 mod unit;
 mod value_bounds;
+pub use value_bounds::{
+    read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
+    read_value_bounds_probability_proof_document, ValueBoundsMeasureCertificate,
+    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+};
 mod writer;
 pub(crate) use key::is_model_state_key;
 pub(super) use key::{
@@ -361,6 +366,22 @@ impl WorkloadFreeDelayRefusal {
     }
 }
 
+/// One segment of a probability-document JSON wire path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProbabilityDocumentPathSegment {
+    /// An object member name.
+    Member(String),
+    /// An array element index.
+    Index(usize),
+}
+
+/// Exact structured path to an invalid or missing wire member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProbabilityDocumentWireLocus {
+    /// Path segments from the document root to the member locus.
+    pub path: Vec<ProbabilityDocumentPathSegment>,
+}
+
 /// A document never becomes accepted evidence when one of these occurs.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProbabilityDocumentError {
@@ -373,6 +394,18 @@ pub enum ProbabilityDocumentError {
     /// A required evidence member was omitted.
     #[error("invalid_runtime_input: missing probability certificate member {0}")]
     MissingMember(&'static str),
+    /// A required wire member is absent at the structured locus.
+    #[error("invalid_runtime_input: missing probability certificate member at {locus:?}")]
+    MissingMemberAt {
+        /// Exact structured path to the absent member.
+        locus: ProbabilityDocumentWireLocus,
+    },
+    /// A closed wire object contains an unrecognized member.
+    #[error("invalid_runtime_input: unknown probability certificate member at {locus:?}")]
+    UnknownMember {
+        /// Exact structured path to the unrecognized member.
+        locus: ProbabilityDocumentWireLocus,
+    },
     /// A structurally invalid evidence row group.
     #[error("invalid_runtime_input: malformed probability certificate member {0}")]
     MalformedMember(&'static str),
@@ -1550,6 +1583,7 @@ type SubjectGraph = (
 /// The graph the checker rebuilds for `item`'s base. With `expand`, it is the
 /// explored part of a partial product, those states and their successors,
 /// which only a base `partial` admits.
+#[implements("FR-203-AC-30")]
 #[allow(clippy::too_many_arguments)]
 fn subject_graph_with_identity(
     system: &ModelSystem<'_>,
@@ -3196,6 +3230,48 @@ mod tests {
             accounting: crate::AccountingLimits::default().0,
         }
     }
+
+    pub(super) fn assert_backend_provider_schema(bytes: &[u8]) {
+        let provider_schema: Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/backend-provider-v1/schema.json")
+                .expect("the published backend-provider schema exists"),
+        )
+        .expect("the published provider schema is JSON");
+        let checked_package_schema: Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/checked-package-v2/schema.json")
+                .expect("the published checked-package schema exists"),
+        )
+        .expect("the published package schema is JSON");
+        let mut options = jsonschema::JSONSchema::options();
+        options
+            .with_draft(jsonschema::Draft::Draft202012)
+            .with_document(
+                "urn:filament:backend-provider:v1".to_owned(),
+                provider_schema,
+            )
+            .with_document(
+                "urn:filament:checked-package:v2".to_owned(),
+                checked_package_schema,
+            );
+        let schema = options
+            .compile(&json!({
+                "$ref": "urn:filament:backend-provider:v1#/$defs/ProbabilityCertificate"
+            }))
+            .expect("the published backend-provider schema compiles");
+        let wire: Value = serde_json::from_slice(bytes).expect("the certificate is JSON");
+        if let Err(errors) = schema.validate(&wire) {
+            let errors = errors
+                .map(|error| {
+                    format!(
+                        "{} at {}: {}",
+                        error.schema_path, error.instance_path, error
+                    )
+                })
+                .collect::<Vec<_>>();
+            panic!("certificate violates the published provider schema: {errors:?}");
+        };
+    }
+
     #[trace("TC-636", "FR-201-AC-21", "FR-201-AC-22")]
     #[test]
     fn reward_unit_descriptors_use_bounded_input_depth_parsing() {
@@ -3281,15 +3357,165 @@ mod tests {
 
     #[trace("FR-201-AC-9")]
     #[test]
-    fn closed_exact_document_preserves_every_component_and_canonical_bytes() {
-        let original = document();
+    fn exact_probability_certificate_round_trips() {
+        let mut original = document();
+        original.identity = ObligationIdentity::new(
+            crate::fixture_node(1),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            0,
+        );
         let bytes = write_probability_certificate(&original, limits(), &Cancel::new()).unwrap();
+        assert_backend_provider_schema(&bytes);
         let read = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
         assert_eq!(read, original);
         assert_eq!(
             write_probability_certificate(&read, limits(), &Cancel::new()).unwrap(),
             bytes
         );
+    }
+
+    #[trace("FR-201-AC-9", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_probability_certificate_round_trips_with_expected_side_policy_and_document() {
+        let mut original = document();
+        original.identity = ObligationIdentity::new(
+            crate::fixture_node(1),
+            Some(crate::ModelIdentity::new("model".to_owned())),
+            0,
+        );
+        let cancel = Cancel::new();
+        let bytes =
+            write_value_bounds_certificate(&original, SubsystemBoundKind::Lower, limits(), &cancel)
+                .unwrap();
+        assert_backend_provider_schema(&bytes);
+        let decoded = read_value_bounds_probability_certificate(&bytes, limits(), &cancel).unwrap();
+        assert_eq!(
+            decoded,
+            ValueBoundsProbabilityCertificate {
+                document: original,
+                side: SubsystemBoundKind::Lower,
+                policy: None,
+            }
+        );
+    }
+
+    #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_probability_certificate_reader_refuses_unknown_and_missing_members_at_wire_locus(
+    ) {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let bytes =
+            write_value_bounds_certificate(&document(), SubsystemBoundKind::Lower, limits, &cancel)
+                .unwrap();
+        let mut unknown: Value = serde_json::from_slice(&bytes).unwrap();
+        unknown["unexpected"] = json!(true);
+        let unknown = canonical(&unknown, limits.bytes).unwrap();
+        assert_eq!(
+            read_value_bounds_probability_certificate(&unknown, limits, &cancel),
+            Err(ProbabilityDocumentError::UnknownMember {
+                locus: ProbabilityDocumentWireLocus {
+                    path: vec![ProbabilityDocumentPathSegment::Member("unexpected".into())],
+                },
+            })
+        );
+
+        let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
+        missing.as_object_mut().unwrap().remove("objective");
+        let missing = canonical(&missing, limits.bytes).unwrap();
+        assert_eq!(
+            read_value_bounds_probability_certificate(&missing, limits, &cancel),
+            Err(ProbabilityDocumentError::MissingMemberAt {
+                locus: ProbabilityDocumentWireLocus {
+                    path: vec![ProbabilityDocumentPathSegment::Member("objective".into())],
+                },
+            })
+        );
+    }
+
+    #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_policy_hints_round_trip_with_canonical_transition_identity() {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let mut wire: Value = serde_json::from_slice(
+            &write_value_bounds_certificate(
+                &document(),
+                SubsystemBoundKind::Lower,
+                limits,
+                &cancel,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let state = wire["values"][0]["state"].clone();
+        let choice = json!({
+            "type": "transition",
+            "operation": "tick",
+            "receiver": null,
+            "arguments": []
+        });
+        wire["policy"] = json!([{"state": state, "choice": choice}]);
+        let bytes = canonical(&wire, limits.bytes).unwrap();
+
+        let read = read_value_bounds_probability_certificate(&bytes, limits, &cancel).unwrap();
+
+        assert_eq!(
+            read.policy,
+            Some(vec![ValueBoundsPolicyHint {
+                state: wire["policy"][0]["state"].as_str().unwrap().to_owned(),
+                choice: String::from_utf8(
+                    canonical(&wire["policy"][0]["choice"], limits.bytes).unwrap(),
+                )
+                .unwrap(),
+            }])
+        );
+    }
+
+    #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_policy_reader_refuses_invalid_product_key() {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let mut wire: Value = serde_json::from_slice(
+            &write_value_bounds_certificate(
+                &document(),
+                SubsystemBoundKind::Lower,
+                limits,
+                &cancel,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        wire["policy"] = json!([{
+            "state": "not-a-canonical-product-key",
+            "choice": {"type":"transition","operation":"tick","receiver":null,"arguments":[]}
+        }]);
+        let bytes = canonical(&wire, limits.bytes).unwrap();
+
+        assert!(read_value_bounds_probability_certificate(&bytes, limits, &cancel).is_err());
+    }
+
+    #[trace("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+    #[test]
+    fn value_bounds_policy_reader_refuses_non_transition_choice() {
+        let limits = limits();
+        let cancel = Cancel::new();
+        let mut wire: Value = serde_json::from_slice(
+            &write_value_bounds_certificate(
+                &document(),
+                SubsystemBoundKind::Lower,
+                limits,
+                &cancel,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let state = wire["values"][0]["state"].clone();
+        wire["policy"] = json!([{"state": state, "choice": {"type":"not-a-transition"}}]);
+        let bytes = canonical(&wire, limits.bytes).unwrap();
+
+        assert!(read_value_bounds_probability_certificate(&bytes, limits, &cancel).is_err());
     }
 
     #[trace("FR-201-AC-9")]

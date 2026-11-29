@@ -950,8 +950,9 @@ Unweighted counts satisfy `0<=true_count<=position_count<=h+1`; weighted
 sums satisfy `0<=true_sum<=total_sum`. Imported violations refuse.
 
 `pending` is null at an ordinary model-position state, otherwise exactly
-`["drawn",schedule,random]` for a discrete draw at the current model state.
-A timed every-scheduler residual choice uses this same ordinary drawn
+`["drawn",schedule,random]` for a discrete draw at the current model state,
+or, at a timed every-scheduler tie decision state (FR-204 "Ties under every
+scheduler"), FR-920's `["tied",remaining]`. A timed every-scheduler residual choice uses this same ordinary drawn
 alternative at the **already delayed** digital source state. Under every
 scheduler a `discrete` delay distribution applies as under a workload (FR-204
 Admission, FR-923), and a continuous one is unsupported; the digital product
