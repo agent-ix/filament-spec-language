@@ -93,8 +93,14 @@ fn an_atom_pure_call_preserves_the_verdict_and_replayed_refutations() {
         ]),
         true,
     ));
+    let document = run.document();
+    assert_eq!(
+        document["items"].as_array().map(Vec::len),
+        Some(2),
+        "the request settles both temporal items: {document}"
+    );
     for index in [0, 1] {
-        let item = run.item(index);
+        let item = document["items"][index].clone();
         assert_eq!(label(&item), "refuted");
         assert_eq!(item["replay"]["reproduced"], true);
     }
