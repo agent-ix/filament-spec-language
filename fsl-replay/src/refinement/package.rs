@@ -5,15 +5,15 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
 use filament_contract_model::{CheckedNodeId, CheckedTerm, RefinementKey, RefinementStepTarget};
 use filament_exact::{NodeKey, Value, ValueType};
-use fsl_foundation::bound::{DomainKey, DomainKind};
-use fsl_semantics::family::ClaimExtent;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, RowReading, StateObservation};
 use fsl_eval::simulation::ExpansionStop;
+use fsl_foundation::bound::{DomainKey, DomainKind};
 use fsl_package::{
     BarePackage, BareWorld, ReaderProtocolProjection, RefinementRowRefusal, RefinementView,
 };
 use fsl_semantics::check::{AbstractSide, AbstractStepClass, HistoryRow, StepClass};
+use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::implements;
 
 use super::read::{
@@ -393,21 +393,20 @@ fn operation_type_domains(
 fn simulation_extents(
     package: &BarePackage<'_>,
     input: &PackageModelInput<'_>,
+    concrete_model: &str,
     objects: &[Object<'_>],
     operations: &[crate::contract_check::ContractOperationIdentity],
     open_parameter_types: &[Vec<ValueType>],
     position_limit: u64,
 ) -> Result<Vec<ClaimExtent>, PackageRefinementRefusal> {
     let model = input.refinement_model();
-    let concrete_types =
-        objects
-            .iter()
-            .map(|object| {
-                model.type_identity(&object.concrete_type).ok_or(
-                    PackageRefinementRefusal::Unsupported("simulation concrete object identity"),
-                )
-            })
-            .collect::<Result<BTreeSet<_>, _>>()?;
+    let concrete_types: BTreeSet<_> = model
+        .object_type_identities_for_package(concrete_model)
+        .ok_or(PackageRefinementRefusal::Unsupported(
+            "simulation concrete model object types",
+        ))?
+        .into_iter()
+        .collect();
     let mut shared = std::collections::BTreeMap::new();
     for object in objects {
         let concrete = model.type_identity(&object.concrete_type).ok_or(
@@ -870,6 +869,7 @@ impl<'a> PackageRefinement<'a> {
                 simulation_extents(
                     package,
                     input,
+                    &concrete_model,
                     &objects,
                     &operation_identities,
                     &open_parameter_types,

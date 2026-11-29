@@ -1096,8 +1096,7 @@ impl StateModel {
     ) -> Option<fsl_foundation::bound::DomainKey> {
         let member = self.type_key(population.object())?;
         let member_type = self.views.iter().find_map(|view| {
-            crate::check::lowering::AdmittedModel::from_view(&view.view)
-                .model_node_key(member)
+            crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
         })?;
         let ordinal = u32::try_from(population.ordinal).ok()?;
         Some(fsl_foundation::bound::DomainKey::Population {
@@ -1419,6 +1418,22 @@ impl StateModel {
         self.views
             .iter()
             .find_map(|view| view.view.type_identities().get(key).cloned())
+    }
+
+    /// The admitted object type identities of one selected domain package.
+    #[implements("FR-940-AC-54")]
+    pub fn object_type_identities_for_package(&self, package: &str) -> Option<Vec<EffectiveId>> {
+        let view = self
+            .views
+            .iter()
+            .find(|view| view.view.domain_package().model_selection.identity == package)?;
+        let mut identities = BTreeSet::new();
+        for record in &view.view.domain_package().records {
+            if let DomainPackageRecord::ObjectType(object_type) = record {
+                identities.insert(self.type_identity(&object_type.key)?);
+            }
+        }
+        Some(identities.into_iter().collect())
     }
 
     /// The object type at `side` of an admitted model relationship.

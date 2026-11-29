@@ -5,10 +5,10 @@
 mod refinement_fixture;
 
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    HANDOFF, Workspace, analyze, label, package_selection, request_members,
+    analyze, label, package_selection, request_members, Workspace, HANDOFF,
 };
 
 fn refinement_request(
@@ -420,6 +420,99 @@ fn package_analyze(ws: &Workspace, members: &Value) -> crate::analyze_cli_suppor
     )
 }
 
+fn add_unmapped_concrete_invariant(ws: &Workspace, request_path: &std::path::Path) {
+    let envelope: Value =
+        serde_json::from_slice(&std::fs::read(request_path).expect("request is readable"))
+            .expect("request JSON");
+    let model_file = envelope["request"]["models"][1]["source"]["file"]
+        .as_str()
+        .expect("concrete model file");
+    let model_path = ws.path(model_file);
+    let mut model: Value =
+        serde_json::from_slice(&std::fs::read(&model_path).expect("model is readable"))
+            .expect("model JSON");
+    let counter = model["types"]
+        .as_array()
+        .expect("model types")
+        .iter()
+        .find(|ty| ty["identity"] == "ix://example/counter-cas/Counter")
+        .expect("Impl::Counter model type")
+        .clone();
+    let other_type = "ix://example/counter-cas/Unmapped";
+    let other_population = "ix://example/counter-cas/unmapped";
+    let mut unmapped = counter;
+    unmapped["identity"] = json!(other_type);
+    unmapped["displayName"] = json!("Unmapped");
+    unmapped["origin"] = json!({"generated": {
+        "generatorIdentity": other_type,
+        "generatorVersion": "1.0.0",
+        "inputIdentities": [other_type]
+    }});
+    unmapped["fields"] = json!([]);
+    unmapped["operations"] = json!([]);
+    unmapped["relationships"] = json!([]);
+    unmapped["supertypes"] = json!([]);
+    model["types"]
+        .as_array_mut()
+        .expect("model types")
+        .push(unmapped);
+    model["populations"]
+        .as_array_mut()
+        .expect("model populations")
+        .push(json!({
+            "identity": other_population,
+            "displayName": "unmapped",
+            "kind": {"module": refinement_fixture::CAS, "name": "population"},
+            "members": [other_type],
+            "extent": "open",
+            "origin": {"generated": {
+                "generatorIdentity": other_population,
+                "generatorVersion": "1.0.0",
+                "inputIdentities": [other_population]
+            }}
+        }));
+    ws.write(model_file, model.to_string().as_bytes());
+
+    let program_path = ws.path("program.fsl");
+    let program = std::fs::read_to_string(&program_path).expect("program is readable");
+    let invariant = "bound CountersBound on Impl::counters [1]\n\
+                     invariant UnmappedInvariant using v on Impl::Unmapped at current { true }\n";
+    assert_eq!(
+        program.matches("refinement CasRefinesCounter").count(),
+        1,
+        "the source has one selected refinement"
+    );
+    let program = program.replacen(
+        "refinement CasRefinesCounter",
+        &format!("{invariant}refinement CasRefinesCounter"),
+        1,
+    );
+    ws.write("program.fsl", program.as_bytes());
+
+    for selection in envelope["request"]["documents"]
+        .as_array()
+        .expect("snapshot selections")
+    {
+        let file = selection["file"].as_str().expect("snapshot file");
+        let snapshot_path = ws.path(file);
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&snapshot_path).expect("snapshot is readable"))
+                .expect("snapshot JSON");
+        if document["model"]["identity"] == refinement_fixture::CAS {
+            document["populations"]
+                .as_array_mut()
+                .expect("snapshot populations")
+                .push(json!({
+                    "population": other_population,
+                    "complete": true,
+                    "objects": []
+                }));
+            ws.write(file, document.to_string().as_bytes());
+        }
+    }
+    std::fs::write(request_path, envelope.to_string()).expect("updated request is written");
+}
+
 /// The name-plus-kind selector expands to the generated initial obligation
 /// (ordinal 0) and one generated obligation per refinement step (ordinals
 /// k+1). The source result is the reference behavior for the package route.
@@ -442,12 +535,10 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
         "ordinal 0 is the initial occurrence"
     );
     assert_eq!(generated.get(1), Some(&1), "the first step has ordinal 1");
-    assert!(
-        generated
-            .iter()
-            .enumerate()
-            .all(|(step, ordinal)| *ordinal == step as u64)
-    );
+    assert!(generated
+        .iter()
+        .enumerate()
+        .all(|(step, ordinal)| *ordinal == step as u64));
     assert_eq!(
         generated_operation_contract_record_count(world.package(), &refinement_node),
         generated.len(),
@@ -546,10 +637,161 @@ fn package_refinement_operation_contract_open_argument_matches_source_extent() {
             .find(|item| item["request"]["claim"]["occurrence"]["ordinal"] == 1)
             .expect("the first generated step has no open argument");
         assert_eq!(
-            non_open["request"]["extent"]["classification"],
-            "unbounded",
+            non_open["request"]["extent"]["classification"], "unbounded",
             "the fixture leaves the refinement's open Integer argument unbounded: {document}"
         );
+    }
+}
+
+/// Unmapped concrete invariant contexts still contribute package extents.
+#[trace("FR-940-AC-54")]
+#[test]
+fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
+    let ws = Workspace::new("refinement-operation-contract-unmapped-invariant-context");
+    let refinement = refinement_fixture::cas_refines_counter();
+    let (request_path, request, world) = prepare_refinement_request_variant(
+        &ws,
+        &refinement,
+        json!([{
+            "claim": "CasRefinesCounter",
+            "kind": "operation-contract"
+        }]),
+        false,
+        refinement_fixture::Variant::CAS,
+    );
+    add_unmapped_concrete_invariant(&ws, &request_path);
+
+    let source = analyze(&request_path);
+    let (members, bytes) = package_selection(&ws, &request["request"]);
+    let compiled =
+        fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("the handoff compiles");
+    let read_limits = fsl_package::V2ReadLimits::fixture();
+    let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), read_limits)
+        .expect("the package bytes admit");
+    let mut budget = read_limits.native_join_budget();
+    let identities = fsl_package::ReadIdentityRows::read(
+        &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
+            .expect("identity rows are readable"),
+        &admitted,
+        &mut budget,
+    )
+    .expect("identity rows admit");
+    let equality = fsl_package::ReadEqualityRows::read(
+        &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
+            .expect("equality rows are readable"),
+        &admitted,
+    )
+    .expect("equality rows admit");
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .expect("identity and equality rows join");
+    let input = fsl_eval::simulation::model::PackageModelInput::of(
+        &bare,
+        compiled.packages(),
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+    )
+    .expect("package model input");
+    let refinement_node = admitted
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|candidate| candidate.semantic_form.as_ref() == "refinement")
+        .expect("the refinement node")
+        .node_id
+        .clone();
+    let refinement_view =
+        fsl_package::AnalysisView::operation_contract_refinement_view(&bare, &refinement_node)
+            .expect("the admitted refinement view");
+    let package_refinement = fsl_replay::PackageRefinement::read_with_position_limit(
+        refinement_view,
+        &bare,
+        &input,
+        u64::MAX,
+    )
+    .expect("the package refinement reads");
+    let model = input.refinement_model();
+    let unmapped_type = refinement_fixture::key(refinement_fixture::CAS, "Unmapped");
+    let unmapped_identity = model
+        .type_identity(&unmapped_type)
+        .expect("the unmapped concrete model type identity");
+    assert!(
+        !refinement_view.objects().iter().any(|row| {
+            row.concrete_type.path.iter().any(|segment| {
+                matches!(
+                    segment,
+                    filament_contract_model::CheckedNodePathSegment::Name(name)
+                        if name.as_ref() == "Unmapped"
+                )
+            })
+        }),
+        "the refinement has no explicit object mapping for Unmapped"
+    );
+    assert!(
+        input.state_clauses().iter().any(|clause| {
+            clause.name == "UnmappedInvariant"
+                && clause.invariant
+                && clause.context == unmapped_identity
+        }),
+        "the admitted package input contains the Unmapped invariant"
+    );
+    let unmapped_population = model
+        .covering_population(unmapped_identity)
+        .expect("one population covers the unmapped type")
+        .expect("the open population covers the unmapped type");
+    let unmapped_domain = model
+        .population_domain_key(&unmapped_population)
+        .expect("the population domain key");
+    let extent = package_refinement
+        .simulation_extent(0)
+        .expect("the initial generated occurrence extent");
+    let fsl_semantics::family::ClaimExtent::Unbounded(domains) = extent else {
+        panic!("the open invariant population makes the package extent unbounded: {extent:?}");
+    };
+    assert_eq!(
+        domains.kind(&unmapped_domain),
+        Some(fsl_foundation::bound::DomainKind::Population),
+        "the open unmapped invariant population must be retained: {extent:?}"
+    );
+    let package = package_analyze(&ws, &members);
+    let node = world
+        .refinement()
+        .v2_emission()
+        .expect("the refinement has a V2 package node")
+        .identity;
+    let generated = generated_operation_contract_ordinals(&world, &node);
+    assert!(
+        source.document()["items"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "source selection should emit refinement items: {}",
+        source.document()
+    );
+    let owner = refinement_owner(&source);
+    assert_generated_occurrences(&source, &owner, &generated);
+    assert_generated_occurrences(&package, &owner, &generated);
+    assert_eq!(
+        package.exit,
+        source.exit,
+        "source: {}\npackage: {}",
+        source.document(),
+        package.document()
+    );
+    assert_eq!(package.stdout, source.stdout);
+    let source_document = source.document();
+    let source_items = source_document["items"].as_array().expect("source items");
+    for item in source_items {
+        if item["request"]["claim"]["occurrence"]["role"] == "generated" {
+            assert_eq!(
+                item["request"]["extent"]["classification"], "unbounded",
+                "the unmapped invariant reads an open concrete population: {item}"
+            );
+        }
     }
 }
 
