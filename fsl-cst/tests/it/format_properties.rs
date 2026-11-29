@@ -17,7 +17,6 @@ use fsl_cst::{Limits, ParsedSource, Production};
 use fsl_foundation::source::SourceIdentity;
 use fsl_proptest_policy as prop;
 use ix_trace_rs::trace;
-use logos::Logos;
 use proptest::prelude::*;
 
 const GAPS: &[&str] = &[
@@ -93,17 +92,20 @@ fn significant(parsed: &ParsedSource) -> Vec<Vec<u8>> {
         .collect()
 }
 
-fn lexed_significant(source_text: &str) -> Option<Vec<Vec<u8>>> {
-    let mut tokens = Vec::new();
-    for (kind, span) in fsl_cst::token::Kind::lexer(source_text).spanned() {
-        let kind = kind.ok()?;
-        if !matches!(
-            kind,
-            fsl_cst::token::Kind::Comment | fsl_cst::token::Kind::End
-        ) {
-            tokens.push(source_text[span].as_bytes().to_vec());
-        }
+fn formatted_significant(source_text: &str) -> Option<Vec<Vec<u8>>> {
+    if let Some(parsed) = parse(source_text) {
+        return Some(significant(&parsed));
     }
+
+    // The negative-control formatter removes this required header keyword.
+    // Restore it only to let the parser apply the complete grammar's token
+    // coalescing rules, then exclude the synthetic token from the comparison.
+    let repaired = format!("language{source_text}");
+    let mut tokens = significant(&parse(&repaired)?);
+    if tokens.first()?.as_slice() != b"language" {
+        return None;
+    }
+    tokens.remove(0);
     Some(tokens)
 }
 
@@ -220,7 +222,7 @@ fn check(source: &str, law: Law, format: Formatter) -> Verdict {
         ))
     };
     if law == Law::Tokens {
-        let (before, Some(after)) = (significant(&parsed), lexed_significant(&once)) else {
+        let (before, Some(after)) = (significant(&parsed), formatted_significant(&once)) else {
             return broken("formatted token stream could not be lexed", String::new());
         };
         if before == after {
