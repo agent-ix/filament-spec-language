@@ -290,14 +290,15 @@ request carrying an `export` member, or with `ExportSelection::Evidence` an
   refusal.
 - A run request given to the export entry is a `native-run/1` request that
   lacks the export member, not one with an unknown member. When the export or
-  evidence reading lacks its member, the entry SHALL read the rest of
-  `request` as a `native-run/1` run request, so no member that reading
-  carries, at any depth, is an unknown member. If that reading, or the export
-  entry's compile reading, takes the rest or refuses it only for a missing
-  member, then the refusal is the one this section states; no file is read
-  and no rule between members is applied. A member neither reading carries,
-  or a value neither reading admits, keeps its own refusal, and so does a run
-  member beside a present export member (FR-1015).
+  evidence reading lacks its member, the entry SHALL read each other member of
+  `request` both as a `native-run/1` run request reads it and as the export
+  entry's compile reading reads it. A member either reading admits, or refuses
+  only for a missing member, is no defect, so no member a reading carries, at
+  any depth, is an unknown member. If no member is a defect, then the refusal
+  is the one this section states; no file is read and no rule between members
+  is applied. A member neither reading carries, or a value neither reading
+  admits, keeps its own refusal, also beside a member only one reading
+  carries, and so does a run member beside a present export member (FR-1015).
 
 ### A request that is not an object
 
@@ -398,7 +399,7 @@ request carrying an `export` member, or with `ExportSelection::Evidence` an
 | FR-1047-AC-14 | In an empty directory, `run_with_providers` and `prepare_run` over AC-10's `program` request changed one way at a time each give the following, and never AC-10's refusal: `"refinement_internals": []`, `invalid-request` naming `refinement_internals`; `"integer_division": "ceiling"`, `unknown_profile`/`unsupported-selection` naming `integer_division`; one complete `libraries` entry whose `integer_division` is `"ceiling"`, the same code naming `libraries[0].integer_division`; two complete `extensions` entries with one `{authority, identity}`, `invalid_package`/`conflicting-definition`; 64 complete `libraries` entries, `incomplete`, `resource_exhausted`, exit 22, naming the selected-file count; and `program.source.formal_revision` 0, `invalid-identifier`. | Test (TC-3170) |
 | FR-1047-AC-15 | In a build with `quire-extraction` and an empty directory, `run_with_providers` and `read_clause_run_request` over AC-10's `program` request, its `program` also holding a complete `extraction` record and `"clauses": []`, each refuse `extraction-clause-count`, stage `request`, exit 20, with no `details.missing`. | Test (TC-3170) |
 | FR-1047-AC-16 | In an empty directory, each of these refuses exactly as FR-1047-AC-10 states for its source: `read_clause_run_request` over AC-10's `program` request changed, one way at a time, by `"refinement_internals": []` and by `program.source.formal_revision` 0; `run_with_providers`, `prepare_run` and `read_clause_run_request` over AC-10's `program` request whose `models` holds one complete entry of format `native-rule-model/1`; `prepare_run` over AC-10's `package` request with that `models` entry; `prepare_run` over AC-10's `package` request with `"export_evidence": {}`; and, in a build with `quire-extraction`, `prepare_run` over AC-15's request, and `run_with_providers` over AC-15's request with exactly one complete `clauses` binding and `"refinement_internals": []`. | Test (TC-3170) |
-| FR-1047-AC-17 | `export_with_limits_and_overrides` over a `native-run/1` request holding `models` `[]` and a complete `program`, with no `export` or `export_evidence` member, and with one at a time of `call`, `clause`, `items`, `limits`, `requirements`, `sources`, `require_certified`, `tl_lowering`, `synthesis`, `verification_plan`, `model_based_test` and `refinement_transfer`, refuses with `ExportSelection::Ordinary` exactly as AC-6 states for `export` and with `ExportSelection::Evidence` exactly as AC-6 states for `export_evidence`, reading no named file. With one library carrying `integer_division`, alone or beside `call`, with `check_mode` `"kernel"`, and in a `quire-extraction` build with `program.clauses`, the refusals are those same AC-6 refusals. With `"bogus": 1` or `"zzz": 1` beside `call`, or beside `sources` `[]`, the refusal under either selection names that member as the unknown field, refuses neither `call` nor `sources`, and has no `details.missing`; with an `export` member beside `call` the `Ordinary` refusal names `call` and has no `details.missing`. | Test (TC-3170) |
+| FR-1047-AC-17 | `export_with_limits_and_overrides` over a `native-run/1` request holding `models` `[]` and a complete `program`, with no `export` or `export_evidence` member, and with one at a time of `call`, `clause`, `items`, `limits`, `requirements`, `sources`, `require_certified`, `tl_lowering`, `synthesis`, `verification_plan`, `model_based_test` and `refinement_transfer`, refuses with `ExportSelection::Ordinary` exactly as AC-6 states for `export` and with `ExportSelection::Evidence` exactly as AC-6 states for `export_evidence`, reading no named file. With one library carrying `integer_division`, alone or beside `call`, with `check_mode` `"kernel"`, and in a `quire-extraction` build with `program.clauses`, the refusals are those same AC-6 refusals. With `"zzz": 1` beside `check_mode` `"kernel"` or beside `output`, and with `"bogus": 1` or `"zzz": 1` beside `call`, or beside `sources` `[]`, the refusal under either selection names that member as the unknown field, refuses neither `call` nor `sources`, and has no `details.missing`; with an `export` member beside `call` the `Ordinary` refusal names `call` and has no `details.missing`. | Test (TC-3170) |
 
 ## Dependencies
 

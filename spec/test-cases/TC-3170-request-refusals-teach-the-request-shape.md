@@ -61,8 +61,9 @@ test asserts what its criterion states, the exact `message` string and
 13. In an empty directory, make each export call of FR-1047-AC-17, adding one
     run member at a time under each export selection, then the library
     `integer_division`, `check_mode` and (in a `quire-extraction` build)
-    `program.clauses` requests, the unknown-member requests beside `call` and `sources` under each selection, and the
-    present-`export` request.
+    `program.clauses` requests, a `check_mode` of the wrong value, the
+    unknown-member requests beside `check_mode`, `output`, `call` and
+    `sources` under each selection, and the present-`export` request.
 
 ## Expected Results
 

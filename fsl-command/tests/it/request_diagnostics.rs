@@ -373,8 +373,22 @@ fn a_run_request_given_to_export_lacks_the_export_member() {
     }
     // Both sides of `call` and `sources` in member-name order.
     let sources = with(program_request(), "sources", json!([]));
+    // A member the export compile reading carries is not the defect beside
+    // one that neither reading carries.
+    let kernel = with(program_request(), "check_mode", json!("kernel"));
+    let output = with(program_request(), "output", json!({"package": "out.json"}));
     for (selection, _, _) in &selections {
+        let wrong = with(program_request(), "check_mode", json!("bad"));
+        let (value, exit) = refusal(Entry::Export(*selection), &wrong);
+        assert_eq!(exit, 20, "{value}");
+        let message = value["message"].as_str().expect("a message");
+        assert!(
+            message.starts_with("invalid request: check_mode must be `linked` or `kernel`"),
+            "{value}"
+        );
         for (document, defect) in [
+            (with(kernel.clone(), "zzz", json!(1)), "zzz"),
+            (with(output.clone(), "zzz", json!(1)), "zzz"),
             (with(call.clone(), "bogus", json!(1)), "bogus"),
             (with(call.clone(), "zzz", json!(1)), "zzz"),
             (with(sources.clone(), "bogus", json!(1)), "bogus"),
