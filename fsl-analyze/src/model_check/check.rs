@@ -97,8 +97,8 @@ use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
 use fsl_eval::simulation::model::{
-    check_model_bounds, ClaimBindings, ClauseOutcome, EmptyClaim, ModelFinding, ModelSimState,
-    ModelSystem, TerminalClass,
+    check_model_bounds, guard_stop, ClaimBindings, ClauseOutcome, EmptyClaim, GuardSite, GuardStop,
+    ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
     activates_on_each, check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
@@ -116,7 +116,6 @@ use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;
-use fsl_replay::undefined_finding;
 use fsl_replay::{
     AppliedReduction, ClauseRootRefusal, ClosureCertificate, CounterexampleKind, IncompleteCause,
     Instance, InstanceBound, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
@@ -4063,17 +4062,30 @@ where
         }) {
             return Err(Finish::Memory(MemoryCause::WeakAccessShape(shape.clone())).into());
         }
-        if let Some((locus, guard_of, cause)) = undefined_finding(findings) {
-            let site = Self::site(&self.nodes[at], locus, guard_of);
-            return Err(Finish::violated(
-                CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
-                at,
-                self.binding_of(0),
-            )
-            .into());
-        }
-        if findings.iter().any(ModelFinding::is_refused_contract) {
-            return Err(Finish::Undecided(UndecidedCause::UndecidedSuccessor).into());
+        match guard_stop(findings) {
+            Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
+                let site = Self::site(
+                    &self.nodes[at],
+                    UndefinedLocus::Contract(contract.clause),
+                    contract.guard_of,
+                );
+                return Err(Finish::violated(
+                    CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
+                        site,
+                        cause: contract.cause,
+                    }),
+                    at,
+                    self.binding_of(0),
+                )
+                .into());
+            }
+            Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                return Err(fault("a-model-expansion-has-no-protocol-finding").into());
+            }
+            Some(GuardStop::Refused) => {
+                return Err(Finish::Undecided(UndecidedCause::UndecidedSuccessor).into());
+            }
+            None => {}
         }
         Ok(())
     }
