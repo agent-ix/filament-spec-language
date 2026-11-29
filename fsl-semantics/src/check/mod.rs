@@ -108,7 +108,7 @@ pub use guarantee::{
     MeasureValue, MemberValues, ProgressMeasure, ProgressMember, ReadEnvironment, ReadGuarantee,
     ReadProgress, RustMember, SlotBacking, SlotKey, SlotRole, SubjectOperation, Supplies,
 };
-pub use rust_syntax::{path_defect, PathDefect};
+pub use rust_syntax::{field_defect, identifier_defect, path_defect, PathDefect};
 mod facts;
 mod family;
 // The scalar limits of a caller that bounds nothing itself, for the model

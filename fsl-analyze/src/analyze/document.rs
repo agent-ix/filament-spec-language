@@ -31,7 +31,7 @@ use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -1021,8 +1021,7 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
                 }
                 if temporal.profile.is_some() || temporal.max_history.is_some() {
                     return Err(ItemSelectionReadError {
-                        message:
-                            "a non-protocol item carries an unsupported protocol member or count",
+                        message: "a non-protocol item carries an unsupported protocol member or count",
                     });
                 }
             }
@@ -1792,6 +1791,7 @@ pub(crate) fn boolean_value_clause_extent(
 /// the request's source units in request order (the program, then each
 /// library as listed). Each result is either an item to negotiate and run
 /// or an item already settled.
+#[implements("FR-940-AC-54")]
 pub fn resolve_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -1812,8 +1812,25 @@ pub fn resolve_items(
             };
             let mut resolved = Vec::with_capacity(selections.len());
             let mut premises = Vec::new();
-            for (position, selection) in selections.iter().enumerate() {
-                let index = RequestIndex::new(position);
+            for selection in selections {
+                if let Some(occurrences) =
+                    refinement_operation_contract_occurrences(package, selection)
+                {
+                    for occurrence in occurrences {
+                        let index = RequestIndex::new(resolved.len());
+                        resolved.push(resolve_one_at_occurrence(
+                            package,
+                            subject,
+                            index,
+                            selection,
+                            registry,
+                            binding,
+                            Some(occurrence),
+                        ));
+                    }
+                    continue;
+                }
+                let index = RequestIndex::new(resolved.len());
                 match composition_item::resolve(&compositions, index, selection) {
                     Some(selected) => {
                         resolved.push(selected.item);
@@ -1843,6 +1860,44 @@ pub fn resolve_items(
     }
 }
 
+/// The occurrence keys a named refinement's `operation-contract` selection
+/// requests: generated simulation occurrences when proof-eligible, otherwise
+/// its declaration occurrence for the typed not-proof-eligible result.
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-55")]
+fn refinement_operation_contract_occurrences(
+    package: &CheckedPackage,
+    selection: &ItemSelection,
+) -> Option<Vec<OccurrenceKey>> {
+    if selection.kind.as_deref() != Some(Capability::OperationContract.to_wire()) {
+        return None;
+    }
+    let Some(name) = selection.claim.as_deref() else {
+        return None;
+    };
+    let declarations = declarations(package);
+    let Some(node) = declarations.get(name) else {
+        return None;
+    };
+    let Some(refinement) = package.graph().refinements().iter().find(|refinement| {
+        refinement
+            .requirement_occurrence()
+            .is_some_and(|occurrence| occurrence.node() == node)
+    }) else {
+        return None;
+    };
+    if refinement.proof_eligible() {
+        Some(fsl_replay::operation_contract_simulation_occurrences(
+            node, refinement,
+        ))
+    } else {
+        refinement
+            .requirement_occurrence()
+            .cloned()
+            .map(|occurrence| vec![occurrence])
+    }
+}
+
 mod composition_item;
 mod held_identity;
 mod package_run;
@@ -1852,8 +1907,8 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    settle_package_call, settle_package_run, PackageRun, PackageRunError, PendingFamily,
-    PendingPackageFamily,
+    PackageRun, PackageRunError, PendingFamily, PendingPackageFamily, settle_package_call,
+    settle_package_run,
 };
 
 /// One requirement item of a run call (FR-395 "Item of the call") with the
@@ -1984,6 +2039,21 @@ fn resolve_one(
     registry: &Registry,
     binding: &SubjectBinding<'_>,
 ) -> ResolvedItem {
+    resolve_one_at_occurrence(package, subject, index, selection, registry, binding, None)
+}
+
+#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-55")]
+#[implements("FR-940-AC-57")]
+fn resolve_one_at_occurrence(
+    package: &CheckedPackage,
+    subject: &SubjectSelection,
+    index: RequestIndex,
+    selection: &ItemSelection,
+    registry: &Registry,
+    binding: &SubjectBinding<'_>,
+    occurrence: Option<OccurrenceKey>,
+) -> ResolvedItem {
     let name = selection.claim.as_deref();
     let Some(name) = name else {
         // FR-634: a claimless `simulation` item runs on the in-process
@@ -2051,14 +2121,15 @@ fn resolve_one(
     // FR-940 "Claim occurrence ordinals": an authored temporal clause is its
     // own `claim` occurrence of a node structurally equal clauses share, so
     // the name keys the whole occurrence, never the node's first.
-    let Some(claim) = package
-        .graph()
-        .temporal_clauses()
-        .iter()
-        .find(|clause| clause.clause().name() == name)
-        .map(|clause| OccurrenceKey::new(clause.identity(), clause.claim().clone()))
-        .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
-    else {
+    let Some(claim) = occurrence.or_else(|| {
+        package
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|clause| clause.clause().name() == name)
+            .map(|clause| OccurrenceKey::new(clause.identity(), clause.claim().clone()))
+            .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
+    }) else {
         return unknown_claim(index, name);
     };
     // A record keys the declaration, or the value clause a `Boolean`
@@ -2383,6 +2454,12 @@ fn resolve_one(
             .hybrid_claim_sites()
             .iter()
             .any(|site| &site.identity == claim.node() && &site.claim == claim.origin());
+    let refinement_operation_contract = kind == Capability::OperationContract
+        && package.graph().refinements().iter().any(|refinement| {
+            refinement
+                .v2_emission()
+                .is_ok_and(|emission| emission.identity == *claim.node())
+        });
     let hybrid_limits = match selection.hybrid.as_ref().filter(|_| hybrid_claim) {
         Some(member) => match fsl_replay::SolverBudget::read_hybrid(member) {
             Ok(limits) => limits,
@@ -2420,9 +2497,19 @@ fn resolve_one(
         form.pending_reductions.clone_from(&selection.reductions);
         form.protocol = protocol.clone();
         Some(ItemForm::Temporal(form))
+    } else if refinement_operation_contract {
+        Some(ItemForm::Temporal(temporal_item(
+            package, &claim, &temporal,
+        )))
     } else {
         None
     };
+    let mut routing_selection = selection.clone();
+    if refinement_operation_contract {
+        if let Some(temporal) = routing_selection.temporal.as_mut() {
+            temporal.abstract_subject = None;
+        }
+    }
     let claim_reads_time = claim_timed(package, &claim, binding);
     let single_existential = package.graph().hyper_clauses().iter().any(|clause| {
         clause.assembled_occurrence() == Some(&claim)
@@ -2467,7 +2554,7 @@ fn resolve_one(
         item,
         claim_name: name.to_owned(),
         candidates,
-        unrouted: if state_graph.is_some() {
+        unrouted: (if state_graph.is_some() {
             selection.unrouted_beyond_sampling()
         } else if hybrid_claim {
             // The `hybrid` member is read by the hybrid item itself.
@@ -2477,17 +2564,18 @@ fn resolve_one(
             }
             .unrouted_routing_options(true, false)
         } else {
-            selection.unrouted_routing_options(
+            routing_selection.unrouted_routing_options(
                 kind == Capability::TemporalSatisfaction,
                 single_existential,
             )
-        } || (selection.reductions.is_some() && kind != Capability::TemporalSatisfaction)
+        } || (routing_selection.reductions.is_some()
+            && kind != Capability::TemporalSatisfaction)
             || reads_no_clocks(claim_reads_time, &temporal)
             || (!protocol_bound
                 && temporal
                     .limits
                     .is_some_and(|limits| limits.sets_memory_limits()))
-            || !own_subject.same_model(subject),
+            || !own_subject.same_model(subject)),
         subject: own_subject,
     }))
 }
@@ -3160,11 +3248,7 @@ fn read_identities<'p>(
                 .any(|universe| universe.population.package == *identity)
         })
         .collect();
-    if read.is_empty() {
-        all
-    } else {
-        read
-    }
+    if read.is_empty() { all } else { read }
 }
 
 fn candidate_list(candidates: &CandidateOutcome) -> Vec<fsl_route::Candidate> {
@@ -3961,9 +4045,11 @@ impl ClaimItem {
                     );
                     member.insert(
                         "max_witnesses".to_owned(),
-                        json!(probabilistic
-                            .max_witnesses
-                            .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)),
+                        json!(
+                            probabilistic
+                                .max_witnesses
+                                .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)
+                        ),
                     );
                     member.insert(
                         "workers".to_owned(),
@@ -4358,7 +4444,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 .ok()
                 .and_then(|library| package.dependencies().get(&library).cloned())
                 .map(|component| (index, component))
-                .ok_or(AnalyzeDocumentError::Fault)
+                .ok_or_else(|| AnalyzeDocumentError::Fault)
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let mut outcome = super::request::analyze_bound(
@@ -4630,14 +4716,14 @@ pub fn settle_run_with_temporal_smt_outcomes(
             .records
             .iter_mut()
             .find(|record| record.request_index() == index)
-            .ok_or(AnalyzeDocumentError::Fault)?;
+            .ok_or_else(|| AnalyzeDocumentError::Fault)?;
         *record = replacement;
         if checker_updates.contains(&index) {
             let detail = outcome
                 .details
                 .iter_mut()
                 .find(|detail| detail.request_index == index)
-                .ok_or(AnalyzeDocumentError::Fault)?;
+                .ok_or_else(|| AnalyzeDocumentError::Fault)?;
             detail.checker = Some(fsl_replay::CertificateChecker::SmtProof);
         }
     }
@@ -5177,6 +5263,7 @@ fn write_run(
                     .producer(targets.get(&index))
                     .map(|backend| backend.as_str().to_owned()),
                 disposed,
+                smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
         );
         hold_item(&mut item, &outcome.graphs, echo)?;
@@ -5349,6 +5436,33 @@ struct ItemMembers {
     producer: Option<String>,
     /// Whether a disposition settled the record.
     disposed: bool,
+    /// The solver parity evidence not representable on an FR-331
+    /// `certificate-rejected` record.
+    smt_cross_check_disagreement: Option<Value>,
+}
+
+/// FR-621's note for the cvc5 proof claim and a disagreeing Z3 result when the
+/// certificate checker rejection remains the item's one terminal cause.
+#[implements("FR-621-AC-29")]
+fn smt_cross_check_disagreement_note(record: &TerminalRecord) -> Option<Value> {
+    if !matches!(
+        record.value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+    ) {
+        return None;
+    }
+    let cross_check = record.cross_check()?;
+    if cross_check.verdict == fsl_replay::CrossCheckVerdict::Proved {
+        return None;
+    }
+    Some(json!({
+        "code": "smt-cross-check-disagreement",
+        "details": {
+            "tool": cross_check.tool,
+            "primary": "proved",
+            "cross_check": cross_check.verdict,
+        }
+    }))
 }
 
 /// FSpec FR-323's replay target member object for the reproduced
@@ -5504,7 +5618,7 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
 
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
-#[implements("FR-191-AC-3", "FR-191-AC-4")]
+#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-29")]
 fn item_document(written: Value, members: ItemMembers) -> Value {
     let ItemMembers {
         claim_name,
@@ -5516,6 +5630,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         axes,
         producer,
         disposed,
+        smt_cross_check_disagreement,
     } = members;
     let Value::Object(mut record) = written else {
         return written;
@@ -5534,6 +5649,9 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     );
     item.insert("request".to_owned(), request.unwrap_or(Value::Null));
     item.insert("category".to_owned(), category);
+    if let Some(note) = smt_cross_check_disagreement {
+        item.insert("notes".to_owned(), Value::Array(vec![note]));
+    }
     let task_search_identity = identity.clone();
     if record.get("result").and_then(Value::as_str) == Some("measured") {
         if let Some(identity) = task_search_identity.clone() {
