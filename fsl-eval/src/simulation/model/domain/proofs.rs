@@ -31,6 +31,12 @@ fn combinations_reference(pool: u128, count: u128) -> u128 {
     if count <= 3 {
         return small_binomial(pool, count);
     }
+    // The cardinality-boundary harness proves C(136, 68) exceeds u128::MAX.
+    // For canonical counts at least 68, pool >= 2 * count, so this boundary
+    // and binomial monotonicity establish saturation throughout that range.
+    if count >= 68 {
+        return u128::MAX;
+    }
     // The boundary harness below proves C(2^34, 4) exceeds u128::MAX.
     // C(n, 4) is monotone for n >= 4 because
     // C(n + 1, 4) / C(n, 4) = (n + 1) / (n - 3) >= 1. This avoids asking
@@ -100,7 +106,7 @@ fn combinations_reference_proves_the_larger_cardinality_saturation_boundary() {
 /// enough to keep the multiplication proof tractable.
 #[trace("FR-120-AC-26", "FR-120-AC-28")]
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(69)]
 fn four_subsets_match_the_reference_below_the_saturation_boundary() {
     let pool: u128 = kani::any();
     kani::assume(pool < (1_u128 << 34));
