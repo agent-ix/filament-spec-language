@@ -3301,9 +3301,11 @@ fn frame_entries(
         .collect()
 }
 
+#[implements("FR-103-AC-13")]
 pub(super) fn read_operation_member(
     package: &str,
     owner_identity: &str,
+    owner: &NodeCtx<'_>,
     operation: &Value,
     at: &str,
     receiver: OperationReceiver,
@@ -3369,8 +3371,8 @@ pub(super) fn read_operation_member(
     // parse so their text is
     // kept verbatim with its source identity.
     let key = declaration_key(package, node);
-    let requires = read_contract_clauses(&ctx, &key, "pre", at, true)?;
-    let ensures = read_contract_clauses(&ctx, &key, "post", at, false)?;
+    let requires = read_contract_clauses(owner, &ctx, &key, "pre", true)?;
+    let ensures = read_contract_clauses(owner, &ctx, &key, "post", false)?;
     // FR-103: `frame` (model-complete.md's Frames row). An absent frame, or
     // one whose three members are all absent or empty, reads as the empty
     // effect; a frame that declares anything is queued for
@@ -3466,11 +3468,12 @@ pub(super) fn read_operation_member(
 /// An operation's `member` list (`pre` or `post`) as kept contract clauses,
 /// in declared order. `required` is true for `pre`, which the reader has
 /// always required to be an array; an absent `post` is the empty list.
+#[implements("FR-103-AC-13")]
 fn read_contract_clauses(
+    owner: &NodeCtx<'_>,
     ctx: &NodeCtx<'_>,
     operation: &DeclarationKey,
     member: &'static str,
-    at: &str,
     required: bool,
 ) -> Result<Vec<OperationContractClause>, ModelRefusal> {
     if !required && ctx.value.get(member).is_none() {
@@ -3480,13 +3483,48 @@ fn read_contract_clauses(
         .iter()
         .enumerate()
         .map(|(position, entry)| {
-            let entry_ctx = NodeCtx::new(entry, format!("{at}.{member}[{position}]"));
-            let (artifact, span) = node_span(entry);
+            let Some(clause_id) = entry.as_str() else {
+                return Err(
+                    ctx.malformed_in(&format!("{member}[{position}]"), "not a clause id string")
+                );
+            };
+            let clause = owner
+                .value
+                .get("clauses")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|clause| clause.get("clauseId").and_then(Value::as_str) == Some(clause_id))
+                .ok_or_else(|| {
+                    ctx.malformed_in(
+                        &format!("{member}[{position}]"),
+                        format!("clause id {clause_id:?} names no clause of its owning type"),
+                    )
+                })?;
+            let (artifact, span) = node_span(clause);
             Ok(OperationContractClause {
                 operation: operation.clone(),
                 position,
-                language: entry_ctx.str_field("language")?.to_owned(),
-                text: entry_ctx.str_field("text")?.to_owned(),
+                language: clause
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ctx.malformed_in(
+                            &format!("{member}[{position}]"),
+                            format!("clause {clause_id:?} has no language string"),
+                        )
+                    })?
+                    .to_owned(),
+                text: clause
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ctx.malformed_in(
+                            &format!("{member}[{position}]"),
+                            format!("clause {clause_id:?} has no text string"),
+                        )
+                    })?
+                    .to_owned(),
                 artifact,
                 span,
             })
@@ -3571,6 +3609,7 @@ pub(super) fn read_persistence_interface(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
+            ctx,
             operation,
             &operation_at,
             OperationReceiver::NoObject,
@@ -4223,6 +4262,7 @@ pub(super) fn read_object_type(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
+            &ctx,
             operation,
             &format!("{operations_at}[{position}]"),
             receiver,
@@ -4333,6 +4373,7 @@ pub(super) fn read_record_value_type(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
+            &ctx,
             operation,
             &format!("{operations_at}[{position}]"),
             OperationReceiver::NoObject,
@@ -8707,6 +8748,8 @@ mod tests {
             ),
         ];
         for (frame, member) in cases {
+            let owner_value = serde_json::json!({"clauses": []});
+            let owner = NodeCtx::new(&owner_value, "$.types[0]");
             let operation = serde_json::json!({
                 "identity": "ix://test/orders/Order/t",
                 "name": "t",
@@ -8719,6 +8762,7 @@ mod tests {
             let refusal = read_operation_member(
                 "test/orders",
                 "ix://test/orders/Order",
+                &owner,
                 &operation,
                 "$.types[0].operations[0]",
                 OperationReceiver::Object,
