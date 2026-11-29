@@ -1194,6 +1194,37 @@ fn a_two_parameter_hp5_item_reports_its_refuting_tuple() {
         ]),
         "{text}"
     );
+
+    let proved_declaration = "hyper H using t0 over behaviours (v: M::Thing, w: M::Thing) \
+        exists trace a of M { always holds((v = v) @ a) }\n";
+    let proved = pair.analyze(
+        "hyper-two-parameters-proved",
+        proved_declaration,
+        claim(),
+        false,
+    );
+    let proved_text = proved.document().to_string();
+    assert_eq!(proved.exit, 0, "{proved_text}");
+    let proved_item = proved.item(0);
+    assert_eq!(label(&proved_item), "proved", "{proved_text}");
+    let evidence = proved_item["evidence"]
+        .as_array()
+        .unwrap_or_else(|| panic!("an evidence array: {proved_text}"));
+    assert_eq!(evidence.len(), 4, "{proved_text}");
+    for (witness, (v, w)) in evidence
+        .iter()
+        .zip([("l", "l"), ("l", "k"), ("k", "l"), ("k", "k")])
+    {
+        assert_eq!(witness["arm"], "witness", "{proved_text}");
+        assert_eq!(
+            witness["instance"],
+            json!([
+                {"parameter": "v", "key": thing_reference(v, "Lamp")},
+                {"parameter": "w", "key": thing_reference(w, "Lamp")},
+            ]),
+            "{proved_text}"
+        );
+    }
 }
 
 /// The `Counter` of FR-176-AC-8 from `p` at 0 and `q` at 2, with `idle`
