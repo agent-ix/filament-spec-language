@@ -58,7 +58,8 @@ that declares each certificate checker's trusted base decides it.
 **RL-6 wire form.** The record RL-6 replays from is FSpec FR-410 "Sampled
 witness": each step's draws in consumption order (every racing identity's
 delay draw, the losers included, with its choice index), its rewards, and the
-run's end, a time-lock with its state and time stamp. FSL FR-193 and FR-254
+run's end: a crossing step, a time-lock with its state and time stamp, a dense
+idle tail, or `complete`. FSL FR-193 and FR-254
 "Replay of draws" state how replay checks it.
 
 **Zeno trap.** A Zeno trap with no exit is a time-lock (FSpec FR-416

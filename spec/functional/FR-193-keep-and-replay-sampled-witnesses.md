@@ -109,14 +109,17 @@ pub fn replay_sampled_witness(
 - It SHALL check that each drawn random value lies in its parameter's
   support; a value outside SHALL refuse with `invalid_runtime_input`/
   `invalid-value`.
-- Over a timed subject it SHALL use the witness's recorded delay and choice
-  draws and run no sampler, and SHALL still re-derive each draw from the
-  recorded seed, trace index, step, choice index and `q` by FR-254's draw
+- Over an untimed and a timed subject alike it SHALL use the witness's
+  recorded draws (choices, and over a timed subject delays) and run no
+  sampler: the steps and the claim are read on the positions the replay of
+  the record reaches. It SHALL still re-derive each draw from the recorded
+  seed, trace index, step, choice index and, for a delay, `q` by FR-254's draw
   derivation and compare it with the recorded draw; a recorded value is never
-  trusted, and a difference is `Inconclusive(ReplayParity)`.
-- It SHALL recompute each choice with FR-188's `weighted_choice` from the
-  seed, the trace index, the step and the choice index, and check that it
-  selects the recorded operation, scheduled identity and values; a
+  trusted, and a difference is `Inconclusive(ReplayParity)`. A claim reading
+  that needs a step past the record is `Inconclusive(ReplayParity)` too.
+- It SHALL recompute each recorded choice with FR-188's `weighted_choice`
+  from the seed, the trace index, the step and the choice index, and check
+  that it selects the recorded operation, scheduled identity and values; a
   `TotalAboveDrawRange` from `weighted_choice` SHALL refuse with
   `invalid_runtime_input`/`invalid-value`, since no sample takes such a step.
 - It SHALL recompute the path probability exactly and compare it with the

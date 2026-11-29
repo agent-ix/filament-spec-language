@@ -151,9 +151,17 @@ server is available. Each estimate comes with its confidence and the grid
 - **Replay of draws.** A sampled witness SHALL record each step's draws in
   consumption order (the delay draw of every identity that raced, the losers
   included, with its choice index or none where it drew nothing, and each
-  tie-break's selected item with its choice index), each step's rewards, and
-  how the run ended, a time-lock with its state and time stamp, as FSpec
-  FR-410 "Sampled witness" states. Its replay SHALL use the recorded draws
+  tie-break's selected item with its choice index), each step's rewards (one
+  entry per reward its operation declares, in bytewise name order, and none
+  on a stutter step), and how the run ended: a crossing step, a time-lock
+  with its state and time stamp, a dense idle tail, or a window read in full
+  (`complete`), as FSpec FR-410 "Sampled witness" states. Every draw of a race
+  (each racing identity's delay draw and each tie-break pick) is a choice of
+  the race's one step: EN-4 SHALL record it on the first step the race
+  takes, at that step's index, and SHALL record no draw on a later tied step
+  of the race. A long-run walk over a timed subject has no window; EN-4 SHALL
+  record its undefined witness's end as `complete`, since the walk draws no
+  step from its last position. Its replay SHALL use the recorded draws
   and run no sampler. Replay SHALL still re-derive each draw from the
   recorded seed, trace index, step, choice index and `q` by the derivation
   above and compare it with the recorded draw; a difference settles
@@ -210,7 +218,7 @@ server is available. Each estimate comes with its confidence and the grid
 | FR-254-AC-7 | On TC-709's `Idle` fixture (`send` at 2 ms, then an idle tail), each is decided, as every completion gives one reading: `probability >= 0.5 [fraction holds(c.phase = 1) over [0, 5 ms] >= rational(2, 5)]` estimate 1, `Accepted`; the same with `<= rational(2, 5)` estimate 0, `Rejected`; `mean of (fraction holds(c.phase = 0 or c.phase = 1) over [0, 5 ms]) <= 0.25` estimate 1, `Rejected`; `mean of (fraction holds(c.phase = 2) over [0, 5 ms]) <= 0.25` estimate 0, `Accepted`; with `reward cost` 1 on `send`, `mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25` estimate 0, `Accepted`; `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 1) within 5 ms >= 2]` estimate 0, `Rejected`; `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 3]` censored, estimate 0, `Rejected`; `probability >= 0.5 [eventually[3 ms, 5 ms] holds(c.phase = 0)]` estimate 0, `Rejected`; `probability >= 0.5 [always[3 ms, 5 ms] holds(c.phase = 1)]` estimate 1, `Accepted`. | Test (TC-709) |
 | FR-254-AC-8 | On the `Idle` fixture, each of these settles `Unsupported(NotStochasticIdleTail{state})`, `state` the timed state just after `send` (wire `not-stochastic` with `idle_tail` true and no `identity`): `mean of (fraction holds(c.phase = 1) over [0, 5 ms]) <= 0.25` (values `(1 + m)/(2 + m)`); `probability >= 0.5 [fraction holds(c.phase = 1) over [0, 5 ms] <= rational(3, 5)]` (true at `m = 0`, false for large `m`); `probability >= 0.5 [eventually[3 ms, 5 ms] holds(c.phase = 1)]` (false with no stutter position, true with one at 4 ms). With `send` at 5 ms the first claim settles `Rejected` with estimate `1/2`. | Test (TC-709) |
 | FR-254-AC-9 | `elapsed` starts at the first `A`. On TC-709's `Send` fixture (`phase` 1 first at 2 ms, 2 first at 12 ms), `probability >= 0.5 [elapsed from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 10 ms]` settles `Accepted` with estimate 1 (elapsed `12 - 2 = 10`), and with `within 9 ms <= 9 ms` it is censored, estimate 0, `Rejected`. On the `Send` variant whose `reply` is `discrete { 1 ms: 1 }`, `probability >= 0.5 [elapsed from holds(c.phase = 1) until holds(c.phase = 2) within 1 ms <= 1 ms]` settles `Accepted` with estimate 1 (elapsed `3 - 2 = 1`), though `A` first holds later than `h`. | Test (TC-709) |
-| FR-254-AC-10 | A witness over `uniform[0 ms, 4 ms]` records each step's delay, and replay with the recorded draws runs no sampler. At `q` 2, seed 424242, trace 0, step 0, choice 0, the draw-0 digest mod `2^2` is `k = 2`, so `u = 1/2` and the delay is `4 ms · 2/4 = 2 ms`; the recorded witness replays `Reproduced`. The same witness with its delay changed to `3 ms` fails recomputation `Inconclusive(ReplayParity)`, and so does the same witness with seed 424243, whose recomputed `k` is 0 and delay `0 ms`. At `q` 0 the recomputed `u` is 0 and the delay `0 ms`. | Test (TC-709) |
+| FR-254-AC-10 | A witness over `uniform[0 ms, 4 ms]` records each step's delay, and replay with the recorded draws runs no sampler. At `q` 2, seed 424242, trace 0, step 0, choice 0, the draw-0 digest mod `2^2` is `k = 2`, so `u = 1/2` and the delay is `4 ms · 2/4 = 2 ms`; the recorded witness replays `Reproduced`. The same witness with its delay changed to `3 ms` fails recomputation `Inconclusive(ReplayParity)`, and so does the same witness with seed 424243, whose recomputed `k` is 0 and delay `0 ms`. At `q` 0 the recomputed `u` is 0 and the delay `0 ms`, which takes no choice index, so the recorded draw (choice 0, `2 ms`) settles `Inconclusive(ReplayParity)` too. | Test (TC-709) |
 
 ## Dependencies
 
