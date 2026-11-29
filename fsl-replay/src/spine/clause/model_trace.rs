@@ -12,8 +12,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
+use filament_exact::ValueType;
 use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
+    ClaimInstances, ExpansionLimits, ModelSimulationRequest, ModelSystem, NoClaimInstances,
+    PopulationUniverse,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_eval::temporal::DecisiveStop;
@@ -30,7 +32,7 @@ use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{CounterexampleKind, Lasso, TemporalCounterexample};
 use crate::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
-    claim_instances_for_replay, evaluate_model_trace, ModelTraceEnd, ModelTraceRun,
+    evaluate_model_trace, ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
 };
 use crate::spine::TemporalVerdict;
 
@@ -232,9 +234,9 @@ pub(super) fn run_model(
         Ok(system) => system,
         Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instances = match claim_instances_for_replay(&system, over_type) {
+    let instances = match claim_instances(&system, over_type) {
         Ok(instances) => instances,
-        Err(refusal) => return stopped(replay_refusal(refusal), admitted),
+        Err(disposition) => return stopped(disposition, admitted),
     };
     let Some(instance) = instances
         .as_slice()
@@ -579,6 +581,28 @@ pub(super) fn model_counterexample(
 
 /// The disposition of a refused model-arm re-execution: the subject's own
 /// admission failure, or `invalid_runtime_input`/`invalid-value` naming why.
+/// The non-empty instance set a recorded object binding must name, or the
+/// disposition that refuses the binding. The instance set and its refusals
+/// are `ModelSystem::claim_instances`'; an empty claim refuses the binding
+/// and the engine's simulation refusal is kept.
+#[implements("FR-330-AC-20")]
+pub(super) fn claim_instances(
+    system: &ModelSystem<'_>,
+    over: &ValueType,
+) -> Result<ClaimInstances, ClauseDisposition> {
+    system.claim_instances(over).map_err(|refusal| {
+        let refusal = match refusal {
+            NoClaimInstances::NotSimulated(refusal) => {
+                ModelTraceRefusal::NotSimulated(Box::new(refusal))
+            }
+            NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
+                ModelTraceRefusal::OverBinding
+            }
+        };
+        replay_refusal(ReplayRefusal::ModelTrace(Box::new(refusal)))
+    })
+}
+
 pub(super) fn replay_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
     match refusal {
         ReplayRefusal::Admission(failure) => ClauseDisposition::Admit(failure),
