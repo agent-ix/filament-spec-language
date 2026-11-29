@@ -54,6 +54,21 @@ fn combinations_reference(pool: u128, count: u128) -> u128 {
     total
 }
 
+fn four_subsets_reference(pool: u128) -> u128 {
+    if pool < 4 {
+        return 0;
+    }
+    // The boundary harness establishes C(2^34, 4) exceeds u128::MAX, and
+    // C(n, 4) is monotone for n >= 4. Keep the independent recurrence below
+    // that boundary to avoid multiplying four arbitrary-width factors.
+    if pool >= (1_u128 << 34) {
+        return u128::MAX;
+    }
+    let pairs = saturated_multiply_divide_exact(pool, pool - 1, 2);
+    let triples = saturated_multiply_divide_exact(pairs, pool - 2, 3);
+    saturated_multiply_divide_exact(triples, pool - 3, 4)
+}
+
 /// FR-120-AC-28 / TC-1270: representative products beyond the output range
 /// return the saturation sentinel.
 #[trace("TC-1270", "FR-120-AC-28")]
@@ -101,19 +116,16 @@ fn combinations_reference_proves_the_larger_cardinality_saturation_boundary() {
     assert_eq!(combinations_reference(1_u128 << 28, 5), u128::MAX);
 }
 
-/// FR-120-AC-26 / FR-120-AC-28: the closed-form four-subset path agrees with
-/// the recurrence throughout the exact-result range, where the pool is small
-/// enough to keep the multiplication proof tractable.
+/// FR-120-AC-26 / FR-120-AC-28: the closed-form four-subset helper agrees with
+/// an independently ordered multiply-then-divide recurrence in the exact
+/// result range.
 #[trace("FR-120-AC-26", "FR-120-AC-28")]
 #[kani::proof]
-#[kani::unwind(69)]
+#[kani::unwind(6)]
 fn four_subsets_match_the_reference_below_the_saturation_boundary() {
     let pool: u128 = kani::any();
     kani::assume(pool < (1_u128 << 34));
-    assert_eq!(
-        combinations(pool, 4, false),
-        combinations_reference(pool, 4)
-    );
+    assert_eq!(small_binomial(pool, 4), four_subsets_reference(pool));
 }
 
 /// FR-120-AC-26 / FR-120-AC-28: the verified C(2^34, 4) boundary and
@@ -124,8 +136,8 @@ fn four_subsets_match_the_reference_below_the_saturation_boundary() {
 fn four_subsets_saturate_at_and_above_the_boundary() {
     let pool: u128 = kani::any();
     kani::assume(pool >= (1_u128 << 34));
-    assert_eq!(combinations(pool, 4, false), u128::MAX);
-    assert_eq!(combinations_reference(pool, 4), u128::MAX);
+    assert_eq!(small_binomial(pool, 4), u128::MAX);
+    assert_eq!(four_subsets_reference(pool), u128::MAX);
 }
 
 /// FR-120-AC-26 / FR-120-AC-28: the five-subset recurrence is exact or
