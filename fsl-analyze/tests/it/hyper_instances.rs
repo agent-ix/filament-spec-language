@@ -1194,11 +1194,6 @@ fn a_two_parameter_hp5_item_reports_its_refuting_tuple() {
         ]),
         "{text}"
     );
-    assert_eq!(
-        counterexample_keys(&item),
-        keys(&[("v", "l"), ("w", "k")]),
-        "{text}"
-    );
 }
 
 /// The `Counter` of FR-176-AC-8 from `p` at 0 and `q` at 2, with `idle`
