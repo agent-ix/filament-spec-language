@@ -3126,7 +3126,7 @@ mod tests {
             work_units: 0,
             ..UNLIMITED_REFINEMENT_LIMITS
         })
-        .with_cancel(cancel);
+        .with_cancel(cancel.clone());
 
         assert!(matches!(
             maximal_end_components_from_with_meter(
