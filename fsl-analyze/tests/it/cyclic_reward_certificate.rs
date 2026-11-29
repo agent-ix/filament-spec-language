@@ -11,7 +11,7 @@ use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::{model::ModelSystem, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    probability_certificate_document, read_probability_certificate, write_probability_certificate,
+    read_probability_certificate, write_probability_certificate,
     ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityValue,
     ModelCheckLimits, ProbabilityCertificateDocument, ProbabilityCertificateLocus,
     ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityDocumentError,
@@ -155,17 +155,22 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
             value: ratio(0, 1),
         }],
     };
-    let document = probability_certificate_document(
-        &system,
-        closed.package.graph().probabilistic_model().claims(),
-        &item,
-        &certificate,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
-    assert!(document.cyclic_dtmc);
-    assert_eq!(document.ranking, vec![(key.clone(), 0)]);
+    // FR-201's cyclic DTMC reward document for the closed class, written by
+    // hand: the one reachable state, no target, value 0 and rank 0. The
+    // objective (reward, unit, optimisation) is the same claim's, read from
+    // the open variant's produced document.
+    let (_, open) = doc(&initial);
+    let document = ProbabilityCertificateDocument {
+        cyclic_dtmc: true,
+        identity: item.clone(),
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        values: certificate.values.clone(),
+        ranking: vec![(key.clone(), 0)],
+        policy: None,
+        ..open
+    };
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
     assert_eq!(
         check(&closed, &bytes, &Cancel::new(), limits()).unwrap(),

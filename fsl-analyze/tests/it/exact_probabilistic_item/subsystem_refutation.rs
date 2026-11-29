@@ -204,7 +204,6 @@ fn call_named(world: &World, name: &str) -> ProductAction {
 
 fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
     let item = claim_identity(world.claim("AtLeast")).unwrap();
     let binding = claim_binding(&system, world.claim("AtLeast"))
         .unwrap()
@@ -236,9 +235,9 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         },
     ];
     policy.sort_by(|a, b| a.state.cmp(&b.state));
-    let certificate = fsl_replay::long_run_probability_certificate_document(
+    let certificate = fsl_analyze::analyze::long_run_document(
         &system,
-        claims,
+        world.claim("AtLeast"),
         &item,
         values,
         vec![fsl_replay::LongRunProbabilityComponent {
@@ -249,6 +248,7 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         }],
         limits(),
         &Cancel::new(),
+        None,
     )
     .unwrap();
     let subsystem = fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
@@ -1648,7 +1648,6 @@ fn scheduled_long_run(
 ) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
     let (down, up) = keys(world, name);
     let rational = |n: i64| Rational::new(Integer::from(n), Integer::from(1i64)).unwrap();
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
@@ -1705,14 +1704,15 @@ fn scheduled_long_run(
             },
         )
     };
-    let document = fsl_replay::long_run_probability_certificate_document(
+    let document = fsl_analyze::analyze::long_run_document(
         &system,
-        claims,
+        world.claim(name),
         &item,
         values,
         vec![component],
         limits(),
         &Cancel::new(),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -1936,7 +1936,6 @@ fn take(
 fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
@@ -1956,9 +1955,9 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     };
     let mut values = vec![row(&up_key), row(&down_key)];
     values.sort_by(|a, b| a.state.cmp(&b.state));
-    let document = fsl_replay::long_run_probability_certificate_document(
+    let document = fsl_analyze::analyze::long_run_document(
         &system,
-        claims,
+        world.claim(name),
         &item,
         values,
         vec![fsl_replay::LongRunProbabilityComponent {
@@ -1972,6 +1971,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
         }],
         limits(),
         &Cancel::new(),
+        None,
     )
     .unwrap();
     let subsystem = fsl_replay::ProbabilitySubsystemCertificate::from_long_run(

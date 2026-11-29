@@ -2,17 +2,16 @@
 //! Candidate production for the independently checked DTMC long-run profile.
 
 use super::candidate::{rational_bytes, sort, values, CandidateBudget};
+use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
     build_retaining_monitor_in_scope, build_retaining_monitor_with_budget_in_scope,
     decide_long_run_workload, BudgetedProductError, LongRunResult, ProductKind,
 };
 use fsl_replay::{
-    long_run_probability_certificate_document_with_work_scope,
-    read_long_run_probability_certificate,
-    weighted_long_run_probability_certificate_document_with_work_scope,
-    write_long_run_probability_certificate, write_weighted_long_run_probability_certificate,
-    LongRunProbabilityComponent, ProbabilityDocumentIoLimits,
+    read_long_run_probability_certificate, write_long_run_probability_certificate,
+    write_weighted_long_run_probability_certificate, LongRunProbabilityComponent,
+    ProbabilityDocumentIoLimits,
 };
 use ix_trace_rs::implements;
 
@@ -290,9 +289,9 @@ pub(super) fn run(
             Err(error) => return document_failure(error, subject),
         };
         let subsystem = if weight.is_some() {
-            weighted_long_run_probability_certificate_document_with_work_scope(
+            weighted_long_run_document(
                 &system,
-                claims,
+                claim,
                 &item,
                 certificate.values,
                 components,
@@ -308,9 +307,9 @@ pub(super) fn run(
                 )
             })
         } else {
-            long_run_probability_certificate_document_with_work_scope(
+            long_run_document(
                 &system,
-                claims,
+                claim,
                 &item,
                 certificate.values,
                 components,
@@ -366,9 +365,9 @@ pub(super) fn run(
         }
     }
     let bytes = if weight.is_some() {
-        weighted_long_run_probability_certificate_document_with_work_scope(
+        weighted_long_run_document(
             &system,
-            claims,
+            claim,
             &item,
             certificate.values.clone(),
             components,
@@ -380,9 +379,9 @@ pub(super) fn run(
             write_weighted_long_run_probability_certificate(&document, document_limits, cancel)
         })
     } else {
-        long_run_probability_certificate_document_with_work_scope(
+        long_run_document(
             &system,
-            claims,
+            claim,
             &item,
             certificate.values.clone(),
             components,
@@ -543,9 +542,9 @@ fn every_scheduler(
             Err(error) => return document_failure(error, subject),
         };
         let bytes = if weight.is_some() {
-            weighted_long_run_probability_certificate_document_with_work_scope(
+            weighted_long_run_document(
                 system,
-                claims,
+                claim,
                 item,
                 certificate.values.clone(),
                 components,
@@ -557,9 +556,9 @@ fn every_scheduler(
                 write_weighted_long_run_probability_certificate(&document, document_limits, cancel)
             })
         } else {
-            long_run_probability_certificate_document_with_work_scope(
+            long_run_document(
                 system,
-                claims,
+                claim,
                 item,
                 certificate.values.clone(),
                 components,
@@ -593,7 +592,6 @@ fn every_scheduler(
                 system,
                 checker,
                 claim,
-                claims,
                 item,
                 product,
                 predicate,
@@ -739,9 +737,9 @@ fn every_scheduler(
     }
     scheduler.sort_by(|a, b| a.0.cmp(&b.0));
     let subsystem = if weight.is_some() {
-        weighted_long_run_probability_certificate_document_with_work_scope(
+        weighted_long_run_document(
             system,
-            claims,
+            claim,
             item,
             rows,
             components,
@@ -757,9 +755,9 @@ fn every_scheduler(
             )
         })
     } else {
-        long_run_probability_certificate_document_with_work_scope(
+        long_run_document(
             system,
-            claims,
+            claim,
             item,
             rows,
             components,
@@ -815,7 +813,6 @@ fn fair_randomized_refutation(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
     item: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
     predicate: &[bool],
@@ -854,9 +851,9 @@ fn fair_randomized_refutation(
         Ok(components) => components,
         Err(error) => return document_failure(error, subject),
     };
-    let bytes = long_run_probability_certificate_document_with_work_scope(
+    let bytes = long_run_document(
         system,
-        claims,
+        claim,
         item,
         certificate.values,
         components,

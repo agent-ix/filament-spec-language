@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's own reading of a long-run claim's subject (FR-1051 P-3,
 //! FR-199): its admission, its `over` binding, its workload, its weight's
-//! unit and its fairness records, derived without the checker's long-run
+//! objective and its fairness records, derived without the checker's long-run
 //! `subject()`. The long-run writers read it once they move into
 //! `fsl-analyze`; the checker keeps its own `subject()` for its check.
 
@@ -9,6 +9,7 @@ use filament_exact::{Cancel, Meter};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
     ClaimBinding, ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
+    ProbabilityRewardObjective,
 };
 use fsl_semantics::check::{
     CheckedProbabilisticClaim, ProbForm, TemporalProfile, Weighting, Workload,
@@ -21,9 +22,10 @@ pub struct LongRunSubject<'a> {
     pub binding: Option<ClaimBinding>,
     /// The claim's workload, `None` under every scheduler.
     pub workload: Option<&'a Workload>,
-    /// The weight's unit: `None` for an unweighted claim, `Some(None)` for an
-    /// integer reward and `Some(Some(unit))` for a quantity reward.
-    pub weight: Option<Option<filament_exact::UnitId>>,
+    /// The checked weight objective, `None` for an unweighted claim: the
+    /// declaring model, the reward's name and its unit (`None` for an
+    /// integer reward).
+    pub weight: Option<ProbabilityRewardObjective>,
     /// The claim's fairness set as canonical record octets, ascending.
     pub fairness: Vec<Vec<u8>>,
 }
@@ -75,7 +77,7 @@ pub fn long_run_subject<'a>(
             filament_exact::IntegerDecimalBudget::work(&mut admission, 1).map_err(|_| {
                 admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied)
             })?;
-            Some(super::reward_admission::reward_unit(
+            Some(super::reward_admission::reward_objective(
                 system, claim, name, limits, cancel, storage,
             )?)
         }

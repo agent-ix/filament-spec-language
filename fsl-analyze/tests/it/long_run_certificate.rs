@@ -586,19 +586,19 @@ fn valid_long_run_equations_still_require_the_checked_initial_threshold() {
 #[trace("TC-1401", "FR-201-AC-30")]
 #[test]
 fn reachable_undefined_predicate_retains_its_family_cause() {
-    use fsl_replay::long_run_probability_certificate_document;
     let source="probabilistic Dropped using inf on M over (c: M::Coin) under Even on origin { long_run_fraction holds(c.v = 0) >= rational(1,2) }\n";
     let world = World::new(&prob_world::coin(source));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let item = claim_identity(world.claim("Dropped")).unwrap();
-    let result = long_run_probability_certificate_document(
+    let result = fsl_analyze::analyze::long_run_document(
         &system,
-        world.package.graph().probabilistic_model().claims(),
+        world.claim("Dropped"),
         &item,
         vec![],
         vec![],
         limits(),
         &Cancel::new(),
+        None,
     );
     assert!(
         matches!(result,Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
@@ -1152,7 +1152,6 @@ fn forged(
 ) -> ExactProbabilityCertificateCheck {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
-    let claims = world.package.graph().probabilistic_model().claims();
     let mut values = values
         .into_iter()
         .map(|(state, value)| fsl_replay::ExactProbabilityValue { state, value })
@@ -1185,14 +1184,15 @@ fn forged(
         })
         .collect::<Vec<_>>();
     components.sort_by(|a, b| a.bias[0].state.cmp(&b.bias[0].state));
-    let document = fsl_replay::long_run_probability_certificate_document(
+    let document = fsl_analyze::analyze::long_run_document(
         &system,
-        claims,
+        world.claim(name),
         &item,
         values,
         components,
         limits(),
         &Cancel::new(),
+        None,
     )
     .unwrap();
     let bytes =

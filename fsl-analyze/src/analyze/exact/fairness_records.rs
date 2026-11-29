@@ -171,6 +171,46 @@ pub fn fairness_records(
     Ok(rows)
 }
 
+/// Write the expected-elapsed `document` of the fair timed `claim` with the
+/// producer's own fairness records in its objective (FR-198, FR-201 "fairness
+/// records"). The records are derived here, under a fresh meter on the
+/// certificate's accounting, and only encoded by the shared codec.
+///
+/// # Errors
+/// `ObjectiveMismatch` for a document that is not an expected-elapsed one
+/// or a claim with no fairness; `Unsupported` for a claim outside the fair
+/// profiles; the records' refusal; or the writer's refusal.
+#[implements("FR-201-AC-48")]
+pub fn write_timed_fair_document(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    document: &fsl_replay::ProbabilityCertificateDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if !matches!(
+        document.timed.as_ref().map(|timed| timed.form),
+        Some(fsl_replay::TimedProbabilityForm::ExpectedElapsed)
+    ) || claim.fairness.is_empty()
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    admit_fair_profile(claim)?;
+    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let mut storage = 0;
+    let mut records = Vec::new();
+    for octets in fairness_records(system, claim, limits, cancel, &mut meter, &mut storage)? {
+        records.push(fsl_replay::FairnessRecord::from_canonical_bytes(
+            &octets,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        )?);
+    }
+    fsl_replay::write_fair_probability_certificate(document, &records, limits, cancel)
+}
+
 /// FR-201's record: `{fairness_kind, granularity, target: {declaration,
 /// kind: "operation", name}}`, members in RFC 8785 order.
 struct RecordOctets<'a> {

@@ -11,14 +11,11 @@
 mod candidate;
 mod claim_subject;
 mod elapsed;
-// Read by the fair writers once they move here (QSL-3501 commits 12-16).
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
 mod fairness_records;
 mod instances;
 mod keys;
 mod long_run;
-// Read by the long-run writers once they move here (QSL-3501 commit 15).
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+mod long_run_document;
 mod long_run_subject;
 mod measure;
 mod measure_document;
@@ -65,7 +62,9 @@ pub(crate) use claim_subject::{claim_binding, claim_identity};
 #[cfg(feature = "test-support")]
 pub use claim_subject::{claim_binding, claim_identity, monitor_context};
 #[cfg(feature = "test-support")]
-pub use fairness_records::{admit_fair_profile, fairness_records};
+pub use fairness_records::{admit_fair_profile, fairness_records, write_timed_fair_document};
+#[cfg(feature = "test-support")]
+pub use long_run_document::{long_run_document, weighted_long_run_document};
 #[cfg(feature = "test-support")]
 pub use long_run_subject::{long_run_subject, LongRunSubject};
 pub(crate) use on_each::on_each_has_instance;
@@ -1394,10 +1393,9 @@ fn run_timed_mean(
     };
     let checked = (|| {
         let bytes = if fair {
-            fsl_replay::write_timed_fair_probability_certificate(
+            fairness_records::write_timed_fair_document(
                 &system,
-                source_package.graph().probabilistic_model().claims(),
-                &identity,
+                claim,
                 &document,
                 document_limits,
                 cancel,

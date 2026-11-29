@@ -117,14 +117,15 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
     assert_eq!(forged.certificate.components.len(), 1);
 
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let target_shell = fsl_replay::weighted_long_run_probability_certificate_document(
+    let target_shell = fsl_analyze::analyze::weighted_long_run_document(
         &system,
-        world.package.graph().probabilistic_model().claims(),
+        world.claim("Maximum"),
         &forged.certificate.identity,
         vec![],
         vec![],
         limits(),
         &Cancel::new(),
+        None,
     )
     .expect("the maximum claim has a checked weighted objective");
     forged.certificate.predicate_states = target_shell.certificate.predicate_states;
@@ -710,6 +711,35 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
     assert!(records[0].exact_probabilistic.is_none());
 }
 
+/// The checker's reading of the producer's empty weighted document for
+/// `name`: the checker rereads the subject with its own code.
+fn checker_reading(
+    world: &World,
+    name: &str,
+    system: &ModelSystem<'_>,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let item = claim_identity(world.claim(name)).unwrap();
+    let document = fsl_analyze::analyze::weighted_long_run_document(
+        system,
+        world.claim(name),
+        &item,
+        vec![],
+        vec![],
+        limits(),
+        &Cancel::new(),
+        None,
+    )?;
+    let bytes =
+        write_weighted_long_run_probability_certificate(&document, limits(), &Cancel::new())?;
+    world.checker().check_document(
+        world.package.graph().probabilistic_model().claims(),
+        &item,
+        &bytes,
+        limits(),
+        &Cancel::new(),
+    )
+}
+
 fn deferred_reward_model(transient: bool, undefined: bool) -> Model {
     let mut model = periodic_model(if transient { 2 } else { 0 }, "1: 1, 3: 1", "1", false);
     let operation = if transient { 2 } else { 0 };
@@ -744,17 +774,10 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
         let world = World::new(&deferred_reward_model(transient, false));
         let system = ModelSystem::new(world.subject().simulation)
             .expect("object-domain reward is deferred by FR187 admission");
-        let identity = claim_identity(world.claim("Fraction")).unwrap();
+        // The producer writes the objective it reads; the checker's own
+        // subject refuses the negative reachable weight.
         assert_eq!(
-            fsl_replay::weighted_long_run_probability_certificate_document(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &identity,
-                vec![],
-                vec![],
-                limits(),
-                &Cancel::new()
-            ),
+            checker_reading(&world, "Fraction", &system),
             Err(ProbabilityDocumentError::Unsupported)
         );
         let records = analyze_items(
@@ -785,17 +808,9 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
         );
         let system = ModelSystem::new(world.subject().simulation)
             .expect("object-domain reward is deferred by FR187 admission");
-        let identity = claim_identity(world.claim("Fraction")).unwrap();
+        // The checker's own subject keeps the undefined weight's typed stop.
         assert!(matches!(
-            fsl_replay::weighted_long_run_probability_certificate_document(
-                &system,
-                world.package.graph().probabilistic_model().claims(),
-                &identity,
-                vec![],
-                vec![],
-                limits(),
-                &Cancel::new()
-            ),
+            checker_reading(&world, "Fraction", &system),
             Err(ProbabilityDocumentError::Build(_))
         ));
         let records = analyze_items(
@@ -818,7 +833,7 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let identity = claim_identity(world.claim("Fraction")).unwrap();
     assert!(
-        matches!(fsl_replay::weighted_long_run_probability_certificate_document(&system,world.package.graph().probabilistic_model().claims(),&identity,vec![],vec![],limits(),&Cancel::new()),Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
+        matches!(fsl_analyze::analyze::weighted_long_run_document(&system,world.claim("Fraction"),&identity,vec![],vec![],limits(),&Cancel::new(),None),Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
     );
 }
 

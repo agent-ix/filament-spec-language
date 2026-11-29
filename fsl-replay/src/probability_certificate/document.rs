@@ -55,11 +55,7 @@ pub(crate) use long_run::{
     check_long_run_probability_certificate_with_identity,
 };
 pub use long_run::{
-    long_run_probability_certificate_document,
-    long_run_probability_certificate_document_with_work_scope,
     read_long_run_probability_certificate, read_weighted_long_run_probability_certificate,
-    weighted_long_run_probability_certificate_document,
-    weighted_long_run_probability_certificate_document_with_work_scope,
     write_long_run_probability_certificate, write_weighted_long_run_probability_certificate,
     LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
     LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
@@ -1506,32 +1502,25 @@ pub fn write_probability_certificate(
     writer::write(document, limits, cancel)
 }
 
-/// Write an expected-elapsed certificate carrying the checked timed claim's
-/// fairness objective.
-pub fn write_timed_fair_probability_certificate(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
+/// Write `document` with the already-derived fairness set `fairness` in its
+/// objective, the single RFC 8785 representation the fair profile reader
+/// admits (FR-201 "fairness records"). A pure codec: it derives nothing
+/// from a claim, and the checker still reads the records against its own.
+///
+/// # Errors
+/// `Malformed` for an empty fairness set; a record's encoding ceiling; or
+/// the writer's refusal.
+pub fn write_fair_probability_certificate(
     document: &ProbabilityCertificateDocument,
+    fairness: &[FairnessRecord],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims)
-        || !matches!(
-            document.timed.as_ref().map(|timed| timed.form),
-            Some(TimedProbabilityForm::ExpectedElapsed)
-        )
-    {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    let mut storage = 0;
-    let fairness = fairness::checked(system, claim, limits, cancel, &mut meter, &mut storage)?;
     if fairness.is_empty() {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        return Err(ProbabilityDocumentError::Malformed);
     }
-    writer::encode_fair_profile(document, limits, cancel, false, false, &fairness)
+    fairness::admit_encoding(fairness, limits, cancel)?;
+    writer::encode_fair_profile(document, limits, cancel, false, false, fairness)
 }
 
 type SubjectGraph = (
@@ -1895,31 +1884,6 @@ pub fn admit_cyclic_eventual_certificate_subject_with_identity(
         &super::reward::RewardControl::new(cancel),
     )?;
     Ok(())
-}
-
-/// Build a transport document from solver values and independently derived
-/// target keys and acyclic height ranks. This does not grant acceptance.
-pub fn probability_certificate_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-    let mut storage = 0;
-    construct_document(
-        system,
-        claims,
-        item,
-        certificate,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-        false,
-    )
 }
 
 #[allow(clippy::too_many_arguments)]

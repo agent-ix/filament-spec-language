@@ -16,13 +16,13 @@ use fsl_analyze::analyze::{ClaimItem, Diagnostic};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
+    ExpansionLimits, ModelSimulationRequest, PopulationUniverse,
 };
 use fsl_foundation::{RequestIndex, SourceIdentity};
 use fsl_package::{ModelIdentity, ObligationIdentity};
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::{
-    probability_certificate_document, write_probability_certificate, ProbabilityDocumentError,
+    write_probability_certificate, ProbabilityDocumentError,
     ProbabilityDocumentLimits,
 };
 use fsl_semantics::model::intake::package_input;
@@ -170,7 +170,6 @@ fn proof_source_request(
         meter: fsl_replay::AccountingLimits::default().0,
         emit: limits.package.emit(),
     };
-    let system = ModelSystem::new(simulation.clone()).unwrap();
     let subject = super::bounded::checker(package, &simulation);
     let engines = Engines::fsl().unwrap();
     let mut records = analyze_items(
@@ -242,15 +241,14 @@ fn proof_source_request(
                 .unwrap()
         }
     } else {
-        let document = probability_certificate_document(
-            &system,
-            package.graph().probabilistic_model().claims(),
-            &item,
-            &evidence.certificate,
-            document_limits,
-            &cancel,
-        )
-        .unwrap();
+        let retained = record
+            .terminal()
+            .unwrap()
+            .exact_certificate_document()
+            .unwrap();
+        let document =
+            fsl_replay::read_probability_certificate(retained, document_limits, &cancel).unwrap();
+        assert_eq!(document.values, evidence.certificate.values);
         write_probability_certificate(&document, document_limits, &cancel).unwrap()
     };
     let retained = record

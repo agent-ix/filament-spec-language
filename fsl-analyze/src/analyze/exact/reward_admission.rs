@@ -25,6 +25,8 @@ use fsl_semantics::check::{
     CheckedPredicate, CheckedProbabilisticClaim, ProbForm, ProbScheduler, TemporalProfile, Workload,
 };
 
+use ix_trace_rs::implements;
+
 use super::model_graph::{self, charge, poll, tick, Built, Graph, Question, Reading, Scope};
 
 /// The largest rank a document may carry (2^53 - 1).
@@ -295,6 +297,25 @@ pub(super) fn reward_unit(
     cancel: &Cancel,
     storage: &mut u64,
 ) -> Result<Option<filament_exact::UnitId>, ProbabilityDocumentError> {
+    reward_objective(system, claim, name, limits, cancel, storage).map(|objective| objective.unit)
+}
+
+/// The claim's checked reward objective (FR-201 "reward objective"): the
+/// declaring model's root node in the subject's package, the reward's name
+/// and its unit, `None` for an integer reward. The checker reads the same
+/// objective with its own code; neither calls the other.
+///
+/// # Errors
+/// As [`reward_unit`].
+#[implements("FR-201-AC-31")]
+pub(super) fn reward_objective(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    name: &Identifier,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    storage: &mut u64,
+) -> Result<fsl_replay::ProbabilityRewardObjective, ProbabilityDocumentError> {
     let declared = system
         .input()
         .probabilistic
@@ -330,14 +351,19 @@ pub(super) fn reward_unit(
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    system
+    let model = system
         .source_package()
         .ok_or(ProbabilityDocumentError::Unsupported)?
         .graph()
         .model_roots()
         .find(|(selection, _)| **selection == claim.subject.package)
+        .map(|(_, node)| node)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
-    Ok(unit)
+    Ok(fsl_replay::ProbabilityRewardObjective {
+        model,
+        name: name.clone(),
+        unit,
+    })
 }
 
 fn built(result: Result<Graph, Built>) -> Result<Graph, ProbabilityDocumentError> {

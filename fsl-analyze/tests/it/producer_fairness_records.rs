@@ -7,8 +7,12 @@ use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
 use crate::timed_world;
 use filament_exact::{Cancel, CancelCause, Meter};
-use fsl_analyze::analyze::{admit_fair_profile, fairness_records, long_run_subject};
+use fsl_analyze::analyze::{
+    admit_fair_profile, fairness_records, long_run_document, long_run_subject,
+    write_timed_fair_document,
+};
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{FairnessRecord, ProbabilityDocumentError};
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::trace;
@@ -117,10 +121,9 @@ fn cyclic_mdp_fair_records() {
     );
 }
 
-/// Timed expected-elapsed fair (FR-198-AC-6's `MeanLow`).
-#[trace("FR-201-AC-48")]
-#[test]
-fn timed_expected_elapsed_fair_records() {
+/// The timed expected-elapsed fair fixture (FR-198-AC-6's `MeanLow`), or
+/// the same claim with no fairness clause when `fair` is false.
+fn timed_world(fair: bool) -> timed_world::World {
     let mut document: serde_json::Value =
         serde_json::from_slice(&timed_world::document(&["x"], &[("send", &["late", "x"])]))
             .unwrap();
@@ -140,26 +143,129 @@ fn timed_expected_elapsed_fair_records() {
          post Sent using v on M::Call::send {{ self.late = not lost }}\n\
          random M::Call::send(lost) ~ {{ true: 1, false: 9 }};\n\
          time invariant Deadline when {{ not self.late }} {{ self.x <= 2 ms }}\n\
-         probabilistic MeanLow using inf on M over (c: M::Call) under every scheduler fair strong Call::send on origin {{ expected elapsed until holds(c.late) >= 1 ms }}\n",
+         probabilistic MeanLow using inf on M over (c: M::Call) under every scheduler{} on origin {{ expected elapsed until holds(c.late) >= 1 ms }}\n",
         timed_world::DENSE,
+        if fair { " fair strong Call::send" } else { "" },
     );
-    let world = timed_world::world(
+    timed_world::world(
         &serde_json::to_vec(&document).unwrap(),
         "profile ev = \"filament.temporal.timed/v1\";\n\
          profile inf = \"filament.temporal.infinite-trace/v1\";\n",
         &body,
-    );
-    let system = world.system();
-    let claim = world
+    )
+}
+
+fn timed_claim(world: &timed_world::World) -> &CheckedProbabilisticClaim {
+    world
         .package
         .graph()
         .probabilistic_model()
         .claim("MeanLow")
-        .expect("the claim checks");
+        .expect("the claim checks")
+}
+
+/// Timed expected-elapsed fair (FR-198-AC-6's `MeanLow`).
+#[trace("FR-201-AC-48")]
+#[test]
+fn timed_expected_elapsed_fair_records() {
+    let world = timed_world(true);
+    let system = world.system();
+    let claim = timed_claim(&world);
     let (package, node) = declaring(&system, claim);
     assert_eq!(
         derive(&system, claim, &Cancel::new()).unwrap(),
         vec![record("strong", "whole", &package, &node, "send")]
+    );
+}
+
+/// An expected-elapsed document for `claim`'s timed subject, with no rows:
+/// the writer encodes only what it is given.
+fn elapsed_document(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    form: fsl_replay::TimedProbabilityForm,
+) -> fsl_replay::ProbabilityCertificateDocument {
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
+        .unwrap_or_else(|_| panic!("a timed subject"));
+    fsl_replay::ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: fsl_analyze::analyze::claim_identity(claim).unwrap(),
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: fsl_replay::ProbabilityObjective::Minimum,
+        timed: Some(fsl_replay::TimedProbabilityObjective {
+            route: fsl_replay::TimedProbabilityRoute::Region,
+            unit: timed.source().unit_node.clone(),
+            scale: 1,
+            form,
+        }),
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    }
+}
+
+/// The producer's timed fair writer puts exactly the hand-written FR-201
+/// record into the objective's `fairness` member, read back by the checker's
+/// record reader as the one record; a non-elapsed document and a claim with
+/// no fairness are refused before any record is derived.
+#[trace("FR-201-AC-48")]
+#[test]
+fn timed_fair_writer_carries_the_records() {
+    let world = timed_world(true);
+    let system = world.system();
+    let claim = timed_claim(&world);
+    let (package, node) = declaring(&system, claim);
+    let limits = limits();
+    let cancel = Cancel::new();
+    let elapsed = elapsed_document(
+        &system,
+        claim,
+        fsl_replay::TimedProbabilityForm::ExpectedElapsed,
+    );
+    let bytes = write_timed_fair_document(&system, claim, &elapsed, limits, &cancel).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let expected: serde_json::Value =
+        serde_json::from_slice(&record("strong", "whole", &package, &node, "send")).unwrap();
+    assert_eq!(
+        written["objective"]["fairness"],
+        serde_json::json!([expected])
+    );
+    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let octets = serde_json::to_vec(&written["objective"]["fairness"][0]).unwrap();
+    let octets = quire_canonical::to_vec(
+        &quire_canonical::read(&octets, u64::MAX).unwrap(),
+        quire_canonical::Limits::new(u64::MAX),
+    )
+    .unwrap();
+    assert_eq!(
+        FairnessRecord::from_canonical_bytes(&octets, limits, &cancel, &mut meter, &mut 0),
+        FairnessRecord::from_canonical_bytes(
+            &record("strong", "whole", &package, &node, "send"),
+            limits,
+            &cancel,
+            &mut meter,
+            &mut 0
+        )
+    );
+    let reach = elapsed_document(&system, claim, fsl_replay::TimedProbabilityForm::Reach);
+    assert_eq!(
+        write_timed_fair_document(&system, claim, &reach, limits, &cancel),
+        Err(ProbabilityDocumentError::ObjectiveMismatch)
+    );
+    let unfair = timed_world(false);
+    let unfair_system = unfair.system();
+    let unfair_claim = timed_claim(&unfair);
+    let elapsed = elapsed_document(
+        &unfair_system,
+        unfair_claim,
+        fsl_replay::TimedProbabilityForm::ExpectedElapsed,
+    );
+    assert_eq!(
+        write_timed_fair_document(&unfair_system, unfair_claim, &elapsed, limits, &cancel),
+        Err(ProbabilityDocumentError::ObjectiveMismatch)
     );
 }
 
@@ -233,7 +339,9 @@ fn long_run_subject_refusals() {
         .map(|subject| {
             (
                 subject.workload.is_some(),
-                subject.weight,
+                subject
+                    .weight
+                    .map(|weight| (weight.name.as_str().to_owned(), weight.unit)),
                 subject.fairness.len(),
             )
         })
@@ -243,7 +351,7 @@ fn long_run_subject_refusals() {
     );
     assert_eq!(
         read(&weighted, "Growth", &cancel),
-        Ok((true, Some(None), 0))
+        Ok((true, Some(("cost".to_owned(), None)), 0))
     );
     let fair_weighted = growth(
         "probabilistic Growth using inf on M over (s: M::Server) under every scheduler fair weak Server::grow on origin { long_run_fraction holds(s.level = 99) weighted by cost >= rational(1,2) }",
@@ -297,7 +405,9 @@ fn the_fair_profile_form_check_admits_fair_eventualities_only() {
         Err(ProbabilityDocumentError::Unsupported),
         "no fairness clause"
     );
-    let world = World::new(&prob_world::link(&CYCLIC_FAIR.replace(" fair strong Msg::send_a", "")));
+    let world = World::new(&prob_world::link(
+        &CYCLIC_FAIR.replace(" fair strong Msg::send_a", ""),
+    ));
     assert_eq!(
         admit_fair_profile(world.claim("Fair")),
         Err(ProbabilityDocumentError::Unsupported),
@@ -310,6 +420,210 @@ fn the_fair_profile_form_check_admits_fair_eventualities_only() {
         admit_fair_profile(world.claim("Growth")),
         Err(ProbabilityDocumentError::Unsupported),
         "the long-run form has its own subject"
+    ); // The mean-time arm: a fair expected-elapsed claim under the
+       // infinite-trace profile.
+    assert_eq!(
+        admit_fair_profile(timed_claim(&timed_world(true))),
+        Ok(()),
+        "mean time"
+    );
+    assert_eq!(
+        admit_fair_profile(timed_claim(&timed_world(false))),
+        Err(ProbabilityDocumentError::Unsupported),
+        "mean time with no fairness clause"
+    );
+    // The event-position arm: a fair quantile under the event-position
+    // false-extension profile is admitted; the same quantile under the
+    // infinite-trace profile is not.
+    let quantile = |profile: &str| {
+        prob_world::link(&format!(
+            "probabilistic FairQuantile using {profile} on M over (m: M::Msg) under every scheduler fair weak Msg::send_a on origin {{ quantile 0.8 of (steps from holds(true) until holds(m.delivered) within 4) <= 1 }}\n"
+        ))
+    };
+    let world = World::new(&quantile("ev"));
+    assert_eq!(
+        admit_fair_profile(world.claim("FairQuantile")),
+        Ok(()),
+        "quantile"
+    );
+    let world = World::new(&quantile("inf"));
+    assert_eq!(
+        admit_fair_profile(world.claim("FairQuantile")),
+        Err(ProbabilityDocumentError::Unsupported),
+        "quantile under the infinite-trace profile"
+    );
+}
+
+const FAIR_GROWTH: &str = "probabilistic Growth using inf on M over (s: M::Server) under every scheduler fair weak Server::grow on origin { long_run_fraction holds(s.level = 99) >= rational(1,2) }";
+
+/// The producer's long-run document for the fair `Growth` claim, written
+/// from FR-201's long-run profile by hand: identity of the claim, `minimum`
+/// for a `>=` bound under every scheduler, the one weak record, and exactly
+/// the reached state where `level = 99` holds (the post-state of `grow`; the
+/// initial `level = 0` state is not one). The checker's accepted document
+/// carries the same members, and the checker refuses each wrong member.
+#[trace("FR-201-AC-27", "FR-201-AC-48")]
+#[test]
+fn long_run_document_members_match_hand_written_and_checker_readings() {
+    let world = growth(FAIR_GROWTH);
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let claim = world.claim("Growth");
+    let item = fsl_analyze::analyze::claim_identity(claim).unwrap();
+    let cancel = Cancel::new();
+    let limits = limits();
+    let document =
+        long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, None).unwrap();
+    // Hand-written: the reached `level = 99` state is the post-state of the
+    // initial state's one action.
+    let binding = fsl_analyze::analyze::claim_binding(&system, claim)
+        .unwrap()
+        .expect("an `over` binding");
+    let initial = system.initial().remove(0);
+    let actions = system.actions_with_cancel(&initial, &cancel).unwrap().unwrap();
+    let [action] = actions.as_slice() else {
+        panic!("one enabled action at the initial state");
+    };
+    let [draw] = action.draws.as_slice() else {
+        panic!("one draw");
+    };
+    let [(_, grown)] = draw.successors.as_slice() else {
+        panic!("one post-state");
+    };
+    let raw = system
+        .state_key(grown, fsl_foundation::IdentityLimits::default())
+        .unwrap()
+        .0;
+    let grown =
+        fsl_replay::ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap();
+    assert_eq!(document.identity, item);
+    assert_eq!(
+        document.optimization,
+        fsl_replay::LongRunOptimization::Minimum
+    );
+    assert_eq!(document.predicate_states, vec![grown]);
+    let (package, node) = declaring(&system, claim);
+    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+    assert_eq!(
+        document.fairness,
+        vec![FairnessRecord::from_canonical_bytes(
+            &record("weak", "whole", &package, &node, "grow"),
+            limits,
+            &cancel,
+            &mut meter,
+            &mut 0
+        )
+        .unwrap()]
+    );
+    // The checker's accepted document for the same claim.
+    let accepted = fsl_replay::read_long_run_probability_certificate(
+        &super::long_run_certificate::produce(&world, "Growth"),
+        limits,
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(accepted.identity, document.identity);
+    assert_eq!(accepted.optimization, document.optimization);
+    assert_eq!(accepted.fairness, document.fairness);
+    assert_eq!(accepted.predicate_states, document.predicate_states);
+    // Wrong members through the real check entry.
+    let check = |document: &fsl_replay::LongRunProbabilityDocument| {
+        let bytes =
+            fsl_replay::write_long_run_probability_certificate(document, limits, &cancel).unwrap();
+        world.checker().check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &item,
+            &bytes,
+            limits,
+            &cancel,
+        )
+    };
+    let mut wrong = accepted.clone();
+    wrong.fairness.clear();
+    assert_eq!(
+        check(&wrong),
+        Err(ProbabilityDocumentError::ObjectiveMismatch),
+        "record dropped"
+    );
+    let mut wrong = accepted.clone();
+    wrong.predicate_states.clear();
+    assert_eq!(
+        check(&wrong),
+        Err(ProbabilityDocumentError::ObjectiveMismatch),
+        "predicate state dropped"
+    );
+    let mut wrong = accepted.clone();
+    wrong.optimization = fsl_replay::LongRunOptimization::Maximum;
+    assert_eq!(
+        check(&wrong),
+        Err(ProbabilityDocumentError::ObjectiveMismatch),
+        "optimisation"
+    );
+    assert!(matches!(
+        check(&accepted),
+        Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+    ));
+}
+
+/// The weighted writer carries the claim's checked reward objective, written
+/// by hand: the reward `cost`, an integer reward (no unit) and the model's
+/// root node in the subject package; an unweighted claim has none, and each
+/// writer refuses the other's claims.
+#[trace("FR-201-AC-31")]
+#[test]
+fn weighted_long_run_document_carries_the_reward_objective() {
+    let weighted = growth(
+        "probabilistic Growth using inf on M over (s: M::Server) under Steady on origin { long_run_fraction holds(s.level = 99) weighted by cost >= rational(1,2) }",
+    );
+    let system = ModelSystem::new(weighted.subject().simulation).unwrap();
+    let claim = weighted.claim("Growth");
+    let item = fsl_analyze::analyze::claim_identity(claim).unwrap();
+    let cancel = Cancel::new();
+    let limits = limits();
+    let document = fsl_analyze::analyze::weighted_long_run_document(
+        &system,
+        claim,
+        &item,
+        vec![],
+        vec![],
+        limits,
+        &cancel,
+        None,
+    )
+    .unwrap();
+    assert_eq!(document.weight.name.as_str(), "cost");
+    assert_eq!(document.weight.unit, None);
+    let root = weighted
+        .package
+        .graph()
+        .model_roots()
+        .find(|(selection, _)| **selection == claim.subject.package)
+        .map(|(_, node)| node)
+        .expect("the claim's model root");
+    assert_eq!(document.weight.model, root);
+    assert_eq!(
+        document.certificate.optimization,
+        fsl_replay::LongRunOptimization::Workload
+    );
+    assert_eq!(
+        long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, None),
+        Err(ProbabilityDocumentError::Unsupported)
+    );
+    let unweighted = growth(FAIR_GROWTH);
+    let system = ModelSystem::new(unweighted.subject().simulation).unwrap();
+    let claim = unweighted.claim("Growth");
+    let item = fsl_analyze::analyze::claim_identity(claim).unwrap();
+    assert_eq!(
+        fsl_analyze::analyze::weighted_long_run_document(
+            &system,
+            claim,
+            &item,
+            vec![],
+            vec![],
+            limits,
+            &cancel,
+            None,
+        ),
+        Err(ProbabilityDocumentError::Unsupported)
     );
 }
 
