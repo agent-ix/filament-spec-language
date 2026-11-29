@@ -339,7 +339,6 @@ fn run(
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn reductions_respect_max_states_during_initial_admission() {
-
     let world = cycle(
         true,
         &[[0, 0, 0], [0, 1, 1], [0, 2, 2], [1, 2, 2]],

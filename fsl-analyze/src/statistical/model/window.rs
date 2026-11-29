@@ -3,7 +3,7 @@
 //! run, and each formula and measure is read from its positions by the
 //! reference evaluator (ADR-038 RL-1).
 
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Meter, ObjectReference, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
     sample_timed_from, PredicateReading, TimedPosition, TimedRaceStop, TimedSample,
@@ -21,7 +21,10 @@ use fsl_eval::temporal::{
 };
 use fsl_replay::statistical::{IdleTailReason, IdleTailUndecided, MeasureValue};
 use fsl_replay::{ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite};
-use fsl_semantics::check::{CheckedPredicate, CheckedTemporalFormula, FormulaNodeId, Weighting};
+use fsl_semantics::check::{
+    CheckedInterval, CheckedPredicate, CheckedTemporalFormula, FormulaNode, FormulaNodeId,
+    UnaryTemporal, Weighting,
+};
 use ix_trace_rs::implements;
 
 use super::{broken, compares, judged, magnitude, undecided, Ended, Reading, Shared, Truths};
@@ -635,6 +638,18 @@ impl Shared<'_, '_, '_> {
         let end = run.window_end.as_ref().ok_or_else(broken)?;
         let Some(pieces) = idle_tail_stutters(formula.formula(), run.run.last().stamp(), end)
         else {
+            if self
+                .invariant_dense_tail_value(&run, binding, formula)?
+                .is_some()
+            {
+                let sample = self.completion(&run, binding, formula, &[])?;
+                if matches!(sample, Sample::Event(_)) {
+                    if let Some(cause) = self.cancel.cause() {
+                        return Err(SampleHalt::Cancelled(cause));
+                    }
+                    return Ok(drawn(run, sample));
+                }
+            }
             return Err(SampleHalt::IdleTailUndecided(IdleTailUndecided {
                 state: self.tail_state(&run)?,
                 reason: IdleTailReason::TimedFormula,
@@ -665,6 +680,165 @@ impl Shared<'_, '_, '_> {
             }
         }
         Ok(drawn(run, agreed))
+    }
+
+    /// Prove that adding any number of dense-tail stutters leaves a flat
+    /// bounded formula unchanged. Always operands must be true in the idle
+    /// state, and Eventually operands false; other operators are not proven.
+    fn invariant_dense_tail_value(
+        &self,
+        run: &TimedSample,
+        binding: usize,
+        formula: &CheckedTemporalFormula,
+    ) -> Result<Option<bool>, SampleHalt> {
+        fn state_value(
+            shared: &Shared<'_, '_, '_>,
+            run: &TimedSample,
+            over: Option<&ObjectReference>,
+            formula: &CheckedTemporalFormula,
+            id: FormulaNodeId,
+        ) -> Result<Option<bool>, SampleHalt> {
+            if let Some(cause) = shared.cancel.cause() {
+                return Err(SampleHalt::Cancelled(cause));
+            }
+            let Some(node) = formula.formula().nodes().get(id.index()) else {
+                return Err(broken());
+            };
+            let value = match node {
+                FormulaNode::Constant(value) => *value,
+                FormulaNode::Holds { .. } => {
+                    let Some(predicate) = formula.condition(id.index()) else {
+                        return Err(broken());
+                    };
+                    let readings = match shared.system.state_predicates_with_cancel(
+                        run.run.last().state().discrete(),
+                        &[(predicate, over)],
+                        &shared.cancel,
+                    ) {
+                        Ok(readings) => readings,
+                        Err(stop) => {
+                            return Err(shared
+                                .cancel
+                                .cause()
+                                .map_or(SampleHalt::Expansion(stop), SampleHalt::Cancelled));
+                        }
+                    };
+                    match readings.first() {
+                        Some(PredicateReading::True) => true,
+                        Some(PredicateReading::False) => false,
+                        Some(PredicateReading::Undefined { .. } | PredicateReading::Refused(_))
+                        | None => return Ok(None),
+                    }
+                }
+                FormulaNode::Not(operand) => {
+                    let Some(value) = state_value(shared, run, over, formula, *operand)? else {
+                        return Ok(None);
+                    };
+                    !value
+                }
+                FormulaNode::And(left, right) => {
+                    let Some(left) = state_value(shared, run, over, formula, *left)? else {
+                        return Ok(None);
+                    };
+                    let Some(right) = state_value(shared, run, over, formula, *right)? else {
+                        return Ok(None);
+                    };
+                    left && right
+                }
+                FormulaNode::Or(left, right) => {
+                    let Some(left) = state_value(shared, run, over, formula, *left)? else {
+                        return Ok(None);
+                    };
+                    let Some(right) = state_value(shared, run, over, formula, *right)? else {
+                        return Ok(None);
+                    };
+                    left || right
+                }
+                FormulaNode::Implies(left, right) => {
+                    let Some(left) = state_value(shared, run, over, formula, *left)? else {
+                        return Ok(None);
+                    };
+                    let Some(right) = state_value(shared, run, over, formula, *right)? else {
+                        return Ok(None);
+                    };
+                    !left || right
+                }
+                FormulaNode::Aggregate { .. }
+                | FormulaNode::Unary { .. }
+                | FormulaNode::Binary { .. } => return Ok(None),
+            };
+            Ok(Some(value))
+        }
+
+        fn formula_value(
+            shared: &Shared<'_, '_, '_>,
+            run: &TimedSample,
+            over: Option<&ObjectReference>,
+            formula: &CheckedTemporalFormula,
+            id: FormulaNodeId,
+            saw_temporal: &mut bool,
+        ) -> Result<bool, SampleHalt> {
+            if let Some(cause) = shared.cancel.cause() {
+                return Err(SampleHalt::Cancelled(cause));
+            }
+            let Some(node) = formula.formula().nodes().get(id.index()) else {
+                return Err(broken());
+            };
+            match node {
+                FormulaNode::Constant(_) | FormulaNode::Holds { .. } => Ok(true),
+                FormulaNode::Not(operand) => {
+                    formula_value(shared, run, over, formula, *operand, saw_temporal)
+                }
+                FormulaNode::And(left, right)
+                | FormulaNode::Or(left, right)
+                | FormulaNode::Implies(left, right) => {
+                    Ok(
+                        formula_value(shared, run, over, formula, *left, saw_temporal)?
+                            && formula_value(shared, run, over, formula, *right, saw_temporal)?,
+                    )
+                }
+                FormulaNode::Unary {
+                    operator: UnaryTemporal::Always | UnaryTemporal::Eventually,
+                    interval: Some(CheckedInterval::Timed(_)),
+                    operand,
+                } => {
+                    let Some(tail) = state_value(shared, run, over, formula, *operand)? else {
+                        return Ok(false);
+                    };
+                    *saw_temporal = true;
+                    let invariant = match node {
+                        FormulaNode::Unary {
+                            operator: UnaryTemporal::Always,
+                            ..
+                        } => tail,
+                        FormulaNode::Unary {
+                            operator: UnaryTemporal::Eventually,
+                            ..
+                        } => !tail,
+                        _ => unreachable!(),
+                    };
+                    Ok(invariant)
+                }
+                FormulaNode::Aggregate { .. }
+                | FormulaNode::Unary { .. }
+                | FormulaNode::Binary { .. } => Ok(false),
+            }
+        }
+
+        let over = self
+            .bindings
+            .get(binding)
+            .and_then(|(_, over)| over.as_ref());
+        let mut saw_temporal = false;
+        let invariant = formula_value(
+            self,
+            run,
+            over,
+            formula,
+            formula.formula().root(),
+            &mut saw_temporal,
+        )?;
+        Ok((invariant && saw_temporal).then_some(true))
     }
 
     /// `formula` over `run`'s positions followed by stutter positions at

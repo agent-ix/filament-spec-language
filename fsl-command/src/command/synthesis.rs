@@ -845,15 +845,32 @@ pub(super) fn run_bytes(
         &model_sources,
     )?;
     let read_limits = spine.imports;
-    let admitted = fsl_package::admit_checked_package(
-        compiled.emitted.package().bytes(),
+    let evidence = fsl_package::checked_package_evidence(
         &model_documents,
-        read_limits,
+        &std::collections::BTreeMap::new(),
     )
     .map_err(|failure| {
         refused(
             "/request/synthesis",
-            format!("checked package admission failed: {failure:?}"),
+            format!("checked package evidence failed: {}", failure.label()),
+        )
+    })?;
+    let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let mut budget = read_limits
+        .native_join_limits()
+        .budget()
+        .with_read_storage_limit(u64::MAX);
+    let admitted = fsl_package::admit_checked_package_with_catalog(
+        compiled.emitted.package().bytes(),
+        &evidence,
+        &definition_catalog,
+        read_limits,
+        &mut budget,
+    )
+    .map_err(|failure| {
+        refused(
+            "/request/synthesis",
+            format!("checked package admission failed: {}", failure.label()),
         )
     })?;
     let claim = select_claim(&admitted, requested.declaration.as_deref())?;
@@ -922,7 +939,6 @@ pub(super) fn run_bytes(
             is_candidate: checked.objective_is_candidate(),
         }),
     };
-    let mut budget = read_limits.native_join_limits().budget();
     let emission = compiled.emitted.emission();
     let identities = emission
         .identity_rows(&admitted, &mut budget)

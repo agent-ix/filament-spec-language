@@ -60,4 +60,3 @@ test.
   verdict.
 - Step 4: every terminal record round-trips equal, and FSL's cvc5-derived
   certification remains authoritative.
-
