@@ -92,6 +92,7 @@ impl BehaviourSampler for FixedSample {
         Ok(Drawn {
             sample: self.sample.clone(),
             steps: Vec::new(),
+            end: None,
         })
     }
 

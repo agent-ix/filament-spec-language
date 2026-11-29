@@ -14,7 +14,7 @@ use fsl_package::{
 };
 use fsl_semantics::check::{CheckedProbabilisticModel, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_units_with_cancel, package_input, PackageInput};
+use fsl_semantics::model::intake::{PackageInput, admit_units_with_cancel, package_input};
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -36,7 +36,8 @@ fn checked_units(package: &str, units: &[(&str, &str)]) -> CheckedPackage {
                 .take(if at == 0 { usize::MAX } else { 3 })
                 .map(|line| format!("{line}\n"))
                 .collect();
-            let parsed = fsl_cst::parse(&qsl3309_parser_context,
+            let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 fsl_foundation::SourceIdentity::new("agent-ix", *identity),
                 "program.native",
                 format!("{header}{text}").as_bytes(),

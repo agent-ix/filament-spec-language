@@ -32,7 +32,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 
 /// `Retx`: `late` is `delivered`, `send(lost)` needs `x >= guard` and resets
 /// `x`, the invariant `x <= 2 ms` holds until delivery.
-fn retx(guard: &str, reset: bool, declarations: &str, claims: &str) -> World {
+pub(crate) fn retx(guard: &str, reset: bool, declarations: &str, claims: &str) -> World {
     retx_with(
         &[("send", &["late", "x"])],
         guard,
@@ -432,6 +432,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
         retx_with_source_identity("fr-239-second", second),
     ];
     let mut occurrences = Vec::new();
+    let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     for world in &worlds {
         let claims = world.package.graph().probabilistic_model().claims();
         assert_eq!(claims.len(), 1);
@@ -451,7 +452,44 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
             matches!(built, Ok(ProbBuild::Built(_))),
             "the timed form builds a product: {built:?}"
         );
-        occurrences.push(claim.occurrence().cloned().expect("package identity"));
+        let identity = claim.occurrence().cloned().expect("package identity");
+        let item = exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(occurrences.len()),
+            ProductRequest {
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits: ExactProbLimits::default(),
+            },
+        )
+        .at_claim(
+            &world.package,
+            fsl_route::request::ItemKind::Formula,
+            &identity,
+        );
+        let record = analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0);
+        assert!(
+            matches!(
+                record.terminal().expect("a terminal record").value(),
+                TerminalValue::Proved { .. } | TerminalValue::Refuted
+            ),
+            "the selected timed claim settles exactly: {record:#?}"
+        );
+        assert_eq!(
+            fsl_replay::claim_locus_wire(record.claim.as_ref().expect("result claim"))
+                .expect("result locus"),
+            fsl_replay::claim_locus_wire(&identity).expect("selected claim locus"),
+            "the result locus is the selected claim's identity"
+        );
+        occurrences.push(identity);
     }
     assert_ne!(
         occurrences[0], occurrences[1],
