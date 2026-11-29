@@ -48,6 +48,11 @@ tempfile = "3.27.0"
 # FR-567: a test may replace the matrix cell set; the command line cannot.
 test-support = ["fsl-conformance/test-support"]
 
+[[test]]
+name = "qualification_adapters"
+path = "tests/qualification_adapters.rs"
+required-features = ["test-support"]
+
 # FR-765-AC-3: needs the sibling driver and examples checkouts; run by
 # `make examples-check` after the gate itself.
 [[test]]
