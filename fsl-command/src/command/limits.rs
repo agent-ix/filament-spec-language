@@ -530,6 +530,7 @@ impl CommandLimits {
 }
 
 impl SettingLimits for CommandLimits {
+    #[implements("FR-255-AC-49")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let mut bounds: Vec<_> = self
             .resolved()

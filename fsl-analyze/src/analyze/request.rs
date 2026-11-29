@@ -486,6 +486,7 @@ impl ProbabilisticLimits {
     /// `statistical.*` for a statistical one. A bound the item also states is
     /// refused before this runs, so no bound is overridden here.
     #[must_use]
+    #[implements("FR-255-AC-49")]
     pub fn under(self, engines: &super::EngineBounds) -> Self {
         use fsl_foundation::Setting as S;
         let narrow = |bound: u64| usize::try_from(bound).unwrap_or(usize::MAX);

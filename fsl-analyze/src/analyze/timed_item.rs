@@ -312,6 +312,7 @@ pub(super) fn zone_limits(bounds: &EngineBounds) -> ZoneCheckLimits {
 /// The certificate checker's limits under `bounds`: its work is
 /// `zone_check.max_check_work`, its edges and bytes are
 /// `certificate_check.max_certificate_edges` and `.max_certificate_bytes`.
+#[implements("FR-255-AC-49")]
 pub(super) fn certificate_limits(bounds: &EngineBounds) -> CertificateCheckLimits {
     let default = CertificateCheckLimits::default();
     CertificateCheckLimits {

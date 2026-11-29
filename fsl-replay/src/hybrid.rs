@@ -920,6 +920,7 @@ impl SolverBudget {
     /// The budget with each member the request leaves unset taking the
     /// caller's bound, held to the largest `PositiveCount` a member carries.
     #[must_use]
+    #[implements("FR-255-AC-49")]
     pub fn under_caller(self, time_seconds: Option<u64>, steps: Option<u64>) -> Self {
         let held = |bound: u64| bound.min(MAX_COUNT);
         Self {

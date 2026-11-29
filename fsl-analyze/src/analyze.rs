@@ -840,6 +840,7 @@ impl EngineBounds {
 
     /// The first `model_check.*` setting the caller set that an item over no
     /// timed model states in its `temporal` member.
+    #[implements("FR-255-AC-49")]
     fn explicit_state_stated(&self, item: &document::ItemSelection) -> Option<Setting> {
         use Setting as S;
         let temporal = item.temporal.as_ref()?;
@@ -941,6 +942,7 @@ impl EngineBounds {
 impl EngineBounds {
     /// Put each bound the caller set on the item that reads it. An item that
     /// states the same bound itself has already refused the request.
+    #[implements("FR-255-AC-49")]
     pub(crate) fn apply_to(&self, item: &mut ClaimItem) {
         match &mut item.form {
             Some(ItemForm::Temporal(form)) => self.apply_to_temporal(form),
@@ -968,6 +970,7 @@ impl EngineBounds {
     /// The `model_check.*` bounds over `form`'s published defaults. A member
     /// the item set is left as written: over a timed model it states a
     /// `zone_check.*` bound (FR-239 "Budget sources").
+    #[implements("FR-255-AC-49")]
     fn apply_to_temporal(&self, form: &mut TemporalItem) {
         use fsl_replay::ModelCheckLimit as Limit;
         use Setting as S;
