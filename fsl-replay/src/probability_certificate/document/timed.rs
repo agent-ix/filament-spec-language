@@ -249,7 +249,7 @@ pub(super) fn check(
 /// [`ProbabilityDocumentError::Chain`] naming why the chain is refused;
 /// admission errors as for a value certificate.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-922-AC-6", "FR-922-AC-7")]
+#[implements("FR-922-AC-6", "FR-922-AC-7", "FR-1051-AC-24")]
 pub(super) fn check_chain_refutation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -259,6 +259,9 @@ pub(super) fn check_chain_refutation(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<Rational, ProbabilityDocumentError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
     let document =
