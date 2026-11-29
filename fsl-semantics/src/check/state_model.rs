@@ -47,9 +47,7 @@ impl StateModelRefusal {
             (CheckCause::UnknownField { .. }, true) => {
                 fsl_foundation::diagnostic::Code::MissingDeclaration
             }
-            (CheckCause::UnknownField { .. }, false) => {
-                fsl_foundation::diagnostic::Code::IllTyped
-            }
+            (CheckCause::UnknownField { .. }, false) => fsl_foundation::diagnostic::Code::IllTyped,
             (cause, _) => cause.code(),
         }
     }
@@ -271,15 +269,13 @@ impl FamilyContract for StateModelFamily {
                 receiver: None,
             }))),
         };
-        let refuse_absent_dereferenced_model_field = |at: &Location, cause| {
-            SemanticCheckRefusal {
-                location: at.clone(),
-                cause: Box::new(CheckCause::StateModel(Box::new(StateModelRefusal {
-                    cause,
-                    absent_dereferenced_model_field: true,
-                    receiver: None,
-                }))),
-            }
+        let refuse_absent_dereferenced_model_field = |at: &Location, cause| SemanticCheckRefusal {
+            location: at.clone(),
+            cause: Box::new(CheckCause::StateModel(Box::new(StateModelRefusal {
+                cause,
+                absent_dereferenced_model_field: true,
+                receiver: None,
+            }))),
         };
         let mismatch =
             |at: &Location| refuse(at, CheckCause::IllTyped(IllTypedCause::TypeMismatch));

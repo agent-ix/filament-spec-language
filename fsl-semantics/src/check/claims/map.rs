@@ -16,8 +16,9 @@ use std::fmt;
 
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
-use super::RequirementRecord;
+use super::{PathConditionBuilder, RequirementRecord};
 use crate::check::key_order;
 use crate::check::Capability;
 
@@ -39,10 +40,13 @@ impl RequirementMap {
 
     /// `records` ranked by occurrence, then capability label. Later duplicate
     /// occurrence and capability pairs replace earlier records.
+    #[implements("FR-062-AC-13")]
     fn ranked(records: impl IntoIterator<Item = (OccurrenceKey, RequirementRecord)>) -> Self {
         let mut entries: Vec<(OccurrenceKey, RequirementRecord)> = Vec::new();
         let mut positions: HashMap<(OccurrenceKey, Capability), usize> = HashMap::new();
-        for (occurrence, record) in records {
+        let mut path_conditions = PathConditionBuilder::default();
+        for (occurrence, mut record) in records {
+            record.path_condition = path_conditions.intern_path(&record.path_condition);
             let pair = (occurrence.clone(), record.requirements().kind());
             if let Some(&at) = positions.get(&pair) {
                 entries[at].1 = record;
