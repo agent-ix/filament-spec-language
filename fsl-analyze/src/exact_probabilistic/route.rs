@@ -34,7 +34,11 @@ pub(crate) enum TimedRoute {
     /// The timed product builds it: digital clocks where the table admits
     /// the claim, and for a strict constraint, interval or `M < c` the
     /// refined grid walk of FR-922-AC-4.
-    Product,
+    Product {
+        /// Whether the table chose the region process, read once so that the
+        /// product's scale, the certificate's scale and the build share it.
+        region: bool,
+    },
     /// The claim needs a region process that is not built.
     RegionNotBuilt(RegionCause),
     /// A budget or the cancellation stopped the time-lock search.
@@ -59,7 +63,8 @@ pub(crate) fn timed_route(
         TimeLockFact::Stopped(stop) => Err(stop),
     };
     Some(match en5_route(conditions, lock) {
-        Ok(RouteChoice::Digital | RouteChoice::Region) => TimedRoute::Product,
+        Ok(RouteChoice::Digital) => TimedRoute::Product { region: false },
+        Ok(RouteChoice::Region) => TimedRoute::Product { region: true },
         Ok(RouteChoice::NotBuilt(cause)) => TimedRoute::RegionNotBuilt(cause),
         Err(stop) => TimedRoute::Stopped(stop),
     })

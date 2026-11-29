@@ -72,7 +72,7 @@ pub(super) fn build<'s, 'a>(
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    force_region: bool,
+    decided: Option<bool>,
 ) -> Result<ProbBuild, ProductRefusal> {
     let probabilistic = system.input().probabilistic;
     let workload = match &claim.scheduler {
@@ -85,11 +85,10 @@ pub(super) fn build<'s, 'a>(
     };
     let form = Form::of(claim)?;
     admit(system, claim)?;
-    // A stop of the time-lock search is the run's stop, never a silent fall
-    // back to the strict reading.
-    let region = force_region
-        || super::route::region_product(system, &timed, claim, limits, cancel)
-            .map_err(ProductRefusal::Stopped)?;
+    // The route the caller read once, with its one time-lock search (a stop of
+    // which is the caller's stop); a build with no such reading takes the
+    // strict reading and runs no search.
+    let region = decided.unwrap_or_else(|| region_route(&timed, claim));
     let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
     let scale = base_scale
         .checked_mul(subdivisions)

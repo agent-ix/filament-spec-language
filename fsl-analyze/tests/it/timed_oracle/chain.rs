@@ -87,6 +87,16 @@ fn verdict(
     optimization: ProbabilityObjective,
     chain: TimedChain,
 ) -> Result<Rational, ProbabilityDocumentError> {
+    verdict_edited(world, optimization, chain, |_| {})
+}
+
+/// [`verdict`] over a document `edit` has altered after it was built.
+fn verdict_edited(
+    world: &World,
+    optimization: ProbabilityObjective,
+    chain: TimedChain,
+    edit: impl FnOnce(&mut ProbabilityCertificateDocument),
+) -> Result<Rational, ProbabilityDocumentError> {
     let system = world.system();
     let claim = world
         .package
@@ -103,7 +113,7 @@ fn verdict(
         &Cancel::new(),
     )
     .expect("the table admits the claim");
-    let document = ProbabilityCertificateDocument {
+    let mut document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
         targets: Vec::new(),
@@ -123,6 +133,7 @@ fn verdict(
         ranking: Vec::new(),
         policy: None,
     };
+    edit(&mut document);
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new())
         .map_err(|error| panic!("the document writes: {error:?}"))
         .expect("written");
@@ -171,6 +182,136 @@ fn a_chain_whose_value_stays_within_the_bound_does_not_refute_it() {
     let chain = chain_of(&world, &ratio(3, 2), ratio(3, 1));
     let cause = refused(verdict(&world, ProbabilityObjective::Maximum, chain));
     assert_eq!(cause, ChainRefusal::DoesNotRefute);
+}
+
+/// The crossing is strict: `t = 39/20` ms gives `E = 2t = 39/10`, exactly the
+/// bound 3.9, which an upper bound `<= 3.9` still holds.
+#[trace("FR-922-AC-6")]
+#[test]
+fn a_chain_whose_value_equals_the_upper_bound_does_not_refute_it() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let chain = chain_of(&world, &ratio(39, 20), ratio(39, 10));
+    let cause = refused(verdict(&world, ProbabilityObjective::Maximum, chain));
+    assert_eq!(cause, ChainRefusal::DoesNotRefute);
+}
+
+/// `t = 21/20` ms gives `E = 21/10`, exactly the bound of `>= 2.1`, which it
+/// still holds.
+#[trace("FR-922-AC-6")]
+#[test]
+fn a_chain_whose_value_equals_the_lower_bound_does_not_refute_it() {
+    let world = models::retry_loop(&claim(">= 2.1 ms"));
+    let chain = chain_of(&world, &ratio(21, 20), ratio(21, 10));
+    let cause = refused(verdict(&world, ProbabilityObjective::Minimum, chain));
+    assert_eq!(cause, ChainRefusal::DoesNotRefute);
+}
+
+/// `t = 51/50` ms gives `E = 51/25 = 2.04`, strictly below 2.1: refuted.
+#[trace("FR-922-AC-6")]
+#[test]
+fn a_chain_strictly_below_the_lower_bound_refutes_it() {
+    let world = models::retry_loop(&claim(">= 2.1 ms"));
+    let chain = chain_of(&world, &ratio(51, 50), ratio(51, 25));
+    let value = verdict(&world, ProbabilityObjective::Minimum, chain).expect("replays");
+    assert_eq!(value, ratio(51, 25));
+}
+
+/// A chain over a `>=` bound whose value lies above it does not refute it.
+#[trace("FR-922-AC-6")]
+#[test]
+fn a_chain_above_the_lower_bound_does_not_refute_it() {
+    let world = models::retry_loop(&claim(">= 2.1 ms"));
+    let chain = chain_of(&world, &ratio(3, 2), ratio(3, 1));
+    let cause = refused(verdict(&world, ProbabilityObjective::Minimum, chain));
+    assert_eq!(cause, ChainRefusal::DoesNotRefute);
+}
+
+/// Each alteration of a sound chain, with the cause the checker names.
+type Alteration = (&'static str, fn(&mut TimedChain), ChainRefusal);
+
+fn alterations() -> [Alteration; 5] {
+    [
+        (
+            "a goal flag flipped",
+            |chain| chain.states[1].goal = false,
+            ChainRefusal::GoalDiffers,
+        ),
+        (
+            "an action the state does not enable",
+            |chain| chain.states[0].action = "not-an-operation".to_owned(),
+            ChainRefusal::ActionNotEnabled,
+        ),
+        (
+            "both branches redirected to the goal",
+            |chain| {
+                chain.states[0].branches[0].target = 1;
+                chain.states[0].branches[1].target = 1;
+            },
+            ChainRefusal::BranchesDiffer,
+        ),
+        (
+            "two states with one key",
+            |chain| chain.states[1].state = chain.states[0].state.clone(),
+            ChainRefusal::Malformed,
+        ),
+        (
+            "a state no branch reaches",
+            |chain| {
+                let mut extra = chain.states[1].clone();
+                extra.state = "ff".to_owned();
+                chain.states.push(extra);
+            },
+            ChainRefusal::Malformed,
+        ),
+    ]
+}
+
+#[trace("FR-922-AC-7")]
+#[test]
+fn each_alteration_of_a_sound_chain_is_refused_by_its_cause() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    // The control: the unaltered chain replays and refutes.
+    let sound = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    assert_eq!(
+        verdict(&world, ProbabilityObjective::Maximum, sound.clone()),
+        Ok(ratio(98, 25))
+    );
+    for (name, alter, cause) in alterations() {
+        let mut chain = sound.clone();
+        alter(&mut chain);
+        assert_eq!(
+            refused(verdict(&world, ProbabilityObjective::Maximum, chain)),
+            cause,
+            "{name}"
+        );
+    }
+}
+
+/// A refutation states its chain and nothing else: a policy is refused as
+/// extra evidence, and the same document without it replays.
+#[trace("FR-922-AC-7")]
+#[test]
+fn a_policy_beside_a_chain_is_refused_as_extra_evidence() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    assert_eq!(
+        verdict_edited(
+            &world,
+            ProbabilityObjective::Maximum,
+            chain.clone(),
+            |_| {}
+        ),
+        Ok(ratio(98, 25))
+    );
+    // Failure rows cannot be written without an event, and an event is its
+    // own `ObjectiveMismatch`, so the policy is the reachable extra evidence.
+    let with_policy = verdict_edited(
+        &world,
+        ProbabilityObjective::Maximum,
+        chain,
+        |document| document.policy = Some(Vec::new()),
+    );
+    assert_eq!(refused(with_policy), ChainRefusal::ExtraEvidence);
 }
 
 #[trace("FR-922-AC-7")]
@@ -405,4 +546,85 @@ fn row_3469_h3_tampered_stated_value_refused() {
         chain.value = chain.value.add(&ratio(1, 100));
     });
     assert!(matches!(answer.verdict, Verdict::Broken(_)), "{answer:?}");
+}
+
+/// Every alteration of the producer's own chain, made before the checker
+/// reads it, settles `Broken` and never `refuted` (FR-922-AC-7).
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_h4_retry_loop_every_altered_chain_is_broken_never_refuted() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    // The control: the unaltered chain settles refuted.
+    let control = routes::exact(&world, "Late");
+    assert!(refuted(&control.verdict), "{control:?}");
+    for (name, alter, _) in alterations() {
+        let answer = routes::exact_chain_tampered(&world, "Late", alter);
+        assert!(!refuted(&answer.verdict), "{name}: {answer:?}");
+        assert!(
+            matches!(answer.verdict, Verdict::Broken(_)),
+            "{name}: {answer:?}"
+        );
+    }
+}
+
+/// The chain the producer states for the retry loop, against the table worked
+/// by hand from the model: the first delay `1/N` on the grid whose value
+/// crosses 3.9 is `t = 63/32` (`N = 32`; at `N = 16` the best delay 31/16 gives
+/// 3.875), so `E = 2t = 63/16`. The `attempt` state loses with probability 1/2
+/// back to itself (state 0) and delivers with 1/2 to the goal (state 1). The
+/// checker's own recomputation accepts exactly this table
+/// (`the_retry_loop_chain_at_49_over_25_refutes_at_most_3_9` states the same
+/// shape at `t = 49/25`).
+#[trace("FR-922-AC-6")]
+#[test]
+fn row_h4_retry_loop_producer_branches_match_the_hand_table() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = std::rc::Rc::clone(&seen);
+    let answer = routes::exact_chain_tampered(&world, "Late", move |chain| {
+        *capture.borrow_mut() = Some(chain.clone());
+    });
+    assert!(refuted(&answer.verdict), "{answer:?}");
+    let chain = seen.borrow().clone().expect("the producer stated a chain");
+    assert_eq!(chain.initial, 0);
+    assert_eq!(chain.value, ratio(63, 16));
+    assert_eq!(chain.states.len(), 2);
+    let attempt = &chain.states[0];
+    assert!(!attempt.goal);
+    assert_eq!(attempt.delay, ratio(63, 32));
+    assert_eq!(
+        attempt.action,
+        r#"{"node":"ix://test/timed/Call/attempt","package":"test/timed"}"#
+    );
+    let mut table: Vec<(u32, Rational)> = attempt
+        .branches
+        .iter()
+        .map(|branch| (branch.target, branch.probability.clone()))
+        .collect();
+    table.sort_by_key(|(target, _)| *target);
+    assert_eq!(table, vec![(0, ratio(1, 2)), (1, ratio(1, 2))]);
+    let goal = &chain.states[1];
+    assert!(goal.goal && goal.branches.is_empty() && goal.action.is_empty());
+}
+
+/// A chain longer than the checker's state bound reaches the checker's
+/// `LimitReached`, which settles `incomplete` naming `max_states`.
+#[trace("FR-922-AC-7")]
+#[test]
+fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    limits.model.limits.max_states = 8;
+    let answer = routes::exact_chain_tampered_under(&world, "Late", limits, |chain| {
+        let goal = chain.states[1].clone();
+        for index in 0..9 {
+            let mut extra = goal.clone();
+            extra.state = format!("{index:x}");
+            chain.states.push(extra);
+        }
+    });
+    assert!(
+        matches!(&answer.verdict, Verdict::Declined(text) if text == "incomplete:LimitReached"),
+        "{answer:?}"
+    );
 }

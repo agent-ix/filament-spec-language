@@ -116,7 +116,7 @@ pub use build::build_product;
 pub(crate) use build::BudgetedProductError;
 pub(crate) use build::{
     admit_in_scope, automaton_refusal, build_retaining_monitor_in_scope,
-    build_retaining_monitor_with_budget_in_scope,
+    build_retaining_monitor_routed, build_retaining_monitor_with_budget_in_scope,
 };
 #[cfg(feature = "test-support")]
 pub use build::{

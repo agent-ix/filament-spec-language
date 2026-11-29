@@ -58,7 +58,7 @@ use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
     ExtRational, FhError, FhResult, ProbBuild, ProbProduct, ProductRefusal, ProductRequest,
     ProductStop, TimedRoute, UnboundedError, UnboundedObjective, admit_in_scope,
-    build_retaining_monitor_in_scope, decide_always, decide_bounded_event, decide_expected_reward,
+    build_retaining_monitor_in_scope, build_retaining_monitor_routed, decide_always, decide_bounded_event, decide_expected_reward,
     decide_reachability, decide_until, manifest as en5, settle_product_refusal, timed_route,
 };
 
@@ -723,6 +723,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    decided: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
@@ -767,11 +768,10 @@ fn run_timed(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let region =
-        match crate::exact_probabilistic::region_product(&system, &timed, claim, &limits, cancel) {
-            Ok(region) => region,
-            Err(stop) => return settled(&stop_issue(stop), subject),
-        };
+    let region = match region_of(decided, &system, &timed, claim, &limits, cancel) {
+        Ok(region) => region,
+        Err(stop) => return settled(&stop_issue(stop), subject),
+    };
     let route = if region {
         TimedProbabilityRoute::Region
     } else {
@@ -787,7 +787,8 @@ fn run_timed(
         claim,
         limits,
     };
-    let built = match build_retaining_monitor_in_scope(product_request, work.clone(), cancel) {
+    let built = match build_retaining_monitor_routed(product_request, work.clone(), region, cancel)
+    {
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
     };
@@ -1179,6 +1180,7 @@ fn same_mean_time_choice(
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    decided: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
@@ -1215,11 +1217,10 @@ fn run_timed_mean(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let region =
-        match crate::exact_probabilistic::region_product(&system, &timed, claim, &limits, cancel) {
-            Ok(region) => region,
-            Err(stop) => return settled(&stop_issue(stop), subject),
-        };
+    let region = match region_of(decided, &system, &timed, claim, &limits, cancel) {
+        Ok(region) => region,
+        Err(stop) => return settled(&stop_issue(stop), subject),
+    };
     let route = if region {
         TimedProbabilityRoute::Region
     } else {
@@ -1232,13 +1233,14 @@ fn run_timed_mean(
                 return build_refusal(refusal, subject);
             }
         };
-    let built = match build_retaining_monitor_in_scope(
+    let built = match build_retaining_monitor_routed(
         ProductRequest {
             subject: request.subject,
             claim,
             limits,
         },
         work.clone(),
+        region,
         cancel,
     ) {
         Ok((built, _)) => built,
@@ -1321,8 +1323,10 @@ fn run_timed_mean(
         _ => false,
     };
     // FR-922-AC-6: where the grid does not state the dense value (a region
-    // route) or the bound already fails, a finite chain the checker solves
-    // itself refutes the bound, or the value route decides.
+    // route: it proves 39/10 for `<= 3.9` where a dense run reaches 98/25) or
+    // the bound already fails, a finite chain the checker solves itself
+    // refutes the bound, or the value route decides. A bound the grid holds
+    // on a closed route is never searched.
     let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
     if !workload && !fair && !unreachable_minimum && (region || !holds) {
         let refutation = chain_search::Refutation {
@@ -1475,12 +1479,15 @@ fn run_timed_mean(
     "FSpec-FR-421-AC-13",
     "FR-940-AC-39"
 )]
-fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
+fn region_not_built(
+    request: &ProductRequest<'_>,
+    cancel: &Cancel,
+) -> Result<Option<bool>, Box<EngineReport>> {
     // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
     // delay-weighted guard stays `unsupported` from `long_run`), so the
     // region route does not override it.
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
-        return None;
+        return Ok(None);
     }
     let simulation = request.subject.simulation.clone();
     let meter = simulation.meter;
@@ -1488,14 +1495,35 @@ fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Eng
         expansion: simulation.expansion,
         meter: &meter,
     };
-    let system = ModelSystem::new_with_cancel(simulation, cancel).ok()?;
-    let timed = TimedSystem::new(&system, &request.claim.subject.alias).ok()?;
-    let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel)? {
-        TimedRoute::Product => return None,
-        TimedRoute::RegionNotBuilt(cause) => ExactProbBuildIssue::RegionNotBuilt(cause),
-        TimedRoute::Stopped(stop) => stop_issue(stop),
+    let Ok(system) = ModelSystem::new_with_cancel(simulation, cancel) else {
+        return Ok(None);
     };
-    Some(settled(&issue, subject))
+    let Ok(timed) = TimedSystem::new(&system, &request.claim.subject.alias) else {
+        return Ok(None);
+    };
+    let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
+        None => return Ok(None),
+        Some(TimedRoute::Product { region }) => return Ok(Some(region)),
+        Some(TimedRoute::RegionNotBuilt(cause)) => ExactProbBuildIssue::RegionNotBuilt(cause),
+        Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
+    };
+    Err(Box::new(settled(&issue, subject)))
+}
+
+/// The route of a timed claim: the one `region_not_built` already read, or the
+/// strict reading where the table does not apply.
+fn region_of(
+    decided: Option<bool>,
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    cancel: &Cancel,
+) -> Result<bool, ProductStop> {
+    match decided {
+        Some(region) => Ok(region),
+        None => crate::exact_probabilistic::region_product(system, timed, claim, limits, cancel),
+    }
 }
 
 /// The issue a stopped time-lock search settles.
@@ -1545,9 +1573,11 @@ fn run(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
-    if let Some(report) = region_not_built(&request, cancel) {
-        return report;
-    }
+    // The one reading of the route, and so of the time-lock search, per claim.
+    let region = match region_not_built(&request, cancel) {
+        Ok(region) => region,
+        Err(report) => return *report,
+    };
     // Every `on each` form is settled by its instances first (FR-875), so an
     // empty instance set is `no-instance` whatever the form.
     if matches!(
@@ -1574,7 +1604,7 @@ fn run(
         return measure::run(request, cancel, tamper, tamper_witness);
     }
     if matches!(&request.claim.form, ProbForm::MeanTime { .. }) {
-        return run_timed_mean(request, cancel, tamper, tamper_chain);
+        return run_timed_mean(request, cancel, region, tamper, tamper_chain);
     }
     if matches!(
         &request.claim.form,
@@ -1587,7 +1617,7 @@ fn run(
             ..
         } if timed_horizon.is_some() || is_nested_timed_profile(formula)
     ) {
-        return run_timed(request, cancel, tamper, tamper_witness);
+        return run_timed(request, cancel, region, tamper, tamper_witness);
     }
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
         return long_run::run(request, cancel, tamper, tamper_witness);

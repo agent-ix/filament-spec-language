@@ -3551,14 +3551,30 @@ mod tests {
     fn a_chain_with_an_unknown_member_or_a_noncanonical_rational_is_refused() {
         let bytes = write_probability_certificate(&chain_document(), limits(), &Cancel::new())
             .unwrap();
-        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        // The control: the same value, untouched, re-encoded in canonical
+        // order, decodes to the original document.
+        let untouched: Value = serde_json::from_slice(&bytes).unwrap();
+        let control = canonical(&untouched, limits().bytes).unwrap();
+        assert_eq!(control, bytes);
+        assert_eq!(
+            read_probability_certificate(&control, limits(), &Cancel::new()),
+            Ok(chain_document())
+        );
+        let mut value = untouched.clone();
         value["objective"]["timed"]["chain"]["extra"] = json!(1);
         let extra = canonical(&value, limits().bytes).unwrap();
-        assert!(read_probability_certificate(&extra, limits(), &Cancel::new()).is_err());
-        let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+        // The typed chain rejects the member it does not declare.
+        assert_eq!(
+            read_probability_certificate(&extra, limits(), &Cancel::new()),
+            Err(ProbabilityDocumentError::Malformed)
+        );
+        let mut value = untouched;
         value["objective"]["timed"]["chain"]["value"]["numerator"] = json!("098");
         let padded = canonical(&value, limits().bytes).unwrap();
-        assert!(read_probability_certificate(&padded, limits(), &Cancel::new()).is_err());
+        assert_eq!(
+            read_probability_certificate(&padded, limits(), &Cancel::new()),
+            Err(ProbabilityDocumentError::Malformed)
+        );
     }
 
     #[trace("FR-201-AC-9", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]

@@ -270,7 +270,7 @@ pub const STRICT_GRID_WALK: [(RegionCause, &[&str]); 4] = [
     // when strict; closed, it is built only where `region_built` says.
     (
         RegionCause::SingleWindow,
-        &["row_3468_time_lock_strict_routes"],
+        &["a_strict_single_window_keeps_the_grid_walk"],
     ),
     (
         RegionCause::OtherElapsed,
@@ -681,6 +681,43 @@ mod tests {
                 ..closed(delays, F::DeadlineEvent, Origin)
             };
             assert_eq!(en5_admission(strict), Region(RegionCause::Strict));
+        }
+    }
+
+    /// One window not opening at zero, by hand from the table: closed, no row
+    /// admits it, so the cause is `SingleWindow`, built only over free delays
+    /// and no workload; strict, the grid walk it pins in `STRICT_GRID_WALK`
+    /// reads `Region(Strict)`, built under either delay class.
+    #[trace("FSpec-FR-421-AC-8", "FSpec-FR-421-AC-10")]
+    #[test]
+    fn a_single_window_is_built_over_free_delays_and_strict_keeps_the_grid_walk() {
+        let never = || -> Result<bool, ()> { Ok(false) };
+        let window = |delays| closed(delays, F::SingleWindow, Origin);
+        assert_eq!(
+            en5_route(window(DelayClass::Free), never),
+            Ok(RouteChoice::Region)
+        );
+        assert_eq!(
+            en5_route(window(DelayClass::Given), never),
+            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+        );
+        assert_eq!(
+            en5_route(
+                RouteConditions {
+                    workload: true,
+                    ..window(DelayClass::Free)
+                },
+                never
+            ),
+            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
+        );
+        for delays in [DelayClass::Given, DelayClass::Free] {
+            let strict = RouteConditions {
+                closed: false,
+                ..window(delays)
+            };
+            assert_eq!(en5_admission(strict), Region(RegionCause::Strict));
+            assert_eq!(en5_route(strict, never), Ok(RouteChoice::Region));
         }
     }
 

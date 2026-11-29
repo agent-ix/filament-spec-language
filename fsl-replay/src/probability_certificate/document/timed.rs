@@ -290,6 +290,13 @@ pub(super) fn check_chain_refutation(
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    // A refutation states its chain and nothing else: failure rows and a
+    // policy are evidence of other forms, never read here.
+    if !document.failures.is_empty() || document.policy.is_some() {
+        return Err(ProbabilityDocumentError::Chain(
+            crate::probability_certificate::ChainRefusal::ExtraEvidence,
+        ));
+    }
     let timed = TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;

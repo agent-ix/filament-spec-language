@@ -22,10 +22,6 @@ use num_traits::ToPrimitive;
 /// The refinements `N` the search tries, in order.
 const REFINEMENTS: [i64; 7] = [1, 2, 4, 8, 16, 32, 64];
 
-/// The most states a policy solve eliminates over; larger sets stop the
-/// search at the state limit.
-const SOLVE_STATES: usize = 256;
-
 /// What the search found.
 pub(super) enum Search {
     /// A chain whose solved value crosses the threshold.
@@ -63,6 +59,34 @@ enum Stop {
     Declined,
     Limit(ModelCheckLimit, u64),
     Cancelled(CancelCause),
+}
+
+/// The meter of the search's exact eliminations: one unit per row an
+/// elimination step rewrites, bounded by the run's `max_iterations`
+/// (`exact_prob.max_iterations`), with the cancellation polled at every step.
+struct SolveWork<'c> {
+    spent: u64,
+    limit: u64,
+    cancel: &'c Cancel,
+}
+
+impl SolveWork<'_> {
+    fn charge(&mut self, rows: usize) -> Result<(), Stop> {
+        // A poll is a charge the handle sees, so a cancellation is read here.
+        if let Some(cause) = self.cancel.poll().then(|| self.cancel.cause()).flatten() {
+            return Err(Stop::Cancelled(cause));
+        }
+        self.spent = self
+            .spent
+            .saturating_add(u64::try_from(rows).unwrap_or(u64::MAX));
+        if self.spent > self.limit {
+            return Err(Stop::Limit(
+                ModelCheckLimit::ExactProbMaxIterations,
+                self.limit,
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn integer(value: i64) -> Rational {
@@ -131,6 +155,15 @@ impl Query<'_, '_, '_> {
 
     /// The states one action's draws reach from `delayed`, merged by key, in
     /// draw order; `None` for an action the checker could not name or read.
+    ///
+    /// This is the same pure reading of the model as the checker's
+    /// `branches_of`, on purpose: the chain states what the checker
+    /// recomputes (a draw is matched to the one step with its transition and
+    /// discrete post state, draws reaching one key are summed), so a producer
+    /// that merged or ordered draws differently would only state branches the
+    /// checker refuses. Neither side reads the other; the branch table both
+    /// are held to is the hand-derived one of
+    /// `row_h4_retry_loop_producer_branches_match_the_hand_table`.
     fn outcomes(
         &self,
         delayed: &TimedState,
@@ -331,41 +364,36 @@ fn proper_policy(grid: &Grid, inside: &[bool]) -> Vec<Option<usize>> {
 }
 
 /// The expected elapsed time of `policy` from every state of `inside`, by
-/// exact elimination; `None` when the policy is improper or too large.
+/// exact elimination; `None` when the policy is improper, and the stop of
+/// `work` when the elimination exceeds its meter or is cancelled.
 fn evaluate(
     grid: &Grid,
     inside: &[bool],
     policy: &[Option<usize>],
-) -> Option<Vec<Option<Rational>>> {
+    work: &mut SolveWork<'_>,
+) -> Result<Option<Vec<Option<Rational>>>, Stop> {
     let unknowns: Vec<usize> = (0..grid.goal.len())
         .filter(|state| inside[*state] && !grid.goal[*state])
         .collect();
-    if unknowns.len() > SOLVE_STATES {
-        return None;
-    }
-    let column = |state: usize| unknowns.iter().position(|at| *at == state);
+    work.charge(unknowns.len())?;
     let width = unknowns.len() + 1;
-    let mut rows: Vec<Vec<Rational>> = Vec::with_capacity(unknowns.len());
-    for state in &unknowns {
-        let choice = &grid.moves[*state][policy[*state]?];
-        let mut row = vec![integer(0); width];
-        row[column(*state)?] = integer(1);
-        for (target, probability) in &choice.branches {
-            if let Some(at) = column(*target) {
-                row[at] = row[at].sub(probability);
-            }
-        }
-        row[width - 1] = choice.delay.clone();
-        rows.push(row);
-    }
+    let Some(mut rows) = equations(grid, policy, &unknowns) else {
+        return Ok(None);
+    };
     for at in 0..unknowns.len() {
-        let pivot = (at..rows.len()).find(|row| !rows[*row][at].is_zero())?;
+        work.charge(rows.len())?;
+        let Some(pivot) = (at..rows.len()).find(|row| !rows[*row][at].is_zero()) else {
+            return Ok(None);
+        };
         rows.swap(pivot, at);
         let lead = rows[at][at].clone();
-        let normalised: Vec<Rational> = rows[at]
+        let Some(normalised) = rows[at]
             .iter()
             .map(|cell| cell.div(&lead))
-            .collect::<Option<_>>()?;
+            .collect::<Option<Vec<Rational>>>()
+        else {
+            return Ok(None);
+        };
         for (row_at, row) in rows.iter_mut().enumerate() {
             if row_at == at || row[at].is_zero() {
                 continue;
@@ -386,7 +414,32 @@ fn evaluate(
     for (at, state) in unknowns.iter().enumerate() {
         values[*state] = Some(rows[at][width - 1].clone());
     }
-    Some(values)
+    Ok(Some(values))
+}
+
+/// The augmented system `E_s - sum p_st E_t = delay_s` of `policy` over
+/// `unknowns`, one row per unknown; `None` where a state has no move.
+fn equations(
+    grid: &Grid,
+    policy: &[Option<usize>],
+    unknowns: &[usize],
+) -> Option<Vec<Vec<Rational>>> {
+    let column = |state: usize| unknowns.iter().position(|at| *at == state);
+    let width = unknowns.len() + 1;
+    let mut rows: Vec<Vec<Rational>> = Vec::with_capacity(unknowns.len());
+    for state in unknowns {
+        let choice = &grid.moves[*state][policy[*state]?];
+        let mut row = vec![integer(0); width];
+        row[column(*state)?] = integer(1);
+        for (target, probability) in &choice.branches {
+            if let Some(at) = column(*target) {
+                row[at] = row[at].sub(probability);
+            }
+        }
+        row[width - 1] = choice.delay.clone();
+        rows.push(row);
+    }
+    Some(rows)
 }
 
 /// Whether `value` crosses the claim's threshold: above an upper bound, below
@@ -404,8 +457,8 @@ fn climb(
     grid: &Grid,
     bound: &Bound,
     max_iterations: u64,
-    cancel: &Cancel,
-) -> Result<Option<Vec<Option<usize>>>, CancelCause> {
+    work: &mut SolveWork<'_>,
+) -> Result<Option<Vec<Option<usize>>>, Stop> {
     let inside = almost_sure(grid);
     if !inside[0] {
         return Ok(None);
@@ -413,10 +466,7 @@ fn climb(
     let maximise = matches!(bound, Bound::AtMost(_));
     let mut policy = proper_policy(grid, &inside);
     for _ in 0..=max_iterations {
-        if let Some(cause) = cancel.tripped() {
-            return Err(cause);
-        }
-        let Some(values) = evaluate(grid, &inside, &policy) else {
+        let Some(values) = evaluate(grid, &inside, &policy, work)? else {
             return Ok(None);
         };
         if values[0]
@@ -528,8 +578,11 @@ fn chain_of(grid: &Grid, policy: &[Option<usize>], value: Rational) -> Option<Ti
 
 /// The value of the chain `policy` induces: solved here, by this module's own
 /// elimination.
-fn value_of(grid: &Grid, policy: &[Option<usize>]) -> Option<Rational> {
-    let reachable = vec![true; grid.goal.len()];
+fn value_of(
+    grid: &Grid,
+    policy: &[Option<usize>],
+    work: &mut SolveWork<'_>,
+) -> Result<Option<Rational>, Stop> {
     let mut restricted: Vec<Option<usize>> = policy.to_vec();
     // States the policy never reaches have no move; drop them from the solve.
     let mut seen = vec![false; grid.goal.len()];
@@ -539,7 +592,10 @@ fn value_of(grid: &Grid, policy: &[Option<usize>]) -> Option<Rational> {
             continue;
         }
         if !grid.goal[state] {
-            for (target, _) in &grid.moves[state][policy[state]?].branches {
+            let Some(choice) = policy[state].and_then(|at| grid.moves[state].get(at)) else {
+                return Ok(None);
+            };
+            for (target, _) in &choice.branches {
                 stack.push(*target);
             }
         }
@@ -549,31 +605,44 @@ fn value_of(grid: &Grid, policy: &[Option<usize>]) -> Option<Rational> {
             restricted[state] = None;
         }
     }
-    let inside: Vec<bool> = seen.iter().zip(&reachable).map(|(a, b)| *a && *b).collect();
-    evaluate(grid, &inside, &restricted)?[0].clone()
+    Ok(evaluate(grid, &seen, &restricted, work)?.and_then(|values| values[0].clone()))
+}
+
+/// The search's result for a stopped exploration or solve.
+fn stopped(stop: Stop) -> Search {
+    match stop {
+        Stop::Declined => Search::NotFound,
+        Stop::Limit(limit, value) => Search::Limit(limit, value),
+        Stop::Cancelled(cause) => Search::Cancelled(cause),
+    }
 }
 
 /// Search for a chain refuting the claim's bound.
 pub(super) fn search(query: &Query<'_, '_, '_>) -> Search {
+    let mut work = SolveWork {
+        spent: 0,
+        limit: query.limits.max_iterations,
+        cancel: query.cancel,
+    };
     for refinement in REFINEMENTS {
         let grid = match query.explore(refinement) {
             Ok(grid) => grid,
-            Err(Stop::Declined) => return Search::NotFound,
-            Err(Stop::Limit(limit, value)) => return Search::Limit(limit, value),
-            Err(Stop::Cancelled(cause)) => return Search::Cancelled(cause),
+            Err(stop) => return stopped(stop),
         };
         let policy = match climb(
             &grid,
             query.bound,
             query.limits.max_policy_iterations,
-            query.cancel,
+            &mut work,
         ) {
             Ok(Some(policy)) => policy,
             Ok(None) => continue,
-            Err(cause) => return Search::Cancelled(cause),
+            Err(stop) => return stopped(stop),
         };
-        let Some(value) = value_of(&grid, &policy) else {
-            continue;
+        let value = match value_of(&grid, &policy, &mut work) {
+            Ok(Some(value)) => value,
+            Ok(None) => continue,
+            Err(stop) => return stopped(stop),
         };
         if let Some(chain) = chain_of(&grid, &policy, value) {
             return Search::Found(chain);
@@ -601,8 +670,10 @@ pub(super) struct Refutation<'r, 's, 'a> {
 }
 
 /// FR-922-AC-6: refute the claim's bound by a finite chain the checker
-/// accepts. `None` when no chain is found (the caller's route decides).
-#[implements("FR-922-AC-6", "FR-922-AC-7")]
+/// accepts. `None` when no chain is found (the caller's route decides); a
+/// stop of the search settles the item only where the value route has already
+/// failed the bound.
+#[implements("FR-922-AC-6")]
 pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
     let ProbForm::MeanTime { bound, until } = &request.claim.form else {
         return None;
@@ -692,12 +763,13 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
             EngineReport::Exact(Box::new(ExactReport::RefutedByChain(Box::new(reproduced))))
         }
         // An honest limit of the checker's replay settles incomplete, naming
-        // the setting; any other refusal of the producer's own chain is a
-        // disagreement between the two.
+        // the bound the checker reads: the document's `states`, which is
+        // `exact_prob.max_states`. Any other refusal of the producer's own
+        // chain is a disagreement between the two.
         Err(ProbabilityDocumentError::Chain(fsl_replay::ChainRefusal::LimitReached)) => settled(
             &ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxStates,
-                value: u64::try_from(request.limits.model.limits.max_states).unwrap_or(u64::MAX),
+                value: u64::try_from(request.document_limits.states).unwrap_or(u64::MAX),
             },
             request.subject,
         ),
@@ -749,7 +821,78 @@ mod tests {
         };
         let inside = vec![true, true];
         let policy = vec![Some(0), None];
-        let values = evaluate(&grid, &inside, &policy).expect("proper");
+        let cancel = Cancel::new();
+        let mut work = SolveWork {
+            spent: 0,
+            limit: 100,
+            cancel: &cancel,
+        };
+        let values = evaluate(&grid, &inside, &policy, &mut work)
+            .ok()
+            .flatten()
+            .expect("proper");
         assert_eq!(values[0], Some(integer(4)));
+    }
+
+    /// The same loop under a meter of one unit: the elimination needs two
+    /// unknown-row charges, so the solve stops naming `max_iterations`.
+    #[trace("FR-922-AC-6")]
+    #[test]
+    fn an_elimination_over_its_meter_stops_naming_the_iteration_limit() {
+        let loop_move = Move {
+            delay: integer(2),
+            action: "attempt".to_owned(),
+            branches: vec![
+                (0, ratio(1, 2).expect("nonzero")),
+                (1, ratio(1, 2).expect("nonzero")),
+            ],
+        };
+        let grid = Grid {
+            states: Vec::new(),
+            keys: vec!["a".to_owned(), "b".to_owned()],
+            goal: vec![false, true],
+            moves: vec![vec![loop_move], Vec::new()],
+        };
+        let cancel = Cancel::new();
+        let mut work = SolveWork {
+            spent: 0,
+            limit: 1,
+            cancel: &cancel,
+        };
+        let stop = evaluate(&grid, &[true, true], &[Some(0), None], &mut work)
+            .expect_err("over the meter");
+        assert!(matches!(
+            stop,
+            Stop::Limit(ModelCheckLimit::ExactProbMaxIterations, 1)
+        ));
+    }
+
+    /// A tripped cancellation stops the elimination before it solves.
+    #[trace("FR-922-AC-6")]
+    #[test]
+    fn a_cancelled_elimination_stops_cancelled() {
+        let grid = Grid {
+            states: Vec::new(),
+            keys: vec!["a".to_owned(), "b".to_owned()],
+            goal: vec![false, true],
+            moves: vec![
+                vec![Move {
+                    delay: integer(2),
+                    action: "attempt".to_owned(),
+                    branches: vec![(1, integer(1))],
+                }],
+                Vec::new(),
+            ],
+        };
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let mut work = SolveWork {
+            spent: 0,
+            limit: 100,
+            cancel: &cancel,
+        };
+        let stop = evaluate(&grid, &[true, true], &[Some(0), None], &mut work)
+            .expect_err("cancelled");
+        assert!(matches!(stop, Stop::Cancelled(_)));
     }
 }

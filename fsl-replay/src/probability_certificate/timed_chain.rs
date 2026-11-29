@@ -80,6 +80,9 @@ pub enum ChainRefusal {
     ValueDiffers,
     /// The solved value does not violate the claim's bound.
     DoesNotRefute,
+    /// The document carries failure rows or a policy, which a refutation by a
+    /// chain does not state.
+    ExtraEvidence,
 }
 
 /// The checker's acceptance of a refuting chain: the only evidence a
