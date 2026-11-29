@@ -684,7 +684,8 @@ fn loss_package() -> CheckedPackage {
          profile v = \"filament.value.complete/v1\";\n\
          function f using v(): Float32[nearest-even] pure \
          { float32(bits: 0x7fc00012) + float32(bits: 0xff800021) }\n";
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

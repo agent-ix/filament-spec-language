@@ -28,20 +28,21 @@ use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutom
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     advance_timed, step_rewards, ModelSimState, ModelSimulationRequest, ModelSystem,
-    NoClaimInstances, PredicateReading, TimedAdvance, TimedRaceStep, TimedRaceStop, TimedSampleStop,
-    TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
+    NoClaimInstances, PredicateReading, TimedAdvance, TimedRaceStep, TimedRaceStop,
+    TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop, SampledPosition,
-    SampledStep, StepAt, SymmetryGroup, TotalAboveDrawRange, TransitionSystem,
+    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
+    SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup,
+    TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::selection::DefinitionRef;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
-    ClaimForm, Confidence, MeasureValue, OnEachRead, StatisticalLimits, StatisticalMethod,
-    StatisticalOutcome, StatisticalRefusal, TestProvenance, TimedSampling, WitnessReadStop,
-    WitnessReader, WitnessReading, WitnessValue,
+    ClaimForm, Confidence, MeasureValue, OnEachRead, RecordedReading, SampledWitness,
+    StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal, TestProvenance,
+    TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
 };
 use fsl_replay::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -67,6 +68,8 @@ use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
 
 mod window;
+
+use window::{ReplayHalt, Replayed};
 
 /// FR-189's statistical request over a model subject.
 pub struct StatisticalRequest<'a> {
@@ -111,11 +114,9 @@ fn read_on_each(
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
 ) -> OnEachRead {
-    let probabilistic = simulation.input.probabilistic;
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
-        Ok(item) => item,
-        Err(error) => return OnEachRead::Document(error.into()),
-    };
+    if let Err(error) = crate::analyze::claim_identity(claim) {
+        return OnEachRead::Document(error.into());
+    }
     let admitted = ModelSystem::new_with_cancel(simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return OnEachRead::Cancelled(cause);
@@ -124,9 +125,10 @@ fn read_on_each(
         Ok(system) => system,
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
-    match fsl_replay::on_each_has_instance(&system, probabilistic.claims(), &item, cancel) {
-        Ok(false) => OnEachRead::NoInstance,
-        Ok(true) => OnEachRead::Unimplemented,
+    match crate::analyze::on_each_has_instance(&system, claim, cancel) {
+        Ok(crate::analyze::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
+        Ok(crate::analyze::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
+        Ok(crate::analyze::OnEachInstances::Some) => OnEachRead::Unimplemented,
         Err(error) => OnEachRead::Document(error),
     }
 }
@@ -448,12 +450,8 @@ fn instancing_refusal(failure: NoClaimInstances) -> StatisticalRefusal {
         return StatisticalRefusal::Admission(Box::new(conflict.admission_failure()));
     }
     match instance_stop(failure) {
-        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => {
-            StatisticalRefusal::NoTest
-        }
-        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
-            StatisticalRefusal::NoInstance
-        }
+        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => StatisticalRefusal::NoTest,
+        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => StatisticalRefusal::NoInstance,
         InstanceStop::Inconclusive(_) | InstanceStop::Refused(_) => {
             fault("over-instances-classify")
         }
@@ -838,11 +836,11 @@ fn broken() -> SampleHalt {
 
 /// A step's reward `name`, as a magnitude in the reward's own unit.
 fn magnitude(step: &SampledStep, name: &Identifier) -> Result<Rational, SampleHalt> {
-    let (_, value) = step
-        .rewards
-        .iter()
-        .find(|(reward, _)| reward == name)
-        .ok_or_else(broken)?;
+    // A step records only the rewards its operation declares: any other is
+    // 0 on it (FSpec FR-405).
+    let Some((_, value)) = step.rewards.iter().find(|(reward, _)| reward == name) else {
+        return Ok(Rational::from_integer(Integer::zero()));
+    };
     match value {
         Value::Integer(integer) => Ok(Rational::from_integer(integer.clone())),
         Value::Quantity(quantity) => Ok(quantity.magnitude().clone()),
@@ -851,12 +849,18 @@ fn magnitude(step: &SampledStep, name: &Identifier) -> Result<Rational, SampleHa
 }
 
 /// One behaviour being drawn: its position, its steps, and where its next
-/// step draws.
+/// step draws; or, replaying a witness, the recorded steps still to take.
 struct Cursor {
     position: SampledPosition,
     steps: Vec<SampledStep>,
     seed: u64,
     trace: u64,
+    /// A witness's replayed positions after the current one, each with the
+    /// recorded step that reaches it: the cursor takes its steps from these
+    /// and runs no sampler (FSpec FR-410 "Witness replay").
+    record: Option<std::collections::VecDeque<(SampledPosition, SampledStep)>>,
+    /// Whether the reading asked for a step past the record.
+    exhausted: bool,
 }
 
 impl Shared<'_, '_, '_> {
@@ -880,6 +884,8 @@ impl Shared<'_, '_, '_> {
             steps: Vec::new(),
             seed,
             trace,
+            record: None,
+            exhausted: false,
         })
     }
 
@@ -887,6 +893,16 @@ impl Shared<'_, '_, '_> {
     fn advance(&mut self, cursor: &mut Cursor) -> Result<(), Ended> {
         if let Some(cause) = self.cancel.cause() {
             return Err(SampleHalt::Cancelled(cause).into());
+        }
+        if let Some(record) = &mut cursor.record {
+            // A reading past the record ends here; the caller reports it.
+            let Some((position, taken)) = record.pop_front() else {
+                cursor.exhausted = true;
+                return Err(Ended::Undecided);
+            };
+            cursor.position = position;
+            cursor.steps.push(taken);
+            return Ok(());
         }
         let step = u64::try_from(cursor.steps.len()).map_err(|_| broken())?;
         let at = StepAt {
@@ -1005,6 +1021,7 @@ fn undecided() -> Drawn {
     Drawn {
         sample: Sample::UndecidedSuccessor,
         steps: Vec::new(),
+        end: None,
     }
 }
 
@@ -1012,34 +1029,85 @@ impl<'c> Shared<'_, '_, 'c> {
     /// Draw and read one sample of `test` at `trace` (FR-189 "Per sample").
     fn sample(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
         let (binding, start) = self.start(test)?;
-        if let Reading::Formula {
-            formula,
-            timed_horizon: Some(horizon),
-            ..
-        } = &self.reading
-        {
-            return self.timed_formula(test, binding, seed, trace, formula, horizon);
-        }
-        if let Reading::Measure { measure, .. } = &self.reading {
-            if let Some(horizon) = &measure.timed_within {
-                return self.timed_measure(test, binding, seed, trace, horizon);
-            }
-        }
-        // A delay-weighted fraction has a time window too.
-        if let Reading::Fraction { fraction, .. } = &self.reading {
-            if let Some(horizon) = &fraction.timed_window {
-                return self.timed_fraction(test, binding, seed, trace, horizon);
-            }
+        // A timed formula, measure or delay-weighted fraction reads a time
+        // window.
+        if let Some(window) = self.timed_window() {
+            return self.timed_sample(test, binding, seed, trace, &window);
         }
         let mut cursor = match self.cursor(start, seed, trace) {
             Ok(cursor) => cursor,
             Err(Ended::Halt(halt)) => return Err(halt),
             Err(Ended::Undecided | Ended::Contract(_)) => return Err(broken()),
         };
+        self.read_untimed(binding, &mut cursor)
+    }
+
+    /// FSpec FR-410 "Witness replay": read the claim on `positions`, the
+    /// positions the replay of an untimed record of `test` reaches, taking
+    /// each step from `steps` and running no sampler. `None` where the
+    /// reading needs a step past the record.
+    #[implements("FSpec-FR-331-AC-70")]
+    fn read_record(
+        &mut self,
+        test: &TestSubject,
+        positions: &[SampledPosition],
+        steps: &[SampledStep],
+    ) -> Result<Option<Drawn>, SampleHalt> {
+        let (binding, _) = self.start(test)?;
+        let (first, rest) = positions.split_first().ok_or_else(broken)?;
+        let mut cursor = Cursor {
+            position: first.clone(),
+            steps: Vec::new(),
+            seed: 0,
+            trace: 0,
+            record: Some(rest.iter().cloned().zip(steps.iter().cloned()).collect()),
+            exhausted: false,
+        };
+        let drawn = self.read_untimed(binding, &mut cursor)?;
+        Ok((!cursor.exhausted).then_some(drawn))
+    }
+
+    /// A long-run fraction's undefined witness read on the last position of
+    /// its replayed record, `at` steps from the start (FR-190): `P` at the
+    /// position, then the contract conjunctions of the step the walk would
+    /// take from it, expanded and not drawn.
+    fn read_walk_end(
+        &mut self,
+        test: &TestSubject,
+        position: &SampledPosition,
+        at: u64,
+    ) -> Result<Option<UndefinedEvaluation>, SampleHalt> {
+        let Reading::LongRun { predicate, .. } = &self.reading else {
+            return Err(broken());
+        };
+        let predicate = *predicate;
+        let (binding, _) = self.start(test)?;
+        let reads = [(
+            UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
+            predicate,
+        )];
+        if let Err(evaluation) = self.read(binding, position, at, &reads)? {
+            return Ok(Some(*evaluation));
+        }
+        match self.generator.is_terminal(position) {
+            Ok(_) | Err(SampleStop::UndecidedSuccessor) => Ok(None),
+            Err(SampleStop::UndefinedContract(contract)) => {
+                Ok(Some(contract_evaluation(at, position.key(), contract)))
+            }
+            Err(stop) => match Ended::from(stop) {
+                Ended::Halt(halt) => Err(halt),
+                Ended::Undecided | Ended::Contract(_) => Ok(None),
+            },
+        }
+    }
+
+    /// The claim read on `cursor`'s behaviour, whose next step the cursor
+    /// takes.
+    fn read_untimed(&mut self, binding: usize, cursor: &mut Cursor) -> Result<Drawn, SampleHalt> {
         let read = match &self.reading {
-            Reading::Formula { .. } => self.formula(binding, &mut cursor),
-            Reading::Measure { .. } => self.measure(binding, &mut cursor),
-            Reading::Fraction { .. } => self.fraction(binding, &mut cursor),
+            Reading::Formula { .. } => self.formula(binding, cursor),
+            Reading::Measure { .. } => self.measure(binding, cursor),
+            Reading::Fraction { .. } => self.fraction(binding, cursor),
             Reading::LongRun { .. } => Err(Ended::Halt(broken())),
         };
         let sample = match read {
@@ -1057,7 +1125,8 @@ impl<'c> Shared<'_, '_, 'c> {
         };
         Ok(Drawn {
             sample,
-            steps: cursor.steps,
+            steps: std::mem::take(&mut cursor.steps),
+            end: None,
         })
     }
 
@@ -1410,6 +1479,7 @@ impl ModelWalk<'_, '_, '_> {
                         cause: cause.clone(),
                     },
                     steps: walk.steps,
+                    timed: true,
                 });
             }
             PredicateReading::Refused(outcome) => {
@@ -1462,7 +1532,7 @@ impl ModelWalk<'_, '_, '_> {
             transition: TransitionId::Operation(leaving.transition),
             delay: Some(leaving.delay.clone()),
             post_state: post.clone(),
-            choices: leaving.choices,
+            draws: leaving.draws,
             random: Vec::new(),
             probability: leaving.probability,
             rewards,
@@ -1523,6 +1593,7 @@ impl ModelWalk<'_, '_, '_> {
                 return Ok(WalkStep::Undefined {
                     evaluation: *evaluation,
                     steps: cursor.steps,
+                    timed: false,
                 });
             }
         };
@@ -1547,6 +1618,7 @@ impl ModelWalk<'_, '_, '_> {
                 return Ok(WalkStep::Undefined {
                     evaluation,
                     steps: cursor.steps,
+                    timed: false,
                 });
             }
             Err(stop) => return Err(stop.into()),
@@ -1677,88 +1749,99 @@ impl From<SampleHalt> for WitnessReadStop {
 }
 
 impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
-    fn read(
+    fn read_replayed(
         &mut self,
         test: &TestProvenance,
-        seed: u64,
-        trace: u64,
-        steps: u64,
-    ) -> Result<WitnessReading, WitnessReadStop> {
-        let subject = TestSubject {
-            initial: test.initial,
-            binding: test.binding.clone(),
-            reference: test.reference.clone(),
-        };
-        let long_run = matches!(self.shared.borrow().reading, Reading::LongRun { .. });
-        if long_run {
-            // A long-run fraction keeps only an undefined witness: walk to
-            // the recorded position.
-            let mut walk = ModelWalk {
-                shared: Rc::clone(&self.shared),
-                test: subject,
-                seed,
-                trace,
-                walk: None,
-                timed: None,
-            };
-            for _ in 0..=steps {
-                match walk.step_or_end() {
-                    Ok(WalkStep::Undefined { evaluation, steps }) => {
-                        return Ok(WitnessReading {
-                            value: Some(WitnessValue::Undefined(evaluation)),
-                            steps,
-                        });
-                    }
-                    Ok(WalkStep::Position { .. }) => {}
-                    Ok(
-                        WalkStep::UndecidedSuccessor
-                        | WalkStep::Terminal { .. }
-                        | WalkStep::TimeLocked,
-                    )
-                    | Err(Ended::Undecided | Ended::Contract(_)) => break,
-                    Err(Ended::Halt(halt)) => return Err(halt.into()),
-                }
-            }
-            return Ok(WitnessReading {
-                value: None,
-                steps: Vec::new(),
-            });
-        }
-        let Drawn { sample, steps } = self.shared.borrow_mut().sample(&subject, seed, trace)?;
-        let value = match sample {
-            Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
-            other => violating(&self.bound, &other),
-        };
-        Ok(WitnessReading { value, steps })
-    }
-
-    fn read_timed(
-        &mut self,
-        test: &TestProvenance,
-        seed: u64,
-        trace: u64,
-        sampling: TimedSampling,
-    ) -> Result<WitnessReading, WitnessReadStop> {
+        witness: &SampledWitness,
+        positions: &[SampledPosition],
+    ) -> Result<RecordedReading, WitnessReadStop> {
         let subject = TestSubject {
             initial: test.initial,
             binding: test.binding.clone(),
             reference: test.reference.clone(),
         };
         let mut shared = self.shared.borrow_mut();
-        shared.timed_sampling = sampling;
-        let Drawn { sample, steps } =
-            shared
-                .sample(&subject, seed, trace)
-                .map_err(|halt| match halt {
-                    SampleHalt::NotStochastic { .. }
-                    | SampleHalt::NotStochasticIdleTail { .. }
-                    | SampleHalt::MaxSampleSteps { .. } => WitnessReadStop::TimedNotRegenerated,
-                    other => WitnessReadStop::from(other),
-                })?;
+        if matches!(shared.reading, Reading::LongRun { .. }) {
+            // A long-run fraction keeps only an undefined witness: the first
+            // replayed position where its walk meets an undefined value.
+            for (at, position) in (0_u64..).zip(positions) {
+                if let Some(evaluation) = shared.read_walk_end(&subject, position, at)? {
+                    let taken = usize::try_from(at).map_err(|_| WitnessReadStop::from(broken()))?;
+                    return Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+                        value: Some(WitnessValue::Undefined(evaluation)),
+                        steps: witness.steps.get(..taken).unwrap_or_default().to_vec(),
+                        end: None,
+                    })));
+                }
+            }
+            return Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+                value: None,
+                steps: witness.steps.clone(),
+                end: None,
+            })));
+        }
+        let Some(Drawn { sample, steps, end }) =
+            shared.read_record(&subject, positions, &witness.steps)?
+        else {
+            return Ok(RecordedReading::Disagrees(SampledDisagreement::End));
+        };
         let value = match sample {
             Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
             other => violating(&self.bound, &other),
         };
-        Ok(WitnessReading { value, steps })
+        Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+            value,
+            steps,
+            end,
+        })))
+    }
+
+    fn read_recorded(
+        &mut self,
+        test: &TestProvenance,
+        seed: u64,
+        trace: u64,
+        q: u32,
+        witness: &SampledWitness,
+    ) -> Result<RecordedReading, WitnessReadStop> {
+        let subject = TestSubject {
+            initial: test.initial,
+            binding: test.binding.clone(),
+            reference: test.reference.clone(),
+        };
+        let end = witness
+            .end
+            .as_ref()
+            .ok_or_else(|| WitnessReadStop::Record(Box::new(SampledReplayRefusal::MissingEnd)))?;
+        let shared = self.shared.borrow();
+        let window = shared
+            .timed_window()
+            .ok_or_else(|| WitnessReadStop::from(broken()))?;
+        let (binding, _) = shared.start(&subject)?;
+        let record = TimedRecord {
+            steps: &witness.steps,
+            end,
+        };
+        let replayed = shared
+            .replay_timed(&subject, binding, seed, trace, q, record, &window)
+            .map_err(|halt| match halt {
+                ReplayHalt::Refused(refusal) => WitnessReadStop::Record(Box::new(refusal)),
+                ReplayHalt::Halt(halt) => WitnessReadStop::from(halt),
+            })?;
+        let Drawn { sample, steps, end } = match replayed {
+            Replayed::Read(drawn) => *drawn,
+            Replayed::Disagrees(disagreement) => {
+                return Ok(RecordedReading::Disagrees(disagreement));
+            }
+        };
+        let value = match sample {
+            Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
+            other => violating(&self.bound, &other),
+        };
+        Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+            value,
+            steps,
+            end,
+        })))
     }
 }

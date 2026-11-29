@@ -62,9 +62,10 @@ pub mod admission;
 mod race;
 pub use race::{
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, TimedAdvance,
-    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleDisagreement,
-    TimedSampleEnd, TimedSampleStop, TimedSchedulerChoice,
+    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleStop,
+    TimedSchedulerChoice,
 };
+pub(crate) use race::{tick_actions, time_locked, workload_weight};
 
 /// One clock of the subject: a clock field of one object of its universe.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -357,6 +358,10 @@ pub struct GuardedSteps {
     /// The first contract conjunction or protocol expression the expansion
     /// evaluated undefined.
     pub undefined: Option<super::ModelFinding>,
+    /// The first contract conjunction or protocol expression the expansion
+    /// refused, so the successor relation of the state is not exactly known
+    /// (ADR-018 V-6); a route that reads the steps settles nothing from them.
+    pub refused: Option<super::ModelFinding>,
 }
 
 impl GuardedSteps {
@@ -369,6 +374,14 @@ impl GuardedSteps {
             .and_then(super::ModelFinding::undefined_contract)
             .and_then(|contract| contract.guard_of)
     }
+}
+
+/// The first finding of an expansion that was refused (ADR-018 V-6).
+fn first_refused(findings: &[super::ModelFinding]) -> Option<super::ModelFinding> {
+    findings
+        .iter()
+        .find(|finding| finding.is_refused_contract())
+        .cloned()
 }
 
 /// The first finding of an expansion that evaluated undefined.
@@ -1944,7 +1957,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// predicate has no truth value.
     #[implements("FR-852-AC-9", "FR-852-AC-13")]
     pub fn guarded_steps(&self, state: &ModelSimState) -> Result<Vec<GuardedStep>, TimedStop> {
-        let GuardedSteps { steps, undefined } = self.guarded_expansion(state)?;
+        let GuardedSteps {
+            steps, undefined, ..
+        } = self.guarded_expansion(state)?;
         match undefined {
             Some(finding) => Err(self.undefined_stop(finding)),
             None => Ok(steps),
@@ -1997,6 +2012,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             Some(&self.clock_selectors),
         )?;
         let undefined = first_undefined(&expansion.findings);
+        let refused = first_refused(&expansion.findings);
         let mut steps = Vec::new();
         for vector in enabled {
             // Each binding of the operation's `Clock` parameters to places
@@ -2223,7 +2239,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .collect::<Result<Vec<_>, ExpansionStop>>()?;
         keyed.sort_by(|left, right| left.0.cmp(&right.0));
         let steps = keyed.into_iter().map(|(_, step)| step).collect();
-        Ok(GuardedSteps { steps, undefined })
+        Ok(GuardedSteps {
+            steps,
+            undefined,
+            refused,
+        })
     }
 
     fn task_releases_for(&self, operation: &str) -> Result<Vec<TaskReleaseBinding>, TimedStop> {
@@ -2249,6 +2269,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             Some(&self.clock_selectors),
         )?;
         let undefined = first_undefined(&expansion.findings);
+        let refused = first_refused(&expansion.findings);
         let mut steps = Vec::new();
         for vector in enabled {
             for position in vector.successors.clone() {
@@ -2287,6 +2308,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Ok(GuardedSteps {
             steps: keyed.into_iter().map(|(_, step)| step).collect(),
             undefined,
+            refused,
         })
     }
 
@@ -3267,7 +3289,8 @@ impl TimedPosition {
         &self.stamp
     }
 
-    /// The step that reached the position; `None` at position 0.
+    /// The step that reached the position; `None` at position 0 and at a
+    /// tick source's stutter position.
     pub fn step(&self) -> Option<&GuardedStep> {
         self.step.as_ref()
     }
@@ -3321,6 +3344,13 @@ impl TimedBehaviour {
         self.positions
             .last()
             .expect("a behaviour always holds its initial position")
+    }
+
+    /// Append the position `state` stamped `stamp`, reached by `step`, or by
+    /// no step for a tick source's stutter position. The caller has taken
+    /// the move, so no admissibility is checked here.
+    pub(crate) fn push(&mut self, state: TimedState, stamp: Rational, step: Option<GuardedStep>) {
+        self.positions.push(TimedPosition { state, stamp, step });
     }
 
     /// Delay by `delay`, then take the step `transition`.

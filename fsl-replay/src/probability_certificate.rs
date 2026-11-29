@@ -24,25 +24,30 @@ mod bounded;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
 mod cyclic;
-pub use cyclic::admit_acyclic_probabilistic_refutation_subject;
-#[cfg(feature = "test-support")]
-pub use cyclic::admit_acyclic_probabilistic_refutation_subject_with_identity;
 mod document;
 mod reward;
 #[cfg(feature = "test-support")]
 pub use reward::RewardProbabilityPhase;
 mod cyclic_state;
 mod state_predicate;
-pub use bounded::probabilistic_formula_monitor_context;
+pub(crate) use bounded::probabilistic_formula_monitor_context;
 mod source;
+mod subject;
 pub use document::*;
 pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
+#[cfg(feature = "test-support")]
+pub use subject::PhaseProbe;
+pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
 mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
+mod timed_chain;
+pub use timed_chain::{
+    ChainRefusal, ReproducedTimedChain, TimedChain, TimedChainBranch, TimedChainState,
+};
 
 /// A complete canonical product-state key, encoded by the checker.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -684,6 +689,8 @@ pub enum ExactProbabilityGraphError {
     UnsupportedBinding,
     /// No unique checked claim has the requested complete obligation identity.
     ClaimNotBound,
+    /// A checked claim's occurrence ordinal exceeds O-09's `u32` field.
+    ClaimIdentity(fsl_package::ObligationIdentityError),
     /// The bound claim is not an unbounded `eventually` reachability claim,
     /// the only form this bounded slice checks.
     UnsupportedClaimForm,
@@ -1292,10 +1299,11 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
 ///
 /// The claim is the one whose `occurrence().node()` equals the obligation's
 /// node; name, span and source order never select it. A claim without a
-/// package identity is never bound.
+/// package identity is never bound, and neither is a claim of a list other
+/// than the one `system` was built from.
 /// Cancellation is polled while binding, enumerating and validating the
 /// certificate; a stop retains the caller's cause and yields no acceptance.
-pub fn check_claim_exact_reachability(
+pub(crate) fn check_claim_exact_reachability(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -1304,6 +1312,9 @@ pub fn check_claim_exact_reachability(
     max_edges: usize,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ExactProbabilityGraphError::ClaimNotBound);
+    }
     let claim = bind_claim(claims, item, cancel)?;
     let ProbForm::Reach {
         bound,
@@ -1333,17 +1344,29 @@ pub fn check_claim_exact_reachability(
 ///
 /// # Errors
 ///
-/// Returns `ClaimNotBound` for an unassembled claim or an unrepresentable ordinal.
+/// Returns `ClaimNotBound` for an unassembled claim, or the typed identity
+/// error when the occurrence ordinal cannot be represented.
+#[implements("FR-201-AC-87")]
 pub fn probabilistic_claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    if u32::try_from(occurrence.origin().ordinal()).is_err() {
-        return Err(ExactProbabilityGraphError::ClaimNotBound);
-    }
-    Ok(ObligationIdentity::from_claim_occurrence(occurrence))
+    // The checker derives the identity with its own code (FR-282): the
+    // claim's node and ordinal, no owning model, and a typed refusal for an
+    // ordinal that does not fit.
+    let ordinal = occurrence.origin().ordinal();
+    let ordinal = u32::try_from(ordinal).map_err(|_| {
+        ExactProbabilityGraphError::ClaimIdentity(
+            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+        )
+    })?;
+    Ok(ObligationIdentity::new(
+        occurrence.node().clone(),
+        None,
+        ordinal,
+    ))
 }
 
 fn bind_claim<'a>(
@@ -1398,17 +1421,25 @@ pub fn claim_binding(
     let filament_exact::ValueType::Reference(object) = &over.value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
-    let mut instances = system
-        .instances(&over.value_type)
-        .map_err(instance_graph_error)?;
-    let (Some(instance), None) = (instances.pop(), instances.pop()) else {
+    let instances = system
+        .claim_instances(&over.value_type)
+        .map_err(|refusal| match refusal {
+            fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
+                instance_graph_error(error)
+            }
+            fsl_eval::simulation::model::NoClaimInstances::NoInitialState
+            | fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                ExactProbabilityGraphError::UnsupportedBinding
+            }
+        })?;
+    let [instance] = instances.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
     let reference = system
-        .written_reference(object.clone(), &instance)
+        .written_reference(object.clone(), instance)
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     Ok(Some(ClaimBinding {
-        instance,
+        instance: instance.clone(),
         reference,
     }))
 }
@@ -1769,6 +1800,193 @@ fn misplaced_kind() -> ExactProbabilityCertificateCheck {
     })
 }
 
+/// FR-204 "Zero-delay cycles": the value of the end component `members`
+/// with an exit, its best exit for `objective` over the certified `values`.
+/// Each member choice leaving the component is one exit, valued
+/// `outside / (1 - internal)`: the mass it puts on the component's states is
+/// re-drawn until it leaves. A component with no exit values 0. `Err(key)` is
+/// the member at which a choice is not a distribution over valued states, an
+/// `InequalityFails` locus. This is the one checker function for the rule.
+fn component_exit_value(
+    graph: &CheckerGraph,
+    members: &[ProbabilityProductKey],
+    values: &BTreeMap<ProbabilityProductKey, Rational>,
+    objective: ProbabilityObjective,
+    cancel: &Cancel,
+) -> Result<Result<Rational, ProbabilityProductKey>, ExactProbabilityGraphError> {
+    poll_cancel(cancel)?;
+    let zero = rational(0);
+    let one = rational(1);
+    let member_set = members.iter().collect::<BTreeSet<_>>();
+    let mut exit_values = Vec::new();
+    for key in members {
+        let Some(state) = graph.states.get(key) else {
+            return Ok(Err(key.clone()));
+        };
+        for choice in &state.choices {
+            poll_cancel(cancel)?;
+            let mut mass = zero.clone();
+            let mut internal = zero.clone();
+            let mut outside = zero.clone();
+            for edge in choice {
+                poll_cancel(cancel)?;
+                if edge.probability < zero {
+                    return Ok(Err(key.clone()));
+                }
+                if edge.probability == zero {
+                    continue;
+                }
+                let Some(successor) = values.get(&edge.target) else {
+                    return Ok(Err(key.clone()));
+                };
+                mass = mass.add(&edge.probability);
+                if member_set.contains(&edge.target) {
+                    internal = internal.add(&edge.probability);
+                } else {
+                    outside = outside.add(&edge.probability.mul(successor));
+                }
+            }
+            if mass != one {
+                return Ok(Err(key.clone()));
+            }
+            let denominator = one.sub(&internal);
+            if !denominator.is_zero() {
+                if let Some(value) = outside.div(&denominator) {
+                    exit_values.push(value);
+                }
+            }
+        }
+    }
+    let best = match objective {
+        ProbabilityObjective::Minimum => exit_values.into_iter().min(),
+        ProbabilityObjective::Maximum => exit_values.into_iter().max(),
+        ProbabilityObjective::Workload
+        | ProbabilityObjective::WorkloadMinimum
+        | ProbabilityObjective::WorkloadMaximum => {
+            return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
+        }
+    };
+    Ok(Ok(best.unwrap_or(zero)))
+}
+
+/// FR-921 item 5's stopping check: whether every scheduler reaches a
+/// terminal state with probability 1 once each end component in
+/// `components` is taken as one state whose choices are its members' exits.
+/// It computes the least set `F` that holds every terminal state and every
+/// state each of whose choices has an edge of positive probability into `F`,
+/// with one counter per state and one flag per choice, and returns the first
+/// state in key order outside `F`, or `None` when `F` is every state. With
+/// `F` every state, from any state some path of at most one step per state
+/// reaches a terminal state under any choices, so a terminal state is reached
+/// almost surely and Bellman optimality has one fixed point. A member choice
+/// whose positive edges all stay in its component is no exit and is dropped;
+/// a component without an exit, and a non-terminal state without a choice,
+/// stays outside `F`.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "its caller, the every-scheduler window check, is not built yet"
+    )
+)]
+fn stops_for_every_scheduler(
+    graph: &CheckerGraph,
+    components: &[Vec<ProbabilityProductKey>],
+    cancel: &Cancel,
+) -> Result<Option<ProbabilityProductKey>, ExactProbabilityGraphError> {
+    let zero = rational(0);
+    let keys: Vec<&ProbabilityProductKey> = graph.states.keys().collect();
+    let index: BTreeMap<&ProbabilityProductKey, usize> = keys
+        .iter()
+        .enumerate()
+        .map(|(at, key)| (*key, at))
+        .collect();
+    // Each state's node: its component's, or its own.
+    let mut node = (0..keys.len()).collect::<Vec<_>>();
+    for members in components {
+        let Some(first) = members.first().and_then(|key| index.get(key)) else {
+            continue;
+        };
+        for key in members {
+            let at = *index
+                .get(key)
+                .ok_or(ExactProbabilityGraphError::MissingSuccessor)?;
+            node[at] = *first;
+        }
+    }
+    let mut in_component = vec![false; keys.len()];
+    for members in components {
+        for key in members {
+            if let Some(at) = index.get(key) {
+                in_component[*at] = true;
+            }
+        }
+    }
+    // The quotient's choices: (node, the targets' nodes it reaches).
+    let mut choice_node = Vec::new();
+    let mut open = vec![0_usize; keys.len()];
+    let mut entering: Vec<Vec<usize>> = vec![Vec::new(); keys.len()];
+    let mut in_f = vec![false; keys.len()];
+    let mut ready = Vec::new();
+    for (at, key) in keys.iter().enumerate() {
+        poll_cancel(cancel)?;
+        let state = &graph.states[*key];
+        let from = node[at];
+        if state.terminal.is_some() {
+            if !in_f[from] {
+                in_f[from] = true;
+                ready.push(from);
+            }
+            continue;
+        }
+        for choice in &state.choices {
+            let mut targets = Vec::new();
+            for edge in choice {
+                poll_cancel(cancel)?;
+                if edge.probability <= zero {
+                    continue;
+                }
+                let target = node[*index
+                    .get(&edge.target)
+                    .ok_or(ExactProbabilityGraphError::MissingSuccessor)?];
+                if !(in_component[at] && target == from) {
+                    targets.push(target);
+                }
+            }
+            if in_component[at] && targets.is_empty() {
+                continue;
+            }
+            let id = choice_node.len();
+            choice_node.push(from);
+            open[from] += 1;
+            for target in targets {
+                entering[target].push(id);
+            }
+        }
+    }
+    let mut hit = vec![false; choice_node.len()];
+    while let Some(reached) = ready.pop() {
+        poll_cancel(cancel)?;
+        for &id in &entering[reached] {
+            if hit[id] {
+                continue;
+            }
+            hit[id] = true;
+            let from = choice_node[id];
+            open[from] -= 1;
+            if open[from] == 0 && !in_f[from] {
+                in_f[from] = true;
+                ready.push(from);
+            }
+        }
+    }
+    Ok(keys
+        .iter()
+        .enumerate()
+        .find(|(at, _)| !in_f[node[*at]])
+        .map(|(_, key)| (*key).clone()))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_reachability_values(
     graph: &CheckerGraph,
@@ -1808,69 +2026,12 @@ fn check_reachability_values(
         }
     }
     for members in &components {
-        poll_cancel(cancel)?;
-        let member_set = members.iter().cloned().collect::<BTreeSet<_>>();
-        let mut exit_values = Vec::new();
-        for key in members {
-            let Some(state) = graph.states.get(key) else {
-                return Ok(rejected(
-                    ProbabilityCertificateRule::InequalityFails,
-                    key.clone(),
-                ));
-            };
-            for choice in &state.choices {
-                poll_cancel(cancel)?;
-                let mut mass = zero.clone();
-                let mut internal = zero.clone();
-                let mut outside = zero.clone();
-                for edge in choice {
-                    poll_cancel(cancel)?;
-                    if edge.probability < zero {
-                        return Ok(rejected(
-                            ProbabilityCertificateRule::InequalityFails,
-                            key.clone(),
-                        ));
-                    }
-                    if edge.probability == zero {
-                        continue;
-                    }
-                    let Some(successor) = values.get(&edge.target) else {
-                        return Ok(rejected(
-                            ProbabilityCertificateRule::InequalityFails,
-                            key.clone(),
-                        ));
-                    };
-                    mass = mass.add(&edge.probability);
-                    if member_set.contains(&edge.target) {
-                        internal = internal.add(&edge.probability);
-                    } else {
-                        outside = outside.add(&edge.probability.mul(successor));
-                    }
-                }
-                if mass != one {
-                    return Ok(rejected(
-                        ProbabilityCertificateRule::InequalityFails,
-                        key.clone(),
-                    ));
-                }
-                let denominator = one.sub(&internal);
-                if !denominator.is_zero() {
-                    if let Some(value) = outside.div(&denominator) {
-                        exit_values.push(value);
-                    }
-                }
+        let actual = match component_exit_value(graph, members, &values, objective, cancel)? {
+            Ok(actual) => actual,
+            Err(key) => {
+                return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
             }
-        }
-        let actual = match objective {
-            ProbabilityObjective::Minimum => exit_values.into_iter().min(),
-            ProbabilityObjective::Maximum => exit_values.into_iter().max(),
-            ProbabilityObjective::Workload
-            | ProbabilityObjective::WorkloadMinimum
-            | ProbabilityObjective::WorkloadMaximum => {
-                return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
-            }
-        }
-        .unwrap_or_else(|| zero.clone());
+        };
         for key in members {
             if !values
                 .get(key)
@@ -2867,6 +3028,40 @@ mod tests {
         ));
     }
 
+    /// FR-920 "Keys" by hand: a digital key outside a tie decision state is
+    /// FR-196's eight-member key with `pending` `null`, byte for byte; the
+    /// tie decision state's `pending` alternative leaves it unchanged.
+    #[trace("FR-196-AC-6")]
+    #[test]
+    fn a_digital_key_without_a_tie_keeps_its_bytes() {
+        let key = digital_probability_product_key(DigitalProductKeyInput {
+            binding: None,
+            discrete: json!([]),
+            unit: json!("second"),
+            scale: 1,
+            clocks: Vec::new(),
+            deadline: Some(DigitalDeadlineKey {
+                limit: 2,
+                elapsed: 0,
+            }),
+            tail: DigitalTail::Running,
+            monitor: Some(json!(["deadline", "eventually", "pending"])),
+            accumulator: None,
+            pending: None,
+            elapsed: None,
+        })
+        .expect("a valid digital key");
+        assert_eq!(
+            std::str::from_utf8(key.as_bytes()).expect("JCS text"),
+            concat!(
+                r#"["filament.probability-product-key/v1",null,null,null,"#,
+                r#"["filament.simulation.state-key/v1",["digital",[],"second","1",[],"#,
+                r#"["deadline","2","0"],"running"]],"#,
+                r#"["deadline","eventually","pending"],null,null]"#
+            )
+        );
+    }
+
     #[test]
     fn checker_mec_progress_uses_the_checked_deadline_clock() {
         let key = |elapsed| {
@@ -3455,6 +3650,182 @@ mod tests {
                 })
             ),
             Err(ExactProbabilityGraphError::InvalidDigitalKey)
+        );
+    }
+
+    /// A hand-built graph over the states `0..` with the given choices; a
+    /// state with no choice listed is terminal (`1` accepts, others reject).
+    fn hand_graph(choices: &[(u8, Vec<Vec<ProbabilityEdge>>)], terminals: &[u8]) -> CheckerGraph {
+        let mut states = BTreeMap::new();
+        for (state, state_choices) in choices {
+            states.insert(
+                key(*state),
+                CheckerState {
+                    terminal: None,
+                    choices: state_choices.clone(),
+                },
+            );
+        }
+        for state in terminals {
+            states.insert(
+                key(*state),
+                CheckerState {
+                    terminal: Some(*state == 1),
+                    choices: Vec::new(),
+                },
+            );
+        }
+        CheckerGraph {
+            initial: key(0),
+            states,
+            scheduler_actions: Default::default(),
+            actions_by_state: None,
+        }
+    }
+
+    /// FR-921 item 5 by hand: `0 -> 1` with probability 1 reaches the
+    /// terminal `1` under every choice; a leaky self-loop `0 -> {0: 1/2,
+    /// 1: 1/2}` reaches it with probability `sum (1/2)^k = 1` too.
+    #[trace("TC-2490", "FR-921-AC-14")]
+    #[test]
+    fn a_chain_and_a_leaky_loop_stop_for_every_scheduler() {
+        let chain = hand_graph(&[(0, vec![vec![edge(1, 1, 1)]])], &[1]);
+        assert_eq!(
+            stops_for_every_scheduler(&chain, &[], &Cancel::new()),
+            Ok(None)
+        );
+        let leaky = hand_graph(&[(0, vec![vec![edge(0, 1, 2), edge(1, 1, 2)]])], &[1]);
+        assert_eq!(
+            stops_for_every_scheduler(&leaky, &[], &Cancel::new()),
+            Ok(None)
+        );
+    }
+
+    /// FR-921-AC-10 by hand: state 0 offers `0 -> 1` and a self-loop that
+    /// takes time (no component holds it). A scheduler that always loops
+    /// never stops, so 0 lies outside `F` and the check names it; its only
+    /// choice being the loop names it too.
+    #[trace("TC-2490", "FR-921-AC-14")]
+    #[test]
+    fn a_positive_time_self_loop_does_not_stop() {
+        let choosing = hand_graph(&[(0, vec![vec![edge(1, 1, 1)], vec![edge(0, 1, 1)]])], &[1]);
+        assert_eq!(
+            stops_for_every_scheduler(&choosing, &[], &Cancel::new()),
+            Ok(Some(key(0)))
+        );
+        let only = hand_graph(
+            &[
+                (0, vec![vec![edge(0, 1, 1)]]),
+                (3, vec![vec![edge(1, 1, 1)]]),
+            ],
+            &[1],
+        );
+        assert_eq!(
+            stops_for_every_scheduler(&only, &[], &Cancel::new()),
+            Ok(Some(key(0)))
+        );
+    }
+
+    /// FR-921-AC-10 by hand: the zero-time component `{0, 2}` (`0 -> 2`,
+    /// `2 -> 0`, and the exit `2 -> {0: 1/2, 1: 1/2}`) stops once taken as
+    /// one state whose one choice is that exit, which reaches the terminal
+    /// `1` with positive probability; on the raw graph the internal choices
+    /// leave 0 and 2 outside `F`. A component whose members have no exit
+    /// stays outside `F`.
+    #[trace("TC-2490", "FR-921-AC-14")]
+    #[test]
+    fn a_zero_time_component_with_an_exit_stops_only_collapsed() {
+        let graph = hand_graph(
+            &[
+                (0, vec![vec![edge(2, 1, 1)]]),
+                (
+                    2,
+                    vec![vec![edge(0, 1, 1)], vec![edge(0, 1, 2), edge(1, 1, 2)]],
+                ),
+            ],
+            &[1],
+        );
+        let component = vec![vec![key(0), key(2)]];
+        assert_eq!(
+            stops_for_every_scheduler(&graph, &component, &Cancel::new()),
+            Ok(None)
+        );
+        assert_eq!(
+            stops_for_every_scheduler(&graph, &[], &Cancel::new()),
+            Ok(Some(key(0)))
+        );
+        let closed = hand_graph(
+            &[
+                (0, vec![vec![edge(2, 1, 1)]]),
+                (2, vec![vec![edge(0, 1, 1)]]),
+            ],
+            &[1],
+        );
+        assert_eq!(
+            stops_for_every_scheduler(&closed, &component, &Cancel::new()),
+            Ok(Some(key(0)))
+        );
+    }
+
+    /// FR-204 "Zero-delay cycles" by hand: the component `{0}` with the
+    /// internal loop `0 -> 0`, the exits `0 -> 1` (value 1) and `0 -> 2`
+    /// (value 0), and the leaky exit `0 -> {0: 1/2, 1: 1/2}`, whose exit
+    /// value is `(1/2 * 1) / (1 - 1/2) = 1`. The best exit is 1 for the
+    /// maximum and 0 for the minimum; a choice of mass `1/2` is rejected at
+    /// its member.
+    #[trace("TC-2490", "FR-921-AC-15")]
+    #[test]
+    fn a_component_is_valued_at_its_best_exit() {
+        let graph = hand_graph(
+            &[(
+                0,
+                vec![
+                    vec![edge(0, 1, 1)],
+                    vec![edge(1, 1, 1)],
+                    vec![edge(2, 1, 1)],
+                    vec![edge(0, 1, 2), edge(1, 1, 2)],
+                ],
+            )],
+            &[1, 2],
+        );
+        let values: BTreeMap<_, _> = [
+            (key(0), rational(0)),
+            (key(1), rational(1)),
+            (key(2), rational(0)),
+        ]
+        .into_iter()
+        .collect();
+        let members = [key(0)];
+        assert_eq!(
+            component_exit_value(
+                &graph,
+                &members,
+                &values,
+                ProbabilityObjective::Maximum,
+                &Cancel::new()
+            ),
+            Ok(Ok(rational(1)))
+        );
+        assert_eq!(
+            component_exit_value(
+                &graph,
+                &members,
+                &values,
+                ProbabilityObjective::Minimum,
+                &Cancel::new()
+            ),
+            Ok(Ok(rational(0)))
+        );
+        let short = hand_graph(&[(0, vec![vec![edge(1, 1, 2)]])], &[1]);
+        assert_eq!(
+            component_exit_value(
+                &short,
+                &members,
+                &values,
+                ProbabilityObjective::Maximum,
+                &Cancel::new()
+            ),
+            Ok(Err(key(0)))
         );
     }
 }

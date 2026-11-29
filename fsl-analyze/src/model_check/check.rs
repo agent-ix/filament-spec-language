@@ -97,7 +97,8 @@ use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
 use fsl_eval::simulation::model::{
-    check_model_bounds, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, TerminalClass,
+    check_model_bounds, guard_stop, ClaimBindings, ClauseOutcome, EmptyClaim, GuardSite, GuardStop,
+    ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
     activates_on_each, check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
@@ -115,7 +116,6 @@ use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;
-use fsl_replay::undefined_finding;
 use fsl_replay::{
     AppliedReduction, ClauseRootRefusal, ClosureCertificate, CounterexampleKind, IncompleteCause,
     Instance, InstanceBound, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
@@ -203,13 +203,15 @@ impl<'a> ModelCheckRequest<'a> {
 /// The model system `request` runs over. The derived deadlock-freedom item
 /// classifies the terminal states of the identities its subject reads alone
 /// (FR-124-AC-12); every other item reads every selection.
+#[implements("FR-281-AC-22")]
 fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, AdmissionFailure> {
     let simulation = request.subject.simulation.clone();
-    if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
+    let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
         ModelSystem::new_over_read_identities(simulation)
     } else {
         ModelSystem::new(simulation)
-    }
+    }?;
+    Ok(system.with_proof_bounds(&request.subject.proof_bounds))
 }
 /// Why [`check_model`] explored nothing (FR-126).
 #[derive(Debug, thiserror::Error)]
@@ -220,10 +222,11 @@ pub enum ModelCheckRefusal {
     /// FR-106's admission of the subject's `ModelSystem` failed.
     #[error("the subject's model system did not admit: {0:?}")]
     Admission(Box<AdmissionFailure>),
-    /// FR-336: a root of the subject is unbounded under its universes. The
-    /// refusal names each unbounded root's `NodeKey` (as the key of
+    /// FR-336: a root of the subject remains unbounded after EN-1 applies any
+    /// matching state-field integer-range proof bounds. The refusal names
+    /// each unbounded root's `NodeKey` (as the key of
     /// [`RequiresBound::domains`]) and is returned before any state is
-    /// explored. A `ProofBound` never makes a root finite here.
+    /// explored.
     #[error("the subject has an unbounded root and requires a bound")]
     RequiresBound(RequiresBound),
     /// FSpec FR-785: the protocol subject's capacity binding leaves these
@@ -486,6 +489,17 @@ struct Violation {
 }
 
 impl Finish {
+    /// Whether this end gives way to a refutation the run already found: an
+    /// undecided successor, a bound or a limit does; a cancellation does not
+    /// (ADR-023 HV-8).
+    #[implements("FR-126-AC-27", "FR-126-AC-28")]
+    fn yields_to_refutation(&self) -> bool {
+        !matches!(
+            self,
+            Self::Violated(_) | Self::Stopped(IncompleteCause::Cancelled { .. }, _)
+        )
+    }
+
     fn violated(kind: CounterexampleKind, at: usize, binding: Option<ModelInstance>) -> Self {
         Self::Violated(Box::new(Violation { kind, at, binding }))
     }
@@ -743,17 +757,24 @@ fn first_refuted_instance(
                 let kept_work = earlier.stats();
                 restat(outcome, |stats| sum(stats, kept_work))
             }
-            // Any other end leaves the earlier instances undecided.
+            // Only a cancellation overrides a refutation the run found
+            // (FR-126 "Bindings and ranking", ADR-023 HV-8): an earlier
+            // instance that ends undecided, at a bound or on a limit does
+            // not discard it.
+            ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::Cancelled { .. },
+                ..
+            } => {
+                let kept_work = earlier.stats();
+                restat(outcome, |stats| sum(stats, kept_work))
+            }
             ModelCheckOutcome::Reduction { .. }
             | ModelCheckOutcome::Memory { .. }
             | ModelCheckOutcome::RecoveryView { .. }
             | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
             | ModelCheckOutcome::BoundReached { .. }
             | ModelCheckOutcome::Undecided { .. }
-            | ModelCheckOutcome::Stopped { .. } => {
-                let kept_work = earlier.stats();
-                restat(outcome, |stats| sum(stats, kept_work))
-            }
+            | ModelCheckOutcome::Stopped { .. } => restat(earlier, |stats| sum(stats, work)),
         });
     }
 }
@@ -864,6 +885,7 @@ fn check_safety(
     } else {
         (Vec::new(), None)
     };
+    let mut empty = None;
     if let (
         Item::Clause {
             bindings,
@@ -878,13 +900,15 @@ fn check_safety(
         }
         // FR-125: the instances come from the subject's universes; a
         // certified proof's are those its certificate's translations carry.
+        let claim = claim_bindings(&system, &clause.over().1)?;
+        empty = claim.empty();
         *bindings = if certified {
             instances
                 .iter()
                 .filter_map(|instance| instance.binding.clone())
                 .collect()
         } else {
-            system.instances(&clause.over().1).map_err(not_simulated)?
+            claim.into_instances()
         };
         listed.clone_from(bindings);
         if let Some(cap) = cap {
@@ -937,6 +961,14 @@ fn check_safety(
         return Ok(ModelCheckOutcome::Stopped {
             cause: IncompleteCause::Cancelled { source },
             limit: None,
+            stats: run.stats(),
+        });
+    }
+    // A clause settles the typed empty claim here (FR-125-AC-13); an item
+    // with no `over` has no initial state or one implicit instance.
+    if let Some(empty) = empty {
+        return Ok(ModelCheckOutcome::Undecided {
+            cause: empty_cause(empty),
             stats: run.stats(),
         });
     }
@@ -1137,6 +1169,7 @@ pub(crate) fn check_protocol_retaining(
     } else {
         (Vec::new(), None)
     };
+    let mut empty = None;
     if let (
         Item::Clause {
             bindings,
@@ -1149,13 +1182,15 @@ pub(crate) fn check_protocol_retaining(
         if certified {
             *canonical = bounded_translations(&instances);
         }
+        let claim = claim_bindings(&model, &clause.over().1)?;
+        empty = claim.empty();
         *bindings = if certified {
             instances
                 .iter()
                 .filter_map(|instance| instance.binding.clone())
                 .collect()
         } else {
-            model.instances(&clause.over().1).map_err(not_simulated)?
+            claim.into_instances()
         };
     }
     refuse_capture_read(request.item)?;
@@ -1163,6 +1198,7 @@ pub(crate) fn check_protocol_retaining(
         item: &item,
         instances: &instances,
         root_cancelled,
+        empty,
         no_initial,
         limits: request.limits,
         workers: request.workers,
@@ -1469,6 +1505,9 @@ struct ProtocolRun<'r> {
     item: &'r Item<'r>,
     instances: &'r [Instance],
     root_cancelled: Option<filament_exact::CancelCause>,
+    /// Why a clause has no instance (FR-125-AC-13); `None` for an item with
+    /// none to read, which settles through `no_initial` and its instance count.
+    empty: Option<EmptyClaim>,
     no_initial: bool,
     limits: ModelCheckLimits,
     workers: usize,
@@ -1575,6 +1614,12 @@ impl ProtocolRun<'_> {
                 stats: run.stats(),
             });
         }
+        if let Some(empty) = self.empty {
+            return Ok(ModelCheckOutcome::Undecided {
+                cause: empty_cause(empty),
+                stats: run.stats(),
+            });
+        }
         if self.no_initial {
             return Ok(ModelCheckOutcome::Undecided {
                 cause: UndecidedCause::NoInitialState,
@@ -1638,6 +1683,10 @@ struct Plan {
 
 /// The counts of `left` and `right` together.
 #[implements("FR-126-AC-26")]
+#[allow(
+    clippy::needless_update,
+    reason = "fsl-replay may be built with its test-support counts while this crate is not"
+)]
 fn sum(left: RunStats, right: RunStats) -> RunStats {
     RunStats {
         #[cfg(feature = "test-support")]
@@ -1658,6 +1707,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
             .message_bound_limited
             .saturating_add(right.message_bound_limited),
         instance_limited: left.instance_limited.saturating_add(right.instance_limited),
+        ..RunStats::default()
     }
 }
 
@@ -1704,7 +1754,14 @@ fn check_reduced(
     let symmetric = !reductions.symmetry.is_empty();
     let plans = match request.item {
         ModelCheckItem::Clause { clause, .. } => {
-            let mut bindings = system.instances(&clause.over().1).map_err(not_simulated)?;
+            let claim = claim_bindings(&system, &clause.over().1)?;
+            if let Some(empty) = claim.empty() {
+                return Ok(ModelCheckOutcome::Undecided {
+                    cause: empty_cause(empty),
+                    stats: RunStats::default(),
+                });
+            }
+            let mut bindings = claim.into_instances();
             listed.clone_from(&bindings);
             if let Some(cap) = cap {
                 bindings.truncate(cap);
@@ -1810,6 +1867,46 @@ fn check_reduced(
                 }
             }
             Err(Halt::Refusal(refusal)) => return Err(refusal),
+            // A refutation this plan found within its budget wins over an
+            // undecided successor, a bound or a limit that ended the search
+            // after it; only a cancellation overrides it (ADR-023 HV-8).
+            Err(Halt::Finish(ref finish))
+                if finish.yields_to_refutation()
+                    && run.first_bad.is_some()
+                    && !run.has_unresolved_local_access() =>
+            {
+                let Some((_, violation)) = run.first_bad.take() else {
+                    return Err(fault("a-found-refutation-is-held"));
+                };
+                let Violation { kind, at, binding } = *violation;
+                return match run.model_counterexample(kind, at, binding) {
+                    Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
+                        counterexample: Box::new(counterexample),
+                        stats: total,
+                    }),
+                    Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                        Ok(ModelCheckOutcome::Stopped {
+                            cause,
+                            limit,
+                            stats: total,
+                        })
+                    }
+                    Err(Halt::Finish(Finish::Undecided(cause))) => {
+                        Ok(ModelCheckOutcome::Undecided {
+                            cause,
+                            stats: total,
+                        })
+                    }
+                    Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
+                        cause,
+                        stats: total,
+                    }),
+                    Err(Halt::Finish(Finish::Violated(_))) => {
+                        Err(fault("a-concretised-path-ends-once"))
+                    }
+                    Err(Halt::Refusal(refusal)) => Err(refusal),
+                };
+            }
             Err(Halt::Finish(Finish::Undecided(cause))) => {
                 return Ok(ModelCheckOutcome::Undecided {
                     cause,
@@ -2225,6 +2322,26 @@ pub(super) fn precheck(
     Ok(Admitted::Group(group))
 }
 
+/// FR-125: the `over` instances of a clause, from `ModelSystem::claim_bindings`.
+/// A subject with no initial state or no instance is the typed
+/// [`ClaimBindings::Empty`]; the run settles it as `NoInitialState` or
+/// `NoInstance` at its own point in FR-125-AC-13's order, after the
+/// refusals and the cancellation that precede it.
+pub(super) fn claim_bindings(
+    system: &ModelSystem<'_>,
+    over: &filament_exact::ValueType,
+) -> Result<ClaimBindings, ModelCheckRefusal> {
+    system.claim_bindings(over).map_err(not_simulated)
+}
+
+/// The undecided cause of a claim with no instance (FR-125-AC-13).
+pub(super) fn empty_cause(empty: EmptyClaim) -> UndecidedCause {
+    match empty {
+        EmptyClaim::NoInitialState => UndecidedCause::NoInitialState,
+        EmptyClaim::NoInstance => UndecidedCause::NoInstance,
+    }
+}
+
 /// FR-336 and FR-125: an unbounded root, or an admitting population with no
 /// universe, is `RequiresBound`; a stopped classification is `Extent`.
 pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
@@ -2554,7 +2671,13 @@ where
         states
             .into_iter()
             .zip(outcomes)
-            .map(|((position, _), result)| (position, result))
+            .map(|((position, state), result)| {
+                #[cfg(test)]
+                let result = super::scripted::apply(system.atom_state(&state).as_ref(), result);
+                #[cfg(not(test))]
+                drop(state);
+                (position, result)
+            })
             .collect()
     }
 
@@ -2619,6 +2742,10 @@ where
     }
 
     #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats(&self) -> RunStats {
         RunStats {
             #[cfg(feature = "test-support")]
@@ -2633,6 +2760,7 @@ where
             bound_limited: widen(self.bound_limited.len()),
             message_bound_limited: widen(self.message_bound_limited.len()),
             instance_limited: widen(self.instance_limited.len()),
+            ..RunStats::default()
         }
     }
 
@@ -2847,6 +2975,19 @@ where
                 }
             }),
             Err(Halt::Refusal(refusal)) => Err(refusal),
+            // A refutation the search found within its budget wins over an
+            // undecided successor, a bound or a limit that ended the search
+            // after it; only a cancellation overrides it (ADR-023 HV-8).
+            Err(Halt::Finish(ref finish))
+                if finish.yields_to_refutation()
+                    && self.first_bad.is_some()
+                    && !self.has_unresolved_local_access() =>
+            {
+                let Some((_, violation)) = self.first_bad.take() else {
+                    return Err(fault("a-found-refutation-is-held"));
+                };
+                self.refutation(*violation)
+            }
             Err(Halt::Finish(Finish::Undecided(cause))) => Ok(ModelCheckOutcome::Undecided {
                 cause,
                 stats: self.stats(),
@@ -2880,6 +3021,32 @@ where
                 })
             }
         }
+    }
+
+    /// The outcome of a refutation the run found: its counterexample, or the
+    /// stop its concretisation ends in.
+    #[implements("FR-126-AC-27", "FR-126-AC-28")]
+    fn refutation(
+        &self,
+        violation: Violation,
+    ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
+        let Violation { kind, at, binding } = violation;
+        let counterexample = match self.counterexample(kind, at, binding) {
+            Ok(counterexample) => counterexample,
+            Err(Halt::Refusal(refusal)) => return Err(refusal),
+            Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                return Ok(ModelCheckOutcome::Stopped {
+                    cause,
+                    limit,
+                    stats: self.stats(),
+                });
+            }
+            Err(Halt::Finish(_)) => return Err(fault("a-concretisation-stops-or-refuses")),
+        };
+        Ok(ModelCheckOutcome::Violated {
+            counterexample: Box::new(counterexample),
+            stats: self.stats(),
+        })
     }
 
     /// The breadth-first first phase.
@@ -3908,17 +4075,36 @@ where
         }) {
             return Err(Finish::Memory(MemoryCause::WeakAccessShape(shape.clone())).into());
         }
-        if let Some((locus, guard_of, cause)) = undefined_finding(findings) {
-            let site = Self::site(&self.nodes[at], locus, guard_of);
-            return Err(Finish::violated(
-                CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
-                at,
-                self.binding_of(0),
-            )
-            .into());
-        }
-        if findings.iter().any(ModelFinding::is_refused_contract) {
-            return Err(Finish::Undecided(UndecidedCause::UndecidedSuccessor).into());
+        match guard_stop(findings) {
+            Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
+                let site = Self::site(
+                    &self.nodes[at],
+                    UndefinedLocus::Contract(contract.clause),
+                    contract.guard_of,
+                );
+                return Err(Finish::violated(
+                    CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
+                        site,
+                        cause: contract.cause,
+                    }),
+                    at,
+                    self.binding_of(0),
+                )
+                .into());
+            }
+            Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
+                let site = Self::site(&self.nodes[at], UndefinedLocus::Protocol(node), None);
+                return Err(Finish::violated(
+                    CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation { site, cause }),
+                    at,
+                    self.binding_of(0),
+                )
+                .into());
+            }
+            Some(GuardStop::Refused) => {
+                return Err(Finish::Undecided(UndecidedCause::UndecidedSuccessor).into());
+            }
+            None => {}
         }
         Ok(())
     }

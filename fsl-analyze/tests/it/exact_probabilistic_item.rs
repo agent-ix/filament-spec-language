@@ -8,6 +8,7 @@ use filament_exact::{Cancel, CancelCause, Integer, LimitKind, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines,
 };
+use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
 #[cfg(feature = "test-support")]
 use fsl_analyze::analyze::{
     exact_work_checkpoints, reset_exact_work_checkpoints, ExactWorkCheckpoint, ExactWorkPhase,
@@ -17,13 +18,13 @@ use fsl_eval::simulation::{Limits, TransitionSystem};
 use fsl_foundation::RequestIndex;
 use fsl_replay::InconclusiveCause;
 use fsl_replay::ProbabilityCertificateDocument;
-use fsl_replay::{
-    claim_binding, Certification, ExactOrBounds, ExactProbabilityCertificateCheck,
-    ExactProbabilityGraphError, Extremum, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProbabilityBoundSide, ProbabilityCertificateLocus, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
-};
 use fsl_replay::{CertificateLocus, CertificateRule};
+use fsl_replay::{
+    Certification, ExactOrBounds, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
+    Extremum, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProbabilityBoundSide,
+    ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+    ProbabilityProductKey, ProofBasis, TerminalRecord, TerminalValue,
+};
 use ix_trace_rs::trace;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -35,6 +36,7 @@ mod cyclic_state_refutation;
 mod fraction_window;
 mod measure_profile;
 mod outcomes;
+mod subject_api;
 mod subsystem_refutation;
 mod temporal_profile;
 
@@ -50,6 +52,66 @@ const WORK_PROOF: &str = "probabilistic WorkProof using ev on M over (c: M::Coin
     under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 0) ] }";
 const WORK_REFUTATION: &str = "probabilistic WorkRefutation using ev on M over (c: M::Coin) \
     under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 1) ] }";
+
+/// The base objective of a counterexample-role certificate `doc` rewritten
+/// for the claim `claim` of the same model: its targets, event and
+/// failures as `doc` states them, the claim's identity and the objective
+/// FR-198 fixes for it (a workload has one; every scheduler takes the
+/// minimum for `>=` and the maximum for `<=`). Reward bases are not read.
+fn reidentified_base(
+    doc: &serde_json::Value,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+) -> ProbabilityCertificateDocument {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use fsl_semantics::check::{Bound, ProbForm, ProbScheduler};
+    let base = &doc["objective"]["base"];
+    assert!(
+        base.get("reward").is_none(),
+        "a reward base is not rewritten"
+    );
+    let keys = |member: &str| {
+        base.get(member)
+            .and_then(serde_json::Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| {
+                        fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+                            URL_SAFE_NO_PAD.decode(row.as_str().unwrap()).unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let bound = match &claim.form {
+        ProbForm::Reach { bound, .. }
+        | ProbForm::Probability { bound, .. }
+        | ProbForm::ExpectedReward { bound, .. } => bound,
+        _ => panic!("no subsystem base for this form"),
+    };
+    let optimization = match (&claim.scheduler, bound) {
+        (ProbScheduler::Workload(_), _) => fsl_replay::ProbabilityObjective::Workload,
+        (ProbScheduler::Every, Bound::AtLeast(_)) => fsl_replay::ProbabilityObjective::Minimum,
+        (ProbScheduler::Every, Bound::AtMost(_)) => fsl_replay::ProbabilityObjective::Maximum,
+    };
+    ProbabilityCertificateDocument {
+        cyclic_dtmc: base["profile"] == "filament.probability-objective/cyclic-dtmc-eventual/v1",
+        identity: claim_identity(claim).unwrap(),
+        targets: keys("targets"),
+        event: match base.get("event").and_then(serde_json::Value::as_str) {
+            Some("until") => Some(fsl_replay::ProbabilityStateEvent::Until),
+            Some("always") => Some(fsl_replay::ProbabilityStateEvent::Always),
+            _ => None,
+        },
+        failures: keys("failures"),
+        reward: None,
+        optimization,
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    }
+}
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
@@ -439,7 +501,7 @@ fn witness_replay_spends_the_remainder_after_production() {
         .probabilistic_counterexample
         .as_ref()
         .expect("source route produces the Link counterexample");
-    use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
+    use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{BarePackage, BareSupply};
 
     let simulation = package_world.subject().simulation;
@@ -471,10 +533,11 @@ fn witness_replay_spends_the_remainder_after_production() {
         .expect("the package's owner supply joins");
     let owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
         .expect("the package owner admits");
-    let package_system = ModelSystem::new(ModelSimulationRequest {
-        input: owner.input(),
-        ..simulation.clone()
-    })
+    let package_subject = fsl_replay::ProbabilityCheckSubject::from_package(
+        &owner,
+        package_world.subject_input(),
+        &Cancel::new(),
+    )
     .expect("the owner-backed Link system admits");
     let item = &package_counterexample.evidence().item;
     let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
@@ -482,9 +545,7 @@ fn witness_replay_spends_the_remainder_after_production() {
         let mut accounting = prob_world::UNLIMITED;
         accounting.work_units = work_units;
         let work = filament_exact::WorkScope::new(accounting);
-        let result = fsl_replay::replay_probabilistic_witness_from_package_with_work_scope(
-            &owner,
-            &package_system,
+        let result = package_subject.replay_witness_with_work_scope(
             item,
             package_counterexample.evidence(),
             &limits,
@@ -1003,19 +1064,19 @@ fn unsorted_reachable_typed_values_reject_at_the_values_member() {
         .certificate
         .clone();
     assert!(certificate.values.len() > 1);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Likely")).unwrap();
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Likely")).unwrap();
     let check = |certificate: &fsl_replay::ExactProbabilityCertificate| {
-        fsl_replay::check_claim_exact_reachability(
-            &system,
-            world.package.graph().probabilistic_model().claims(),
-            &item,
-            certificate,
-            128,
-            1024,
-            &Cancel::new(),
-        )
-        .unwrap()
+        subject
+            .check_exact_reachability(
+                world.package.graph().probabilistic_model().claims(),
+                &item,
+                certificate,
+                128,
+                1024,
+                &Cancel::new(),
+            )
+            .unwrap()
     };
     assert!(matches!(
         check(&certificate),
@@ -1042,11 +1103,10 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
         .exact_certificate_document()
         .unwrap();
     let original: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("Likely")).unwrap();
+    let subject = world.checker();
+    let item = claim_identity(world.claim("Likely")).unwrap();
     let check = |bytes: &[u8]| {
-        fsl_replay::check_probability_certificate_document(
-            &system,
+        subject.check_document(
             world.package.graph().probabilistic_model().claims(),
             &item,
             bytes,
@@ -1335,26 +1395,17 @@ fn undefined_evidence(world: &World, claim: &str) -> fsl_replay::ProbabilityUnde
 )]
 #[test]
 fn undefined_replay_checks_first_read_location_control_and_package_ownership() {
-    use fsl_replay::{
-        replay_probabilistic_undefined, ProbabilityWitnessError, ProbabilityWitnessReplay,
-    };
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
     let claims = "probabilistic Open using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }\n\
         probabilistic Decided using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 1) ] }";
     let world = World::new(&prob_world::coin(claims));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let witness = undefined_evidence(&world, "Open");
     let limits = world.request("Open", ModelCheckLimits::default()).limits;
     let replay = |witness: &fsl_replay::ProbabilityUndefinedWitness| {
-        replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &witness.path.item,
-            witness,
-            &limits,
-            &Cancel::new(),
-        )
+        subject.replay_undefined(&witness.path.item, witness, &limits, &Cancel::new())
     };
     assert!(matches!(
         replay(&witness),
@@ -1387,28 +1438,12 @@ fn undefined_replay_checks_first_read_location_control_and_package_ownership() {
         replay(&forged),
         Ok(ProbabilityWitnessReplay::Parity)
     ));
-    let other = World::new(&prob_world::coin(claims));
+    // Package ownership is the subject's own pairing (FR-1051): a subject
+    // holds the one package its system was built from, so a foreign package
+    // can no longer be paired with this system.
+    let wrong_item = claim_identity(world.claim("Decided")).unwrap();
     assert!(matches!(
-        replay_probabilistic_undefined(
-            &other.package,
-            &system,
-            &witness.path.item,
-            &witness,
-            &limits,
-            &Cancel::new()
-        ),
-        Err(ProbabilityWitnessError::Refused)
-    ));
-    let wrong_item = fsl_replay::probabilistic_claim_identity(world.claim("Decided")).unwrap();
-    assert!(matches!(
-        replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &wrong_item,
-            &witness,
-            &limits,
-            &Cancel::new()
-        ),
+        subject.replay_undefined(&wrong_item, &witness, &limits, &Cancel::new()),
         Err(ProbabilityWitnessError::Refused)
     ));
 }
@@ -1418,24 +1453,15 @@ fn undefined_replay_checks_first_read_location_control_and_package_ownership() {
 #[trace("TC-637", "FR-202-AC-47")]
 #[test]
 fn undefined_replay_refuses_a_witness_that_names_an_instance() {
-    use fsl_replay::{
-        replay_probabilistic_undefined, ProbabilityWitnessError, ProbabilityWitnessReplay,
-    };
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
     let claims = "probabilistic Open using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
     let world = World::new(&prob_world::coin(claims));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let witness = undefined_evidence(&world, "Open");
     let limits = world.request("Open", ModelCheckLimits::default()).limits;
     let replay = |witness: &fsl_replay::ProbabilityUndefinedWitness| {
-        replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &witness.path.item,
-            witness,
-            &limits,
-            &Cancel::new(),
-        )
+        subject.replay_undefined(&witness.path.item, witness, &limits, &Cancel::new())
     };
     assert!(matches!(
         replay(&witness),
@@ -1459,9 +1485,7 @@ fn undefined_replay_refuses_a_witness_that_names_an_instance() {
 #[test]
 fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices() {
     use fsl_eval::simulation::model::TransitionId;
-    use fsl_replay::{
-        replay_probabilistic_undefined, ProbabilityWitnessError, ProbabilityWitnessReplay,
-    };
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
     let claims = "probabilistic Work using inf on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ eventually holds(c.v = 1) ] }\n\
         probabilistic Every using inf on M over (c: M::Coin) under every scheduler on origin \
@@ -1482,6 +1506,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
     );
     let world = World::new(&model);
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let mut workload = undefined_evidence(&world, "Work");
     let every = undefined_evidence(&world, "Every");
     let bounded = undefined_evidence(&world, "Bounded");
@@ -1511,14 +1536,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
     workload.path.paths[0].steps.insert(0, first);
     workload.evaluation.site.position = 2;
     let replay = |witness: &fsl_replay::ProbabilityUndefinedWitness| {
-        replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &witness.path.item,
-            witness,
-            &limits,
-            &Cancel::new(),
-        )
+        subject.replay_undefined(&witness.path.item, witness, &limits, &Cancel::new())
     };
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replay(&workload) else {
         panic!("workload permits the returning key");
@@ -1576,7 +1594,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
             Err(ProbabilityWitnessError::Refused)
         ));
     }
-    let own_item = fsl_replay::probabilistic_claim_identity(world.claim("Work")).unwrap();
+    let own_item = claim_identity(world.claim("Work")).unwrap();
     assert!(TerminalRecord::refuted_by_probability_witness(
         RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-5"),
@@ -1584,7 +1602,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
         &token
     )
     .is_some());
-    let other_item = fsl_replay::probabilistic_claim_identity(world.claim("Every")).unwrap();
+    let other_item = claim_identity(world.claim("Every")).unwrap();
     assert!(TerminalRecord::refuted_by_probability_witness(
         RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-5"),
@@ -1597,13 +1615,11 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
 #[trace("TC-3153", "FR-202-AC-26", "FSpec-FR-411-AC-12", "FSpec-FR-413-AC-7")]
 #[test]
 fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
-    use fsl_replay::{
-        replay_probabilistic_undefined, ProbabilityWitnessError, ProbabilityWitnessReplay,
-    };
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
     let claim = "probabilistic Dropped using ev on M over (c: M::Coin) under Even on origin \
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
     let world = World::new(&prob_world::coin(claim));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let witness = undefined_evidence(&world, "Dropped");
     let limits = world.request("Dropped", ModelCheckLimits::default()).limits;
     let mut key_meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
@@ -1651,25 +1667,23 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         assert!(record.exact_probabilistic.is_none(), "{budget}");
     }
     for budget in ["work", "expansion"] {
-        let mut simulation = world.subject().simulation;
+        let mut input = world.subject_input();
         match budget {
-            "work" => simulation.meter.work_units = 0,
-            "expansion" => simulation.expansion.max_candidates = 0,
+            "work" => input.meter.work_units = 0,
+            "expansion" => input.expansion.max_candidates = 0,
             _ => unreachable!(),
         }
-        let meter = simulation.meter;
-        let expansion = simulation.expansion;
-        let replay_system = ModelSystem::new(simulation)
-            .expect("limited replay subject admits without rebuilding evidence");
-        let error = replay_probabilistic_undefined(
+        let meter = input.meter;
+        let expansion = input.expansion;
+        let replay_subject = fsl_replay::ProbabilityCheckSubject::from_checked(
             &world.package,
-            &replay_system,
-            &witness.path.item,
-            &witness,
-            &limits,
+            input,
             &Cancel::new(),
         )
-        .expect_err("native replay must exhaust its own budget");
+        .expect("limited replay subject admits without rebuilding evidence");
+        let error = replay_subject
+            .replay_undefined(&witness.path.item, &witness, &limits, &Cancel::new())
+            .expect_err("native replay must exhaust its own budget");
         let ProbabilityWitnessError::Build(issue) = error else {
             panic!("expected typed replay exhaustion, got {error:?}");
         };
@@ -1703,14 +1717,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
         );
     }
     let run = |limits: &fsl_analyze::exact_probabilistic::ExactProbLimits, cancel: &Cancel| {
-        replay_probabilistic_undefined(
-            &world.package,
-            &system,
-            &witness.path.item,
-            &witness,
-            limits,
-            cancel,
-        )
+        subject.replay_undefined(&witness.path.item, &witness, limits, cancel)
     };
     let mut stopped = limits;
     stopped.model.limits.max_states = 0;
@@ -1782,10 +1789,10 @@ fn rekey_undefined(
     use fsl_semantics::check::{Event, ProbForm};
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let claim = world.claim(name);
-    witness.path.item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    witness.path.item = claim_identity(claim).unwrap();
     let binding = claim_binding(&system, claim).unwrap();
     let reference = binding.as_ref().map(|b| &b.reference);
-    let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference).unwrap();
+    let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -1852,14 +1859,14 @@ fn rekey_undefined(
 #[trace("TC-3153", "FR-202-AC-24")]
 #[test]
 fn undefined_replay_stops_at_decisions_with_matching_claim_keys() {
-    use fsl_replay::{replay_probabilistic_undefined, ProbabilityWitnessReplay};
+    use fsl_replay::ProbabilityWitnessReplay;
     let claims = "probabilistic Open using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,3] holds(c.armed or not c.armed) ] }\n\
         probabilistic Initial using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,3] holds(c.armed) ] }\n\
         probabilistic Later using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,3] holds(not c.armed) ] }";
     let world = World::new(&prob_world::armed_coin(claims));
     let witness = undefined_evidence(&world, "Open");
     assert_eq!(witness.evaluation.site.position, 2);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let mut decisions = Vec::new();
     for name in ["Initial", "Later"] {
         let mut forged = witness.clone();
@@ -1868,14 +1875,7 @@ fn undefined_replay_stops_at_decisions_with_matching_claim_keys() {
         decisions.push((
             name,
             matches!(
-                replay_probabilistic_undefined(
-                    &world.package,
-                    &system,
-                    &forged.path.item,
-                    &forged,
-                    &limits,
-                    &Cancel::new()
-                ),
+                subject.replay_undefined(&forged.path.item, &forged, &limits, &Cancel::new()),
                 Ok(ProbabilityWitnessReplay::Parity)
             ),
         ));
@@ -1912,21 +1912,22 @@ fn defined_always_items_keep_their_prior_unsupported_disposition() {
         .expect("accepted evidence");
     assert_eq!(certificate.value, ratio(1, 1));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("True")).unwrap();
-    let checked = fsl_replay::check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &identity,
-        terminal
-            .exact_certificate_document()
-            .expect("the exact document"),
-        fsl_replay::ProbabilityDocumentLimits::for_exact(
-            &world.request("True", ModelCheckLimits::default()).limits,
-            prob_world::UNLIMITED,
-        ),
-        &Cancel::new(),
-    )
-    .expect("the independent checker reads bounded always evidence");
+    let subject = world.checker();
+    let identity = claim_identity(world.claim("True")).unwrap();
+    let checked = subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &identity,
+            terminal
+                .exact_certificate_document()
+                .expect("the exact document"),
+            fsl_replay::ProbabilityDocumentLimits::for_exact(
+                &world.request("True", ModelCheckLimits::default()).limits,
+                prob_world::UNLIMITED,
+            ),
+            &Cancel::new(),
+        )
+        .expect("the independent checker reads bounded always evidence");
     let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
         panic!("the genuine exact certificate accepts: {checked:?}");
     };
@@ -1945,15 +1946,14 @@ fn defined_always_items_keep_their_prior_unsupported_disposition() {
         .as_ref()
         .expect("reproduced evidence")
         .evidence();
-    let replayed = fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
-        &witness.item,
-        witness,
-        &world.request("False", ModelCheckLimits::default()).limits,
-        &Cancel::new(),
-    )
-    .expect("the false horizon-zero claim replays");
+    let replayed = subject
+        .replay_witness(
+            &witness.item,
+            witness,
+            &world.request("False", ModelCheckLimits::default()).limits,
+            &Cancel::new(),
+        )
+        .expect("the false horizon-zero claim replays");
     let fsl_replay::ProbabilityWitnessReplay::Reproduced(token) = replayed else {
         panic!("the counterexample reproduces the refutation");
     };
@@ -2005,7 +2005,7 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     let claim = world.claim("External");
     let binding = claim_binding(system, claim).unwrap();
     let reference = binding.as_ref().map(|binding| &binding.reference);
-    let context = fsl_replay::probabilistic_formula_monitor_context(claim, reference).unwrap();
+    let context = monitor_context(claim, reference).unwrap();
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -2039,8 +2039,9 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
 fn external_always_probability_certificate_remains_unsupported() {
     let world = external_always_world(">= 0.5");
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("External")).unwrap();
+    let identity = claim_identity(world.claim("External")).unwrap();
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
@@ -2067,8 +2068,7 @@ fn external_always_probability_certificate_remains_unsupported() {
     };
     let bytes = fsl_replay::write_probability_certificate(&document, limits, &Cancel::new())
         .expect("well-formed externally offered certificate");
-    let checked = fsl_replay::check_probability_certificate_document(
-        &system,
+    let checked = subject.check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &bytes,
@@ -2088,8 +2088,7 @@ fn external_always_probability_certificate_remains_unsupported() {
     let tampered =
         fsl_replay::write_probability_certificate(&tampered, limits, &Cancel::new()).unwrap();
     assert!(matches!(
-        fsl_replay::check_probability_certificate_document(
-            &system,
+        subject.check_document(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             &tampered,
@@ -2105,8 +2104,9 @@ fn external_always_probability_certificate_remains_unsupported() {
 fn external_always_path_set_remains_unsupported() {
     let world = external_always_world("<= 0.5");
     let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let key = external_always_initial_key(&world, &system);
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("External")).unwrap();
+    let identity = claim_identity(world.claim("External")).unwrap();
     let binding = claim_binding(&system, world.claim("External")).unwrap();
     let witness = fsl_replay::ProbabilisticCounterexample {
         item: identity.clone(),
@@ -2121,15 +2121,9 @@ fn external_always_path_set_remains_unsupported() {
     let limits = world
         .request("External", ModelCheckLimits::default())
         .limits;
-    let replay = fsl_replay::replay_probabilistic_witness(
-        &world.package,
-        &system,
-        &identity,
-        &witness,
-        &limits,
-        &Cancel::new(),
-    )
-    .expect("the bounded always path set replays");
+    let replay = subject
+        .replay_witness(&identity, &witness, &limits, &Cancel::new())
+        .expect("the bounded always path set replays");
     let fsl_replay::ProbabilityWitnessReplay::Reproduced(token) = replay else {
         panic!("the initial accepting cylinder refutes the upper bound");
     };
@@ -2245,14 +2239,13 @@ fn a_value_bounds_document_is_accepted_only_for_the_side_it_certifies() {
         .exact_counterpart_document()
         .expect("upper")
         .to_vec();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("NoFault")).unwrap();
+    let subject = world.checker();
+    let identity = claim_identity(world.claim("NoFault")).unwrap();
     // Replay under the request's own limits, with no scalar bound widened by hand.
     let limits =
         fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits, prob_world::UNLIMITED);
     let check = |bytes: &[u8], role| {
-        fsl_replay::check_probability_certificate_document_as(
-            &system,
+        subject.check_document_as(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             bytes,
@@ -2428,8 +2421,8 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
     // The two decided keys rank 0; every undecided key ranks its remaining horizon.
     assert_eq!(ranks[..2], [0, 0]);
     assert_eq!(ranks[2..], (1..=1000).collect::<Vec<u64>>());
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let identity = fsl_replay::probabilistic_claim_identity(world.claim("NoFault")).unwrap();
+    let subject = world.checker();
+    let identity = claim_identity(world.claim("NoFault")).unwrap();
     let limits =
         fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits, prob_world::UNLIMITED);
     let first = lower["ranking"]
@@ -2437,15 +2430,15 @@ fn the_lower_document_ranks_by_remaining_horizon_and_a_changed_rank_is_broken() 
         .and_then(|rows| rows.iter_mut().find(|row| row["rank"].as_u64() > Some(0)))
         .expect("an undecided key");
     first["rank"] = serde_json::json!(first["rank"].as_u64().unwrap() + 1);
-    let checked = fsl_replay::check_probability_certificate_document(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &identity,
-        &serde_json::to_vec(&lower).unwrap(),
-        limits,
-        &Cancel::new(),
-    )
-    .expect("a well-formed document");
+    let checked = subject
+        .check_document(
+            world.package.graph().probabilistic_model().claims(),
+            &identity,
+            &serde_json::to_vec(&lower).unwrap(),
+            limits,
+            &Cancel::new(),
+        )
+        .expect("a well-formed document");
     let ExactProbabilityCertificateCheck::Rejected(rejection) = checked else {
         panic!("a changed rank is rejected");
     };

@@ -2,10 +2,10 @@
 //! Complete-V1 incremental editing over the lossless CST (`complete::{apply_edit,
 //! apply_edits}`). The layer-1-only CST construction/recovery tests that used to
 //! live here moved to `fsl-cst/tests/it/complete_cst.rs`.
-use ix_trace_rs::trace;
 use filament_spec_language::complete::{self, SourceEdit};
 use fsl_cst::{CompleteCause, CompleteCode, HostCause, Limits, SourceChange};
 use fsl_foundation::{SourceIdentity, Span};
+use ix_trace_rs::trace;
 
 const SOURCE: &str = concat!(
     "language \"ix:native\" edition \"1-draft\";\r\n",
@@ -48,7 +48,8 @@ fn incremental_edit_reuses_only_unchanged_byte_correspondent_nodes() {
     )
     .unwrap();
     let start = SOURCE.find("if true then").unwrap() + 3;
-    let edited = complete::apply_edit(&complete::CompleteParser::new(),
+    let edited = complete::apply_edit(
+        &complete::CompleteParser::new(),
         &parsed,
         identity(),
         SourceEdit {
@@ -112,7 +113,8 @@ fn stable_identity_survives_unrelated_preceding_sibling_insertion() {
             end: record_start + "record Reading".len(),
         })
         .unwrap();
-    let inserted = complete::apply_edit(&complete::CompleteParser::new(),
+    let inserted = complete::apply_edit(
+        &complete::CompleteParser::new(),
         &parsed,
         identity(),
         SourceEdit {
@@ -178,7 +180,8 @@ fn stable_identity_survives_unrelated_whitespace_inside_one_ancestor() {
         })
         .unwrap();
     let label = SOURCE.find("label: Option").unwrap();
-    let edited = complete::apply_edit(&complete::CompleteParser::new(),
+    let edited = complete::apply_edit(
+        &complete::CompleteParser::new(),
         &parsed,
         identity(),
         SourceEdit {
@@ -235,7 +238,8 @@ fn stale_and_overlapping_incremental_changes_refuse_with_typed_codes() {
         replacement: " ".into(),
     };
     assert_eq!(
-        complete::apply_edits(&complete::CompleteParser::new(),
+        complete::apply_edits(
+            &complete::CompleteParser::new(),
             &parsed,
             SourceIdentity {
                 identity: "test:stale".into(),
@@ -249,7 +253,8 @@ fn stale_and_overlapping_incremental_changes_refuse_with_typed_codes() {
         CompleteCause::Host(HostCause::EditPredecessor)
     );
     assert_eq!(
-        complete::apply_edits(&complete::CompleteParser::new(),
+        complete::apply_edits(
+            &complete::CompleteParser::new(),
             &parsed,
             identity(),
             &[edit.clone(), edit],
@@ -297,7 +302,8 @@ fn invalid_caller_edit_ranges_refuse_without_panicking() {
             },
         ),
     ] {
-        let refusal = complete::apply_edit(&complete::CompleteParser::new(),
+        let refusal = complete::apply_edit(
+            &complete::CompleteParser::new(),
             &parsed,
             identity(),
             SourceEdit {
@@ -334,7 +340,8 @@ fn oversized_single_and_aggregate_replacements_refuse_before_reparse() {
         source_bytes: SOURCE.len(),
         ..Limits::default()
     };
-    let single = complete::apply_edit(&complete::CompleteParser::new(),
+    let single = complete::apply_edit(
+        &complete::CompleteParser::new(),
         &parsed,
         identity(),
         SourceEdit {
@@ -348,7 +355,8 @@ fn oversized_single_and_aggregate_replacements_refuse_before_reparse() {
     // admits, so it now reports `stage_limit_exceeded`.
     assert_eq!(single.code, CompleteCode::StageLimitExceeded);
 
-    let aggregate = complete::apply_edits(&complete::CompleteParser::new(),
+    let aggregate = complete::apply_edits(
+        &complete::CompleteParser::new(),
         &parsed,
         identity(),
         &[
@@ -380,7 +388,8 @@ fn insertion_inside_crlf_falls_back_to_full_lexing() {
     )
     .unwrap();
     let between = SOURCE.find("\r\n").unwrap() + 1;
-    let edited = complete::apply_edit(&complete::CompleteParser::new(),
+    let edited = complete::apply_edit(
+        &complete::CompleteParser::new(),
         &parsed,
         identity(),
         SourceEdit {
@@ -422,7 +431,8 @@ fn incremental_boundary_whitespace_keeps_the_root_on_the_full_document() {
             Limits::default(),
         )
         .unwrap();
-        let edited = complete::apply_edit(&complete::CompleteParser::new(),
+        let edited = complete::apply_edit(
+            &complete::CompleteParser::new(),
             &parsed,
             identity(),
             SourceEdit {
@@ -467,7 +477,8 @@ fn adjacent_half_open_edits_are_not_overlaps() {
         Limits::default(),
     )
     .unwrap();
-    let edited = complete::apply_edits(&complete::CompleteParser::new(),
+    let edited = complete::apply_edits(
+        &complete::CompleteParser::new(),
         &parsed,
         identity(),
         &[
@@ -515,7 +526,8 @@ fn an_edit_that_changes_a_source_label_refuses() {
         },
     ] {
         assert_eq!(
-            complete::apply_edits(&complete::CompleteParser::new(),
+            complete::apply_edits(
+                &complete::CompleteParser::new(),
                 &parsed,
                 next.clone(),
                 std::slice::from_ref(&edit),
@@ -527,7 +539,8 @@ fn an_edit_that_changes_a_source_label_refuses() {
             "{next:?}"
         );
     }
-    assert!(complete::apply_edits(&complete::CompleteParser::new(),
+    assert!(complete::apply_edits(
+        &complete::CompleteParser::new(),
         &parsed,
         identity(),
         std::slice::from_ref(&edit),
@@ -555,7 +568,8 @@ fn a_stale_edit_predecessor_refuses_as_a_source_map_with_no_region() {
         range: Span { start: 0, end: 0 },
         replacement: " ".into(),
     };
-    let refused = complete::apply_edits(&complete::CompleteParser::new(),
+    let refused = complete::apply_edits(
+        &complete::CompleteParser::new(),
         &parsed,
         SourceIdentity {
             identity: "test:stale".into(),

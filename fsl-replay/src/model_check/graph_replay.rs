@@ -924,18 +924,19 @@ fn graph_over(
     match (claim.over(), evidence.over()) {
         (None, []) => Ok(None),
         (Some(parameter), [instance]) => {
-            let model_instance = system
-                .instances(&filament_exact::ValueType::Reference(
-                    parameter.object.clone(),
-                ))
-                .map_err(|_| refused(ModelTraceRefusal::OverBinding))?
-                .into_iter()
+            let admitted = super::replay::claim_instances_for_replay(
+                system,
+                &filament_exact::ValueType::Reference(parameter.object.clone()),
+            )?;
+            let model_instance = admitted
+                .as_slice()
+                .iter()
                 .find(|candidate| {
                     candidate.population == instance.population && candidate.key == instance.key
                 })
                 .ok_or_else(|| refused(ModelTraceRefusal::OverBinding))?;
             system
-                .written_reference(parameter.object.clone(), &model_instance)
+                .written_reference(parameter.object.clone(), model_instance)
                 .map(Some)
                 .map_err(|_| fault("state-graph-over-reference"))
         }

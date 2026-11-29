@@ -3,8 +3,9 @@
 //! package whose random parameters and workloads are declared on source
 //! object types, read from the emitted bytes alone (QSL-2716). The route is
 //! given no source package: it rebuilds them from the package's source-object
-//! rows. The model-check input of such a package stays refused (FR-940-AC-6):
-//! the rebuilt packages hold no field, population or effect frame.
+//! rows. The rebuilt packages hold each type's direct fields and each
+//! operation's joined effect frame, and no population, so the model-check
+//! input of such a package stays refused (FR-940-AC-6).
 
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
@@ -36,7 +37,8 @@ fn checked_units(package: &str, units: &[(&str, &str)]) -> CheckedPackage {
                 .take(if at == 0 { usize::MAX } else { 3 })
                 .map(|line| format!("{line}\n"))
                 .collect();
-            let parsed = fsl_cst::parse(&qsl3309_parser_context,
+            let parsed = fsl_cst::parse(
+                &qsl3309_parser_context,
                 fsl_foundation::SourceIdentity::new("agent-ix", *identity),
                 "program.native",
                 format!("{header}{text}").as_bytes(),
@@ -330,9 +332,8 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
 
 /// FR-940-AC-6: a package whose source objects hold a field, a population and
 /// an operation with an effect frame is refused by the model-check input at
-/// the row's node, as before the source model was rebuilt: the rebuilt source
-/// package holds none of them, so a step over it would change nothing. Its
-/// probabilistic model still rebuilds.
+/// the row's node: the rebuilt source package holds no population to step.
+/// Its probabilistic model still rebuilds.
 #[trace("TC-3012", "FR-940-AC-6")]
 #[test]
 fn the_model_check_input_over_a_stepping_source_object_is_refused() {
@@ -622,4 +623,107 @@ fn a_parameter_type_the_route_does_not_rebuild_is_never_widened() {
             assert_eq!(parameter_records(&model.packages), Vec::new(), "{spelling}");
         });
     }
+}
+
+/// The unit of the field tests: `O` declares a clock field first, then an
+/// integer, a bounded sequence and an optional Boolean, and `step` writes
+/// the clock (FR-996-AC-1's `d: Clock; operation step() modifies self.d;`).
+const FIELDS: &str = "object O { d: Clock; n: Integer; s: Sequence<Integer>[1, 3]; b: Boolean?; \
+     operation step(k: Int[1, 3]) modifies self.d; }\n\
+     time O dense unit ms;\n\
+     random O::step(k) ~ { 1: 1, 3: 3 };\n\
+     workload W on O { weight O::step = 1; }\n";
+
+/// The source package rebuilt from the rows declares each field `O` declares
+/// itself, in source order, as S3's source model records it: the clock with
+/// the clock type, the integer and Boolean resolved single-valued, the
+/// sequence as its element with its bounds, ordered and not unique, and the
+/// optional Boolean's presence. Positions count every field, the clock
+/// included.
+#[test]
+fn the_rebuilt_source_package_declares_each_direct_field_in_source_order() {
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::{Presence, ValueType};
+    use fsl_semantics::model::domain_package::{
+        DomainPackageRecord, FieldMemberRecord, Multiplicity, ValueTypeRef,
+    };
+    let package = checked(FIELDS);
+    let model = through_the_route("source-object-probabilistic", &package, |bare| {
+        bare.source_model()
+    })
+    .unwrap_or_else(|fault| panic!("the rows rebuild: {fault}"));
+    let [source] = model.packages.as_slice() else {
+        panic!("one declaring unit");
+    };
+    let fields: Vec<&FieldMemberRecord> = source
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            DomainPackageRecord::FieldMember(field) => Some(field),
+            _ => None,
+        })
+        .collect();
+    let identity = "source/source-object-probabilistic";
+    let key = |node: &str| DeclarationKey {
+        package: identity.to_owned(),
+        node: format!("ix://{identity}/{node}"),
+    };
+    let one = Multiplicity {
+        lower: 1,
+        upper: Some(1),
+        ordered: false,
+        unique: true,
+    };
+    let field = |name: &str, value_type, multiplicity, presence, position| FieldMemberRecord {
+        key: key(&format!("O/{name}")),
+        owner: key("O"),
+        value_type,
+        multiplicity,
+        presence,
+        subsets: Vec::new(),
+        redefines: None,
+        position,
+    };
+    let expected = [
+        field("d", ValueTypeRef::Clock, one, Presence::Required, 0),
+        field(
+            "n",
+            ValueTypeRef::Resolved(Box::new(ValueType::Integer)),
+            one,
+            Presence::Required,
+            1,
+        ),
+        field(
+            "s",
+            ValueTypeRef::Resolved(Box::new(ValueType::Integer)),
+            Multiplicity {
+                lower: 1,
+                upper: Some(3),
+                ordered: true,
+                unique: false,
+            },
+            Presence::Required,
+            2,
+        ),
+        field(
+            "b",
+            ValueTypeRef::Resolved(Box::new(ValueType::Boolean)),
+            one,
+            Presence::Optional,
+            3,
+        ),
+    ];
+    assert_eq!(fields, expected.iter().collect::<Vec<_>>());
+}
+
+/// FR-740-AC-6: an operation that writes a clock field rebuilds its random
+/// parameter and workload equal to S3's: the rebuilt package declares the
+/// clock field its effect names.
+#[trace("TC-3012", "FR-740-AC-6")]
+#[test]
+fn a_source_operation_that_writes_a_clock_field_rebuilds() {
+    let package = checked(FIELDS);
+    let model = rebuilt("source-object-probabilistic", &package)
+        .unwrap_or_else(|pending| panic!("the route rebuilds the model: {pending}"));
+    assert_equal_to_s3(&model, package.graph().probabilistic_model());
 }

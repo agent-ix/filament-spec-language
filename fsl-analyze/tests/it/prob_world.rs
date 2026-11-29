@@ -718,6 +718,103 @@ impl World {
         }
     }
 
+    /// The checker subject's input over this world's initial snapshot.
+    pub(crate) fn subject_input(&self) -> fsl_replay::ProbabilitySubjectInput<'_> {
+        fsl_replay::ProbabilitySubjectInput {
+            packages: &self.packages,
+            normalization: ModelNormalizationLimits::default(),
+            snapshots: &self.snapshots,
+            initial: self.initial.clone(),
+            universes: self.universes(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: UNLIMITED,
+            emit: fsl_package::EmitLimits::fixture(),
+        }
+    }
+
+    /// The checker subject of this world's checked package (the source
+    /// route), over [`Self::subject_input`].
+    pub(crate) fn checker(&self) -> fsl_replay::ProbabilityCheckSubject<'_> {
+        self.checker_with(self.subject_input())
+    }
+
+    /// The checker subject of this world's checked package over `input`.
+    pub(crate) fn checker_with<'w>(
+        &'w self,
+        input: fsl_replay::ProbabilitySubjectInput<'w>,
+    ) -> fsl_replay::ProbabilityCheckSubject<'w> {
+        fsl_replay::ProbabilityCheckSubject::from_checked(
+            &self.package,
+            input,
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the source subject admits")
+    }
+
+    /// Run `check` once over a checker subject of each route: the source
+    /// route (`from_checked`) and the package route (`from_package`, over the
+    /// package emitted, read back and rebuilt from its wire bytes). `check`
+    /// gets the route's name, its subject and the claims that subject binds.
+    pub(crate) fn on_both_routes(
+        &self,
+        mut check: impl FnMut(
+            &str,
+            &fsl_replay::ProbabilityCheckSubject<'_>,
+            &[CheckedProbabilisticClaim],
+        ),
+    ) {
+        let cancel = filament_exact::Cancel::new();
+        let source = fsl_replay::ProbabilityCheckSubject::from_checked(
+            &self.package,
+            self.subject_input(),
+            &cancel,
+        )
+        .expect("the source subject admits");
+        check(
+            "source",
+            &source,
+            self.package.graph().probabilistic_model().claims(),
+        );
+        let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+        let emission = fsl_package::emit_checked(&self.package, fsl_package::EmitLimits::fixture())
+            .expect("the checked package emits");
+        let admitted =
+            fsl_package::admit_checked_package(emission.package().bytes(), &self.packages, limits)
+                .expect("the emitted bytes admit");
+        let mut budget = limits.native_join_limits().budget();
+        let identities = emission
+            .identity_rows(&admitted, &mut budget)
+            .expect("the identity rows join the package");
+        let equality = emission
+            .equality_witness(&admitted, &mut budget)
+            .expect("the equality rows join the package");
+        let bare = fsl_package::BarePackage::new(&admitted)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut budget,
+            )
+            .expect("the supply joins");
+        let owner = fsl_eval::simulation::model::PackageModelInput::of(
+            &bare,
+            &self.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .unwrap_or_else(|pending| panic!("the package input admits: {pending}"));
+        let package = fsl_replay::ProbabilityCheckSubject::from_package(
+            &owner,
+            self.subject_input(),
+            &cancel,
+        )
+        .expect("the package subject admits");
+        check("package", &package, owner.input().probabilistic.claims());
+    }
+
     /// The claim declared `name`.
     pub(crate) fn claim(&self, name: &str) -> &CheckedProbabilisticClaim {
         self.package

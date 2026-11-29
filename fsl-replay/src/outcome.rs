@@ -28,10 +28,10 @@ pub(crate) use counterexample::model_clause_wire;
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
-    hyper_counterexample_wire, probabilistic_undefined_wire, probabilistic_wire,
-    protocol_temporal_wire, read_task_temporal_counterexample, read_task_temporal_document,
-    read_temporal_counterexample, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    graph_evidence_wire_for_parameters, hyper_counterexample_wire, probabilistic_undefined_wire,
+    probabilistic_wire, protocol_temporal_wire, read_task_temporal_counterexample,
+    read_task_temporal_document, read_temporal_counterexample, replay_model_trace_document,
+    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
     task_transition_wire, temporal_wire, CounterexampleWireError, ProbabilisticValueSchema,
     ProtocolWire, ReadCounterexample, TaskProductCounterexampleDocument,
@@ -374,32 +374,56 @@ pub fn claim_locus_wire(
     serde_json::to_value(WireLocus::of(claim))
 }
 
-/// FSpec FR-412's structural `CertificateIdentity` `{node_id, model,
-/// ordinal}` of the obligation `claim` names over the subject model
-/// `model`: `node_id` the claim's node, `model` the owning model's identity
-/// text and `ordinal` the claim
-/// occurrence's ordinal (FSpec FR-418-AC-9), the identity
-/// [`crate::ObligationIdentity`] mints for a claim occurrence.
+/// Why a certificate identity could not be represented on the wire.
+#[derive(Debug)]
+pub enum CertificateIdentityWireError {
+    /// The source occurrence ordinal exceeds O-09's representable range.
+    ObligationIdentity(fsl_package::ObligationIdentityError),
+    /// The wire value could not be serialized.
+    Json(serde_json::Error),
+}
+
+impl From<fsl_package::ObligationIdentityError> for CertificateIdentityWireError {
+    fn from(error: fsl_package::ObligationIdentityError) -> Self {
+        Self::ObligationIdentity(error)
+    }
+}
+
+impl std::fmt::Display for CertificateIdentityWireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ObligationIdentity(error) => std::fmt::Display::fmt(error, f),
+            Self::Json(error) => std::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl std::error::Error for CertificateIdentityWireError {}
+
+/// Write the FSpec certificate identity for a claim occurrence.
 ///
 /// # Errors
 ///
-/// When the node key has no wire spelling.
+/// Returns the typed O-09 ordinal error when the occurrence ordinal exceeds
+/// `u32::MAX`, or the JSON serialization error for an invalid node key.
+#[implements("FR-201-AC-87")]
 pub fn certificate_identity_wire(
     claim: &fsl_foundation::source::provenance::OccurrenceKey,
     model: &str,
-) -> Result<serde_json::Value, serde_json::Error> {
+) -> Result<serde_json::Value, CertificateIdentityWireError> {
     #[derive(Serialize)]
     struct Identity<'a> {
         node_id: WireNode,
         model: &'a str,
         ordinal: u32,
     }
-    let identity = crate::ObligationIdentity::from_claim_occurrence(claim);
+    let identity = crate::ObligationIdentity::from_claim_occurrence(claim)?;
     serde_json::to_value(Identity {
         node_id: WireNode::of(identity.node()),
         model,
         ordinal: identity.ordinal(),
     })
+    .map_err(CertificateIdentityWireError::Json)
 }
 
 /// The value of an item cause's `limit` member.
@@ -437,7 +461,8 @@ pub struct ItemDiagnostic {
 pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
-    /// A `bounded-search-incomplete` or `idle-tail-undecided` cause's reason.
+    /// A `bounded-search-incomplete`, `idle-tail-undecided` or
+    /// `route-unavailable` cause's reason.
     #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
     search_reason: Option<&'static str>,
     #[serde(rename = "where", skip_serializing_if = "Option::is_none")]
@@ -1092,7 +1117,8 @@ pub struct OutcomeItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
     /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
-    /// independent solver result, when it ran (FR-290).
+    /// independent solver result, when it ran (FR-290). An SMT disagreement
+    /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
     /// The warnings the item's terminal record keeps (FSpec FR-331
@@ -1361,13 +1387,7 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
                     )
                 }),
         ),
-        Decision::Undecided(cause) => (
-            "undecided",
-            Some(ItemCause::kind(match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            })),
-        ),
+        Decision::Undecided(cause) => ("undecided", Some(ItemCause::kind(cause.name()))),
     }
 }
 
@@ -1375,6 +1395,8 @@ impl OutcomeItem {
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
     #[implements("FR-290-AC-16")]
+    #[implements("FSpec-FR-331-AC-39")]
+    #[implements("FSpec-FR-331-AC-74")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1497,6 +1519,9 @@ impl OutcomeItem {
                     IncompleteCause::CertificateUnchecked => {
                         item.search_reason = Some("certificate-unchecked");
                     }
+                    IncompleteCause::RouteUnavailableRegionMdp => {
+                        item.search_reason = Some("region-mdp");
+                    }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
                 }
                 Some(item)
@@ -1601,7 +1626,9 @@ impl OutcomeItem {
             diagnostic,
             basis,
             certification,
-            cross_check: record.cross_check().cloned(),
+            cross_check: matches!(value, TerminalValue::Proved { .. })
+                .then(|| record.cross_check().cloned())
+                .flatten(),
             warnings: record.cross_check_warning().into_iter().collect(),
             measured,
             verdict,
@@ -1882,13 +1909,7 @@ fn statistical_decision_wire(
             }
             rejected
         }
-        Decision::Undecided(cause) => serde_json::json!({
-            "type": "undecided",
-            "cause": {"type": match cause {
-                statistical::UndecidedCause::IndifferenceRegion => "indifference-region",
-                statistical::UndecidedCause::UndecidedSuccessor => "undecided-successor",
-            }}
-        }),
+        Decision::Undecided(cause) => serde_json::json!({"type": "undecided", "cause": cause}),
     })
 }
 
@@ -4079,7 +4100,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::OnceLock;
 
-    use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
+    use fsl_foundation::{
+        selection::DefinitionRef, BackendId, Position, RequestIndex, SourceIdentity,
+    };
     use ix_trace_rs::trace;
 
     use filament_exact::{Cancel, CancelCause, Identifier, ScalarLimits};
@@ -4091,6 +4114,198 @@ mod tests {
 
     use super::*;
     use crate::identity::QualifiedName;
+
+    fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {
+        let ratio = |n: i64, d: i64| {
+            filament_exact::Rational::new(
+                filament_exact::Integer::from(n),
+                filament_exact::Integer::from(d),
+            )
+            .expect("nonzero denominator")
+        };
+        let confidence = statistical::Confidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 10))
+            .expect("valid confidence");
+        let estimate = match decision {
+            Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor) => None,
+            Decision::Accepted | Decision::Rejected | Decision::Undecided(_) => Some(ratio(1, 2)),
+        };
+        let bound = statistical::VerdictBound {
+            form: statistical::ClaimForm::Probability,
+            comparison: statistical::BoundComparison::GreaterOrEqual,
+            threshold: ratio(1, 2),
+            level: None,
+        };
+        StatisticalVerdict {
+            decision,
+            bound,
+            estimate: estimate.clone(),
+            interval: None,
+            quantile: None,
+            basis: statistical::StatisticalBasis {
+                method: statistical::StatisticalMethod::Sprt,
+                delay_grid_bits: None,
+                confidence,
+                samples: 1,
+                draws: 1,
+                tests: 1,
+                alpha_per_test: ratio(1, 100),
+                beta_per_test: ratio(1, 100),
+                coverage: statistical::Coverage::FiniteSample,
+            },
+            provenance: statistical::StatisticalProvenance {
+                seed: 7,
+                sampler: DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
+                    .expect("sampler"),
+                timed_horizon: None,
+                delay_grid_bits: None,
+                max_sample_steps: None,
+                tests: vec![statistical::TestProvenance {
+                    index: 0,
+                    initial: 0,
+                    binding: None,
+                    reference: None,
+                    traces: statistical::TraceRange {
+                        first: 0,
+                        step: 1,
+                        count: 1,
+                    },
+                }],
+            },
+            tests: vec![statistical::TestResult {
+                index: 0,
+                initial: 0,
+                binding: None,
+                reference: None,
+                decision,
+                estimate,
+                interval: None,
+                quantile: None,
+                samples: 1,
+                draws: 1,
+                undefined: None,
+            }],
+            witnesses: Vec::new(),
+        }
+    }
+
+    #[trace("TC-627", "FR-192-AC-9")]
+    #[test]
+    fn fr192_ac9_strict_reader_validates_writer_roundtrip_and_witnessed_wire() {
+        let expected = statistical::VerdictBound {
+            form: statistical::ClaimForm::Probability,
+            comparison: statistical::BoundComparison::GreaterOrEqual,
+            threshold: filament_exact::Rational::new(
+                filament_exact::Integer::one(),
+                filament_exact::Integer::from(2_i64),
+            )
+            .expect("threshold"),
+            level: None,
+        };
+        let wire_for = |decision| {
+            statistical_verdict_wire(&measured_verdict_for_reader(decision))
+                .expect("the writer produces an FR-410 verdict")
+        };
+        for (cause, name) in [
+            (
+                statistical::UndecidedCause::IndifferenceRegion,
+                "indifference-region",
+            ),
+            (
+                statistical::UndecidedCause::UndecidedSuccessor,
+                "undecided-successor",
+            ),
+        ] {
+            assert_eq!(cause.name(), name);
+            assert_eq!(
+                wire_for(Decision::Undecided(cause))["decision"],
+                json!({"type": "undecided", "cause": {"type": name}})
+            );
+        }
+        for decision in [
+            Decision::Accepted,
+            Decision::Rejected,
+            Decision::Undecided(statistical::UndecidedCause::IndifferenceRegion),
+            Decision::Undecided(statistical::UndecidedCause::UndecidedSuccessor),
+        ] {
+            let wire = wire_for(decision);
+            let read = statistical::read_statistical_verdict(&wire, &expected)
+                .expect("the strict reader admits its writer's verdict");
+            assert_eq!(read.decision(), decision);
+            assert_eq!(
+                serde_json::to_value(read.bound()).expect("typed bound serializes"),
+                wire["bound"]
+            );
+        }
+
+        let rejected = wire_for(Decision::Rejected);
+        let mut missing = rejected.clone();
+        missing
+            .as_object_mut()
+            .expect("verdict object")
+            .remove("bound");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&missing, &expected),
+            Err(statistical::StatisticalVerdictReadError::Bound(
+                statistical::StatisticalBoundReadError::Missing
+            ))
+        ));
+
+        let mut malformed = rejected.clone();
+        malformed["bound"]["threshold"]["numerator"] = json!("one");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&malformed, &expected),
+            Err(statistical::StatisticalVerdictReadError::Bound(
+                statistical::StatisticalBoundReadError::Malformed
+            ))
+        ));
+
+        let mut mismatched = rejected.clone();
+        mismatched["bound"]["comparison"] = json!("less-or-equal");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&mismatched, &expected),
+            Err(statistical::StatisticalVerdictReadError::Bound(
+                statistical::StatisticalBoundReadError::Mismatch
+            ))
+        ));
+
+        let mut extra_member = rejected.clone();
+        extra_member["unexpected"] = json!(true);
+        assert!(matches!(
+            statistical::read_statistical_verdict(&extra_member, &expected),
+            Err(statistical::StatisticalVerdictReadError::Schema { .. })
+        ));
+
+        let mut invalid_decision_shape = wire_for(Decision::Accepted);
+        invalid_decision_shape
+            .as_object_mut()
+            .expect("verdict object")
+            .remove("estimate");
+        assert!(matches!(
+            statistical::read_statistical_verdict(&invalid_decision_shape, &expected),
+            Err(statistical::StatisticalVerdictReadError::Schema { .. })
+        ));
+
+        // A hand-built schema-valid witness is read without losing its full
+        // wire value; OutcomeDocumentRead remains the raw payload owner.
+        let mut witnessed = rejected;
+        witnessed["witnesses"] = json!([{
+            "test": 0,
+            "trace_index": "0",
+            "steps": [],
+            "probability": {"numerator": "1", "denominator": "1"},
+            "value": {"type": "event", "value": false}
+        }]);
+        let read = statistical::read_statistical_verdict(&witnessed, &expected)
+            .expect("a schema-valid witnessed verdict is admitted");
+        assert_eq!(read.decision(), Decision::Rejected);
+        assert_eq!(
+            witnessed["witnesses"]
+                .as_array()
+                .expect("witness list")
+                .len(),
+            1
+        );
+    }
 
     /// FR-286-AC-28: each diagnostic constructor attaches the exact catalog hint.
     #[trace("TC-3112", "FR-286-AC-28")]
@@ -4143,6 +4358,61 @@ mod tests {
 
             assert_eq!(wire["operation"], written, "{identity}");
         }
+    }
+
+    /// FR-120-AC-40 (TC-471): source transitions encode every reference's
+    /// object identity bytes as FR-181 lowercase hexadecimal.
+    #[trace("TC-471", "FR-120-AC-40", "FSpec-FR-181-AC-21")]
+    #[test]
+    fn task_source_transition_wire_encodes_reference_identity_bytes() {
+        let reference = json!({
+            "type": "reference",
+            "universe": {
+                "package": "example/counter-cas",
+                "path": ["model", "object_type", "ix://example/counter-cas/Counter"],
+                "ordinal": 0,
+            },
+            "object_type": {
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            },
+            "identity": "c",
+        });
+        let reference_text = serde_json::to_string(&reference).expect("reference JSON");
+        let unicode_reference = json!({"type": "reference",
+            "universe": reference["universe"],
+            "object_type": reference["object_type"],
+            "identity": "é",
+        });
+        let transition = filament_semantic_value::model_transition::ModelTransition::new(
+            r#""inc""#.to_owned(),
+            Some(reference_text.clone()),
+            vec![
+                reference_text,
+                serde_json::to_string(&unicode_reference).expect("unicode reference JSON"),
+            ],
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("valid canonical model transition");
+
+        let wire = task_source_transition_wire(&transition).expect("a spelling");
+
+        assert_eq!(wire["receiver"]["identity"], "63");
+        assert_eq!(wire["arguments"][0]["identity"], "63");
+        assert_eq!(wire["arguments"][1]["identity"], "c3a9");
+        assert_eq!(
+            wire["receiver"]["object_type"],
+            json!({
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            })
+        );
     }
 
     #[trace("FR-237-AC-10")]
@@ -4421,9 +4691,18 @@ mod tests {
         (checked, emitted)
     }
 
-    fn json_of(document: &OutcomeDocument) -> Value {
+    fn encoded_wire(document: &OutcomeDocument) -> (Vec<u8>, Value) {
         let bytes = document.to_bytes().expect("encodes");
-        let wire: Value = serde_json::from_slice(&bytes).expect("is JSON");
+        let wire = serde_json::from_slice(&bytes).expect("is JSON");
+        (bytes, wire)
+    }
+
+    fn wire_value_of(document: &OutcomeDocument) -> Value {
+        encoded_wire(document).1
+    }
+
+    fn json_of(document: &OutcomeDocument) -> Value {
+        let (bytes, wire) = encoded_wire(document);
         static SCHEMA: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
         let schema = SCHEMA.get_or_init(|| {
             let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
@@ -5707,6 +5986,7 @@ mod tests {
     /// Each terminal cause is written in its FR-331 spelling, with its
     /// payload.
     #[trace("TC-770", "FR-286-AC-3", "FR-357-AC-12", "FR-127-AC-18", "FR-149-AC-4")]
+    #[trace("FSpec-FR-331-AC-74")]
     #[test]
     fn terminal_causes_use_their_own_spellings() {
         let parity = DisagreementCause::Verdicts {
@@ -5730,6 +6010,10 @@ mod tests {
             (
                 TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
                 json!({"result": "incomplete", "cause": {"kind": "limit-reached"}, "category": "incomplete"}),
+            ),
+            (
+                TerminalValue::Incomplete(IncompleteCause::RouteUnavailableRegionMdp),
+                json!({"result": "incomplete", "cause": {"kind": "route-unavailable", "reason": "region-mdp"}, "category": "incomplete"}),
             ),
             (
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
@@ -5909,7 +6193,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            json_of(&document)["items"][0],
+            wire_value_of(&document)["items"][0],
             json!({
                 "request_index": 0,
                 "result": "incomplete",
@@ -5943,8 +6227,13 @@ mod tests {
                 )],
             );
             assert!(!text_of(&document).contains("\"undefined\""));
+            let wire = if operation == Operation::Analyze {
+                wire_value_of(&document)
+            } else {
+                json_of(&document)
+            };
             assert_eq!(
-                json_of(&document),
+                wire,
                 json!({
                     "format": "filament-outcome/1",
                     "operation": name,

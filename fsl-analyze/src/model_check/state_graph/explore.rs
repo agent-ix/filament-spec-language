@@ -37,7 +37,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{SafetyState, SafetyTranslation};
 use fsl_eval::simulation::model::{
-    ModelFinding, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
+    guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
     ConstraintValue, ExpansionStop, InitialStateRefusal, SubjectSystem, SymmetryGroup,
@@ -408,28 +408,25 @@ impl Exploration<'_, '_, '_> {
             Ok(expansion) => expansion,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
-        let undefined = expansion
-            .findings
-            .iter()
-            .find_map(ModelFinding::undefined_contract);
-        let undecided = expansion
-            .findings
-            .iter()
-            .any(ModelFinding::is_refused_contract);
+        let (undefined, undecided) = match guard_stop(&expansion.findings) {
+            Some(GuardStop::Undefined(GuardSite::Contract(contract))) => (Some(contract), false),
+            Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                // A model expansion records no protocol finding.
+                return Err(fault("a-model-expansion-has-no-protocol-finding"));
+            }
+            Some(GuardStop::Refused) => (None, true),
+            None => (None, false),
+        };
         if undefined.is_some() || undecided {
             walk.graph
                 .open
                 .insert(NodeIndex(at), OpenCause::UndecidedSuccessor);
         }
-        // An undefined guard is no disabled transition: it refutes.
-        let guard = expansion
-            .findings
-            .iter()
-            .filter_map(ModelFinding::undefined_contract)
-            .find_map(|contract| Some((contract.clause, contract.guard_of?, contract.cause)));
-        if let Some((clause, transition, cause)) = guard {
-            let locus = self.system.state_clause_locus(&clause);
-            walk.subject_undefined(at, locus, Some(transition), cause);
+        // An undefined conjunction, a guard or a postcondition, is no
+        // disabled transition: it refutes (ADR-018 UE-6).
+        if let Some(contract) = &undefined {
+            let locus = self.system.state_clause_locus(&contract.clause);
+            walk.subject_undefined(at, locus, contract.guard_of.clone(), contract.cause.clone());
         }
         let pending = self.deadlock_freedom && walk.deadlock.is_none();
         // FR-124: `terminal when` is read only where no transition is
@@ -621,6 +618,10 @@ impl Exploration<'_, '_, '_> {
     #[implements("FR-126-AC-26")]
     fn deadlock(&self, walk: &Walk) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let graph = &walk.graph;
+        #[allow(
+            clippy::needless_update,
+            reason = "fsl-replay may be built with its test-support counts while this crate is not"
+        )]
         let stats = RunStats {
             #[cfg(feature = "test-support")]
             generated_model_initial_states: graph.stats.generated_model_initial_states,
@@ -634,6 +635,7 @@ impl Exploration<'_, '_, '_> {
             bound_limited: 0,
             message_bound_limited: 0,
             instance_limited: 0,
+            ..RunStats::default()
         };
         Ok(match &walk.deadlock {
             Some(DeadlockEvent::Violated(kind, at)) => ModelCheckOutcome::Violated {

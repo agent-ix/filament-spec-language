@@ -1832,9 +1832,12 @@ fn inspect_handoff_verifies_and_refuses_an_altered_copy() {
         "a reader refusal without a position has a null pointer: {refusal_wire}"
     );
     let refusal = fsl_command::checked_handoff::verify(&directory.path().join("handoff"))
-        .expect_err("a package differing from the in-process emission is refused");
+        .expect_err("an altered package is refused");
     assert!(
-        matches!(refusal, fsl_command::checked_handoff::Error::ReadBackDiffers { .. }),
+        matches!(
+            refusal,
+            fsl_command::checked_handoff::Error::ReaderRefused(_)
+        ),
         "{refusal:?}"
     );
 }

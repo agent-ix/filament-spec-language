@@ -10,6 +10,7 @@ use filament_exact::Meter;
 use fsl_eval::hyper::{
     judge_closed_tuple, ClosedExecution, ClosedInputs, ClosedStep, ClosedVerdict,
 };
+use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{HyperCounterexample, HyperCounterexampleKind, HyperOutcome, ModelCheckLimit};
 use ix_trace_rs::implements;
@@ -194,29 +195,30 @@ impl Run<'_, '_> {
                         // A contract conjunction with no value is no disabled
                         // step (ADR-018 UE-6); a refused one leaves the
                         // successors unknown.
-                        if expanded
-                            .findings
-                            .iter()
-                            .any(|finding| finding.undefined_contract().is_some())
-                        {
-                            // The tuple is the joint prefix that reaches the
-                            // state, shorter components included: the instance
-                            // is refuted there, never read as a disabled step
-                            // (ADR-018 UE-6, ADR-023 HV-8).
-                            let tuple = node.paths.iter().collect::<Vec<_>>();
-                            let outcome =
-                                self.read_prefix_undefined(inputs.instance, &tuple, totals)?;
-                            return Err(Stop::Outcome(Box::new(outcome)));
-                        }
-                        if expanded
-                            .findings
-                            .iter()
-                            .any(fsl_eval::simulation::model::ModelFinding::is_refused_contract)
-                        {
-                            return Err(Stop::Outcome(Box::new(HyperOutcome::Undecided {
-                                cause: fsl_replay::UndecidedCause::UndecidedSuccessor,
-                                stats: totals.stats(),
-                            })));
+                        match guard_stop(&expanded.findings) {
+                            Some(GuardStop::Undefined(GuardSite::Contract(_))) => {
+                                // The tuple is the joint prefix that reaches the
+                                // state, shorter components included: the instance
+                                // is refuted there, never read as a disabled step
+                                // (ADR-018 UE-6, ADR-023 HV-8).
+                                let tuple = node.paths.iter().collect::<Vec<_>>();
+                                let outcome =
+                                    self.read_prefix_undefined(inputs.instance, &tuple, totals)?;
+                                return Err(Stop::Outcome(Box::new(outcome)));
+                            }
+                            Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                                // A model expansion records no protocol finding.
+                                return Err(Stop::from(fault(
+                                    "a-model-expansion-has-no-protocol-finding",
+                                )));
+                            }
+                            Some(GuardStop::Refused) => {
+                                return Err(Stop::Outcome(Box::new(HyperOutcome::Undecided {
+                                    cause: fsl_replay::UndecidedCause::UndecidedSuccessor,
+                                    stats: totals.stats(),
+                                })));
+                            }
+                            None => {}
                         }
                         let mut options = Vec::with_capacity(expanded.successors.len());
                         for (transition, state) in expanded.successors {

@@ -153,7 +153,10 @@ change `WireFormat` names `native-run-result/2` and no `native-run-result/1`
     one;
   - `message`: a human-readable message naming the input;
   - `details`: an object holding the code's structured context, as FR-100's
-    refusal table states per row;
+    refusal table or the refusal's owning requirement states; a refusal with
+    no stated context and no context of its own writes `{}`. The one `null`
+    is a refusal of code `unsupported_projection`, cause `unbounded-extent`,
+    at stage `check`, that has no imported-source context to name;
   - `basis`: `unavailable`.
   It SHALL carry no `witness`.
 - When reading `native-run-result/2`, the FSL strict reader SHALL return
@@ -804,6 +807,8 @@ disposition kinds the document carries are the ones FSpec FR-352 registers.
 | FR-267-AC-32 | AC-30's actually produced model binding and transition references strictly read and round-trip with `universe` a `NodeId`, `object_type` an `EffectiveId` and `identity` UTF-8 text (`a` in the Counter fixture), including references nested in typed arguments. Independently deleting or adding a reference member, giving `universe` the wrong kind, replacing `object_type` with a backend `NodeId`, corrupting its effective identity, or making `identity` non-text refuses naming the offending member in each reference position. Substituting FR-650's run-value wrapper refuses. These native shape assertions establish no backend-schema reference conformance and do not replace semantic replay authentication. | Test (TC-1160) |
 | FR-267-AC-33 | Replacing AC-25's refusal locus with TC-3081's imported origin reads back with the exact `sourceIdentity`, path and coordinates and absent bytes. Its ordinary native-span control reads back with both byte offsets and no `sourceIdentity`. The same loci in `filament-outcome/1` diagnostics read back equally. Case-distinct admitted identities remain distinct; neither reading case-folds the name or derives native source labels from the URI. | Test |
 | FR-267-AC-34 | In each document kind, TC-3081's missing imported identity, identity on a byte-bearing span, one-sided byte, null identity, null byte and added native source-pair mutations each refuse at the locus or its defective member. A byte-zero endpoint does not repair an imported location with unavailable bytes. Complete authored range endpoints read back exactly even when unequal. | Test |
+| FR-267-AC-35 | The command writer's stage-`call` errors read back with the same `stage`, `code`, `cause` and closed `details`: an FR-650 argument defect retains its catalog cause and `position`/`path` (plus the unit-bound triple when present); FR-283's `SourceNotSupplied` retains `invalid_runtime_input`/`missing-member` and `{"field":"sources"}`; FR-960's unknown requirement claim retains `missing_declaration` and `{"claim":{"node":N,"occurrence":O}}`; FR-100's unqualified supplied helper retains `unsupported_construct` and either its parameter `position` or `{}`; and FR-049's object-environment refusal retains its typed code/cause and `object`/`field`. A replay recompile that refuses `unknown_edition` writes no cause, stage `profile` and FR-027's profile diagnostic (`phase`, `code`, `path`), and reads back. The reader refuses each form when its cause, closed members or required value types are changed. | Test |
+| FR-267-AC-36 | These command-error documents read back through the strict `/2` reader as a command error and carry an object `details`, never `null`: the `tl-lower` refusals `unknown_profile`/`unsupported-selection` and `missing_declaration`/`missing-name` (FR-931-AC-3) and the `refinement-transfer` refusal `missing_declaration`/`missing-name` at stage `select` (FR-1031-AC-2), each of which the route's own reader also reads as a command error; and the documents of the causes `ClocksGivenTwice`, `OutputGivenTwice`, `ExtractionRequiresRun`, `ExtractionPackageConflict`, `EmptyCompileProgram`, `AnalyzeFault`, `MonitorFault`, `MonitorCancelled`, `ItemsFault`, `TlFault`, `ExtensionCatalog`, `UnknownExtensionCapability`, `OutputExists`, `IntegerDivisionLaw`, `TlCorrespondence` and `TlClause`. | Test (TC-2602, TC-2921) |
 
 ## Dependencies
 

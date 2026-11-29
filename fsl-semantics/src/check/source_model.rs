@@ -939,6 +939,51 @@ impl SourceRowParameter {
     }
 }
 
+/// One data field a source object type declares itself, as a checked
+/// package's source-object identity row states it.
+#[derive(Clone, Debug)]
+pub struct SourceRowField {
+    /// The field's name.
+    pub name: String,
+    /// Whether every object carries the field.
+    pub presence: Presence,
+    /// How many values the field holds.
+    pub multiplicity: Multiplicity,
+    /// The type of one value of the field.
+    pub value_type: ValueTypeRef,
+}
+
+impl SourceRowField {
+    /// A field of the declared type `declared`, held as S3 holds a source
+    /// member: one outer collection is the multiplicity, and a reference
+    /// element names its object type.
+    #[must_use]
+    pub fn declared(
+        name: String,
+        presence: Presence,
+        declared: &filament_exact::ValueType,
+    ) -> Self {
+        let (value_type, multiplicity) = source_member_type(declared);
+        Self {
+            name,
+            presence,
+            multiplicity,
+            value_type,
+        }
+    }
+
+    /// A single-valued clock field, which S3 records with the clock type.
+    #[must_use]
+    pub fn clock(name: String, presence: Presence) -> Self {
+        Self {
+            name,
+            presence,
+            multiplicity: Multiplicity::one(),
+            value_type: ValueTypeRef::Clock,
+        }
+    }
+}
+
 /// One operation a source object type declares itself, as a checked
 /// package's source-object identity row states it.
 #[derive(Clone, Debug)]
@@ -947,13 +992,16 @@ pub struct SourceRowOperation {
     pub name: String,
     /// The operation's parameters, in declaration order.
     pub parameters: Vec<SourceRowParameter>,
+    /// The operation's admitted source-declaration effect frame.
+    pub effect: OperationEffect,
 }
 
 /// One source object type, as a checked package's source-object identity row
-/// states it. The row also carries the type's fields, identity fields and
-/// populations, and not an operation's effect frame or result; the rebuilt
-/// source package holds only the types, supertypes, operations and parameters
-/// a `probabilistic` node joins to, so this carries only those.
+/// states it. The row also carries the type's identity fields and
+/// populations, and not an operation result; the rebuilt source package holds
+/// the types, supertypes, direct fields, operations and parameters a
+/// `probabilistic` node joins to, including each operation's joined effect,
+/// whose frame names those fields.
 #[derive(Clone, Debug)]
 pub struct SourceRowObject {
     /// The type's name.
@@ -962,6 +1010,8 @@ pub struct SourceRowObject {
     pub abstract_type: bool,
     /// The names of the type's direct supertypes, in source order.
     pub supertypes: Vec<String>,
+    /// The data fields the type declares itself, in source order.
+    pub fields: Vec<SourceRowField>,
     /// The operations the type declares itself.
     pub operations: Vec<SourceRowOperation>,
 }
@@ -969,12 +1019,14 @@ pub struct SourceRowObject {
 /// The synthetic source package the source-object rows of one declaring unit
 /// describe, under `identity` ([`source_identity`]): an object type per row
 /// and an operation per row operation, each parameter typed by its read value
-/// type. It is what a reader that holds no source text rebuilds in place of
-/// the package S3 built: the same declaration keys, so the declarations a
-/// package's `probabilistic` nodes name join to it as they join to S3's.
-/// It holds no field, population, effect frame or result.
+/// type, and a field member per direct field, so an operation effect that
+/// writes a field names a declared member. It is what a reader that holds no
+/// source text rebuilds in place of the package S3 built: the same
+/// declaration keys, so the declarations a package's `probabilistic` nodes
+/// name join to it as they join to S3's. It holds no population or result.
 #[must_use]
 #[implements("FR-740-AC-6")]
+#[implements("FR-940-AC-39")]
 pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> DomainPackage {
     let mut records = Vec::new();
     for object in objects {
@@ -989,6 +1041,18 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
                 .map(|supertype| node_key(identity, supertype))
                 .collect(),
         }));
+        for (position, field) in object.fields.iter().enumerate() {
+            records.push(DomainPackageRecord::FieldMember(FieldMemberRecord {
+                key: member_key(identity, &object.name, &field.name),
+                owner: owner.clone(),
+                value_type: field.value_type.clone(),
+                multiplicity: field.multiplicity,
+                presence: field.presence,
+                subsets: Vec::new(),
+                redefines: None,
+                position,
+            }));
+        }
         for operation in &object.operations {
             let site = format!("{}/{}", object.name, operation.name);
             records.push(DomainPackageRecord::OperationMember(
@@ -1010,7 +1074,7 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
                         })
                         .collect(),
                     result: None,
-                    effect: OperationEffect::default(),
+                    effect: operation.effect.clone(),
                     requires: Vec::new(),
                     ensures: Vec::new(),
                     has_body: false,

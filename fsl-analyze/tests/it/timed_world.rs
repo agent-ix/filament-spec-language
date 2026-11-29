@@ -113,24 +113,31 @@ fn operation(name: &str, modifies: &[&str], unbounded: bool, scoped: bool) -> Js
 /// The package with clock fields `clocks` and `operations` (name, the
 /// fields it modifies).
 pub(crate) fn document(clocks: &[&str], operations: &[(&str, &[&str])]) -> Vec<u8> {
-    document_with(clocks, operations, false, false)
+    document_with(clocks, operations, false, false, false)
+}
+
+/// [`document`] whose frames modify the receiver only, over a population
+/// that is not symmetric: a step of one object leaves the others as they are.
+pub(crate) fn scoped_document(clocks: &[&str], operations: &[(&str, &[&str])]) -> Vec<u8> {
+    document_with(clocks, operations, false, true, false)
 }
 
 /// [`document`] whose population is declared `symmetric` (FR-151).
 pub(crate) fn symmetric_document(clocks: &[&str], operations: &[(&str, &[&str])]) -> Vec<u8> {
-    document_with(clocks, operations, false, true)
+    document_with(clocks, operations, false, true, true)
 }
 
 /// [`document`] whose first operation also takes `n: Integer`, an
 /// unbounded population root (FR-126).
 pub(crate) fn document_unbounded(clocks: &[&str], operations: &[(&str, &[&str])]) -> Vec<u8> {
-    document_with(clocks, operations, true, false)
+    document_with(clocks, operations, true, false, false)
 }
 
 fn document_with(
     clocks: &[&str],
     operations: &[(&str, &[&str])],
     unbounded: bool,
+    scoped: bool,
     symmetric: bool,
 ) -> Vec<u8> {
     let call = ident("Call");
@@ -160,7 +167,7 @@ fn document_with(
     let operations: Vec<Json> = operations
         .iter()
         .enumerate()
-        .map(|(at, (name, modifies))| operation(name, modifies, unbounded && at == 0, symmetric))
+        .map(|(at, (name, modifies))| operation(name, modifies, unbounded && at == 0, scoped))
         .collect();
     let population = ident("calls");
     json!({
@@ -252,6 +259,35 @@ pub(crate) fn world(document: &[u8], profiles: &str, body: &str) -> World {
     world_over(document, profiles, body, &["c"])
 }
 
+/// The refusals the check returns for `document` with `body` as its unit
+/// under `profiles` (the model profiles [`world`] selects).
+pub(crate) fn refusals(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+) -> Vec<fsl_semantics::check::SemanticCheckRefusal> {
+    try_refusals(document, profiles, body).expect_err("the unit is refused")
+}
+
+/// [`refusals`] as a result: `Ok` where the unit checks.
+pub(crate) fn try_refusals(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    let packages = package_input([document]).unwrap();
+    let unit = unit_text(PACKAGE, profiles, body);
+    check_unit(
+        &packages,
+        &unit,
+        true,
+        CheckMode::Linked,
+        "fr-239",
+        "package",
+    )
+    .map(|_| ())
+}
+
 /// [`world`] checked under a distinct source identity, for equal names in
 /// separate checked packages.
 pub(crate) fn world_with_source_identity(
@@ -315,6 +351,29 @@ pub(crate) fn world_armed(
     armed: &[&str],
 ) -> World {
     world_built(document, profiles, body, keys, armed, &json!({}))
+}
+
+/// [`world_armed`] checked under `mode`, for runtime undefinedness over a
+/// universe whose objects start differently.
+pub(crate) fn world_armed_with_mode(
+    document: &[u8],
+    profiles: &str,
+    body: &str,
+    keys: &[&str],
+    armed: &[&str],
+    mode: CheckMode,
+) -> World {
+    world_built_in_with_protocol_selection(
+        PACKAGE,
+        &[document],
+        profiles,
+        body,
+        keys,
+        armed,
+        &json!({}),
+        true,
+        mode,
+    )
 }
 
 /// [`world_armed`] whose objects also hold the fields `extra`.
@@ -441,23 +500,17 @@ fn world_built_in_with_protocol_selection(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn world_built_in_with_protocol_selection_and_source(
-    package: &str,
-    documents: &[&[u8]],
-    profiles: &str,
-    body: &str,
-    keys: &[&str],
-    armed: &[&str],
-    extra: &Json,
+/// The S1-S3 pipeline over `unit`: the checked graph, or the refusals the
+/// check returns.
+fn check_unit(
+    packages: &fsl_semantics::model::intake::PackageInput,
+    unit: &str,
     select_protocol_profile: bool,
     mode: CheckMode,
     source_identity: &str,
     checked_package: &str,
-) -> World {
+) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = package_input(documents.iter().copied()).unwrap();
-    let unit = unit_text(package, profiles, body);
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", source_identity),
@@ -470,7 +523,7 @@ fn world_built_in_with_protocol_selection_and_source(
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = admit_unit(
         &built.selections().models,
-        &packages,
+        packages,
         ModelNormalizationLimits::default(),
     )
     .expect("the model selection admits")
@@ -492,14 +545,38 @@ fn world_built_in_with_protocol_selection_and_source(
             .retain(|selection| selection.identity != "filament.protocol.finite-global/v1");
         declarations.protocol_profile = None;
     }
-    let graph = declarations
-        .with_unwritten_timed_members()
-        .check(
-            mode,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
+    declarations.with_unwritten_timed_members().check(
+        mode,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // one fixture's package, text and universe
+fn world_built_in_with_protocol_selection_and_source(
+    package: &str,
+    documents: &[&[u8]],
+    profiles: &str,
+    body: &str,
+    keys: &[&str],
+    armed: &[&str],
+    extra: &Json,
+    select_protocol_profile: bool,
+    mode: CheckMode,
+    source_identity: &str,
+    checked_package: &str,
+) -> World {
+    let packages = package_input(documents.iter().copied()).unwrap();
+    let unit = unit_text(package, profiles, body);
+    let graph = check_unit(
+        &packages,
+        &unit,
+        select_protocol_profile,
+        mode,
+        source_identity,
+        checked_package,
+    )
+    .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let header = json!({"identity": package});
     let mut fields = json!({"phase": {"integer": "0"}, "inflight": {"boolean": false},
         "late": {"boolean": false}, "retried": {"boolean": false}});
@@ -563,6 +640,33 @@ impl World {
     /// The model system over the world's universe.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
         ModelSystem::new(self.request()).expect("the system admits")
+    }
+
+    /// The checker subject's input matching [`Self::request`].
+    pub(crate) fn subject_input(&self) -> fsl_replay::ProbabilitySubjectInput<'_> {
+        let request = self.request();
+        fsl_replay::ProbabilitySubjectInput {
+            packages: request.packages,
+            normalization: request.normalization,
+            snapshots: request.snapshots,
+            initial: request.initial,
+            universes: request.universes,
+            observation: request.observation,
+            expansion: request.expansion,
+            meter: request.meter,
+            emit: request.emit,
+        }
+    }
+
+    /// The checker subject of the world's checked package (the source
+    /// route), built as [`Self::system`] is.
+    pub(crate) fn checker(&self) -> fsl_replay::ProbabilityCheckSubject<'_> {
+        fsl_replay::ProbabilityCheckSubject::from_checked(
+            &self.package,
+            self.subject_input(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the subject admits")
     }
 
     /// FR-120's request of [`Self::system`].

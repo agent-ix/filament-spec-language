@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed checked-subject replay and EN-5 refutation integration.
 use crate::prob_world::{self, World};
+use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::source_value_support::source_color;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, Undefined, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -9,11 +10,11 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    probabilistic_undefined_wire, probabilistic_wire, replay_probabilistic_witness,
-    CounterexampleWireError, ExactProbLimits, ExactProbabilityGraphError, IncompleteCause,
-    ModelCheckLimit, ModelCheckLimits, ProbabilisticCounterexample, ProbabilisticValueSchema,
-    ProbabilityUndefinedWitness, ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError, ExactProbLimits,
+    ExactProbabilityGraphError, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
+    ProbabilisticCounterexample, ProbabilisticValueSchema, ProbabilityUndefinedWitness,
+    ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::EnumBinding;
 use ix_trace_rs::trace;
@@ -56,15 +57,8 @@ fn replay(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    replay_probabilistic_witness(
-        system.source_package().expect("a source-route system"),
-        &system,
-        &witness.item,
-        witness,
-        limits,
-        cancel,
-    )
+    let subject = world.checker();
+    subject.replay_witness(&witness.item, witness, limits, cancel)
 }
 fn mass(result: Result<ProbabilityWitnessReplay, ProbabilityWitnessError>) -> Rational {
     let ProbabilityWitnessReplay::Reproduced(token) = result.expect("replay completes") else {
@@ -116,6 +110,11 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
     assert_eq!(wire["bound"]["comparison"], "less-or-equal");
     assert_eq!(wire["bound"]["type"], "probability");
     assert_eq!(wire["bound"].as_object().unwrap().len(), 3);
+    assert_valid(
+        &provider_definition("ProbabilisticBound"),
+        &wire["bound"],
+        "exact-path counterexample bound",
+    );
     assert_eq!(wire["bound"]["threshold"]["numerator"], "1");
     assert_eq!(wire["bound"]["threshold"]["denominator"], "2");
     assert_eq!(wire["evidence"]["type"], "path-set");
@@ -493,7 +492,7 @@ fn workload_replay_preserves_weight_shares_and_emits_no_scheduler() {
 fn claim_and_package_mismatches_are_refused() {
     let world = World::new(&prob_world::link(CLAIMS));
     let witness = evidence(&world, "TooMuch");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     let other = fsl_package::ObligationIdentity::new(
         world
             .claim("TooLittle")
@@ -505,9 +504,7 @@ fn claim_and_package_mismatches_are_refused() {
         0,
     );
     assert!(matches!(
-        replay_probabilistic_witness(
-            system.source_package().expect("a source-route system"),
-            &system,
+        subject.replay_witness(
             &other,
             &witness,
             &ExactProbLimits::default(),
@@ -515,21 +512,8 @@ fn claim_and_package_mismatches_are_refused() {
         ),
         Err(ProbabilityWitnessError::Refused)
     ));
-    let other_world = World::new(&prob_world::link(&CLAIMS.replace("<= 0.5", "<= 0.4")));
-    let other_system = ModelSystem::new(other_world.subject().simulation).unwrap();
-    assert!(matches!(
-        replay_probabilistic_witness(
-            other_system
-                .source_package()
-                .expect("a source-route system"),
-            &system,
-            &witness.item,
-            &witness,
-            &ExactProbLimits::default(),
-            &Cancel::new()
-        ),
-        Err(ProbabilityWitnessError::Refused)
-    ));
+    // A foreign package can no longer be paired with this system: the
+    // subject owns the one package its system was built from (FR-1051).
     let ProbabilityWitnessReplay::Reproduced(token) = replay(
         &world,
         &witness,
@@ -811,7 +795,7 @@ fn merged_draws_expand_into_actual_vectors_with_a_witness_storage_limit() {
 fn fix_round_poisoned_model_and_ordinal_in_both_copies_are_refused() {
     let world = World::new(&prob_world::link(CLAIMS));
     let original = evidence(&world, "TooMuch");
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let subject = world.checker();
     for (model, ordinal) in [
         (Some(fsl_package::ModelIdentity::new("wrong-model")), 0),
         (None, 123),
@@ -823,9 +807,7 @@ fn fix_round_poisoned_model_and_ordinal_in_both_copies_are_refused() {
         witness.item = poisoned.clone();
         assert!(
             matches!(
-                replay_probabilistic_witness(
-                    system.source_package().expect("a source-route system"),
-                    &system,
+                subject.replay_witness(
                     &poisoned,
                     &witness,
                     &ExactProbLimits::default(),

@@ -12,14 +12,14 @@ use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::SourceComponent;
 use fsl_replay::{
-    ByteProvision, DefinitionSourceRef, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
+    check_probability_certificate_package, check_probability_certificate_source, ByteProvision,
+    DefinitionSourceRef, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
     ProbabilityDocumentLimits, ProbabilityPackageRequest, ProbabilitySourceError,
-    ProbabilitySourceLimits, ProbabilitySourceRequest, check_probability_certificate_package,
-    check_probability_certificate_source,
+    ProbabilitySourceLimits, ProbabilitySourceRequest,
 };
 use fsl_semantics::model::observation::DocumentRef;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -321,7 +321,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::Noncanonical
             | Document::IdentityMismatch
             | Document::ObjectiveMismatch
-            | Document::OptimizationMismatch,
+            | Document::OptimizationMismatch
+            | Document::Chain(_),
         )
         | ProbabilitySourceError::SourceMismatch
         | ProbabilitySourceError::Source { .. }
@@ -505,6 +506,19 @@ mod tests {
         assert_eq!(value["status"], "refused");
         assert!(value["reason"].as_str().unwrap().contains("unexpected"));
         assert!(value["reason"].as_str().unwrap().contains("unknown"));
+        assert!(value["limit"].is_null());
+        assert!(value.get("at").is_none());
+    }
+
+    /// A refuting chain the checker refuses is a refused document, like
+    /// `ObjectiveMismatch`, with no limit and no locus.
+    #[test]
+    fn a_refused_chain_is_a_refused_document() {
+        let value = source_failure(ProbabilitySourceError::Document(
+            ProbabilityDocumentError::Chain(fsl_replay::ChainRefusal::DoesNotRefute),
+        ))
+        .unwrap();
+        assert_eq!(value["status"], "refused");
         assert!(value["limit"].is_null());
         assert!(value.get("at").is_none());
     }

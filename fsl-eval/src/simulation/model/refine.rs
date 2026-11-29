@@ -7,13 +7,13 @@
 //! system's own states by FR-101's state key. Both need the system's private
 //! state model, so this module is the one place the refinement reads it.
 
-use ix_trace_rs::implements;
 use filament_checked::key::DeclarationKey;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, ObjectReference, Outcome, Value};
 use fsl_semantics::check::CheckedRow;
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::{ModelState, StateField};
+use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 

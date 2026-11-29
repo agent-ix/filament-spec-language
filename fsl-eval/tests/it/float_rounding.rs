@@ -45,7 +45,8 @@ fn add(float: &str, left: u64, right: u64) -> Outcome<Value> {
          profile v = \"filament.value.complete/v1\";\n\
          function add using v(f: {float}, g: {float}): {float} pure {{ f + g }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -99,7 +100,8 @@ fn sqrt(float: &str, operand: u64) -> Outcome<Value> {
          profile v = \"filament.value.complete/v1\";\n\
          function root using v(a: {float}): {float} pure {{ filament::value::ieee::sqrt(a) }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -149,7 +151,8 @@ fn equal(left: u64, right: u64, operator: &str) -> Outcome<Value> {
          profile v = \"filament.value.complete/v1\";\n\
          function compare using v(a: Float64[nearest-even], b: Float64[nearest-even]): Boolean pure {{ a {operator} b }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -332,7 +335,8 @@ fn mixed_mode_refusal(result: &str, body: &str) -> CheckCause {
          function h using v(f: Float64[toward-zero], g: Float64[nearest-even]): \
          {result} pure {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

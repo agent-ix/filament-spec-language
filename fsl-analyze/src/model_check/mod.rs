@@ -22,6 +22,7 @@ pub(crate) mod false_extension;
 mod graph;
 mod hyper;
 mod initial;
+pub(crate) mod instance_end;
 mod liveness;
 pub mod manifest;
 mod product;
@@ -31,6 +32,8 @@ mod refine;
 mod relation;
 mod request;
 mod scc;
+#[cfg(test)]
+pub(crate) mod scripted;
 pub mod smt;
 mod state_graph;
 
@@ -49,6 +52,9 @@ pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
     HyperRefusal, SingleExistentialRequest, SingleExistentialRun,
 };
+pub(crate) use hyper::{claim_instance_tuples, ParameterRequest};
+#[cfg(feature = "test-support")]
+pub use hyper::{read_closed_undefined, ClosedRead};
 #[cfg(feature = "test-support")]
 pub use initial::keyed_initial_states;
 pub use liveness::LivenessRefusal;

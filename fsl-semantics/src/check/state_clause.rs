@@ -49,6 +49,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::bound::DomainKind;
+use ix_trace_rs::implements;
 
 /// The observation a clause of `kind` reads (FR-104, FR-107): `current`
 /// for an invariant or constraint, `pre` for a precondition, `post` for a
@@ -618,6 +619,12 @@ impl PopulationDomain {
     pub fn object(&self) -> EffectiveId {
         self.object.clone()
     }
+
+    /// The authored maximum that makes this population domain bounded.
+    #[implements("FR-940-AC-54")]
+    pub fn maximum(&self) -> Option<u64> {
+        self.maximum
+    }
 }
 
 /// What an `operation-contract` claim is about.
@@ -817,6 +824,7 @@ fn state_model_refusal(refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
         cause: Box::new(CheckCause::StateModel(Box::new(
             super::state_model::StateModelRefusal {
                 cause: *refusal.cause,
+                absent_dereferenced_model_field: false,
                 receiver: None,
             },
         ))),

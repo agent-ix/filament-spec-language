@@ -40,8 +40,14 @@ fn unbounded() -> Limits {
 
 fn parse(id: &str, text: &str, limits: Limits) -> Result<ParsedSource, CompleteCode> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    fsl_cst::parse(&qsl3309_parser_context, identity(id), "limits.native", text.as_bytes(), limits)
-        .map_err(|refusal| refusal.code)
+    fsl_cst::parse(
+        &qsl3309_parser_context,
+        identity(id),
+        "limits.native",
+        text.as_bytes(),
+        limits,
+    )
+    .map_err(|refusal| refusal.code)
 }
 
 /// A valid unit carrying `lines` comment lines: each is a comment leaf plus a
@@ -92,7 +98,8 @@ fn a_caller_raised_source_byte_ceiling_admits_past_the_default() {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     assert_eq!(parsed.effective_limits(), raised);
 
-    let refusal = fsl_cst::parse(&qsl3309_parser_context,
+    let refusal = fsl_cst::parse(
+        &qsl3309_parser_context,
         identity("bytes-past"),
         "limits.native",
         text.as_bytes(),
@@ -139,7 +146,8 @@ fn a_caller_raised_token_ceiling_admits_past_the_default_and_refuses_one_less() 
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     assert_eq!(parsed.effective_limits(), raised);
 
-    let refusal = fsl_cst::parse(&qsl3309_parser_context,
+    let refusal = fsl_cst::parse(
+        &qsl3309_parser_context,
         identity("tokens-past"),
         "limits.native",
         text.as_bytes(),
@@ -199,7 +207,8 @@ fn a_caller_raised_node_ceiling_admits_past_the_default_and_refuses_one_less() {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     assert_eq!(parsed.effective_limits(), raised);
 
-    let refusal = fsl_cst::parse_source(&qsl3309_parser_context,
+    let refusal = fsl_cst::parse_source(
+        &qsl3309_parser_context,
         source(),
         Limits {
             nodes: nodes - 1,
@@ -307,7 +316,8 @@ fn deep_brackets_parse_under_raised_ceilings_with_the_limits_recorded() {
             .with_nodes(10_000_000);
 
         let parens = nested_parens(DEPTH);
-        let outcome = fsl_cst::parse(&qsl3309_parser_context,
+        let outcome = fsl_cst::parse(
+            &qsl3309_parser_context,
             identity("deep-parens"),
             "limits.native",
             parens.as_bytes(),
@@ -337,7 +347,8 @@ fn deep_brackets_parse_under_raised_ceilings_with_the_limits_recorded() {
 fn a_zero_source_byte_allowance_refuses_a_non_empty_source() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = "// x\n";
-    let refusal = fsl_cst::parse(&qsl3309_parser_context,
+    let refusal = fsl_cst::parse(
+        &qsl3309_parser_context,
         identity("bytes-zero"),
         "limits.native",
         text.as_bytes(),

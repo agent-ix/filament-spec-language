@@ -1385,6 +1385,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
                     .evaluate_state_graph_predicate(
                         occurrence,
                         role,
+                        world.types(),
                         &objects,
                         over.clone(),
                         Vec::new(),
@@ -1395,6 +1396,7 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
                     .evaluate_state_graph_predicate(
                         occurrence,
                         role,
+                        world.types(),
                         &objects,
                         over,
                         Vec::new(),
@@ -1437,6 +1439,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
             &mut budget,
         )
         .expect("the handoff's supply joins the package");
+    let world = bare.world().expect("the package's declarations read");
     let source: &dyn ModelEvaluator = handoff.compiled.checked();
     let package: &dyn ModelEvaluator = &bare;
     for (name, charges) in [("NeverHolds", false), ("Negative", true)] {
@@ -1457,6 +1460,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
                 .evaluate_state_graph_predicate(
                     occurrence,
                     PredicateRole::Target,
+                    world.types(),
                     &objects,
                     over.clone(),
                     Vec::new(),
@@ -1467,6 +1471,7 @@ fn a_state_graph_predicate_evaluates_and_charges_as_the_source() {
                 .evaluate_state_graph_predicate(
                     occurrence,
                     PredicateRole::Target,
+                    world.types(),
                     &objects,
                     over,
                     Vec::new(),

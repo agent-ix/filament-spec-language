@@ -73,7 +73,8 @@ pub(crate) fn try_fixture_within(
          record Config {{ versionNumber: Int[0, 9]; }}\n\
          temporal C using t0 over ({over}) clock \"events\" {activation} {{ {body} }}\n"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
@@ -119,7 +120,8 @@ fn modelled_with(operations: Vec<serde_json::Value>, body: &str) -> Fixture {
          model M = \"{PACKAGE}\";\n\
          temporal C using t0 over (c: M::Counter) clock \"model-steps\" on origin {{ {body} }}\n",
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),

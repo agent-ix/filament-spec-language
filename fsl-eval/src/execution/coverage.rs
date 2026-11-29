@@ -94,8 +94,11 @@ pub fn entry_within_coverage(
     coverage: &BackendCoverage,
 ) -> Result<bool, InternalFault> {
     let graph = package.graph();
-    let name = entry.name.to_string();
-    let (parameters, body): (&[(String, ValueType)], _) = match entry.kind {
+    let Some(name) = entry.name() else {
+        return Ok(false);
+    };
+    let name = name.to_string();
+    let (parameters, body): (&[(String, ValueType)], _) = match entry.kind() {
         EntryKind::Function => function_entry(graph, &name)?,
         // A clause binds its inputs itself; only its body is translated.
         EntryKind::Clause => {
@@ -107,6 +110,7 @@ pub fn entry_within_coverage(
             })?;
             (&[], clause.body())
         }
+        EntryKind::Expression => return Ok(false),
     };
     if first_outside_body(graph, parameters, body, coverage)?.is_some() {
         return Ok(false);

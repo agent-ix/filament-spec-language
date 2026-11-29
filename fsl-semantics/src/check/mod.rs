@@ -108,7 +108,7 @@ pub use guarantee::{
     MeasureValue, MemberValues, ProgressMeasure, ProgressMember, ReadEnvironment, ReadGuarantee,
     ReadProgress, RustMember, SlotBacking, SlotKey, SlotRole, SubjectOperation, Supplies,
 };
-pub use rust_syntax::{path_defect, PathDefect};
+pub use rust_syntax::{field_defect, identifier_defect, path_defect, PathDefect};
 mod facts;
 mod family;
 // The scalar limits of a caller that bounds nothing itself, for the model
@@ -194,7 +194,7 @@ mod settings;
 mod source_model;
 pub use source_model::{
     object_types_of_source_rows, package_of_source_rows, source_identity, source_type_node_key,
-    SourceRowObject, SourceRowOperation, SourceRowParameter,
+    SourceRowField, SourceRowObject, SourceRowOperation, SourceRowParameter,
 };
 mod finite_domain;
 mod plan_value;
@@ -218,10 +218,10 @@ pub use probabilistic::{
     CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimMemberPath,
     ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault, Delay,
     DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
-    OverBinding, PackageProbabilityClaimForm, PreconditionSite, ProbForm, ProbScheduler,
-    ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature, ProbabilisticOperation,
-    QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead, Statement, SupportValue,
-    TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
+    OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
+    ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
+    ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
+    Statement, SupportValue, TimeTypeMismatchReason, WeightOwner, Weighting, Workload,
 };
 pub use probabilistic::{
     PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
@@ -264,7 +264,8 @@ use crate::model::domain_package::DomainPackageRef;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub use check::FormedUnits;
-use check::{bind_parameters, reserved_slot_refusal, NamedScope, Typer};
+pub(crate) use check::NamedScope;
+use check::{bind_parameters, reserved_slot_refusal, Typer};
 // `Signature` is public only under `test-support`: the layer-5 evaluator's
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.
@@ -288,7 +289,8 @@ use std::fmt;
 
 pub use check::Scope;
 pub use claims::{
-    ClaimSite, PathGuard, RequirementMap, RequirementRecord, ResultBound, SiteGuard, ValueClaim,
+    ClaimSite, PathConditionView, PathGuard, RequirementMap, RequirementRecord, ResultBound,
+    SiteGuard, SitePathConditionView, ValueClaim,
 };
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
 pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
@@ -650,11 +652,11 @@ pub use temporal_clause::{
     PackageClauseForm, PackageClauseRefusal, PackageFormulaNode, PackagePropertyRefusal,
 };
 pub use timed_model::{
-    CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard, ClockId, ClockOp,
-    ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
+    invariant_site, CheckedTimedPredicate, ClockConstraint, ClockField, ClockGuard, ClockId,
+    ClockOp, ClockParameterRange, ClockReset, ClockResets, CollectionWrite, ConstraintNodes,
     ConstraintTargetNodes, ConvexPart, ElementBinding, GuardNodes, InvariantNodes, PartNodes,
     QuantifiedFamily, ResetNodes, ResetTargetNodes, SlotRef, SlotSelection, StateAlternative,
-    TimeInvariant, TimedClauseNodes, TimedModel, Urgency, Written,
+    TimeInvariant, TimedClauseNodes, TimedModel, TimedSite, Urgency, Written,
 };
 
 /// A checked function.
@@ -5376,6 +5378,7 @@ impl PackageDeclarations {
             signatures: &signatures,
             dispatch_tables: &dispatch_tables,
             models: &models,
+            clock_reading: &self.clock_reading,
             model_objects: &model_objects,
             object_types: &object_types,
             time_sources: &self.time_sources,
@@ -5405,7 +5408,7 @@ impl PackageDeclarations {
         let probabilistic_model = checked_probabilistic.model;
         // FR-354: each declaration form of a selected extension, checked
         // against the typed-node schema entry of its production.
-        let parser_context = fsl_cst::ParserContext::new();
+        let parser_context = fsl_forms::cst::ParserContext::new();
         let extension_input = extension::ExtensionInput {
             parser: &parser_context,
             scope: &scope,
@@ -8953,21 +8956,28 @@ impl CheckedGraph {
         Ok(())
     }
 
-    /// This graph with `relation` as its abstraction relation: everything
-    /// checking derives from the relation (each guarantee's item refusal and
-    /// relation node, each step relation's claim node, occurrences and
-    /// requirement records) is derived again, by the functions checking uses.
-    /// `self` is left as it is.
+    /// Check `bindings` against `shared` ([`Self::check_abstraction`]) and
+    /// make the relation they give, declared at `sites`, its
+    /// abstraction relation: everything checking derives from the relation
+    /// (each guarantee's item refusal and relation node, each step
+    /// relation's claim node, occurrences and requirement records) is derived
+    /// again, by the functions checking uses. The relation is only ever one
+    /// checked against this graph, and no new graph is handed out (FR-087
+    /// R-10). The graph is copied once: the copy replaces `shared`, so
+    /// another holder of the earlier graph keeps it unchanged.
     ///
     /// # Errors
     ///
-    /// An [`AbstractionRefusal`] when a derivation refuses.
+    /// Every refusal of the bindings, or an [`AbstractionRefusal`] when a
+    /// derivation refuses; a refusal leaves `shared` as it was.
     #[implements("FR-306-AC-5")]
-    pub fn with_abstraction(
-        &self,
-        relation: CheckedAbstractionRelation,
-    ) -> Result<Self, Vec<AbstractionRefusal>> {
-        let mut graph = self.clone();
+    pub fn bind_abstraction(
+        shared: &mut std::sync::Arc<Self>,
+        bindings: &[AuthoredBinding],
+        sites: Vec<Location>,
+    ) -> Result<(), Vec<AbstractionRefusal>> {
+        let relation = shared.check_abstraction(bindings)?.with_sites(sites);
+        let mut graph = Self::clone(shared);
         graph.abstraction = Some(relation);
         graph.derive_guarantees().map_err(|found| {
             found
@@ -8993,7 +9003,8 @@ impl CheckedGraph {
                 .collect::<Vec<_>>()
         })?;
         graph.occurrences_by_location = occurrences_by_location(&graph.occurrences);
-        Ok(graph)
+        *shared = std::sync::Arc::new(graph);
+        Ok(())
     }
 
     /// Take out what [`finish_step_relations`] added for each step relation,

@@ -241,7 +241,8 @@ fn fixture_for_template(bound: u64, recovery_predicate: Option<&str>, template: 
         "Partial" => source.replace_range(refund..partial, ""),
         _ => panic!("unknown fixture template {template}"),
     }
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("qsl-1757", "unit.native"),
         "unit.native",
         source.as_bytes(),

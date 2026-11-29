@@ -141,7 +141,8 @@ const GUARDED: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 fn guarded_package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("filament", "guarded.native"),
         "guarded.native",
         GUARDED.as_bytes(),

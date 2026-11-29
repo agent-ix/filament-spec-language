@@ -2,8 +2,9 @@
 //! FR-710: compile an FSL model unit to its FR-154 domain-package document.
 
 use agent_ix_extraction_frontend::identity::PackageIdentity;
-use fsl_cst::ParserContext;
-use fsl_forms::cst::{self, CompleteCause, CompleteCode, CompleteDiagnostic, FormsSource};
+use fsl_forms::cst::{
+    self, CompleteCause, CompleteCode, CompleteDiagnostic, FormsSource, ParserContext,
+};
 use fsl_foundation::diagnostic::{Code, Diagnostic};
 use fsl_foundation::{Phase, Source, SourceIdentity, Span};
 use ix_trace_rs::implements;
@@ -28,8 +29,7 @@ pub(super) fn looks_like_model_unit(context: &ParserContext, bytes: &[u8]) -> bo
     if !text.trim_start().starts_with("language") {
         return false;
     }
-    let Ok(parsed) = cst::parse(
-        context,
+    let Ok(parsed) = context.parse(
         SourceIdentity::new("filament", "model-unit-probe"),
         "model-unit.fsl",
         bytes,
@@ -60,14 +60,14 @@ pub(super) fn compile_model_unit_bytes(
     context: &ParserContext,
     bytes: &[u8],
 ) -> Result<CompiledModelUnit, super::ModelRefusal> {
-    let probe = cst::parse(
-        context,
-        SourceIdentity::new("filament", "model-unit-probe"),
-        "model-unit.fsl",
-        bytes,
-        cst::Limits::default(),
-    )
-    .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
+    let probe = context
+        .parse(
+            SourceIdentity::new("filament", "model-unit-probe"),
+            "model-unit.fsl",
+            bytes,
+            cst::Limits::default(),
+        )
+        .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
     let tokens = probe
         .cst()
         .tokens()
@@ -86,7 +86,8 @@ pub(super) fn compile_model_unit_bytes(
         cst::Limits::default().source_bytes(),
     )
     .map_err(|error| refusal(format!("{error}")))?;
-    let parsed = cst::parse_source(context, source, cst::Limits::default())
+    let parsed = context
+        .parse_source(source, cst::Limits::default())
         .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
     compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default()).map_err(
         |diagnostics| {
@@ -107,7 +108,8 @@ pub fn package_input_from_sources<'a>(
     let mut documents = Vec::new();
     let parser_context = ParserContext::new();
     for (selected_identity, source) in sources {
-        let parsed = cst::parse_source(&parser_context, source.clone(), cst::Limits::default())
+        let parsed = parser_context
+            .parse_source(source.clone(), cst::Limits::default())
             .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
         let compiled = compile_model_unit_with_causes(&parsed, ModelNormalizationLimits::default())
             .map_err(|diagnostics| {
@@ -1654,10 +1656,11 @@ fn read_object(
                 }));
             }
             "operation" if tokens.get(index + 1).is_some_and(|next| next.text != ":") => {
-                let (operation, links, next) =
+                let (operation, links, operation_clauses, next) =
                     read_operation(tokens, index, &name, package, parsed)?;
                 operation_links.push(links);
                 operations.push(operation);
+                clauses.extend(operation_clauses);
                 index = next;
             }
             "occurs" => {
@@ -2996,7 +2999,7 @@ fn read_operation(
     owner: &str,
     package: &str,
     parsed: &FormsSource,
-) -> Option<(Value, OperationLink, usize)> {
+) -> Option<(Value, OperationLink, Vec<Value>, usize)> {
     let start = tokens.get(index)?.span.start;
     index += 1;
     let name = tokens.get(index)?.text.clone();
@@ -3101,6 +3104,7 @@ fn read_operation(
     }
     let mut preconditions = Vec::new();
     let mut postconditions = Vec::new();
+    let mut clauses = Vec::new();
     if tokens.get(index)?.text == ";" {
         index += 1;
     } else {
@@ -3114,11 +3118,13 @@ fn read_operation(
                 return None;
             }
             let (clause, next) =
-                read_clause_declaration(tokens, index, &name, package, parsed, false)?;
+                read_clause_declaration(tokens, index, owner, package, parsed, true)?;
+            let clause_id = clause["clauseId"].as_str()?.to_owned();
+            clauses.push(clause);
             if member == "pre" {
-                preconditions.push(clause);
+                preconditions.push(json!(clause_id));
             } else {
-                postconditions.push(clause);
+                postconditions.push(json!(clause_id));
             }
             index = next;
         }
@@ -3141,6 +3147,7 @@ fn read_operation(
             redefines,
             receiver_fields,
         },
+        clauses,
         index,
     ))
 }

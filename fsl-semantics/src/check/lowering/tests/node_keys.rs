@@ -11,7 +11,8 @@ fn source(text: &str) -> CheckedGraph {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n{text}"
     );
-    let parsed = fsl_cst::parse(&qsl3309_parser_context,
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
         SourceIdentity::new("node-keys", "unit"),
         "unit.native",
         text.as_bytes(),

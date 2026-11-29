@@ -43,7 +43,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use agent_ix_extraction_frontend::lift::{LiftOutcome, LiftRequest, lift};
+use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
 use agent_ix_extraction_frontend::{Diagnostic, Refusal};
 use serde_json::Value;
 
@@ -65,9 +65,9 @@ use filament_exact::{
     DecimalType, Integer, IntegerInterval, Presence, RationalDomain, RoundingMode, TextProfile,
     TextType, ValueType,
 };
-use fsl_foundation::IntakeLimits;
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 use fsl_foundation::source::{LocatedSpan, Position};
+use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 use quire_canonical::Node;
 
@@ -210,16 +210,16 @@ pub fn native_budget_setting(
 mod model_unit;
 mod unit;
 pub use model_unit::{
-    CompiledModelUnit, compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
-    package_input_from_sources,
+    compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,
+    package_input_from_sources, CompiledModelUnit,
 };
 pub(crate) use unit::SelectedModelsParts;
 pub use unit::{
-    NormalizedModel, OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure,
-    UnitIntakeCause, UnitIntakeRefusal, admit_unit, admit_unit_with_cancel,
-    admit_units_with_cancel,
+    admit_unit, admit_unit_with_cancel, admit_units_with_cancel, NormalizedModel,
+    OperationClauseFailure, SelectedModel, SelectedModels, TypeInvariantFailure, UnitIntakeCause,
+    UnitIntakeRefusal,
 };
-pub(crate) use unit::{NormalizedModelProvenance, normalize_model_with_provenance};
+pub(crate) use unit::{normalize_model_with_provenance, NormalizedModelProvenance};
 
 /// A Quire meaning id (FR-208): the sole legitimate way to determine what a
 /// construct or type definition IS. Kind names and modules are never
@@ -1129,7 +1129,7 @@ pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {
     let mut input = PackageInput::new();
-    let parser_context = fsl_cst::ParserContext::new();
+    let parser_context = fsl_forms::cst::ParserContext::new();
     for bytes in documents {
         if model_unit::looks_like_model_unit(&parser_context, bytes) {
             let compiled = model_unit::compile_model_unit_bytes(&parser_context, bytes)?;
@@ -3167,17 +3167,18 @@ fn read_operation_parameter(
     // A `Clock` parameter is a place (FR-230 "Operation parameters").
     let value_type = read_member_value_type_ref(package, &ctx, type_ref, true)?;
     let multiplicity = ctx.multiplicity("multiplicity")?;
-    let presence =
-        match ctx.str_field("presence")? {
-            "required" => Presence::Required,
-            "optional" => Presence::Optional,
-            other => return Err(ctx.malformed_in(
+    let presence = match ctx.str_field("presence")? {
+        "required" => Presence::Required,
+        "optional" => Presence::Optional,
+        other => {
+            return Err(ctx.malformed_in(
                 "presence",
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            )),
-        };
+            ))
+        }
+    };
     Ok(OperationParameterRecord {
         key: declaration_key(package, node),
         value_type,
@@ -3301,16 +3302,18 @@ fn frame_entries(
         .collect()
 }
 
+#[implements("FR-103-AC-13")]
 pub(super) fn read_operation_member(
     package: &str,
     owner_identity: &str,
-    operation: &Value,
-    at: &str,
+    owner: &NodeCtx<'_>,
+    ctx: &NodeCtx<'_>,
     receiver: OperationReceiver,
     names: OperationNames,
     pending: &mut Vec<PendingFrame>,
 ) -> Result<OperationMemberRecord, ModelRefusal> {
-    let ctx = NodeCtx::new(operation, at);
+    let operation = ctx.value;
+    let at = ctx.at.as_str();
     let node = ctx.str_field("identity")?;
     if member_identity_name(owner_identity, node).is_none() {
         return Err(ctx.malformed_in(
@@ -3336,20 +3339,17 @@ pub(super) fn read_operation_member(
     let result = match operation.get("returns") {
         None => None,
         Some(returns) => {
-            let returns_ctx = NodeCtx::new(operation, at);
             let returns_at = format!("{at}.returns");
             let returns_value_ctx = NodeCtx::new(returns, &returns_at);
             let type_ref = returns
                 .get("typeRef")
                 .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    returns_ctx.malformed_in("returns.typeRef", "missing or not a string")
-                })?;
+                .ok_or_else(|| ctx.malformed_in("returns.typeRef", "missing or not a string"))?;
             // A `Clock` result is a place (FR-230 "Results").
-            let mut value_type = read_value_type_ref(package, &returns_ctx, type_ref, true)?;
+            let mut value_type = read_value_type_ref(package, ctx, type_ref, true)?;
             if returns.get("decimal").is_some() {
                 if value_type != ValueTypeRef::Native(NativeValueType::Decimal) {
-                    return Err(returns_ctx.malformed_in(
+                    return Err(ctx.malformed_in(
                         "returns.decimal",
                         "a result-level Decimal policy types only a native Decimal typeRef",
                     ));
@@ -3357,7 +3357,7 @@ pub(super) fn read_operation_member(
                 let decimal = read_decimal_value_type(node, &returns_value_ctx, &returns_at, None)?;
                 value_type = ValueTypeRef::Resolved(Box::new(ValueType::Decimal(decimal)));
             }
-            let multiplicity = returns_ctx.multiplicity_of(returns, "returns.multiplicity")?;
+            let multiplicity = ctx.multiplicity_of(returns, "returns.multiplicity")?;
             Some(OperationResult {
                 value_type,
                 multiplicity,
@@ -3369,8 +3369,8 @@ pub(super) fn read_operation_member(
     // parse so their text is
     // kept verbatim with its source identity.
     let key = declaration_key(package, node);
-    let requires = read_contract_clauses(&ctx, &key, "pre", at, true)?;
-    let ensures = read_contract_clauses(&ctx, &key, "post", at, false)?;
+    let requires = read_contract_clauses(owner, ctx, &key, "pre", true)?;
+    let ensures = read_contract_clauses(owner, ctx, &key, "post", false)?;
     // FR-103: `frame` (model-complete.md's Frames row). An absent frame, or
     // one whose three members are all absent or empty, reads as the empty
     // effect; a frame that declares anything is queued for
@@ -3386,13 +3386,12 @@ pub(super) fn read_operation_member(
         {
             return Err(ctx.malformed_in(&format!("frame.{unnamed}"), "not a frame member"));
         }
-        let modifies = frame_entries(&ctx, frame, &frame_at, "modifies", true)?;
-        let creates = frame_entries(&ctx, frame, &frame_at, "creates", true)?;
-        let deletes = frame_entries(&ctx, frame, &frame_at, "deletes", true)?;
-        let modifies_receiver = frame_entries(&ctx, frame, &frame_at, "modifies_receiver", false)?;
-        let deletes_receiver = frame_deletes_receiver(&ctx, frame)?;
-        let deletes_parameters =
-            frame_entries(&ctx, frame, &frame_at, "deletes_parameters", false)?;
+        let modifies = frame_entries(ctx, frame, &frame_at, "modifies", true)?;
+        let creates = frame_entries(ctx, frame, &frame_at, "creates", true)?;
+        let deletes = frame_entries(ctx, frame, &frame_at, "deletes", true)?;
+        let modifies_receiver = frame_entries(ctx, frame, &frame_at, "modifies_receiver", false)?;
+        let deletes_receiver = frame_deletes_receiver(ctx, frame)?;
+        let deletes_parameters = frame_entries(ctx, frame, &frame_at, "deletes_parameters", false)?;
         // FSpec FR-013: a process operation's receiver is a run, not an
         // object, so it takes no receiver-scoped entry; refused before any
         // entry is read.
@@ -3466,11 +3465,12 @@ pub(super) fn read_operation_member(
 /// An operation's `member` list (`pre` or `post`) as kept contract clauses,
 /// in declared order. `required` is true for `pre`, which the reader has
 /// always required to be an array; an absent `post` is the empty list.
+#[implements("FR-103-AC-13")]
 fn read_contract_clauses(
+    owner: &NodeCtx<'_>,
     ctx: &NodeCtx<'_>,
     operation: &DeclarationKey,
     member: &'static str,
-    at: &str,
     required: bool,
 ) -> Result<Vec<OperationContractClause>, ModelRefusal> {
     if !required && ctx.value.get(member).is_none() {
@@ -3480,13 +3480,58 @@ fn read_contract_clauses(
         .iter()
         .enumerate()
         .map(|(position, entry)| {
-            let entry_ctx = NodeCtx::new(entry, format!("{at}.{member}[{position}]"));
-            let (artifact, span) = node_span(entry);
+            let Some(clause_id) = entry.as_str() else {
+                return Err(
+                    ctx.malformed_in(&format!("{member}[{position}]"), "not a clause id string")
+                );
+            };
+            let clause = owner
+                .value
+                .get("clauses")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|clause| clause.get("clauseId").and_then(Value::as_str) == Some(clause_id))
+                .ok_or_else(|| {
+                    ctx.malformed_in(
+                        &format!("{member}[{position}]"),
+                        format!("clause id {clause_id:?} names no clause of its owning type"),
+                    )
+                })?;
+            let (artifact, span) = node_span(clause);
+            let identity = clause
+                .get("identity")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    ctx.malformed_in(
+                        &format!("{member}[{position}]"),
+                        format!("clause {clause_id:?} has no identity string"),
+                    )
+                })?;
             Ok(OperationContractClause {
                 operation: operation.clone(),
                 position,
-                language: entry_ctx.str_field("language")?.to_owned(),
-                text: entry_ctx.str_field("text")?.to_owned(),
+                clause: declaration_key(&operation.package, identity),
+                language: clause
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ctx.malformed_in(
+                            &format!("{member}[{position}]"),
+                            format!("clause {clause_id:?} has no language string"),
+                        )
+                    })?
+                    .to_owned(),
+                text: clause
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        ctx.malformed_in(
+                            &format!("{member}[{position}]"),
+                            format!("clause {clause_id:?} has no text string"),
+                        )
+                    })?
+                    .to_owned(),
                 artifact,
                 span,
             })
@@ -3571,8 +3616,8 @@ pub(super) fn read_persistence_interface(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
-            operation,
-            &operation_at,
+            ctx,
+            &NodeCtx::new(operation, operation_at),
             OperationReceiver::NoObject,
             OperationNames::Validated,
             pending,
@@ -4141,17 +4186,18 @@ fn read_field_member(
     // lower bound; any other value is `malformed-declaration` per the
     // Presence row, refusing rather than aborting, so a future FCD pin
     // widening this enum degrades to a refusal, not a crash.
-    let presence =
-        match ctx.str_field("presence")? {
-            "required" => Presence::Required,
-            "optional" => Presence::Optional,
-            other => return Err(ctx.malformed_in(
+    let presence = match ctx.str_field("presence")? {
+        "required" => Presence::Required,
+        "optional" => Presence::Optional,
+        other => {
+            return Err(ctx.malformed_in(
                 "presence",
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-            )),
-        };
+            ))
+        }
+    };
     let subsets = ctx.identity_keys(package, "subsets")?;
     let redefines = ctx
         .opt_str_field("redefines")
@@ -4223,8 +4269,8 @@ pub(super) fn read_object_type(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
-            operation,
-            &format!("{operations_at}[{position}]"),
+            &ctx,
+            &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             receiver,
             OperationNames::Validated,
             pending,
@@ -4333,8 +4379,8 @@ pub(super) fn read_record_value_type(
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
             package,
             node,
-            operation,
-            &format!("{operations_at}[{position}]"),
+            &ctx,
+            &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             OperationReceiver::NoObject,
             names,
             pending,
@@ -4872,12 +4918,7 @@ fn read_rational_value_type(
         bounds[index] = value;
     }
 
-    let [
-        numerator_min,
-        numerator_max,
-        denominator_min,
-        denominator_max,
-    ] = bounds;
+    let [numerator_min, numerator_max, denominator_min, denominator_max] = bounds;
     if numerator_min > numerator_max || denominator_min < 1 || denominator_min > denominator_max {
         return Err(unsupported_member(
             ctx.value,
@@ -8086,17 +8127,15 @@ mod tests {
             })
             .collect();
         let cyclic_cache = std::cell::RefCell::new(HashMap::new());
-        assert!(
-            decimal_type_for_identity(
-                package,
-                &types,
-                &cyclic_positions,
-                &cyclic_cache,
-                &identity(0),
-            )
-            .expect("a cycle is a non-Decimal result for the ordinary alias-cycle refusal")
-            .is_none()
-        );
+        assert!(decimal_type_for_identity(
+            package,
+            &types,
+            &cyclic_positions,
+            &cyclic_cache,
+            &identity(0),
+        )
+        .expect("a cycle is a non-Decimal result for the ordinary alias-cycle refusal")
+        .is_none());
     }
 
     #[trace("FSpec-FR-154-AC-39", "FSpec-FR-154-AC-40", "FSpec-FR-154-AC-41")]
@@ -8707,6 +8746,8 @@ mod tests {
             ),
         ];
         for (frame, member) in cases {
+            let owner_value = serde_json::json!({"clauses": []});
+            let owner = NodeCtx::new(&owner_value, "$.types[0]");
             let operation = serde_json::json!({
                 "identity": "ix://test/orders/Order/t",
                 "name": "t",
@@ -8719,8 +8760,8 @@ mod tests {
             let refusal = read_operation_member(
                 "test/orders",
                 "ix://test/orders/Order",
-                &operation,
-                "$.types[0].operations[0]",
+                &owner,
+                &NodeCtx::new(&operation, "$.types[0].operations[0]"),
                 OperationReceiver::Object,
                 OperationNames::Validated,
                 &mut pending,
@@ -11530,11 +11571,9 @@ mod tests {
             assert!(refusals[0].detail.contains(&format!(
                 "/ir/types/0/constraints/{position}/operands/value"
             )));
-            assert!(
-                refusals[0]
-                    .detail
-                    .contains("agent-ix.semantic-ir.INVALID_OPERAND")
-            );
+            assert!(refusals[0]
+                .detail
+                .contains("agent-ix.semantic-ir.INVALID_OPERAND"));
         }
     }
 

@@ -1,24 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact eventuality claims and predicates read from admitted package nodes.
 
+use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
-    BoundDirection, CheckedOccurrenceRole, ProbabilisticActivation, ProbabilisticClaimForm,
-    ProbabilisticExact, ProbabilisticReachTarget, ProbabilisticScheduler,
+    BoundDirection, CheckedNodeId, CheckedOccurrenceRole, ProbabilisticActivation,
+    ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticExact, ProbabilisticMeasure,
+    ProbabilisticReachTarget, ProbabilisticScheduler,
 };
-use filament_exact::{NodeKey, Rational, ValueType};
+use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
 use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::{Bound, PackageProbabilityClaimForm, ProbScheduler, TemporalProfile};
+use fsl_semantics::check::{
+    Bound, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler, TemporalProfile,
+};
 
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure, BareClauseRefusal};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
 use crate::reader_protocol_projection::{BareWalker, UnsupportedView};
-use crate::{BarePackage, BareStatePredicate};
+use crate::{BarePackage, BareStatePredicate, CheckedTimedModel};
+use ix_trace_rs::implements;
 
 impl BarePackage<'_> {
     fn probability_claim_read(
@@ -56,14 +61,15 @@ impl BarePackage<'_> {
         Ok((node, read, row))
     }
 
-    /// Read one exact, untimed `eventually` claim with an origin activation
-    /// and an admitted scheduler. Unsupported probability forms remain typed
+    /// Read one exact `eventually` or `expected elapsed` claim with an origin
+    /// activation and an admitted scheduler. Unsupported probability forms remain typed
     /// pending selections; this never reconstructs a source checked body.
     ///
     /// # Errors
     ///
     /// A selection fault for inconsistent admitted facts, or a pending fact
     /// for a probability form outside this package projection.
+    #[implements("FR-940-AC-39")]
     pub fn probability_claim_form(
         &self,
         claim: &OccurrenceKey,
@@ -76,17 +82,27 @@ impl BarePackage<'_> {
             fact,
             node: node.node_id.clone(),
         };
-        let (predicate, bound) = match &read.form {
+        let (predicate, bound, mean_time, elapsed_quantile) = match &read.form {
             ProbabilisticClaimForm::Reach {
                 target: ProbabilisticReachTarget::Eventually(predicate),
                 bound,
-            } => (predicate, bound),
+            } => (predicate, bound, false, None),
+            ProbabilisticClaimForm::ExpectedElapsed { until, bound } => (until, bound, true, None),
+            ProbabilisticClaimForm::Quantile {
+                level,
+                measure:
+                    ProbabilisticMeasure::Elapsed {
+                        from,
+                        until,
+                        within,
+                    },
+                bound,
+            } => (until, bound, true, Some((level, from, within))),
             ProbabilisticClaimForm::Reach {
                 target: ProbabilisticReachTarget::Always(_) | ProbabilisticReachTarget::Until(..),
                 ..
             }
-            | ProbabilisticClaimForm::ExpectedReward { .. }
-            | ProbabilisticClaimForm::ExpectedElapsed { .. } => {
+            | ProbabilisticClaimForm::ExpectedReward { .. } => {
                 return Err(pending("probabilistic-exact-eventual-form"));
             }
             ProbabilisticClaimForm::Probability { .. }
@@ -96,7 +112,7 @@ impl BarePackage<'_> {
                 return Err(pending("missing-claim-profile"));
             }
         };
-        let (scheduler, fairness) = match &read.scheduler {
+        let (scheduler, fairness, fairness_declaring) = match &read.scheduler {
             ProbabilisticScheduler::Workload(workload) => {
                 let workload = self.node_key(workload).ok_or_else(malformed)?;
                 let workload = self
@@ -105,10 +121,10 @@ impl BarePackage<'_> {
                     .and_then(text)
                     .ok_or_else(malformed)?
                     .to_owned();
-                (ProbScheduler::Workload(workload), Vec::new())
+                (ProbScheduler::Workload(workload), Vec::new(), Vec::new())
             }
             ProbabilisticScheduler::Every(members) => {
-                let constraints = members
+                let admitted = members
                     .iter()
                     .map(|member| {
                         let declaring = self
@@ -130,19 +146,29 @@ impl BarePackage<'_> {
                                 FairnessGranularity::Each
                             }
                         };
-                        Ok(FairnessConstraint::new(
-                            kind,
-                            FairnessOperation::new(declaring, member.operation.to_string()),
-                            granularity,
+                        let key = declaring.original();
+                        let declaration = Some(DeclarationKey {
+                            package: key.package().to_owned(),
+                            node: key.node().to_owned(),
+                        });
+                        Ok((
+                            FairnessConstraint::new(
+                                kind,
+                                FairnessOperation::new(declaring, member.operation.to_string()),
+                                granularity,
+                            ),
+                            declaration,
                         ))
                     })
                     .collect::<Result<Vec<_>, BareSelectionFailure>>()?;
-                (ProbScheduler::Every, constraints)
+                let (constraints, declaring): (Vec<_>, Vec<_>) = admitted.into_iter().unzip();
+                (ProbScheduler::Every, constraints, declaring)
             }
         };
         if !matches!(read.activation, ProbabilisticActivation::Origin)
-            || !read.rewards.is_empty()
-            || !read.delays.is_empty()
+            || (elapsed_quantile.is_some() && (!read.rewards.is_empty() || !read.delays.is_empty()))
+            || (!mean_time && !read.rewards.is_empty())
+            || (!mean_time && !read.delays.is_empty())
             || read.confidence.is_some()
         {
             return Err(pending("probabilistic-exact-eventual-form"));
@@ -182,18 +208,25 @@ impl BarePackage<'_> {
                 Ok::<_, BareSelectionFailure>((name, object))
             })
             .transpose()?;
-        let rational = match &bound.value {
-            ProbabilisticExact::Integer(value) => {
-                Rational::from_integer(value.to_string().parse().map_err(|_| malformed())?)
-            }
-            ProbabilisticExact::Rational(value) => Rational::new(
-                value.numerator.parse().map_err(|_| malformed())?,
-                value.denominator.parse().map_err(|_| malformed())?,
-            )
-            .map_err(|_| malformed())?,
-            ProbabilisticExact::Quantity { .. } => {
-                return Err(pending("probabilistic-exact-eventual-form"));
-            }
+        let (rational, time_unit) = if mean_time {
+            self.elapsed_bound(&read.subject, bound)
+                .map(|(rational, unit)| (rational, Some(unit)))
+                .ok_or_else(|| pending("probabilistic-exact-eventual-form"))?
+        } else {
+            let rational = match &bound.value {
+                ProbabilisticExact::Integer(value) => {
+                    Rational::from_integer(value.to_string().parse().map_err(|_| malformed())?)
+                }
+                ProbabilisticExact::Rational(value) => Rational::new(
+                    value.numerator.parse().map_err(|_| malformed())?,
+                    value.denominator.parse().map_err(|_| malformed())?,
+                )
+                .map_err(|_| malformed())?,
+                ProbabilisticExact::Quantity { .. } => {
+                    return Err(pending("probabilistic-exact-eventual-form"));
+                }
+            };
+            (rational, None)
         };
         let bound = match bound.direction {
             BoundDirection::AtLeast => Bound::AtLeast(rational),
@@ -203,6 +236,53 @@ impl BarePackage<'_> {
         let declaration_index = self.probability_declaration_index(claim)?;
         let projected =
             self.project_probability_predicate_at(claim, &predicate, declaration_index)?;
+        let form = if let Some((level, from, within)) = elapsed_quantile {
+            let q = Rational::new(
+                level.numerator.parse().map_err(|_| malformed())?,
+                level.denominator.parse().map_err(|_| malformed())?,
+            )
+            .map_err(|_| malformed())?;
+            let within = self
+                .elapsed_bound(
+                    &read.subject,
+                    &ProbabilisticBound {
+                        direction: BoundDirection::AtMost,
+                        value: within.clone(),
+                    },
+                )
+                .filter(|(_, unit)| time_unit.as_ref() == Some(unit))
+                .map(|(value, _)| value)
+                .ok_or_else(|| pending("probabilistic-exact-eventual-form"))?;
+            let from = self.node_key(from).ok_or_else(malformed)?;
+            let projected_from =
+                self.project_probability_predicate_at(claim, &from, declaration_index)?;
+            PackageProbabilityClaimBody::ElapsedQuantile {
+                q,
+                from,
+                from_slots: projected_from.projection().frame_slots(),
+                until: predicate,
+                until_slots: projected.projection().frame_slots(),
+                span: fsl_foundation::Span {
+                    start: usize::try_from(row.declaration_region.start)
+                        .map_err(|_| malformed())?,
+                    end: usize::try_from(row.declaration_region.end).map_err(|_| malformed())?,
+                },
+                within,
+                threshold: Box::new(bound),
+            }
+        } else if mean_time {
+            PackageProbabilityClaimBody::MeanTime {
+                until: predicate,
+                slots: projected.projection().frame_slots(),
+                bound,
+            }
+        } else {
+            PackageProbabilityClaimBody::Eventually {
+                predicate,
+                slots: projected.projection().frame_slots(),
+                bound,
+            }
+        };
         Ok(PackageProbabilityClaimForm {
             occurrence: claim.clone(),
             name: row.name.to_string(),
@@ -217,17 +297,59 @@ impl BarePackage<'_> {
             profile,
             scheduler,
             fairness,
+            fairness_declaring,
             over,
             over_node: read
                 .over
                 .as_ref()
                 .map(|over| self.node_key(over).ok_or_else(malformed))
                 .transpose()?,
-            predicate,
-            slots: projected.projection().frame_slots(),
-            bound,
+            time_unit,
+            form,
             declaration_index,
         })
+    }
+
+    /// Convert an admitted quantity threshold to the timed subject's unit.
+    /// The subject root and both units come from the checked package graph;
+    /// the scale comes from the same admitted unit table as time admission.
+    #[implements("FR-940-AC-39")]
+    fn elapsed_bound(
+        &self,
+        subject: &CheckedNodeId,
+        bound: &ProbabilisticBound,
+    ) -> Option<(Rational, NodeKey)> {
+        let ProbabilisticExact::Quantity { unit, magnitude } = &bound.value else {
+            return None;
+        };
+        let roots = CheckedTimedModel::from_admitted(self.package()).ok()?;
+        let mut matching_roots = roots
+            .iter()
+            .filter(|root| root.model.package == subject.package);
+        let root = matching_roots.next()?;
+        if matching_roots.next().is_some() {
+            return None;
+        }
+        let time_unit = self.node_key(&root.source.unit)?;
+        let unit_name = |id: &CheckedNodeId| {
+            let key = self.node_key(id)?;
+            let node = self.node_by_key(&key).ok()??;
+            node.declaration
+                .as_ref()?
+                .qualified_name
+                .last()
+                .map(|name| name.to_string())
+        };
+        let quantity_unit = unit_name(unit)?;
+        let model_unit = unit_name(&root.source.unit)?;
+        let quantity_scale = self.time_unit_scale(&quantity_unit)?;
+        let model_scale = self.time_unit_scale(&model_unit)?;
+        let magnitude = Rational::new(
+            magnitude.numerator.parse::<Integer>().ok()?,
+            magnitude.denominator.parse::<Integer>().ok()?,
+        )
+        .ok()?;
+        Some((magnitude.mul(&quantity_scale.div(&model_scale)?), time_unit))
     }
 
     #[ix_trace_rs::string_edge]
@@ -270,12 +392,13 @@ impl BarePackage<'_> {
             .count())
     }
 
-    /// Project the target of a supported exact eventuality from the
-    /// authenticated claim node, preserving its original predicate site.
+    /// Project the target predicate of a supported exact package claim from
+    /// its authenticated claim node, preserving its original predicate site.
     ///
     /// # Errors
     ///
     /// A missing or unsupported claim, or a refused expression projection.
+    #[implements("FR-940-AC-39")]
     pub fn project_probability_predicate(
         &self,
         claim: &OccurrenceKey,
@@ -284,17 +407,28 @@ impl BarePackage<'_> {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
         let (_, read, _) = self.probability_claim_read(claim)?;
-        let ProbabilisticClaimForm::Reach {
-            target: ProbabilisticReachTarget::Eventually(predicate),
-            ..
-        } = &read.form
-        else {
-            return Err(malformed());
+        let predicate = match &read.form {
+            ProbabilisticClaimForm::Reach {
+                target: ProbabilisticReachTarget::Eventually(predicate),
+                ..
+            } => predicate,
+            ProbabilisticClaimForm::ExpectedElapsed { until, .. } => until,
+            _ => return Err(malformed()),
         };
         let predicate = self.node_key(predicate).ok_or_else(malformed)?;
+        self.project_probability_predicate_node(claim, &predicate)
+    }
+
+    /// Project one predicate node of a supported exact package claim.
+    #[implements("FR-940-AC-39")]
+    pub fn project_probability_predicate_node(
+        &self,
+        claim: &OccurrenceKey,
+        predicate: &NodeKey,
+    ) -> Result<BareStatePredicate, BareSelectionFailure> {
         self.project_probability_predicate_at(
             claim,
-            &predicate,
+            predicate,
             self.probability_declaration_index(claim)?,
         )
     }

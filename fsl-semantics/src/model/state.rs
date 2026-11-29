@@ -13,6 +13,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
+use ix_trace_rs::implements;
+
 use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
     NativeJoinLocusSource,
@@ -21,7 +23,6 @@ use filament_contract_model::{
 use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::RelationshipExtent;
-use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackageRecord, FieldMemberRecord, ValueTypeRef};
@@ -34,6 +35,7 @@ use crate::model::observation::{
     Observation, ObservationLimits, PathStep, SelectedAnchor,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::node::EndSide;
 
 /// One complete, closed population state: for each population, its objects
 /// by declared key.
@@ -813,6 +815,30 @@ impl StateModel {
         )
     }
 
+    /// The checked object type denoted by one selected dense timed model.
+    #[implements("FR-940-AC-39")]
+    pub fn direct_dense_model_context(
+        &self,
+        node: &filament_exact::NodeKey,
+    ) -> Option<filament_exact::EffectiveId> {
+        let mut matches = self
+            .views
+            .iter()
+            .filter(|view| !view.is_source())
+            .filter_map(|view| {
+                let model = crate::check::lowering::AdmittedModel::from_view(&view.view);
+                (model.object_type_model_node_keys().as_slice() == [node.clone()]).then_some(model)
+            });
+        let model = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        let mut object_types = model.object_types();
+        let (declaration, context) = object_types.next()?;
+        (object_types.next().is_none() && model.model_node_key(declaration).as_ref() == Some(node))
+            .then_some(context)
+    }
+
     /// Move the genuine owners into one shared invocation container, reserving
     /// its fixed control block before allocation on the caller's native ledger.
     /// The existing vector, payloads, maps and original meters are moved intact.
@@ -1060,6 +1086,23 @@ impl StateModel {
             .map(|view| crate::check::lowering::AdmittedModel::from_view(&view.view))
             .collect();
         crate::check::state_clause::population_of(&models, object, &self.types)
+    }
+
+    /// The canonical wire key of an admitted population domain.
+    #[implements("FR-940-AC-54")]
+    pub fn population_domain_key(
+        &self,
+        population: &crate::check::PopulationDomain,
+    ) -> Option<fsl_foundation::bound::DomainKey> {
+        let member = self.type_key(population.object())?;
+        let member_type = self.views.iter().find_map(|view| {
+            crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
+        })?;
+        let ordinal = u32::try_from(population.ordinal).ok()?;
+        Some(fsl_foundation::bound::DomainKey::Population {
+            member_type,
+            ordinal,
+        })
     }
 
     /// FR-940: the population domains of the selected domain packages whose
@@ -1375,6 +1418,47 @@ impl StateModel {
         self.views
             .iter()
             .find_map(|view| view.view.type_identities().get(key).cloned())
+    }
+
+    /// The admitted object type identities of one selected domain package.
+    #[implements("FR-940-AC-54")]
+    pub fn object_type_identities_for_package(&self, package: &str) -> Option<Vec<EffectiveId>> {
+        let view = self
+            .views
+            .iter()
+            .find(|view| view.view.domain_package().model_selection.identity == package)?;
+        let mut identities = BTreeSet::new();
+        for record in &view.view.domain_package().records {
+            if let DomainPackageRecord::ObjectType(object_type) = record {
+                identities.insert(self.type_identity(&object_type.key)?);
+            }
+        }
+        Some(identities.into_iter().collect())
+    }
+
+    /// The object type at `side` of an admitted model relationship.
+    #[implements("FR-940-AC-54")]
+    pub fn relationship_end_object(
+        &self,
+        relationship: &DeclarationKey,
+        side: EndSide,
+    ) -> Option<EffectiveId> {
+        self.views.iter().find_map(|view| {
+            let record = view
+                .view
+                .domain_package()
+                .records
+                .iter()
+                .find(|record| record.key() == relationship)?;
+            let DomainPackageRecord::Relationship(record) = record else {
+                return None;
+            };
+            let end = match side {
+                EndSide::Source => &record.source,
+                EndSide::Target => &record.target,
+            };
+            self.type_identity(&end.type_identity)
+        })
     }
 
     /// Borrow an admitted type identity, charging each model-index visit and

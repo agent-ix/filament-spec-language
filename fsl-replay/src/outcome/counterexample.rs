@@ -1093,14 +1093,108 @@ pub(super) fn witness_omission(
     super::WitnessOmission::ScheduledIdentityNotSpellable
 }
 
+/// One sampled witness step (FSpec FR-410 "Sampled witness"): its transition
+/// and post-state, its scheduled identity, its random values, its delay over
+/// a timed subject, every draw it consumed in consumption order and its
+/// rewards. A stutter step is the `stutter` arm with no draw and no reward.
+/// `None` where a member has no spelling: a step with random arguments,
+/// whose scheduled identity the record does not separate from them.
+fn sampled_step_wire(
+    step: &fsl_eval::simulation::SampledStep,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    variants: &[fsl_semantics::check::VariantTypeDeclaration],
+    enums: &[fsl_semantics::check::EnumBinding],
+) -> Option<Json> {
+    use fsl_eval::simulation::model::{typed_value_json, TransitionId};
+    use fsl_eval::simulation::DrawValue;
+    let post_state = state(&step.post_state).ok()?;
+    let TransitionId::Operation(transition) = &step.transition else {
+        return Some(json!({
+            "transition": {"type": "stutter"},
+            "post_state": post_state,
+            "scheduled": {"type": "stutter"},
+            "random": [],
+            "draws": [],
+            "rewards": [],
+        }));
+    };
+    if !step.random.is_empty() {
+        return None;
+    }
+    let identity = model_transition(transition).ok()?;
+    let mut draws = Vec::with_capacity(step.draws.len());
+    for draw in &step.draws {
+        draws.push(match &draw.value {
+            DrawValue::Delay { identity, delay } => json!({
+                "choice": draw.choice,
+                "delay": {
+                    "identity": model_transition(identity).ok()?,
+                    "delay": rational(delay),
+                },
+            }),
+            DrawValue::Item { selected } => json!({"choice": draw.choice?, "item": selected}),
+        });
+    }
+    let mut rewards = Vec::with_capacity(step.rewards.len());
+    for (name, value) in &step.rewards {
+        rewards.push(json!({
+            "name": name.as_str(),
+            "value": typed_value_json(value, types, variants, enums)?,
+        }));
+    }
+    let mut written = json!({
+        "transition": identity,
+        "post_state": post_state,
+        "scheduled": identity,
+        "random": [],
+        "draws": draws,
+        "rewards": rewards,
+    });
+    if let Some(delay) = &step.delay {
+        written["delay"] = rational(delay);
+    }
+    Some(written)
+}
+
+/// A timed run's `end` (FSpec FR-410 "Sampled witness"): the crossing step,
+/// a time-lock with its state and stamp, a dense idle tail or a window read
+/// in full.
+fn sampled_end_wire(
+    end: &fsl_eval::simulation::SampleEnd,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    variants: &[fsl_semantics::check::VariantTypeDeclaration],
+    enums: &[fsl_semantics::check::EnumBinding],
+) -> Option<Json> {
+    use fsl_eval::simulation::SampleEnd;
+    Some(match end {
+        SampleEnd::Crossing(step) => json!({
+            "type": "crossing",
+            "step": sampled_step_wire(step, types, variants, enums)?,
+        }),
+        SampleEnd::DenseIdleTail => json!({"type": "idle-tail"}),
+        SampleEnd::Complete => json!({"type": "complete"}),
+        SampleEnd::TimeLock { state: key, stamp } => json!({
+            "type": "time-lock",
+            "state": state(key).ok()?,
+            "stamp": rational(stamp),
+        }),
+    })
+}
+
 /// One sampled witness (FSpec FR-410 "Sampled witness"), its drawn values
-/// spelled with the package's declarations. The schema requires each step's
-/// `scheduled` as a `TypedValue` that cannot hold the scheduled identity, so
-/// no witness is spelled yet: the first member with no spelling is the error.
+/// spelled with the package's declarations: each step's draws in
+/// consumption order and its rewards, and over a timed subject the run's
+/// `end`. A timed long-run walk's witness ends `complete`: it draws no step
+/// from its last position and has no window. The verdict's `witnesses` do
+/// not yet carry this spelling (see [`super::omitted_witnesses`]).
 ///
 /// # Errors
 ///
-/// [`super::WitnessOmission`] naming why the witness is left out.
+/// [`super::WitnessOmission`] naming why the witness has no spelling: a
+/// censored measure, whose horizon the witness does not keep, or a step
+/// with random arguments, whose scheduled identity is not separated from
+/// them.
+#[implements("FSpec-FR-410-AC-14")]
 pub fn sampled_witness_wire(
     witness: &crate::statistical::SampledWitness,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -1108,48 +1202,39 @@ pub fn sampled_witness_wire(
     enums: &[fsl_semantics::check::EnumBinding],
 ) -> Result<Json, super::WitnessOmission> {
     use crate::statistical::{MeasureValue, WitnessValue};
-    use fsl_eval::simulation::model::TransitionId;
-    let omitted = |_| witness_omission(witness);
-    let _value = match &witness.value {
+    let unscheduled = super::WitnessOmission::ScheduledIdentityNotSpellable;
+    let value = match &witness.value {
         WitnessValue::Event(holds) => json!({"type": "event", "value": holds}),
         WitnessValue::Fraction(fraction) | WitnessValue::Measure(MeasureValue::Value(fraction)) => {
             json!({"type": "measure", "value": {"value": rational(fraction)}})
         }
-        WitnessValue::Measure(MeasureValue::Censored) => return Err(witness_omission(witness)),
+        WitnessValue::Measure(MeasureValue::Censored) => {
+            return Err(super::WitnessOmission::CensoredMeasure);
+        }
         WitnessValue::Undefined(evaluation) => {
             sampled_undefined_wire(&crate::statistical::SampledUndefined {
                 test: witness.test,
                 trace: witness.trace,
                 evaluation: evaluation.clone(),
             })
-            .map_err(omitted)?
+            .map_err(|_| witness_omission(witness))?
         }
     };
     let mut steps = Vec::with_capacity(witness.steps.len());
     for step in &witness.steps {
-        let TransitionId::Operation(transition) = &step.transition else {
-            return Err(witness_omission(witness));
-        };
-        let mut random = Vec::with_capacity(step.random.len());
-        for drawn in &step.random {
-            random.push(
-                fsl_eval::simulation::model::typed_value_json(drawn, types, variants, enums)
-                    .ok_or_else(|| witness_omission(witness))?,
-            );
-        }
-        let mut written = json!({
-            "transition": model_transition(transition).map_err(omitted)?,
-            "post_state": state(&step.post_state).map_err(omitted)?,
-            "random": random,
-        });
-        if let Some(delay) = &step.delay {
-            written["delay"] = rational(delay);
-        }
-        steps.push(written);
+        steps.push(sampled_step_wire(step, types, variants, enums).ok_or(unscheduled)?);
     }
-    // `scheduled` has no spelling, so no step is complete.
-    let _ = steps;
-    Err(super::WitnessOmission::ScheduledIdentityNotSpellable)
+    let mut written = json!({
+        "test": witness.test,
+        "trace_index": witness.trace.to_string(),
+        "steps": steps,
+        "probability": rational(&witness.path_probability),
+        "value": value,
+    });
+    if let Some(end) = &witness.end {
+        written["end"] = sampled_end_wire(end, types, variants, enums).ok_or(unscheduled)?;
+    }
+    Ok(written)
 }
 
 fn race(race: &Race) -> Result<Json, CounterexampleWireError> {
@@ -1778,11 +1863,44 @@ fn zero_rational() -> Rational {
 ///
 /// [`CounterexampleWireError::Unspelled`] when the receiver or an argument
 /// text cannot be read as JSON.
+#[implements("FR-120-AC-40")]
 pub fn task_source_transition_wire(
     identity: &ModelTransition,
 ) -> Result<Json, CounterexampleWireError> {
-    serde_json::to_value(TransitionIdentity::borrowed(identity))
-        .map_err(|_| CounterexampleWireError::Unspelled("source transition"))
+    let mut written = serde_json::to_value(TransitionIdentity::borrowed(identity))
+        .map_err(|_| CounterexampleWireError::Unspelled("source transition"))?;
+    reference_identity_bytes_to_hex(&mut written);
+    Ok(written)
+}
+
+/// Write every reference's object-identity bytes as FR-181's lowercase hex.
+#[implements("FR-120-AC-40")]
+fn reference_identity_bytes_to_hex(value: &mut Json) {
+    match value {
+        Json::Object(object) => {
+            let is_reference = object.get("type").and_then(Json::as_str) == Some("reference");
+            if is_reference {
+                if let Some(Json::String(identity)) = object.get_mut("identity") {
+                    let mut hex = String::with_capacity(identity.len().saturating_mul(2));
+                    for byte in identity.as_bytes() {
+                        const HEX: &[u8; 16] = b"0123456789abcdef";
+                        hex.push(char::from(HEX[usize::from(byte >> 4)]));
+                        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
+                    }
+                    *identity = hex;
+                }
+            }
+            for member in object.values_mut() {
+                reference_identity_bytes_to_hex(member);
+            }
+        }
+        Json::Array(elements) => {
+            for element in elements {
+                reference_identity_bytes_to_hex(element);
+            }
+        }
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
+    }
 }
 
 /// FSpec FR-181's finite task-transition identity spelling.
@@ -2316,12 +2434,60 @@ pub fn graph_evidence_wire(
     sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
-    use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
     let key = match over {
         Some(found) => reference(found)?,
         None => Json::Null,
     };
     let instance = json!({"type": "instance", "parameter": parameter, "key": key});
+    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+}
+
+/// FSpec FR-393's spelling of HP-5 evidence, whose `instance` names every
+/// object parameter in declaration order. With two or more parameters the
+/// member is FR-400's list of `{parameter, key}` bindings.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError`] for a state, transition or object reference
+/// with no spelling.
+#[implements("FSpec-FR-393-AC-6", "FR-181-AC-12")]
+pub fn graph_evidence_wire_for_parameters(
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    form: crate::model_check::state_graph::StateGraphPropertyForm,
+    parameters: &[(&str, &ObjectReference)],
+    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
+    claim: Option<&OccurrenceKey>,
+) -> Result<Json, CounterexampleWireError> {
+    let instance = match parameters {
+        [] => json!({"type": "instance", "parameter": null, "key": null}),
+        [(parameter, reference_value)] => json!({
+            "type": "instance",
+            "parameter": parameter,
+            "key": reference(reference_value)?,
+        }),
+        bindings => Json::Array(
+            bindings
+                .iter()
+                .map(|(parameter, reference_value)| {
+                    Ok(json!({
+                        "parameter": parameter,
+                        "key": reference(reference_value)?,
+                    }))
+                })
+                .collect::<Result<Vec<_>, CounterexampleWireError>>()?,
+        ),
+    };
+    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+}
+
+fn graph_evidence_wire_with_instance(
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    form: crate::model_check::state_graph::StateGraphPropertyForm,
+    instance: Json,
+    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
+    claim: Option<&OccurrenceKey>,
+) -> Result<Json, CounterexampleWireError> {
+    use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
     let mut written = json!({"type": "graph-evidence", "instance": instance});
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
@@ -3624,5 +3790,151 @@ mod tests {
                 Err(CounterexampleWireError::Unspelled("assignment arity"))
             );
         }
+    }
+
+    /// FSpec FR-410-AC-14 (TC-431 BP-77): the spelled sampled witness is
+    /// admitted by the published `SampledWitness` schema: a timed step with
+    /// both racers' delay draws (the loser's included), one with a `null`
+    /// choice, a reward and each run end, and an untimed step whose draw is
+    /// an item with no `end`; a trailing stutter step has no draw and no
+    /// reward.
+    #[trace("FSpec-FR-410-AC-14")]
+    #[test]
+    fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
+        use crate::statistical::{SampledWitness, WitnessValue};
+        use filament_exact::{Identifier, Value};
+        use fsl_eval::simulation::model::TransitionId;
+        use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledStep};
+
+        let published = |path: &str| -> Json {
+            let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
+            serde_json::from_slice(bytes).expect("the schema is JSON")
+        };
+        let schema = published("proposals/backend-provider-v1/schema.json");
+        let definition = json!({
+            "$schema": schema["$schema"],
+            "$defs": schema["$defs"],
+            "$ref": "#/$defs/SampledWitness",
+        });
+        let compiled = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .with_document(
+                "urn:filament:checked-package:v2".to_owned(),
+                published("proposals/checked-package-v2/schema.json"),
+            )
+            .compile(&definition)
+            .expect("the schema compiles");
+        let types =
+            filament_semantic_value::declaration::TypeEnvironment::new(Vec::new(), Vec::new())
+                .expect("the empty environment is valid");
+        let identity = |name: &str| {
+            ModelTransition::new(
+                format!(r#""{name}""#),
+                None,
+                Vec::new(),
+                quire_canonical::Limits::new(u64::MAX),
+            )
+            .expect("a canonical transition")
+        };
+        let (reply, timeout) = (identity("reply"), identity("timeout"));
+        let delay = |identity: &ModelTransition, choice: Option<u32>, delay: Rational| Draw {
+            choice,
+            value: DrawValue::Delay {
+                identity: identity.clone(),
+                delay,
+            },
+        };
+        let raced = SampledStep {
+            transition: TransitionId::Operation(reply.clone()),
+            delay: Some(rational(1, 1)),
+            post_state: key(1),
+            draws: vec![
+                delay(&reply, Some(0), rational(1, 1)),
+                delay(&timeout, Some(1), rational(5, 2)),
+            ],
+            random: Vec::new(),
+            probability: rational(1, 2),
+            rewards: Vec::new(),
+        };
+        let stutter = SampledStep {
+            transition: TransitionId::Stutter,
+            delay: None,
+            post_state: key(1),
+            draws: Vec::new(),
+            random: Vec::new(),
+            probability: rational(1, 1),
+            rewards: vec![(
+                Identifier::new("cost".to_owned()).expect("a reward name"),
+                Value::Integer(Integer::from(0_i64)),
+            )],
+        };
+        let mut rewarded = raced.clone();
+        rewarded.draws[1].choice = None;
+        rewarded.rewards = vec![(
+            Identifier::new("cost".to_owned()).expect("a reward name"),
+            Value::Integer(Integer::from(1_i64)),
+        )];
+        let witness = |steps: Vec<SampledStep>, end: Option<SampleEnd>| SampledWitness {
+            test: 0,
+            trace: 3,
+            steps,
+            end,
+            path_probability: rational(1, 2),
+            value: WitnessValue::Event(false),
+        };
+        let ends = [
+            SampleEnd::TimeLock {
+                state: key(2),
+                stamp: rational(7, 2),
+            },
+            SampleEnd::Crossing(Box::new(raced.clone())),
+            SampleEnd::DenseIdleTail,
+            SampleEnd::Complete,
+        ];
+        let mut item = raced.clone();
+        item.delay = None;
+        item.draws = vec![Draw {
+            choice: Some(0),
+            value: DrawValue::Item { selected: 1 },
+        }];
+        let mut witnesses: Vec<SampledWitness> = ends
+            .into_iter()
+            .map(|end| witness(vec![raced.clone(), stutter.clone()], Some(end)))
+            .collect();
+        witnesses.push(witness(vec![rewarded], Some(SampleEnd::Complete)));
+        witnesses.push(witness(vec![item], None));
+        for witness in &witnesses {
+            let written = sampled_witness_wire(witness, &types, &[], &[])
+                .expect("the witness has a spelling");
+            let errors: Vec<String> = match compiled.validate(&written) {
+                Ok(()) => Vec::new(),
+                Err(errors) => errors.map(|error| error.to_string()).collect(),
+            };
+            assert!(
+                errors.is_empty(),
+                "the witness violates the schema: {errors:?}\n{written}"
+            );
+        }
+        let first = sampled_witness_wire(&witnesses[0], &types, &[], &[]).expect("spelled");
+        assert_eq!(
+            first["steps"][0]["draws"],
+            json!([
+                {"choice": 0, "delay": {"identity": model_transition(&reply).expect("spelled"),
+                    "delay": {"numerator": "1", "denominator": "1"}}},
+                {"choice": 1, "delay": {"identity": model_transition(&timeout).expect("spelled"),
+                    "delay": {"numerator": "5", "denominator": "2"}}},
+            ])
+        );
+        assert_eq!(first["steps"][1]["rewards"], json!([]));
+        assert_eq!(
+            first["end"],
+            json!({"type": "time-lock", "state": state(&key(2)).expect("spelled"),
+                "stamp": {"numerator": "7", "denominator": "2"}})
+        );
+        assert_eq!(witnesses[5].end, None);
+        assert!(sampled_witness_wire(&witnesses[5], &types, &[], &[])
+            .expect("spelled")
+            .get("end")
+            .is_none());
     }
 }
