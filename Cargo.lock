@@ -974,7 +974,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-specification?rev=ff70f0ebfcde6f38731ec0bbda8b2c0f94c530bb#ff70f0ebfcde6f38731ec0bbda8b2c0f94c530bb"
+source = "git+https://github.com/agent-ix/filament-specification?rev=e60ac3c29249fdbbf9aa6ff85350e400bf97d178#e60ac3c29249fdbbf9aa6ff85350e400bf97d178"
 
 [[package]]
 name = "filament-verification-contracts"
@@ -2388,6 +2388,16 @@ checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
 dependencies = [
  "ar_archive_writer",
  "cc",
+]
+
+[[package]]
+name = "qsl3300-drop-profile"
+version = "0.0.0"
+dependencies = [
+ "filament-exact",
+ "fsl-foundation",
+ "fsl-semantics",
+ "ix-trace-rs",
 ]
 
 [[package]]
