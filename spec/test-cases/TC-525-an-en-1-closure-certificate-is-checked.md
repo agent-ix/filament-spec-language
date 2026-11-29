@@ -161,7 +161,7 @@ Tag the tests `#[trace("TC-525", "FR-338-AC-n")]`.
   yields equal keys. Qualified formula member keys use the distinct
   property-automaton context `P`, are complete UTF-8 keys embedded as JSON
   strings, and sort by their octets; the outer key uses item context `C`.
-  the empty member set and settled-true decision have their specified bodies.
+  The empty member set and settled-true decision have their specified bodies.
   Reversing member insertion order yields equal full keys and changing a
   member changes them. Different counters, paths, past memory and acceptance
   membership yield different full keys. No local graph or monitor index is
