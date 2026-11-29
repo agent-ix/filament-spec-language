@@ -288,6 +288,23 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
+    /// The route a `timed-product/v1` certificate for `claim` must name over
+    /// this subject, as the checker establishes it from the checked model
+    /// alone (ADR-038 RL-7).
+    ///
+    /// # Errors
+    /// As [`super::document::timed_certificate_route`].
+    #[implements("FR-921-AC-5")]
+    #[cfg(feature = "test-support")]
+    pub fn timed_certificate_route(
+        &self,
+        claim: &CheckedProbabilisticClaim,
+        limits: ProbabilityDocumentLimits,
+        cancel: &Cancel,
+    ) -> Result<super::document::TimedProbabilityRoute, ProbabilityDocumentError> {
+        super::document::timed_certificate_route(&self.system, claim, limits, cancel)
+    }
+
     /// The bounded-fair check, observed by `probe`.
     ///
     /// # Errors

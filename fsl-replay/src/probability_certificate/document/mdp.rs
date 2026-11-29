@@ -180,7 +180,9 @@ pub enum CyclicMdpProbabilityPhase {
     ZeroSupport,
     /// Checking every-action or tight-action progress.
     Progress,
-    /// Deriving an unchecked producer progress witness.
+    /// Deriving an unchecked producer progress witness (the unit tests'
+    /// rank derivation only).
+    #[cfg(test)]
     Ranks,
     /// Classification graph of an until or always claim: decided states absorb.
     Classification,
@@ -330,6 +332,7 @@ impl<'a, 'control> Context<'a, 'control> {
                     CyclicMdpProbabilityPhase::OriginalAdmission => R::Original,
                     CyclicMdpProbabilityPhase::StoppedGraph => R::Stopped,
                     CyclicMdpProbabilityPhase::Progress => R::Progress,
+                    #[cfg(test)]
                     CyclicMdpProbabilityPhase::Ranks => R::Ranks,
                     _ => R::Arithmetic,
                 })?;

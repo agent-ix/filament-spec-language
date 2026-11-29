@@ -111,10 +111,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
 ];
 pub mod planner;
-// The module path reaches checker functions, such as
-// `timed_certificate_route`, that are not check entries, for tests only.
-#[doc(hidden)]
-pub mod probability_certificate;
+mod probability_certificate;
 mod product_action;
 mod proof_result;
 pub mod protocol_analysis;

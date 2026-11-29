@@ -16,6 +16,7 @@ use serde_json::{json, Value as JsonValue};
 
 mod admission;
 mod elapsed;
+#[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
 #[implements("FR-203-AC-30", "FR-204-AC-21")]
