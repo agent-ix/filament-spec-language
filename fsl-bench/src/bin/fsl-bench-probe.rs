@@ -15,6 +15,7 @@
 //! fsl-bench-probe mc <axis> <sizes...>      # one model-check, reach, key or sample run
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <1|10|100> # isolated timed-package probe
+//! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -30,6 +31,7 @@ use fsl_bench::model::{self, ModelShape};
 use fsl_bench::package;
 use fsl_bench::parse::{self, ParseOutcome, ParseSession};
 use fsl_bench::rss::peak_rss_kib;
+use fsl_bench::timed_idle;
 use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
@@ -42,7 +44,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | model <types> <depth> <members> | mc <axis> <sizes...> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <1|10|100>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | mc <axis> <sizes...> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <1|10|100>"
     );
     ExitCode::from(2)
 }
@@ -181,6 +183,48 @@ fn probe_eval(functions: usize) -> ExitCode {
         completed_with_five(&evaluation),
         rss()
     );
+    ExitCode::SUCCESS
+}
+
+fn probe_timed_idle_tail(pieces: usize, parser: &fsl_cst::ParserContext) -> ExitCode {
+    let Some(formula) = timed_idle::invariant_flat_formula(pieces) else {
+        eprintln!("pieces must be even and at least 4");
+        return ExitCode::from(2);
+    };
+    let world = match timed_idle::flat_dense_tail_world(&formula, parser) {
+        Ok(world) => world,
+        Err(error) => {
+            eprintln!("timed idle-tail model refused: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let start = Instant::now();
+    let outcome = timed_idle::run_flat_dense_tail(&world);
+    let elapsed = start.elapsed();
+    match outcome {
+        Ok(fsl_replay::statistical::StatisticalOutcome::Completed(verdict)) => println!(
+            "timed_idle_tail pieces={pieces} samples={} decision={:?} wall_us={:.1} peak_rss_kib={}",
+            verdict.basis.samples,
+            verdict.decision,
+            elapsed.as_secs_f64() * 1e6,
+            rss()
+        ),
+        Ok(fsl_replay::statistical::StatisticalOutcome::Stopped { stop, partial, .. }) => println!(
+            "timed_idle_tail pieces={pieces} samples={} stopped={stop:?} wall_us={:.1} peak_rss_kib={}",
+            partial.samples,
+            elapsed.as_secs_f64() * 1e6,
+            rss()
+        ),
+        Ok(fsl_replay::statistical::StatisticalOutcome::Unsupported { cause, .. }) => println!(
+            "timed_idle_tail pieces={pieces} unsupported={cause:?} wall_us={:.1} peak_rss_kib={}",
+            elapsed.as_secs_f64() * 1e6,
+            rss()
+        ),
+        Err(error) => {
+            eprintln!("timed idle-tail request failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
     ExitCode::SUCCESS
 }
 
@@ -655,6 +699,10 @@ fn main() -> ExitCode {
         },
         Some("eval") => match size(arguments.get(1)) {
             Some(functions) => probe_eval(functions),
+            None => usage(),
+        },
+        Some("timed-idle-tail") => match size(arguments.get(1)) {
+            Some(pieces) => probe_timed_idle_tail(pieces, parser.context()),
             None => usage(),
         },
         Some("package") => match (arguments.get(1), size(arguments.get(2))) {
