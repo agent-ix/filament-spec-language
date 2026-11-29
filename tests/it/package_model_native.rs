@@ -557,36 +557,96 @@ fn source_model_witness_reference_mutations_name_the_offending_member() {
     );
 }
 
-/// A genuinely undefined reconstructed model condition may omit its witness.
+/// A genuinely undefined reconstructed model condition always carries its
+/// witness: the transitions reaching the failing state and that state's key,
+/// from source and from the checked package, and the strict reader requires it.
 #[test]
-#[trace("TC-1160", "FR-267-AC-30", "FR-267-AC-31")]
-fn source_model_undefined_can_omit_its_counterexample() {
-    let fixture = Fixture::with_universe(
-        "holds(deref(Config::ConfigVersion#\"b\").versionNumber >= 0)",
-        "on origin",
-        false,
-        true,
-    );
-    let document = fixture.result();
-    assert_eq!(document["disposition"]["temporal"]["kind"], "undefined");
-    assert_eq!(document["disposition"]["temporal"]["position"], 0);
-    assert!(document["disposition"]["temporal"]
-        .get("counterexample")
-        .is_none());
-    let read = read_native_run_result(&serde_json::to_vec(&document).unwrap()).unwrap();
-    let NativeRunResult::Clause(record) = read else {
-        panic!("a clause record")
+#[trace("TC-1160", "FR-330-AC-21", "FR-267-AC-30", "FR-267-AC-31")]
+fn source_model_undefined_carries_its_counterexample() {
+    // `b` is in the universe and in no initial state, so reading it is
+    // undefined: at position 0, and behind the guard first at position 2.
+    for (body, advances, position) in [
+        (
+            "holds(deref(Config::ConfigVersion#\"b\").versionNumber >= 0)",
+            false,
+            0,
+        ),
+        (
+            "always holds(c.versionNumber < 2 or \
+             deref(Config::ConfigVersion#\"b\").versionNumber >= 0)",
+            true,
+            2,
+        ),
+    ] {
+        let fixture = Fixture::with_universe(body, "on origin", advances, true);
+        let document = fixture.result();
+        assert_eq!(document["disposition"]["temporal"]["kind"], "undefined");
+        assert_eq!(document["disposition"]["temporal"]["position"], position);
+        let witness = counterexample(&document);
+        assert_eq!(witness["trace"], "model", "{document}");
+        assert_eq!(witness["initial_state"], 0);
+        assert_eq!(witness["trace_position"], position);
+        assert_eq!(witness["loop"], json!([]));
+        assert_eq!(witness["interval"], Value::Null);
+        assert_native_binding(&witness["over_binding"]);
+        let key = |index: usize| URL_SAFE_NO_PAD.encode(fixture.state_keys[index].as_bytes());
+        let prefix = witness["prefix"].as_array().unwrap();
+        assert_eq!(prefix.len(), position);
+        for (index, step) in prefix.iter().enumerate() {
+            assert_eq!(step["post_state"]["key"], key(index + 1));
+            assert_eq!(step["transition"]["operation"], json!(ATTEMPT_UPDATE));
+        }
+        let kind = &witness["kind"];
+        assert_eq!(kind["type"], "undefined-evaluation");
+        assert_eq!(kind["where"]["position"], position);
+        assert_eq!(kind["where"]["state_key"]["key"], key(position));
+        assert!(kind["where"]["locus"]["formula_node"].is_u64(), "{kind}");
+        assert_eq!(kind["cause"], document["disposition"]["outcome"]["reason"]);
+        assert_eq!(package_result(&fixture), document);
+
+        for missing in [None, Some(Value::Null)] {
+            assert_member_refused(&document, "/disposition/temporal/counterexample", missing);
+        }
+    }
+}
+
+/// The fixture's model run over the checked package, written for its selection.
+fn package_result(fixture: &Fixture) -> Value {
+    let request = fixture.model_request();
+    let text = std::fs::read(fixture.directory.path().join("unit.native")).unwrap();
+    let checked = crate::support::front_end::checked(
+        SourceIdentity::new("test", "unit.native"),
+        "unit.native",
+        &text,
+        &request.packages,
+        &request.dependencies,
+    )
+    .unwrap();
+    let ClauseRunSelection::Temporal {
+        name, trace, over, ..
+    } = &request.selection
+    else {
+        panic!("a temporal selection")
     };
-    assert!(matches!(
-        record.temporal(),
-        Some(TemporalRecord::Undefined {
-            position: 0,
-            counterexample: None,
-        })
-    ));
-    let mut malformed = document;
-    malformed["disposition"]["temporal"]["counterexample"] = Value::Null;
-    assert!(read_native_run_result(&serde_json::to_vec(&malformed).unwrap()).is_err());
+    let report =
+        fsl_replay::spine::run_package_temporal(&fsl_replay::spine::PackageTemporalRequest {
+            package: checked.package(),
+            packages: &request.packages,
+            model_limits: request.limits.model,
+            snapshots: &request.snapshots,
+            observation_limits: request.observation_limits,
+            accounting: request.accounting,
+            name,
+            trace,
+            over: Some(over),
+            ledger: None,
+            sources: &[],
+            authentication: None,
+            cancel: &filament_exact::Cancel::new(),
+        });
+    let bytes = write_clause_run_result_for(&report, Some(&request.selection))
+        .expect("the package route's model report writes");
+    serde_json::from_slice(&bytes).unwrap()
 }
 
 /// References nested in real operation arguments keep the same closed native shape.

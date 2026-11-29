@@ -3320,6 +3320,9 @@ pub struct ModelTraceRun {
     pub observation: Option<DecisiveObservation>,
     /// The number of replayed positions, loop states included.
     pub positions: usize,
+    /// Of an `Undefined` outcome: the steps reaching the failing position and
+    /// the evaluation there.
+    pub undefined: Option<(Vec<crate::ModelStep>, UndefinedEvaluation)>,
     /// The evaluation meter the run charged.
     pub meter: Meter,
 }
@@ -3344,7 +3347,7 @@ pub enum ModelTraceEnd {
 ///
 /// [`ReplayRefusal`] as [`replay_model_trace`] refuses a model counterexample's
 /// initial state, steps, loop closure and fairness.
-#[implements("FR-125-AC-9")]
+#[implements("FR-125-AC-9", "FR-330-AC-21")]
 pub fn evaluate_model_trace(
     system: &ModelSystem<'_>,
     payload: &TemporalCounterexample,
@@ -3422,6 +3425,27 @@ pub fn evaluate_model_trace(
         .ok_or_else(|| fault("a-replayed-final-state-exists"))?
         .state_key
         .clone();
+    let undefined = match &outcome {
+        Ok(TemporalOutcome::Undefined(undefined)) => replayed
+            .undefined
+            .take()
+            .filter(|(position, _)| *position == undefined.at.index())
+            .and_then(|(position, locus)| {
+                let at = usize::try_from(position).ok()?;
+                let evaluation = UndefinedEvaluation {
+                    site: UndefinedSite {
+                        position,
+                        state_key: positions.get(at)?.state_key.clone(),
+                        locus,
+                        transition: None,
+                        time: None,
+                    },
+                    cause: undefined.cause.clone(),
+                };
+                Some((payload.prefix.get(..at)?.to_vec(), evaluation))
+            }),
+        _ => None,
+    };
     Ok(ModelTraceEnd::Evaluated(Box::new(ModelTraceRun {
         bound_over,
         terminal_state,
@@ -3430,6 +3454,7 @@ pub fn evaluate_model_trace(
         decisive,
         observation,
         positions: positions.len(),
+        undefined,
         meter,
     })))
 }
