@@ -359,10 +359,10 @@ fn a_timed_state_graph_claim_is_decided_from_a_package_selection() {
     let items = json!([{"claim": "Reaches"}]);
     let source_path = request_over(
         &ws,
-        &rpc_unit(
+        &direct_package_milliseconds(rpc_unit(
             4,
             "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
-        ),
+        )),
         &crate::zone_search::rpc_document(),
         &[rpc_snapshot()],
         json!({"items": items.clone()}),
