@@ -1769,6 +1769,58 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
     assert!(member.formulas.is_empty());
 }
 
+/// FR-204-AC-21 and FR-498-AC-3: nested bounded forms outside the currently
+/// implemented dual-punctual shape remain a typed refusal at their formula
+/// member path, rather than losing the location or becoming an internal error.
+#[trace("FR-204-AC-21", "FR-498-AC-3")]
+#[test]
+fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
+    let cases = [
+        (
+            "SameKind",
+            "eventually[0 ms, 4 ms] eventually[1 ms, 2 ms] holds(c.late)",
+            2,
+        ),
+        (
+            "NonPunctualInner",
+            "eventually[0 ms, 4 ms] always[1 ms, 2 ms] holds(c.late)",
+            1,
+        ),
+        (
+            "ThreeLevels",
+            "eventually[0 ms, 4 ms] always[1 ms, 2 ms] eventually[2 ms, 2 ms] holds(c.late)",
+            3,
+        ),
+        (
+            "TemporalUntilOperand",
+            "eventually[0 ms, 1 ms] holds(c.late) until[0 ms, 4 ms] holds(c.late)",
+            2,
+        ),
+    ];
+    let claims = cases
+        .iter()
+        .map(|(name, formula, _)| {
+            format!(
+                "probabilistic {name} using ev on M over (c: M::Call) under every scheduler \
+                 on origin {{ probability >= 0.5 [ {formula} ] }}\n"
+            )
+        })
+        .collect::<String>();
+    let world = retx(GUARD, true, "", &claims);
+
+    for (name, _, expected_formula_nodes) in cases {
+        let (claim, member) = timed_form_shape(&world, name);
+        assert!(claim.is_some(), "{name} retains its claim identity");
+        let member = member.unwrap_or_else(|| panic!("{name} has a formula member path"));
+        assert_eq!(member.body, ["form", "event", "formula"], "{name}");
+        assert_eq!(
+            member.formulas.len(),
+            expected_formula_nodes,
+            "{name} points through the rejected nested formula nodes"
+        );
+    }
+}
+
 /// FR-498-AC-8 (TC-1288 step 3) and FR-204-AC-21: a punctual `eventually`
 /// inside a bounded `always` window settles an exact verdict for the selected
 /// claim, whose wire locus is exactly `{node, occurrence}`. Every scheduler
