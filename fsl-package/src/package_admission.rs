@@ -209,6 +209,7 @@ pub(crate) fn admit_checked_package_with_evidence(
 
 /// The strict read bound to an extension catalog, charging the catalog
 /// fallback to the caller-owned budget, with Contract IR's typed outcome.
+#[implements("FR-110-AC-16")]
 pub fn read_checked_package_with_extensions(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
