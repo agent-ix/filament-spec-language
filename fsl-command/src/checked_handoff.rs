@@ -623,9 +623,9 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
 }
 
 /// Verify a handoff directory: read `checked-package.json` with the strict
-/// reader and the evidence its named inputs compile to, check the admitted
-/// package against the selection sidecar, and require it to be the bytes those
-/// inputs compile to. The first of these to fail gives the refusal.
+/// reader, bound to a definition catalog with no extension definition, using
+/// the evidence its named inputs compile to, then check the admitted package
+/// against the selection sidecar (FSpec FR-301).
 ///
 /// The command's inspect/read-back surface uses this entry point; the return
 /// value retains the admitted package and the checked in-process package for
@@ -645,18 +645,44 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
     let compiled = emit_checked_v2::compile_inputs(&parser, inputs)?;
     let evidence = read_evidence(&compiled)?;
-    let admitted = admit(read_checked_package(&bytes, READ_LIMITS, &evidence))?;
+    let admitted = read_catalog_bound(&bytes, &evidence)?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
-    // Last, so that a defect the reader or the sidecar names keeps their
-    // refusal. Only the bytes this process emits are returned.
-    if compiled.emitted.package().bytes() != bytes.as_slice() {
-        return Err(Error::ReadBackDiffers {
-            detail: "the sources compile to bytes other than checked-package.json".to_owned(),
-        });
-    }
     Ok(admitted)
+}
+
+/// The strict read of bytes this process did not necessarily write, bound to
+/// a catalog with no extension definition: a handoff supplies none.
+fn read_catalog_bound(
+    bytes: &[u8],
+    evidence: &CheckedPackageEvidence,
+) -> Result<Box<CheckedPackageV2>, Error> {
+    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+    let limits = fsl_package::V2ReadLimits::bounded(1 << 24)
+        .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
+    let mut budget = limits
+        .native_join_budget()
+        .with_read_storage_limit(u64::MAX);
+    match fsl_package::read_checked_package_with_extensions(
+        bytes,
+        evidence,
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        limits,
+        &mut budget,
+    ) {
+        Read::AdmittedV2(package) => Ok(package),
+        Read::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
+        Read::BudgetIncomplete(incomplete) => {
+            Err(Error::ReaderIncomplete(format!("{incomplete:?}")))
+        }
+        Read::Exhausted(exhausted) => Err(Error::ReaderIncomplete(format!("{exhausted:?}"))),
+        Read::Incomplete(incomplete) => Err(Error::ReaderIncomplete(format!("{incomplete:?}"))),
+        Read::CatalogUnavailable(unavailable) => {
+            Err(Error::ReaderCatalogUnavailable(format!("{unavailable:?}")))
+        }
+        Read::HostAllocationFailed(failure) => Err(Error::ReaderHostAllocationFailed(failure)),
+    }
 }
 
 /// `inventory.json` (FR-517 "The inventory file"): `fsl_inventory` over the

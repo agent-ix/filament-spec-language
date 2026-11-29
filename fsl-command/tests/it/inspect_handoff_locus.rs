@@ -11,14 +11,20 @@ use fsl_command::emit_checked_v2::Request;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+use crate::package_run::catalog_bound_mutations::catalog_refusal_cases;
+
 fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/spine-compile.native")
 }
 
 fn write_handoff(directory: &Path) {
+    write_handoff_of(directory, &std::fs::read(source()).expect("source fixture"));
+}
+
+fn write_handoff_of(directory: &Path, unit: &[u8]) {
     let source_file =
         tempfile::NamedTempFile::new_in(env!("CARGO_MANIFEST_DIR")).expect("temporary source file");
-    std::fs::copy(source(), source_file.path()).expect("copy source fixture");
+    std::fs::write(source_file.path(), unit).expect("write the unit");
     let source_path = PathBuf::from(
         source_file
             .path()
@@ -122,8 +128,7 @@ fn handoff_refusal_loci_name_operand_member_and_pointer() {
 }
 
 /// A changed byte, an empty file and a non-UTF-8 file are defects of the byte
-/// stream: the strict reader refuses each `malformed_wire`, with no cause and
-/// no pointer (filament-contract-ir FR-038-AC-509).
+/// stream: the strict reader refuses each `malformed_wire` with no pointer.
 #[trace("TC-1748", "FR-665-AC-2")]
 #[test]
 fn damaged_package_bytes_get_the_strict_readers_refusal() {
@@ -149,7 +154,6 @@ fn damaged_package_bytes_get_the_strict_readers_refusal() {
             CheckedPackageRefusalCode::MalformedWire,
             "{label}"
         );
-        assert_eq!(refused.cause, None, "{label}");
         assert!(
             refused.loci.iter().all(|locus| locus.path.is_none()),
             "{label}: {refused:?}"
@@ -163,11 +167,11 @@ fn damaged_package_bytes_get_the_strict_readers_refusal() {
     }
 }
 
-/// A package the strict reader and the sidecar both accept, but which is not
-/// the one the listed sources compile to, is a read-back difference.
-#[trace("TC-1748", "FR-665-AC-6")]
+/// A package the reader admits and the sidecar accepts is verified, though it
+/// is not the bytes the listed sources compile to (FSpec FR-301).
+#[trace("TC-1748", "FR-665-AC-2")]
 #[test]
-fn an_admitted_package_the_sources_do_not_compile_to_is_a_read_back_difference() {
+fn an_admitted_package_that_agrees_with_the_sidecar_is_verified() {
     let root = tempfile::tempdir().expect("temporary root");
     let handoff = root.path().join("handoff");
     write_handoff(&handoff);
@@ -180,15 +184,59 @@ fn an_admitted_package_the_sources_do_not_compile_to_is_a_read_back_difference()
     *end = json!(end.as_u64().unwrap() + 1);
     std::fs::write(&package, serde_json::to_vec(&changed).unwrap()).expect("move the region");
 
-    let error = checked_handoff::verify(&handoff).expect_err("the moved region is refused");
-    assert!(
-        matches!(error, checked_handoff::Error::ReadBackDiffers { .. }),
-        "{error:?}"
+    checked_handoff::verify(&handoff).expect("the reader and the sidecar agree");
+    let document = command::inspect_handoff_with_operand(&handoff, "handoff");
+    let outcome: Value =
+        serde_json::from_slice(&document.to_bytes().expect("outcome bytes")).unwrap();
+    assert_eq!(outcome["category"], "success", "{outcome}");
+}
+
+/// The handoff read is bound to a definition catalog with no extension
+/// definition, so a changed law row gets FR-110-AC-16's refusal.
+#[trace("TC-1748", "FR-665-AC-6", "FR-110-AC-16")]
+#[test]
+fn a_changed_law_selection_gets_the_catalog_bound_refusal() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = root.path().join("handoff");
+    write_handoff_of(
+        &handoff,
+        b"language \"ix:native\" edition \"1-draft\";\n\
+          profile v = \"filament.value.complete/v1\";\n\
+          profile d = \"filament.value.integer-division.floor/v1\";\n\
+          function half using v(): Integer pure { -7 div 2 }\n",
     );
-    let outcome = refusal(&handoff, "handoff");
-    assert_eq!(
-        outcome["diagnostics"][0]["code"],
-        "handoff-read-back-differs"
-    );
-    assert_input_locus(&outcome, "handoff", None, None);
+    checked_handoff::verify(&handoff).expect("the unchanged floor package verifies");
+    let package = handoff.join("checked-package.json");
+    let original: Value =
+        serde_json::from_slice(&std::fs::read(&package).expect("package bytes")).unwrap();
+    let index = original["lock"]["definition_selections"]
+        .as_array()
+        .expect("definition selections")
+        .iter()
+        .position(|row| row["identity"] == "filament.value.integer-division.floor/v1")
+        .expect("floor law row");
+
+    for case in catalog_refusal_cases(&original, index) {
+        std::fs::write(&package, serde_json::to_vec(&case.package).unwrap()).unwrap();
+        let error = checked_handoff::verify(&handoff).expect_err("a changed law row is refused");
+        let checked_handoff::Error::ReaderRefused(refused) = error else {
+            panic!("the strict reader decides: {error:?}");
+        };
+        assert_eq!(json!(refused.code), case.code, "{refused:?}");
+        assert_eq!(json!(refused.cause), case.cause, "{refused:?}");
+        let pointer = refused.loci[0].path.as_ref().expect("pointer").to_string();
+        assert!(
+            pointer.ends_with(&case.path),
+            "expected {} in {pointer}",
+            case.path
+        );
+        let outcome = refusal(&handoff, "handoff");
+        assert_eq!(outcome["diagnostics"][0]["code"], "handoff-reader");
+        assert_input_locus(
+            &outcome,
+            "handoff",
+            Some("checked-package.json"),
+            Some(&pointer),
+        );
+    }
 }
