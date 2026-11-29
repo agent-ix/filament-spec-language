@@ -495,7 +495,7 @@ fn pair_functions(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut name = String::new();
     let mut body = String::new();
-    let mut flush = |name: &str, body: &str, found: &mut Vec<String>| {
+    let flush = |name: &str, body: &str, found: &mut Vec<String>| {
         if !name.is_empty()
             && body.contains("is_refused_contract")
             && UNDEFINED.iter().any(|reader| body.contains(reader))
