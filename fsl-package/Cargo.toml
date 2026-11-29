@@ -61,6 +61,8 @@ thiserror = { version = "2.0.20", default-features = false, optional = true }
 
 [dev-dependencies]
 filament-specification = { workspace = true }
+# Passive stage attribution for the retained-object reader measurement.
+filament-contract-model = { workspace = true, features = ["test-support"] }
 # Observe actual thread-local allocations at denied row-adapter boundaries.
 allocation-counter = "0.8.1"
 # The S1 -> S2 -> S3 -> S4 round trip (FR-091) parses its unit with S1.
