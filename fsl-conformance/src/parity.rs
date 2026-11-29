@@ -881,7 +881,9 @@ fn compare_unit(
             return Err(ParityRefusal::Cancelled);
         }
         for (selection, reason) in prepared.unsupported() {
-            let entry = selection.name.to_string();
+            let entry = selection
+                .name()
+                .map_or_else(|| "<expression>".to_owned(), ToString::to_string);
             report.unsupported.push(UnsupportedRecord {
                 unit: unit.id.clone(),
                 entry: entry.clone(),
@@ -920,7 +922,8 @@ fn compare_unit(
                 continue;
             };
             let unsupported = prepared.unsupported().iter().any(|(selection, _)| {
-                selection.kind == fsl_eval::execution::EntryKind::Function && selection.name == name
+                selection.kind() == fsl_eval::execution::EntryKind::Function
+                    && selection.name() == Some(&name)
             });
             if let Some((fault, fault_arguments)) = reference_faults.get(&function_index) {
                 record_finding(
@@ -1044,7 +1047,8 @@ fn compare_unit(
                 continue;
             }
             let unsupported = prepared.unsupported().iter().any(|(selection, _)| {
-                selection.kind == fsl_eval::execution::EntryKind::Clause && selection.name == name
+                selection.kind() == fsl_eval::execution::EntryKind::Clause
+                    && selection.name() == Some(&name)
             });
             if unsupported {
                 continue;
@@ -2253,6 +2257,18 @@ mod generator_tests {
             cancel: &Cancel,
         ) -> Result<Evaluation, CallFailure> {
             self.inner.evaluate(clause, input, accounting, cancel)
+        }
+
+        fn evaluate_expression(
+            &self,
+            expression: &fsl_semantics::check::CheckedExpression,
+            arguments: &[Value],
+            environment: &ObjectEnvironment,
+            limits: &CallLimits,
+            cancel: &Cancel,
+        ) -> Result<Evaluation, CallFailure> {
+            self.inner
+                .evaluate_expression(expression, arguments, environment, limits, cancel)
         }
     }
 

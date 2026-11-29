@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-875: an `on each` probabilistic claim settled one instance at a time.
 //!
-//! The replay crate owns the per-instance phase graphs, the FR-201
-//! `conditional` ratio certificate and the instance refutation witness; this
-//! adapter runs them under the item's limits and settles through the same
-//! checked-report and replayed-refutation path as every exact item.
+//! The producer's own `on each` settlement (`super::on_each`) writes the
+//! per-instance FR-201 `conditional` ratio certificate or the instance
+//! refutation witness; this adapter runs it under the item's limits and
+//! settles through the same checked-report and replayed-refutation path as
+//! every exact item, the checker reading each with its own code.
 
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
-    check_probability_certificate_document_as_with_work_scope, on_each_outcome_with_work_scope,
-    replay_on_each_witness_with_work_scope, ExactProbBuildIssue, ExactProbabilityCertificate,
-    OnEachOutcome, ProbabilisticCounterexample, ProbabilityDocumentLimits,
+    ExactProbBuildIssue, ExactProbabilityCertificate, ProbabilisticCounterexample,
+    ProbabilityDocumentLimits,
 };
+
+use super::on_each::{on_each_outcome, OnEach};
 use ix_trace_rs::implements;
 
 use super::{
-    broken, build_refusal, checked_report, document_failure, finish_replay, graph_failure, settled,
-    EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
+    broken, build_refusal, check_subject, checked_report, document_failure, finish_replay,
+    graph_failure, settled, EngineReport, ExactReport, ProductRefusal, ProductRequest, Refusal,
 };
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
@@ -38,10 +40,11 @@ pub(super) fn run(
         meter: &meter,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match super::claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
+    let checker = check_subject(&simulation, cancel);
     let admitted = ModelSystem::new_with_cancel(simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
@@ -50,25 +53,29 @@ pub(super) fn run(
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
     };
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        None => return broken(),
+    };
     let claims = probabilistic.claims();
-    let outcome = match on_each_outcome_with_work_scope(
+    let outcome = match on_each_outcome(
         &system,
-        claims,
+        claim,
         &item,
         document_limits,
         limits.max_witness_paths,
         cancel,
-        Some(&work),
+        &work,
     ) {
         Ok(outcome) => outcome,
         Err(error) => return failure(error, &limits, subject),
     };
     match outcome {
-        OnEachOutcome::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
-        OnEachOutcome::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
-        OnEachOutcome::Holds { document } => {
-            let checked = check_probability_certificate_document_as_with_work_scope(
-                &system,
+        OnEach::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
+        OnEach::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
+        OnEach::Holds { document } => {
+            let checked = checker.check_document_as_with_work_scope(
                 claims,
                 &item,
                 &document,
@@ -85,13 +92,12 @@ pub(super) fn run(
             };
             checked_report(checked, certificate, None, None, subject)
         }
-        OnEachOutcome::Fails { evidence } => {
+        OnEach::Fails { evidence } => {
             let mut witness = *evidence;
             if let Some(tamper) = tamper_witness {
                 tamper(&mut witness);
             }
-            let replayed = match replay_on_each_witness_with_work_scope(
-                &system,
+            let replayed = match checker.replay_on_each_witness_with_work_scope(
                 claims,
                 &item,
                 &witness,
