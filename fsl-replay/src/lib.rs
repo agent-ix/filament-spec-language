@@ -168,10 +168,9 @@ pub use call_requirements::{
     CallRequirements, RequirementsRun, RunWithRequirements,
 };
 pub use call_site::{
-    call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal,
-    CallSiteSelection, CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite,
-    ImportedFunctionName, ImportedFunctionSite, OperationSite, PopulationName, PopulationSite,
-    ValueParitySite,
+    call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
+    CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
+    ImportedFunctionSite, OperationSite, PopulationName, PopulationSite, ValueParitySite,
 };
 pub use certificate::closed_form::check::{
     check_closed_form, CertificateRefusal, ClaimTriple, ClosedFormResult,
@@ -592,10 +591,11 @@ pub use proof_result::{
     FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, PluginReplayContext, PluginReplayRefusal, PluginResultRefusal,
     PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
-    Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis, StaleIdentity,
-    StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
-    SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure,
-    TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis, SmtCrossCheckTool,
+    StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal,
+    SymmetryBrokenCause, SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue,
+    ToolFailure, TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault,
+    WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

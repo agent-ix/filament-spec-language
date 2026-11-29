@@ -32,11 +32,11 @@ use filament_exact::{EffectiveId, Identifier, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::step_simulation::StepObligation;
-use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::simulation::model::{
     ClauseOutcome, ContractClause, ContractClauseKind, DeclaredStates, ModelFinding, ModelSimState,
     ModelSystem, OperationCases,
 };
+use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_forms::StateClauseKind;
 use fsl_foundation::source::provenance::OccurrenceKey;
@@ -47,8 +47,8 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use crate::refinement::{
-    ConcreteStep, MappingFailure, RefinementPosition, RefinementRead, RefinementWorld, StepVerdict,
-    Undetermined, check_initial, check_step, initial_history, map_state,
+    check_initial, check_step, initial_history, map_state, ConcreteStep, MappingFailure,
+    RefinementPosition, RefinementRead, RefinementWorld, StepVerdict, Undetermined,
 };
 
 /// The claim form a target selects (FSpec FR-485 "Forms").
@@ -220,7 +220,9 @@ impl ContractClaim {
     /// step rows in declaration order.
     #[implements("FR-940-AC-54")]
     pub fn package_simulation(claim: OccurrenceKey) -> Result<Self, ContractSelection> {
-        if claim.origin().role().as_str() != "generated" {
+        if fsl_package::occurrence_role(claim.origin().role().as_str())
+            != Some(CheckedOccurrenceRole::Generated)
+        {
             return Err(ContractSelection::NoForm);
         }
         let ordinal =
@@ -253,7 +255,10 @@ impl ContractClaim {
         claim: OccurrenceKey,
         bound: bool,
     ) -> Result<Self, ContractSelection> {
-        if claim.origin().role().as_str() != "claim" || !bound {
+        if fsl_package::occurrence_role(claim.origin().role().as_str())
+            != Some(CheckedOccurrenceRole::Claim)
+            || !bound
+        {
             return Err(ContractSelection::NoForm);
         }
         Ok(Self {

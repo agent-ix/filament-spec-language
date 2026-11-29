@@ -22,7 +22,8 @@ use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, TerminalRecord, TerminalValue,
+    CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, SmtCrossCheckTool,
+    TerminalRecord, TerminalValue,
 };
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::Disposition;
@@ -31,7 +32,7 @@ use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -1021,7 +1022,8 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
                 }
                 if temporal.profile.is_some() || temporal.max_history.is_some() {
                     return Err(ItemSelectionReadError {
-                        message: "a non-protocol item carries an unsupported protocol member or count",
+                        message:
+                            "a non-protocol item carries an unsupported protocol member or count",
                     });
                 }
             }
@@ -1872,20 +1874,14 @@ fn refinement_operation_contract_occurrences(
     if selection.kind.as_deref() != Some(Capability::OperationContract.to_wire()) {
         return None;
     }
-    let Some(name) = selection.claim.as_deref() else {
-        return None;
-    };
+    let name = selection.claim.as_deref()?;
     let declarations = declarations(package);
-    let Some(node) = declarations.get(name) else {
-        return None;
-    };
-    let Some(refinement) = package.graph().refinements().iter().find(|refinement| {
+    let node = declarations.get(name)?;
+    let refinement = package.graph().refinements().iter().find(|refinement| {
         refinement
             .requirement_occurrence()
             .is_some_and(|occurrence| occurrence.node() == node)
-    }) else {
-        return None;
-    };
+    })?;
     if refinement.proof_eligible() {
         Some(fsl_replay::operation_contract_simulation_occurrences(
             node, refinement,
@@ -1907,8 +1903,8 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    PackageRun, PackageRunError, PendingFamily, PendingPackageFamily, settle_package_call,
-    settle_package_run,
+    settle_package_call, settle_package_run, PackageRun, PackageRunError, PendingFamily,
+    PendingPackageFamily,
 };
 
 /// One requirement item of a run call (FR-395 "Item of the call") with the
@@ -3248,7 +3244,11 @@ fn read_identities<'p>(
                 .any(|universe| universe.population.package == *identity)
         })
         .collect();
-    if read.is_empty() { all } else { read }
+    if read.is_empty() {
+        all
+    } else {
+        read
+    }
 }
 
 fn candidate_list(candidates: &CandidateOutcome) -> Vec<fsl_route::Candidate> {
@@ -4045,11 +4045,9 @@ impl ClaimItem {
                     );
                     member.insert(
                         "max_witnesses".to_owned(),
-                        json!(
-                            probabilistic
-                                .max_witnesses
-                                .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)
-                        ),
+                        json!(probabilistic
+                            .max_witnesses
+                            .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)),
                     );
                     member.insert(
                         "workers".to_owned(),
@@ -4426,7 +4424,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
             CrossCheckRun::Absent { tool } => tool,
         });
         if let Some(tool) = tool {
-            if tool != "z3" {
+            if SmtCrossCheckTool::from_name(tool).is_none() {
                 return Err(TemporalSmtOutcomeRefusal::UnexpectedCrossCheckTool {
                     request_index: *index,
                     tool: tool.clone(),
@@ -4692,7 +4690,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
             .first()
             .cloned()
             .unwrap_or_else(|| CrossCheckRun::Absent {
-                tool: "z3".to_owned(),
+                tool: SmtCrossCheckTool::Z3.name().to_owned(),
             });
         record = record.with_cross_check(run).map_err(|refused| {
             if let Some(status) = evidence.non_proof_status() {

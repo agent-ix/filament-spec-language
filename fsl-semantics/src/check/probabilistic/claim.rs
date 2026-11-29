@@ -54,7 +54,7 @@ use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use super::super::capability::Capability;
-use super::super::check::{bind_parameters, Scope, StateContext, Typer};
+use super::super::check::{bind_parameters, NamedScope, Scope, StateContext, Typer};
 use super::super::facts::Definedness;
 use super::super::hyper_clause::{encode_event, encode_predicate, node_bytes};
 use super::super::ir::{CheckedBody, CheckedNode};
@@ -2396,6 +2396,7 @@ impl Pass<'_, '_> {
 
     /// A state predicate, `holds(P)`'s `P`: a Boolean clause over the claim's
     /// `over` parameter, typed as an invariant body is, reading no `self`.
+    #[implements("FR-204-AC-19")]
     fn predicate(
         &mut self,
         claim: &ClaimCx<'_>,
@@ -2417,6 +2418,12 @@ impl Pass<'_, '_> {
             bound.push((binder.clone(), (**value_type).clone()));
         }
         let input = self.input;
+        let named = NamedScope::of(
+            input.models,
+            input.scope,
+            input.seen_by(claim.index).source(),
+        )
+        .of_alias(&claim.subject.alias);
         let mut typer = Typer::new(
             input.scope,
             input.signatures,
@@ -2425,7 +2432,8 @@ impl Pass<'_, '_> {
             ClauseKind::Invariant,
         )
         .with_cancel(Some(input.cancel))
-        .with_context(cx.reborrow(input.scope));
+        .with_context(cx.reborrow(input.scope))
+        .with_named_populations(named);
         bind_parameters(&mut typer, &bound, &location)?;
         typer.enter_state_clause(StateContext {
             parent_projections: BTreeMap::new(),

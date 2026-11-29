@@ -805,7 +805,7 @@ impl<'a> PackageRefinement<'a> {
                                 Ok(None)
                             }
                             filament_contract_model::RefinementStepArgument::Open(_) => {
-                                return Err(unsupported("open step arguments"));
+                                Err(unsupported("open step arguments"))
                             }
                         })
                         .collect::<Result<Vec<_>, PackageRefinementRefusal>>()?;
