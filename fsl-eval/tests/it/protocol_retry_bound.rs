@@ -484,11 +484,15 @@ fn complete_fixture_graph(
         let key = system
             .canonical_state_key(&state)
             .expect("initial state key");
+        let reconstruction = system
+            .reconstruction(&state)
+            .expect("initial state reconstruction");
         key_bytes += key.as_bytes().len();
         assert!(key_bytes <= MAX_KEY_BYTES, "fixture key budget exceeded");
         known.insert(key.clone(), states.len());
         states.push(ReachedState {
             state: Some(state),
+            reconstruction,
             key,
             steps: Vec::new(),
             parent: None,
@@ -511,8 +515,12 @@ fn complete_fixture_graph(
                 assert!(key_bytes <= MAX_KEY_BYTES, "fixture key budget exceeded");
                 let index = states.len();
                 known.insert(key.clone(), index);
+                let reconstruction = system
+                    .reconstruction(&state)
+                    .expect("successor state reconstruction");
                 states.push(ReachedState {
                     state: Some(state),
+                    reconstruction,
                     key,
                     steps: Vec::new(),
                     parent: None,

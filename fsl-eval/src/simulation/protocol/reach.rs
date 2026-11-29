@@ -22,7 +22,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use super::{MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition, Ra, Sc, Tso};
+use super::{
+    MemoryModel, ProtocolState, ProtocolStateReconstruction, ProtocolSystem, ProtocolTransition,
+    Ra, Sc, Tso,
+};
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::frontier::Limit;
@@ -36,6 +39,8 @@ use ix_trace_rs::implements;
 pub struct ReachedState<M: MemoryModel> {
     /// Live payload while the state waits for expansion.
     pub state: Option<ProtocolState<M>>,
+    /// System-owned metadata for restoring the state without expanding it.
+    pub reconstruction: ProtocolStateReconstruction<M::Component>,
     /// The state's canonical state key.
     pub key: StateKey,
     /// Each successor's transition and its index in the reachable states.
@@ -56,8 +61,8 @@ pub struct Reachable<M: MemoryModel> {
 }
 
 impl<M: MemoryModel> Reachable<M> {
-    /// Recreate a state's protocol payload by replaying its first-parent path.
-    #[implements("FR-126-AC-27")]
+    /// Restore a state's protocol payload without replaying its first-parent path.
+    #[implements("FR-126-AC-32")]
     pub fn state_at(
         &self,
         system: &ProtocolSystem<'_, M>,
@@ -69,38 +74,9 @@ impl<M: MemoryModel> Reachable<M> {
         if let Some(state) = &node.state {
             return Ok(state.clone());
         }
-        let mut path = Vec::new();
-        let mut root = index;
-        while let Some((parent, transition)) = &self.states[root].parent {
-            path.push((root, transition.clone()));
-            root = *parent;
-        }
-        let root_key = &self.states[root].key;
-        let mut state = None;
-        for initial in system.initial_iter() {
-            let initial = initial.map_err(ReachRefusal::Initial)?;
-            if system.canonical_state_key(&initial)? == *root_key {
-                state = Some(initial);
-                break;
-            }
-        }
-        let mut state = state.ok_or(ReachRefusal::Replay("root key is not an initial state"))?;
-        for (child, transition) in path.into_iter().rev() {
-            let target_key = &self.states[child].key;
-            let expansion = system.successors(&state)?;
-            let mut replayed = None;
-            for (candidate, successor) in expansion.successors {
-                if candidate == transition && system.canonical_state_key(&successor)? == *target_key
-                {
-                    replayed = Some(successor);
-                    break;
-                }
-            }
-            state = replayed.ok_or(ReachRefusal::Replay(
-                "parent transition no longer reaches its child key",
-            ))?;
-        }
-        Ok(state)
+        system
+            .restore_reconstruction(&node.reconstruction)
+            .map_err(ReachRefusal::Reconstruction)
     }
 }
 
@@ -116,9 +92,12 @@ pub enum ReachRefusal {
     /// A state's expansion stopped.
     #[error("the expansion stopped: {0:?}")]
     Expansion(ExpansionStop),
-    /// Replaying a retained parent path no longer matches the graph.
-    #[error("the retained path could not be replayed: {0}")]
+    /// The requested state index is outside the reachable graph.
+    #[error("the requested state index is outside the reachable graph: {0}")]
     Replay(&'static str),
+    /// Per-system reconstruction metadata could not restore a state.
+    #[error("the retained state could not be reconstructed: {0}")]
+    Reconstruction(String),
     /// A state or transition has no canonical encoding.
     #[error(transparent)]
     Encoding(#[from] EncodingRefusal),
@@ -159,6 +138,7 @@ macro_rules! reachable_under {
             // Never inlined, so that the expansion is instantiated in this
             // crate rather than in a caller's.
             #[inline(never)]
+            #[implements("FR-126-AC-32")]
             pub fn reachable(
                 &self,
                 worker_limit: NonZeroUsize,
@@ -213,9 +193,14 @@ where
         })?;
         Ok((system.canonical_state_key(&state)?, state))
     });
-    let (nodes, workers) = search(
+    let (nodes, workers) = search_with_reconstruction(
         initial,
         |state| expand(system, state),
+        |state| {
+            system
+                .reconstruction(state)
+                .map_err(|error| ReachRefusal::Reconstruction(error.to_string()))
+        },
         worker_limit,
         max_states,
     )?;
@@ -223,6 +208,7 @@ where
         .into_iter()
         .map(|node| ReachedState {
             state: node.state,
+            reconstruction: node.reconstruction,
             key: node.key,
             steps: node.steps,
             parent: node.parent,
@@ -239,8 +225,9 @@ type Expanded<T, S> = Result<Successors<T, S>, ReachRefusal>;
 type Successors<T, S> = Vec<(T, S, StateKey)>;
 
 /// One reached state of [`search`].
-struct Node<S, T> {
+struct Node<S, T, R = S> {
     state: Option<S>,
+    reconstruction: R,
     key: StateKey,
     steps: Vec<(T, usize)>,
     parent: Option<(usize, T)>,
@@ -268,41 +255,47 @@ type Outcome<T, S> = Result<Expanded<T, S>, Box<dyn Any + Send>>;
 /// position by position and finished before admission takes the nodes for
 /// writing, so a chunk costs two channel hand-offs per worker, not a thread
 /// spawn.
-#[implements("FR-126-AC-26")]
-fn search<S, T, F>(
+#[implements("FR-126-AC-26", "FR-126-AC-32")]
+fn search_with_reconstruction<S, T, F, C, R>(
     initial: impl IntoIterator<Item = Result<(StateKey, S), ReachRefusal>>,
     expand: F,
+    capture: C,
     worker_limit: NonZeroUsize,
     max_states: usize,
-) -> Result<(Vec<Node<S, T>>, usize), ReachRefusal>
+) -> Result<(Vec<Node<S, T, R>>, usize), ReachRefusal>
 where
     S: Sync + Send,
     T: Clone + Send + Sync,
     F: Fn(&S) -> Expanded<T, S> + Sync,
+    C: Fn(&S) -> Result<R, ReachRefusal> + Sync,
+    R: Send + Sync,
 {
     // State identity is the full canonical key, so equality cannot collapse
     // distinct states through a key hash collision; an ordered map compares
     // keys with `memcmp` rather than hashing every byte of every key.
     let mut known: BTreeMap<StateKey, usize> = BTreeMap::new();
-    let nodes: RwLock<Vec<Node<S, T>>> = RwLock::new(Vec::new());
+    let nodes: RwLock<Vec<Node<S, T, R>>> = RwLock::new(Vec::new());
     let mut frontier = Vec::new();
     let mut workers = 1;
     let admit = |state: S,
                  key: StateKey,
                  parent: Option<(usize, T)>,
-                 nodes: &mut Vec<Node<S, T>>,
+                 nodes: &mut Vec<Node<S, T, R>>,
                  frontier: &mut Vec<usize>,
-                 known: &mut BTreeMap<StateKey, usize>| {
+                 known: &mut BTreeMap<StateKey, usize>,
+                 capture: &C| {
         if let Some(&index) = known.get(&key) {
             return Ok(index);
         }
         if nodes.len() >= max_states {
             return Err(ReachRefusal::Limit(Limit::States(max_states)));
         }
+        let reconstruction = capture(&state)?;
         let index = nodes.len();
         known.insert(key.clone(), index);
         nodes.push(Node {
             state: Some(state),
+            reconstruction,
             key,
             steps: Vec::new(),
             parent,
@@ -313,7 +306,15 @@ where
     for entry in initial {
         let (key, state) = entry?;
         let mut guard = nodes.write().unwrap_or_else(PoisonError::into_inner);
-        admit(state, key, None, &mut guard, &mut frontier, &mut known)?;
+        admit(
+            state,
+            key,
+            None,
+            &mut guard,
+            &mut frontier,
+            &mut known,
+            &capture,
+        )?;
     }
     // A level is expanded and admitted a chunk at a time, so a level that
     // overruns `max_states` refuses within one chunk of the state that
@@ -409,6 +410,7 @@ where
                             &mut guard,
                             &mut frontier,
                             &mut known,
+                            &capture,
                         )?;
                         guard[at].steps.push((transition, next));
                     }
@@ -419,6 +421,27 @@ where
     })?;
     let nodes = nodes.into_inner().unwrap_or_else(PoisonError::into_inner);
     Ok((nodes, workers))
+}
+
+#[cfg(test)]
+fn search<S, T, F>(
+    initial: impl IntoIterator<Item = Result<(StateKey, S), ReachRefusal>>,
+    expand: F,
+    worker_limit: NonZeroUsize,
+    max_states: usize,
+) -> Result<(Vec<Node<S, T, S>>, usize), ReachRefusal>
+where
+    S: Clone + Sync + Send,
+    T: Clone + Send + Sync,
+    F: Fn(&S) -> Expanded<T, S> + Sync,
+{
+    search_with_reconstruction(
+        initial,
+        expand,
+        |state| Ok(state.clone()),
+        worker_limit,
+        max_states,
+    )
 }
 
 /// The refusal of a frontier position no worker expanded: a broken
@@ -484,12 +507,13 @@ mod tests {
         }
     }
 
-    /// FR-126-AC-26: a completed reach search releases expanded state
-    /// payloads while retaining the graph's keys and edges.
-    #[trace("FR-126-AC-26")]
+    /// FR-126-AC-32: a completed reach search releases expanded state
+    /// payloads while retaining metadata that restores their states.
+    #[trace("FR-126-AC-32")]
     #[test]
     fn expanded_reach_payloads_are_dropped() {
         let drops = Arc::new(AtomicUsize::new(0));
+        let expansions = Arc::new(AtomicUsize::new(0));
         let initial = vec![Ok((
             key(0),
             DropState {
@@ -497,7 +521,9 @@ mod tests {
                 drops: Arc::clone(&drops),
             },
         ))];
+        let observed_expansions = Arc::clone(&expansions);
         let expand = |state: &DropState| {
+            observed_expansions.fetch_add(1, Ordering::SeqCst);
             Ok(if state.value == 0 {
                 vec![(
                     1,
@@ -512,10 +538,14 @@ mod tests {
             })
         };
         let (nodes, _) =
-            search(initial, expand, workers(1), 2).expect("the two-state chain fits its limit");
+            search_with_reconstruction(initial, expand, |state| Ok(state.value), workers(1), 2)
+                .expect("the two-state chain fits its limit");
 
         assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0].reconstruction, 0);
+        assert_eq!(nodes[1].reconstruction, 1);
         assert_eq!(drops.load(Ordering::SeqCst), 2);
+        assert_eq!(expansions.load(Ordering::SeqCst), 2);
     }
 
     /// Each reached state's key and successor indices.

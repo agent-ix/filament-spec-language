@@ -1,5 +1,7 @@
 # Contributor and session guidance
 
+TRIAGE ALL REQUESTS BEFORE ESCALATING TO USER: DO NOT ESCALATE TRIVIAL ITEMS YOU CAN SOLVE YOURSELF
+
 For unfinished issue references write `Remaining work: #N`; never put a GitHub closing keyword next to an issue number in a negated sentence, because GitHub may still close it.
 
 Read README.md and the owning issue before editing. This is a public prerelease repository, not a released implementation.

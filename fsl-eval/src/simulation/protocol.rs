@@ -1526,6 +1526,7 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Capture the compact data needed to restore a protocol state without
     /// evaluating its successors again.
+    #[implements("FR-126-AC-32")]
     pub fn reconstruction(
         &self,
         state: &ProtocolState<M>,
@@ -1543,6 +1544,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Restore a protocol state from metadata captured at its admission.
+    #[implements("FR-126-AC-32")]
     pub fn restore_reconstruction(
         &self,
         reconstruction: &ProtocolStateReconstruction<M::Component>,

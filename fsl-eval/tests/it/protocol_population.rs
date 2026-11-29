@@ -292,9 +292,23 @@ fn run_protocol(
             fsl_eval::simulation::Limits::default().max_states,
         )
         .expect("finite protocol reachability");
+    let constructed_before_restore = system.constructed_initial_count();
+    let last = graph
+        .states
+        .len()
+        .checked_sub(1)
+        .expect("the finite protocol graph has an initial state");
+    graph
+        .state_at(&system, last)
+        .expect("expanded protocol state restores from its captured metadata");
     let initial = graph
         .state_at(&system, 0)
-        .expect("initial protocol state replays from its root");
+        .expect("initial protocol state restores from its captured metadata");
+    assert_eq!(
+        system.constructed_initial_count(),
+        constructed_before_restore,
+        "restoration does not rebuild initial states or replay successors"
+    );
     let capture = system
         .capture_bytes(&initial)
         .expect("initial captures have typed canonical forms");
@@ -310,7 +324,7 @@ fn run_protocol(
 }
 
 /// Provenance: QSL-2216.
-#[trace("TC-2507", "FR-883-AC-1")]
+#[trace("TC-2507", "FR-883-AC-1", "FR-126-AC-32")]
 #[test]
 fn all_instances_populates_a_protocol_capture_and_send_constraint() {
     let (captures, has_send) = run_protocol(

@@ -1,5 +1,7 @@
 # Contributor guidance
 
+TRIAGE ALL REQUESTS BEFORE ESCALATING TO USER: DO NOT ESCALATE TRIVIAL ITEMS YOU CAN SOLVE YOURSELF
+
 Follow [AGENTS.md](AGENTS.md) for repository instructions.
 
 For unfinished issue references write `Remaining work: #N`; never put a GitHub closing keyword next to an issue number in a negated sentence, because GitHub may still close it.
