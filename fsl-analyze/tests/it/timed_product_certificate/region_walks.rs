@@ -73,19 +73,16 @@ fn time_lock_outcomes(invariant: &str) -> [String; 2] {
     ["Early", "Later"].map(|claim| outcome(&settle(&world, claim)))
 }
 
-/// The origin deadline uses its admitted digital route; a later window uses
-/// the region route, which remains incomplete for a reachable free time-lock.
-#[trace("FR-924-AC-5")]
+/// The origin deadline uses its admitted digital route; later windows use the
+/// region route and read a finite time-lock as true for this `always`.
+#[trace("FR-921-AC-5", "FR-924-AC-5")]
 #[test]
 fn always_at_a_time_lock_settles_proved_on_digital_and_region_routes() {
     let observed = ["self.x <= 1 ms", "self.x < 1 ms"].map(time_lock_outcomes);
     assert_eq!(
         observed,
         [
-            [
-                "proved 1/1".to_owned(),
-                "Incomplete(UnresolvedDynamics)".to_owned(),
-            ],
+            ["proved 1/1".to_owned(), "proved 1/1".to_owned()],
             ["proved 1/1".to_owned(), "proved 1/1".to_owned()],
         ],
         "the route admission table keeps later windows off digital clocks",

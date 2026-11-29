@@ -658,6 +658,13 @@ pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabili
                 _ => false,
             })
         )
+        || matches!(
+            &claim.form,
+            ProbForm::Probability {
+                event: Event::Formula { formula, .. },
+                ..
+            } if super::route::requires_region(formula)
+        )
 }
 
 /// The lattice denominator written in an FR-920 product certificate.
