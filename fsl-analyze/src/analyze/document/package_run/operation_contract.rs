@@ -170,7 +170,11 @@ impl<'a> PackageOperationContractInput<'a> {
             };
             execution.implementation.is_some() && bindings.binds_frame(context, name)
         });
-        let extent = relation_operation_contract_extent(&relation, input, position_limit)?;
+        let extent = if all_executions_bound {
+            relation_operation_contract_extent(&relation, input, position_limit)?
+        } else {
+            ExtentClassification::Bounded
+        };
         Ok(Self::Relation {
             claim: ContractClaim::package_step_relation(claim, all_executions_bound),
             relation,
