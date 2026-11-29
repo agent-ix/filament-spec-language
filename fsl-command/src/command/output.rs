@@ -623,11 +623,16 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         basis: "unavailable",
     };
     // FR-267: `details` is an object. A refusal with no context writes `{}`;
-    // only `unsupported_projection`/`unbounded-extent` keeps `null`, the one
-    // row the `/2` reader allows it for.
-    if matches!(failure.details, types::Details::None)
-        && !(failure.code == "unsupported_projection" && failure.cause == Some("unbounded-extent"))
-    {
+    // only `unsupported_projection`/`unbounded-extent` at stage `check` keeps
+    // `null`, the one row the `/2` reader allows it for.
+    let null_row = failure.code == "unsupported_projection"
+        && failure.cause == Some("unbounded-extent")
+        && matches!(
+            failure.stage,
+            types::Stage::Spine(fsl_replay::spine::SpineStage::Check)
+                | types::Stage::SpineRun("check")
+        );
+    if matches!(failure.details, types::Details::None) && !null_row {
         failure.details = types::Details::Object(serde_json::Map::new());
     }
     if artifact {

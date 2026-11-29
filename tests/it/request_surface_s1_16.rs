@@ -1591,35 +1591,6 @@ fn a_tl_lowering_result_is_written_and_strictly_read() {
     );
     assert_eq!(record.classified.as_deref(), Some("mltl.closed-trace/v1"));
     assert_eq!(record.dimensions, vec![Dimension::Direction]);
-
-    // FR-931-AC-3 and FR-267: each refusal's `details` is an object that names
-    // the member, so the `/2` reader and the route's reader both read it as a
-    // command error.
-    let refused_details = |member: Value, details: Value| {
-        let (code, refused) = lower(member);
-        assert_eq!(code, 20, "{refused}");
-        assert_eq!(refused["details"], details, "{refused}");
-        let bytes = canonical(&refused);
-        assert!(
-            fsl_replay::spine::read_native_run_result(&bytes).is_ok(),
-            "the /2 reader reads {refused}"
-        );
-        assert!(
-            matches!(
-                read_tl_lowering_result(&bytes, NativeRunLimits::UNBOUNDED),
-                Ok(fsl_command::command::RouteResult::CommandError(_))
-            ),
-            "the route reader gives the command-error form of {refused}"
-        );
-    };
-    refused_details(
-        json!({"clause": "Low", "correspondence": "mltl.closed-trace/v2"}),
-        json!({"member": "tl_lowering.correspondence", "value": "mltl.closed-trace/v2"}),
-    );
-    refused_details(
-        json!({"clause": "Nothing"}),
-        json!({"member": "tl_lowering.clause", "name": "Nothing"}),
-    );
 }
 
 /// FR-931-AC-20 over FR-931-AC-4's cross-evaluation record.
@@ -2585,6 +2556,39 @@ fn a_malformed_tl_lowering_member_is_refused() {
     assert_eq!(code, 20, "{value}");
     assert!(value.to_string().contains("missing-name"), "{value}");
     refusal_names(&value, "tl_lowering.clause");
+
+    // FR-931-AC-3 and FR-267-AC-35: each refusal's `details` is an object that
+    // names the member, so the `/2` reader and the route's reader both read it
+    // as a command error.
+    let refused_details = |member: Value, details: Value| {
+        use crate::support::route_result::canonical;
+        use fsl_command::command::{read_tl_lowering_result, RouteResult};
+        use fsl_replay::spine::NativeRunLimits;
+
+        let (code, refused) = lower(member);
+        assert_eq!(code, 20, "{refused}");
+        assert_eq!(refused["details"], details, "{refused}");
+        let bytes = canonical(&refused);
+        assert!(
+            fsl_replay::spine::read_native_run_result(&bytes).is_ok(),
+            "the /2 reader reads {refused}"
+        );
+        assert!(
+            matches!(
+                read_tl_lowering_result(&bytes, NativeRunLimits::UNBOUNDED),
+                Ok(RouteResult::CommandError(_))
+            ),
+            "the route reader gives the command-error form of {refused}"
+        );
+    };
+    refused_details(
+        json!({"clause": "Low", "correspondence": "mltl.closed-trace/v2"}),
+        json!({"member": "tl_lowering.correspondence", "value": "mltl.closed-trace/v2"}),
+    );
+    refused_details(
+        json!({"clause": "Nothing"}),
+        json!({"member": "tl_lowering.clause", "name": "Nothing"}),
+    );
 }
 
 /// FR-931-AC-4: cross-evaluation agrees on the behaviours of AC-6's snapshot.

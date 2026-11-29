@@ -42,8 +42,8 @@ document and settles no item.
   declares `time dense`, an unimplied fairness constraint, a missing stutter
   closure and an unproved premise are outcomes, never refusals: FSpec FR-820
   settles each `inconclusive` with its named cause (FR-1030).
-- A refusal at stage `select` whose row gives no `details` of its own has
-  `details` `{"path": <its locus pointer>}`, never `null` (FR-267).
+- A refusal at stage `select` or `admit` whose row gives no `details` of its
+  own has `details` `{"path": <its locus pointer>}`, never `null` (FR-267).
 - FSL SHALL raise the first refusal in table order; within a row, at the
   first member in request order.
 

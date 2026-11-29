@@ -18,6 +18,8 @@ Run `Low` with, in turn: `"correspondence": "mltl.closed-trace/v2"`; `"correspon
 
 Test: `tests/it/request_surface_s1_16.rs` `a_malformed_tl_lowering_member_is_refused`.
 
+Test: `fsl-command/src/command/output.rs` `every_buildable_run_cause_writes_a_readable_command_error` writes the command error of each cause FR-267-AC-35 names and reads it with `read_native_run_result`.
+
 ## Expected Results
 
 - The unknown identity refuses `unknown_profile`/`unsupported-selection` naming `tl_lowering.correspondence` and `mltl.closed-trace/v2`, exit 20.
