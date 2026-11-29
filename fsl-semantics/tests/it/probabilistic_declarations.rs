@@ -232,11 +232,26 @@ fn service_document_with_parameter_type(
         ],
         &["phase", "attempts"],
     );
+    let clause_ids: Vec<_> = requires
+        .iter()
+        .enumerate()
+        .map(|(position, _)| format!("AttemptRequires{position}"))
+        .collect();
     let clauses: Vec<Value> = requires
         .iter()
-        .map(|text| json!({"language": "quire", "text": text, "origin": attempt["origin"].clone()}))
+        .zip(&clause_ids)
+        .map(|(text, clause_id)| {
+            let node = format!("Server/{clause_id}");
+            json!({
+                "identity": id(&node),
+                "language": "quire",
+                "clauseId": clause_id,
+                "text": text,
+                "origin": generated(&node),
+            })
+        })
         .collect();
-    attempt["pre"] = json!(clauses);
+    attempt["pre"] = json!(clause_ids);
     let operations: Vec<Value> = [
         operation("request", vec![], &["phase", "attempts"]),
         attempt,
@@ -255,6 +270,7 @@ fn service_document_with_parameter_type(
                 wire_field(&id("Server/attempts"), "attempts", &id("Attempts"), "required", 1),
             ],
             "operations": operations,
+            "clauses": clauses,
             "relationships": [],
         }),
     );
