@@ -62,6 +62,55 @@ impl<'a> CallSiteUnit<'a> {
     }
 }
 
+/// A reusable default parser context for call-site selection.
+///
+/// Construct one context at each process entry point and reuse it for parses
+/// that use the default grammar. This keeps the grammar tables caller-owned
+/// without requiring a direct dependency on `fsl-cst`.
+#[implements("NFR-141-AC-10")]
+pub struct CallSiteContext {
+    parser: fsl_cst::ParserContext,
+}
+
+impl CallSiteContext {
+    /// Creates one default parser context. Reuse it across call-site parses.
+    #[must_use]
+    #[implements("NFR-141-AC-10")]
+    pub fn new() -> Self {
+        Self {
+            parser: fsl_cst::ParserContext::new(),
+        }
+    }
+
+    /// Locates a call site using this context's reused default grammar tables.
+    #[implements("NFR-141-AC-10")]
+    pub fn call_site<'a, S: CallSiteSelection>(
+        &self,
+        source: SourceIdentity,
+        unit: CallSiteUnit<'_>,
+        packages: impl IntoIterator<Item = &'a [u8]>,
+        dependencies: &DependencyInput,
+        clocks: &spine::RequestClocks,
+        selection: &S,
+    ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
+        call_site(
+            &self.parser,
+            source,
+            unit,
+            packages,
+            dependencies,
+            clocks,
+            selection,
+        )
+    }
+}
+
+impl Default for CallSiteContext {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// What [`call_site`] can locate in the compiled package, and what it
 /// answers for each:
 /// - a [`QualifiedName`] selects a function, by the one-segment name
@@ -767,31 +816,6 @@ pub fn call_site<'a, S: CallSiteSelection>(
     })
 }
 
-/// Locate a call site using FSL's default parser context.
-///
-/// Consumers that do not need to configure parsing can use this entry point
-/// without depending directly on `fsl-cst`.
-#[implements("NFR-141-AC-10")]
-pub fn call_site_with_default_context<'a, S: CallSiteSelection>(
-    source: SourceIdentity,
-    unit: CallSiteUnit<'_>,
-    packages: impl IntoIterator<Item = &'a [u8]>,
-    dependencies: &DependencyInput,
-    clocks: &spine::RequestClocks,
-    selection: &S,
-) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
-    let parser = fsl_cst::ParserContext::new();
-    call_site(
-        &parser,
-        source,
-        unit,
-        packages,
-        dependencies,
-        clocks,
-        selection,
-    )
-}
-
 /// Locate `selection` in a unit that is already checked, named `package_name`
 /// (FR-121, FR-027): the location [`call_site`] makes after its own compile,
 /// with no parse, selection, check or emission of its own. A caller whose
@@ -1182,9 +1206,7 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
-    use super::{
-        call_site, call_site_with_default_context, CallSite, CallSiteRefusal, FunctionSite,
-    };
+    use super::{call_site, CallSite, CallSiteContext, CallSiteRefusal, FunctionSite};
     use crate::identity::QualifiedName;
     use crate::request::{ReplayRequestWire, StateEnvironment};
     use crate::spine::DependencyInput;
@@ -1226,21 +1248,35 @@ mod tests {
 
     #[trace("NFR-141-AC-10")]
     #[test]
-    fn default_context_call_site_matches_explicit_default_parser() {
+    fn caller_owned_context_reuses_default_tables_across_call_site_parses() {
         let bytes = UNIT.as_bytes();
         let explicit = function_site(bytes, "f").expect("explicit default parser succeeds");
-        let defaulted = call_site_with_default_context(
-            SourceIdentity::new("a", "u"),
-            crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-            [],
-            &DependencyInput::default(),
-            &crate::RequestClocks::default(),
-            &name("f"),
-        )
-        .expect("default-context facade succeeds");
+        let context = CallSiteContext::new();
+        let defaulted = context
+            .call_site(
+                SourceIdentity::new("a", "u"),
+                crate::CallSiteUnit::new("fixture", "unit.native", bytes),
+                [],
+                &DependencyInput::default(),
+                &crate::RequestClocks::default(),
+                &name("f"),
+            )
+            .expect("call-site context succeeds");
+        let repeated = context
+            .call_site(
+                SourceIdentity::new("a", "u"),
+                crate::CallSiteUnit::new("fixture", "unit.native", bytes),
+                [],
+                &DependencyInput::default(),
+                &crate::RequestClocks::default(),
+                &name("f"),
+            )
+            .expect("reused call-site context succeeds");
 
         assert_eq!(defaulted.package, explicit.package);
         assert_eq!(defaulted.site, explicit.site);
+        assert_eq!(repeated.package, defaulted.package);
+        assert_eq!(repeated.site, defaulted.site);
     }
 
     fn scalar_limits(seed: u64) -> ScalarLimits {
