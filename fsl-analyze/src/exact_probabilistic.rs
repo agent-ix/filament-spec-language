@@ -125,6 +125,7 @@ pub use build::{
     BudgetedProductError,
 };
 pub(crate) use digital::model_constraints;
+pub(crate) use digital::{is_window_claim, is_window_mean};
 pub(crate) use digital::ELAPSED_REWARD;
 pub(crate) use fair::bottom_components;
 pub(crate) use fair::decide_fair_reachability_with_meter;
@@ -140,10 +141,10 @@ pub(crate) use finite_horizon::round as round_probability;
 pub use finite_horizon::{
     backward_induction, decide_bounded_event, Dyadic, FhError, FhObjective, FhResult,
 };
-pub(crate) use finite_horizon::{decide_measure_exact, QualifiedFhError};
+pub(crate) use finite_horizon::{decide_measure_exact, decide_terminal_values, QualifiedFhError};
 pub use fsl_replay::FreeDelayRow;
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
-pub(crate) use route::{region_product, timed_route, TimedRoute};
+pub(crate) use route::{every_delay_given, region_product, timed_route, TimedRoute};
 pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
 #[cfg(feature = "test-support")]

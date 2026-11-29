@@ -135,6 +135,15 @@ fn conditions(
     })
 }
 
+/// Whether every operation of `claim`'s subject has a `discrete` delay, so
+/// that no delay is the scheduler's (FR-204 "Admission").
+pub(crate) fn every_delay_given(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    matches!(delay_class(system, claim), Some(DelayClass::Given))
+}
+
 /// `given` when every operation of the subject has a `discrete` delay,
 /// `free` when none has a delay, `mixed` otherwise; `None` for a continuous
 /// delay.
