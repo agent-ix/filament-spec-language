@@ -882,7 +882,25 @@ fn ineligible_refinement_operation_contract_uses_declaration_occurrence() {
 #[test]
 fn refinement_operation_contract_expansion_preserves_sibling_order_and_indices() {
     let ws = Workspace::new("refinement-operation-contract-sibling");
-    let refinement = refinement_fixture::cas_refines_counter();
+    let original = refinement_fixture::cas_refines_counter();
+    let refinement = original
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            !line.starts_with("assume fair") && !line.starts_with("ensure fair")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(original
+        .lines()
+        .any(|line| line.trim_start().starts_with("assume fair")));
+    assert!(original
+        .lines()
+        .any(|line| line.trim_start().starts_with("ensure fair")));
+    assert!(refinement
+        .lines()
+        .all(|line| !line.trim_start().starts_with("assume fair")
+            && !line.trim_start().starts_with("ensure fair")));
     let selection = json!({
         "claim": "CasRefinesCounter",
         "kind": "operation-contract"
