@@ -52,7 +52,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
         ("fsl_forms", "fsl_forms::LossSelector"),
     ];
 
-    for (crate, old_path) in old_paths {
+    for (crate_name, old_path) in old_paths {
         let source = temp_path.join("old_path.rs");
         std::fs::write(
             &source,
@@ -67,7 +67,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
                 path.file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| {
-                        name.starts_with(&format!("lib{crate}-")) && name.ends_with(".rlib")
+                        name.starts_with(&format!("lib{crate_name}-")) && name.ends_with(".rlib")
                     })
             })
             .collect::<Vec<_>>();
@@ -75,7 +75,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
         let rlib = rlibs
             .into_iter()
             .next()
-            .unwrap_or_else(|| panic!("compiled {crate} rlib for {old_path}"));
+            .unwrap_or_else(|| panic!("compiled {crate_name} rlib for {old_path}"));
         let output = Command::new("rustc")
             .arg("--edition=2021")
             .arg("--crate-type=lib")
@@ -83,7 +83,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
             .arg("fr400_old_path_probe")
             .arg(&source)
             .arg("--extern")
-            .arg(format!("{crate}={}", rlib.display()))
+            .arg(format!("{crate_name}={}", rlib.display()))
             .arg("-L")
             .arg(format!("dependency={}", dependency_dir.display()))
             .arg("--out-dir")
