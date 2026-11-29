@@ -152,7 +152,7 @@ fn fixture_s_m_emits_the_selected_and_source_object_routes() {
     };
     let declarations: Vec<&str> = selected["body"]["members"]
         .as_array()
-        .expect("the correspondence body is an aggregate")
+        .expect("the correspondence body has a compact member table")
         .iter()
         .filter_map(|member| member["value"].as_str())
         .filter(|value| value.starts_with("ix://"))
@@ -305,11 +305,68 @@ fn correspondence_members_mut(wire: &mut Value) -> &mut Vec<Value> {
     node["body"]["members"].as_array_mut().unwrap()
 }
 
-fn literal_text(members: &[Value], at: usize) -> &str {
+fn correspondence_literal_kinds(wire: &Value) -> Vec<String> {
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes");
+    let correspondence = nodes
+        .iter()
+        .find(|node| {
+            node["node_tag"] == "correspondence" && node["semantic_form"] == "model_correspondence"
+        })
+        .expect("the package emits a correspondence node");
+    correspondence["body"]["literal_types"]
+        .as_array()
+        .expect("literal type table")
+        .iter()
+        .map(|type_id| {
+            nodes
+                .iter()
+                .find(|node| node["node_id"] == *type_id)
+                .and_then(|node| node["semantic_form"].as_str())
+                .expect("literal type resolves to a scalar type")
+                .to_owned()
+        })
+        .collect()
+}
+
+fn assert_compact_correspondence_members(wire: &Value) {
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes");
+    for node in nodes.iter().filter(|node| {
+        node["node_tag"] == "correspondence" && node["semantic_form"] == "model_correspondence"
+    }) {
+        let literal_types = node["body"]["literal_types"]
+            .as_array()
+            .expect("literal type table");
+        for member in node["body"]["members"]
+            .as_array()
+            .expect("model correspondence members")
+        {
+            let mut fields = member
+                .as_object()
+                .expect("member object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            fields.sort_unstable();
+            assert_eq!(fields, ["type_ref", "value"]);
+            let type_ref = member["type_ref"].as_u64().expect("type_ref is an integer");
+            assert!((type_ref as usize) < literal_types.len());
+        }
+    }
+}
+
+fn literal_text<'a>(members: &'a [Value], kinds: &[String], at: usize) -> &'a str {
+    let type_ref = members[at]["type_ref"].as_u64().expect("type reference") as usize;
+    assert_eq!(kinds[type_ref], "text", "text row at {at}");
     members[at]["value"].as_str().expect("text literal")
 }
 
-fn literal_usize(members: &[Value], at: usize) -> usize {
+fn literal_usize(members: &[Value], kinds: &[String], at: usize) -> usize {
+    let type_ref = members[at]["type_ref"].as_u64().expect("type reference") as usize;
+    assert_eq!(kinds[type_ref], "integer", "integer row at {at}");
     members[at]["value"]
         .as_str()
         .expect("integer literal uses its decimal spelling")
@@ -317,16 +374,16 @@ fn literal_usize(members: &[Value], at: usize) -> usize {
         .expect("integer literal is a non-negative count")
 }
 
-fn skip_effective_id(members: &[Value], at: &mut usize) {
-    match literal_text(members, *at) {
+fn skip_effective_id(members: &[Value], kinds: &[String], at: &mut usize) {
+    match literal_text(members, kinds, *at) {
         "none" => *at += 1,
         "some" => {
             let mut depth = 0;
-            while literal_text(members, *at) == "some" {
+            while literal_text(members, kinds, *at) == "some" {
                 depth += 1;
                 *at += 1;
             }
-            assert_eq!(literal_text(members, *at), "none");
+            assert_eq!(literal_text(members, kinds, *at), "none");
             *at += 1 + depth * 2;
         }
         marker => panic!("closed effective-id marker: {marker}"),
@@ -337,31 +394,31 @@ fn skip_declaration(at: &mut usize) {
     *at += 2;
 }
 
-fn find_first_derivation_ordinal(members: &[Value]) -> usize {
+fn find_first_derivation_ordinal(members: &[Value], kinds: &[String]) -> usize {
     let mut at = 1;
-    skip_effective_id(members, &mut at);
+    skip_effective_id(members, kinds, &mut at);
     skip_declaration(&mut at);
-    assert!(literal_usize(members, at) > 0);
+    assert!(literal_usize(members, kinds, at) > 0);
     at + 1
 }
 
-fn first_inherit_parent_key(members: &[Value]) -> (usize, usize) {
-    let row_count = literal_usize(members, 0);
+fn first_inherit_parent_key(members: &[Value], kinds: &[String]) -> (usize, usize) {
+    let row_count = literal_usize(members, kinds, 0);
     let mut at = 1;
     for _ in 0..row_count {
-        skip_effective_id(members, &mut at);
+        skip_effective_id(members, kinds, &mut at);
         skip_declaration(&mut at);
-        let fact_count = literal_usize(members, at);
+        let fact_count = literal_usize(members, kinds, at);
         at += 1;
         for _ in 0..fact_count {
             at += 1;
-            let rule = literal_text(members, at);
+            let rule = literal_text(members, kinds, at);
             at += 1;
-            let input_count = literal_usize(members, at);
+            let input_count = literal_usize(members, kinds, at);
             at += 1 + input_count * 2;
             let parent_start = at;
-            let has_parent = literal_text(members, at) == "some";
-            skip_effective_id(members, &mut at);
+            let has_parent = literal_text(members, kinds, at) == "some";
+            skip_effective_id(members, kinds, &mut at);
             if rule == "filament.model.normalize.inherit/v2" && has_parent {
                 let depth = members[parent_start..at]
                     .iter()
@@ -398,10 +455,11 @@ fn preimages_for_original<'a>(
         .collect()
 }
 
-#[trace("FR-400-AC-14", "FSpec-TC-195")]
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
 #[test]
 fn tc195_n01_checked_package_reader_exposes_structural_preimages() {
     let (emission, document) = correspondence_fixture(false);
+    assert_compact_correspondence_members(&wire(&emission));
     let rows = read_correspondence(&emission, &document);
     let a_rows = preimages_for_original(&rows, "ix://test/orders/A");
     let [a] = a_rows.as_slice() else {
@@ -668,8 +726,9 @@ fn a_selected_view_without_a_model_root_refuses() {
 fn tc195_reader_refuses_a_malformed_derivation_ordinal() {
     let (emission, document) = correspondence_fixture(false);
     let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
     let members = correspondence_members_mut(&mut edited);
-    let ordinal = find_first_derivation_ordinal(members);
+    let ordinal = find_first_derivation_ordinal(members, &kinds);
     members[ordinal]["value"] = json!("7");
 
     assert_eq!(
@@ -684,13 +743,47 @@ fn tc195_reader_refuses_a_malformed_derivation_ordinal() {
     );
 }
 
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_refuses_the_legacy_repeated_type_literal_body() {
+    let (emission, document) = correspondence_fixture(false);
+    let mut edited = wire(&emission);
+    let node = edited["semantic_graph"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| {
+            node["node_tag"] == "correspondence" && node["semantic_form"] == "model_correspondence"
+        })
+        .expect("the package emits a model-correspondence node");
+    let integer_type = node["body"]["literal_types"][0].clone();
+    node["body"] = json!({
+        "term": "aggregate",
+        "members": [{
+            "term": "literal",
+            "type": integer_type,
+            "value": "0",
+            "value_kind": "integer",
+        }],
+    });
+
+    assert!(
+        matches!(
+            read_mutated_correspondence(&edited, &document, &emission),
+            Read::Refused(_)
+        ),
+        "the strict reader rejects the pre-FR-322-AC-553 repeated-type body"
+    );
+}
+
 #[trace("FR-400-AC-14", "FR-081-AC-9", "FSpec-TC-195")]
 #[test]
 fn tc195_reader_refuses_an_inherit_parent_with_the_wrong_original() {
     let (emission, document) = correspondence_fixture(false);
     let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
     let members = correspondence_members_mut(&mut edited);
-    let (package, node) = first_inherit_parent_key(members);
+    let (package, node) = first_inherit_parent_key(members, &kinds);
     members[package]["value"] = json!("test/orders");
     members[node]["value"] = json!("ix://test/orders/not-the-parent");
 
