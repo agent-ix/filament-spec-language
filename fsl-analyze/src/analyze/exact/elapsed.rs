@@ -317,9 +317,11 @@ fn refute(request: Refutation<'_>) -> EngineReport {
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-940-AC-39")]
+#[implements("FSpec-FR-421-AC-8")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    region: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
@@ -370,7 +372,8 @@ pub(super) fn run(
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
     };
-    let strict = crate::exact_probabilistic::timed_region_route(&timed, claim);
+    let strict =
+        region.unwrap_or_else(|| crate::exact_probabilistic::timed_region_route(&timed, claim));
     if strict != at_least {
         return not_yet();
     }
@@ -384,7 +387,13 @@ pub(super) fn run(
         claim,
         limits,
     };
-    let (built, _) = match build_retaining_monitor_in_scope(product_request, work.clone(), cancel) {
+    let built = match region {
+        Some(region) => {
+            build_retaining_monitor_routed(product_request, work.clone(), region, cancel)
+        }
+        None => build_retaining_monitor_in_scope(product_request, work.clone(), cancel),
+    };
+    let (built, _) = match built {
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
     };

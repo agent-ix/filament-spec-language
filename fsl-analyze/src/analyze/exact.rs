@@ -1589,6 +1589,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
     })
 }
 
+#[implements("FSpec-FR-421-AC-8")]
 #[implements(
     "FR-203-AC-29",
     "FR-203-AC-30",
@@ -1628,7 +1629,7 @@ fn run(
             ..
         }
     ) {
-        return elapsed::run(request, cancel, tamper, tamper_witness);
+        return elapsed::run(request, cancel, region, tamper, tamper_witness);
     }
     if request.claim.bounded_measure() {
         return measure::run(request, cancel, region, tamper, tamper_witness);
