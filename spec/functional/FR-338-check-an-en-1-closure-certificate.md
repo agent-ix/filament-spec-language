@@ -988,8 +988,48 @@ fixture, not an invented value. The following state bodies are exact
 ASCII octets, with no invisible suffix. The full key embeds the body
 after the encoded C and comma and ends with one additional `]`.
 
+#### Qualified formula monitor state
+
+For the bounded probability formula shape with a nested eventually/always
+operator, the reached product monitor state SHALL preserve the complete
+member set of its bad-prefix monitor. Its state body SHALL be
+`["qualified-formula-state/v1", members]`, where `members` is a duplicate-free
+array containing, for each member state `s`, one JSON string whose value is
+the UTF-8 decoding of the complete `K_C(S_s)` octets. `S_s` is the canonical
+state body of that member in the same rederived context `C`; the string value
+therefore includes the automaton-key discriminator and context. Sort
+`members` by the complete member-key octets in ascending unsigned
+lexicographic order before encoding. The empty member set is `[]`. The outer
+`K_C` still adds the same checked root, profile, activation and binding; it
+does not replace or omit the context carried inside each member key. Local
+member ids, discovery order, caches and a digest of the member set are not
+state facts.
+
+For a settled qualified formula decision, the state body is
+`["qualified-formula-state/v1",["decided",accepted]]`, with `accepted` a JSON
+Boolean. This decision body is distinct from a reached member set and carries
+no remaining horizon. `K_C` applies to both forms. When an inner key is
+embedded as a member string, RFC 8785 JSON string escaping applies to its
+quotes and other characters; it is the exact UTF-8 text of the inner key,
+not its base64url transport.
+
+The qualified vector oracle is compositional and hand-derivable from this
+requirement's existing `K_C` vectors: for any reached member bodies
+`S_1,...,S_n`, first compute each exact member string `q_i` as the UTF-8 text
+of `K_C(S_i)`, sort the `q_i` by their complete UTF-8 octets, then encode
+`["filament.automaton-state-key/v1",C,["qualified-formula-state/v1",[q_1,...,q_n]]]`
+as one JCS value. In particular, an empty member set has the exact outer
+state body `["qualified-formula-state/v1",[]]`, and a settled-true decision
+has body `["qualified-formula-state/v1",["decided",true]]`. These bodies
+and their full `K_C` octets SHALL be checked independently of the encoder
+under test. Reversing member insertion order SHALL leave the complete octets
+equal; changing one member key SHALL change them.
+
 | Checked situation | Exact state-body octets / required relation |
 | --- | --- |
+| Qualified nested eventually/always formula with an empty bad-prefix member set | `["qualified-formula-state/v1",[]]`; the complete key is `K_C` of this exact body under the checked formula's context. |
+| Qualified nested eventually/always formula settled true | `["qualified-formula-state/v1",["decided",true]]`; the complete key is `K_C` of this exact body under the checked formula's context. |
+| Qualified formula with reached member bodies `S_1,...,S_n` | The complete key is the compositional vector above with each `q_i` independently derived as the full context-bearing `K_C(S_i)` text; reversed member insertion order produces equal bytes. |
 | `always holds(false)` bad prefix, TP-1 | `["safety",[]]` |
 | `always holds(true)`, TP-1, after a position | `["safety",[[[[[],"positive"]],[],[],[]]]]`; the retained root G obligation is carried. |
 | TP-4 `eventually holds(p)` `on each`, before selection | `["each-buchi","waiting",[[],[],[],[]]]`; the context activation is `"each"`. |
@@ -1172,7 +1212,7 @@ Note: a rejected certificate settles `inconclusive`, `CertificateRejected`
 | FR-338-AC-1 | Accepted vector: over ADR-018 §6's subject, FR-126-AC-2's TP-1 claim `always holds(c.versionNumber <= 1000)` returns `Holds` with a `ClosureCertificate` of its explored product states, and `check_closure` accepts it. | Test (TC-525) |
 | FR-338-AC-2 | Rejected vectors: AC-1's certificate with the product state for model state `(1, 0)` removed is rejected `SuccessorMissing` at that state; with the initial product state removed, `InitialMissing` at it; over the `Counter` subject with no `terminal` declaration, a certificate holding every reachable state, offered for the deadlock-freedom item, is rejected `BadState` at value 3 (deadlocked), while the same certificate for `always holds(c.value <= 3)` is accepted, since the deadlock at 3 changes no authored claim (ADR-018 DL-6). | Test (TC-525) |
 | FR-338-AC-3 | Over the `Counter` subject with `pre CanInc { odd_value(self.value) }`, where `function odd_value using v(n: Int[0, 3]): Boolean pure { 6 mod (2 - n) >= 0 }` has its body checked under `CheckMode::Kernel` and the Linked precondition calls it (FR-495-AC-3, FR-952), a certificate holding values 0 to 2 for `always holds(true)` is rejected `BadState` at value 2, whose expansion records `ContractUndetermined` for the undefined `pre CanInc`. | Test (TC-525) |
-| FR-338-AC-4 | The canonical octet vectors have exactly the specified state bodies and full `K_C` octets; reversing subset/window insertion order leaves bytes equal, distinct occurrence paths and differing live facts leave bytes unequal, and no graph enumeration index enters the key. | Test |
+| FR-338-AC-4 | The canonical octet vectors have exactly the specified ordinary and qualified formula state bodies and full `K_C` octets; qualified member strings contain complete context-bearing member keys and sort by their unsigned octets; reversing subset/window/member insertion order leaves bytes equal, distinct occurrence paths and differing live facts leave bytes unequal, and no graph or monitor enumeration index enters the key. | Test (TC-525) |
 | FR-338-AC-5 | Each listed admission negative refuses before the key is used for membership: a waiting `each-buchi` state carrying the well-formed shift window of its checked `eventually[1,*]` root, a `buchi` state under an unguarded `on each` context, an `each-buchi` state under an origin or `each-when` context, and a TP-4 key under a timed profile are refused; a same-shaped state under a foreign item, profile or activation is not admitted by the original context. | Test |
 | FR-338-AC-6 | `eventually[0,1] p` on origin with p false then true advances to accept, false then false to reject; the final counted-distance region and terminal false-extension give the evaluator's same result; zero-distance protocol steps read letters without reducing debts, open-upper until/release retain IV-2 prefix semantics, and an ordinary open-upper `F/U[a,open]` gains its least-fixed-point acceptance set only after the lower shift completes; the non-progress lasso vectors distinguish starvation from actual counted progress without invented fairness, and on each retains an older unfulfilled activation after creating a new one; auxiliary exhaustion/cancellation returns typed Stopped with exact limit/value/setting/source and settles Incomplete rather than a certificate defect. | Test |
 | FR-338-AC-7 | Canonical keys retain past memory, general offset sets, shifts and Büchi acceptance facts; changing any fact affecting a future move changes the key, while common IV-3 subsumption produces one identical counter key. u64::MAX bounds and b+1 saturation remain exact, and a reached resource budget yields no truncated key. | Analysis |
