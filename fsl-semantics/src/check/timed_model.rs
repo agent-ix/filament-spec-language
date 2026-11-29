@@ -2797,6 +2797,30 @@ pub(crate) fn first_clock_read(
     Located::of(form, &clocks, context)?.first(form.expression.root_id())
 }
 
+/// [`first_clock_read`] for a claim expression whose object is the `over`
+/// binder `binder`, not `self`: each free occurrence of the binder reads as
+/// `self` (FSpec FR-420 "Windows on an idle tail" names the claim predicates
+/// and guards that read a clock).
+pub(crate) fn first_clock_read_of_binder(
+    form: &ExpressionForm,
+    binder: &str,
+    model: &AdmittedModel,
+    models: &[AdmittedModel],
+    clock_reading: &[super::assemble::ClockReadingDeclaration],
+    scope: &super::check::Scope,
+    context: &EffectiveId,
+) -> Option<Span> {
+    let names = BTreeSet::from([binder]);
+    let root = form.expression.root_id();
+    let leaves: BTreeMap<ExprId, ExprNode> =
+        reading::free_occurrences(&form.expression, root, &names)
+            .into_iter()
+            .map(|(id, _)| (id, ExprNode::SelfRef))
+            .collect();
+    let rebound = form.cut(root, &leaves)?;
+    first_clock_read(&rebound, model, models, clock_reading, scope, context)
+}
+
 /// The record-field path `f.g…` of `self.f.g…` at `id` of `form`, the
 /// object's field first; `None` when `id` is no such path.
 fn self_path(form: &ExpressionForm, id: ExprId) -> Option<Vec<PlaceStep>> {

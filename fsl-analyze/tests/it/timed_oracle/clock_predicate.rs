@@ -4,13 +4,13 @@
 //! stutter position. The sampled route reads the discrete state only, so
 //! until it reads clocks (QSL-3678 step 2) the checker refuses such a claim
 //! with a typed `unsupported_construct`/`not-yet-implemented` cause naming
-//! the construct, and a claim that reads no clock checks unchanged.
+//! the construct at the read, and a claim that reads no clock checks unchanged.
 
 use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::check::{CheckCause, TimedConstruct};
 use ix_trace_rs::trace;
 
-use super::models::{formula, sampled, PROFILES};
+use super::models::{PROFILES, formula, sampled};
 use crate::timed_world::{self, DENSE};
 
 /// The hand model of QSL-3678: `go` takes `phase` 0 to 1 after exactly
@@ -47,7 +47,7 @@ fn clock_claim() -> String {
 /// only) would end every run `complete` as if no window ever started. The
 /// check refuses the claim `unsupported_construct`/`not-yet-implemented`,
 /// naming the clock-reading predicate, and never `UnknownField`.
-#[trace("TC-374")]
+#[trace("TC-709")]
 #[test]
 fn a_clock_reading_claim_predicate_is_refused_as_unsupported() {
     let refusals = timed_world::refusals(&document(), PROFILES, &body(&clock_claim()));
@@ -68,43 +68,80 @@ fn a_clock_reading_claim_predicate_is_refused_as_unsupported() {
 fn is_clock_predicate_refusal(refusal: &SemanticCheckRefusal) -> bool {
     matches!(
         refusal.cause.as_ref(),
-        CheckCause::StateModel(model) if matches!(
-            model.cause,
-            CheckCause::TimedNotChecked {
-                construct: TimedConstruct::ClockReadingPredicate,
-                ..
-            }
-        )
+        CheckCause::TimedNotChecked {
+            construct: TimedConstruct::ClockReadingPredicate,
+            ..
+        }
+    )
+}
+
+/// The claim `form` with the activation `on` and the `over` binder `c`.
+fn claim_on(on: &str, form: &str) -> String {
+    format!(
+        "probabilistic Clk using ev on M over (c: M::Call) under W {on} \
+         with alpha 0.1, beta 0.1, indifference 0.005 {{ {form} }}\n"
     )
 }
 
 /// The guard test: no checked claim reads a clock in a predicate. A claim
-/// whose `A`, `B` or predicate reads a clock is refused at the check, so it
-/// cannot reach the sampler's window start, which reads `state.discrete()`
-/// only and ends a run with no started window `complete`. Each form fails
-/// this test if the refusal is bypassed, that is if the claim checks.
-#[trace("TC-374")]
+/// whose `A`, `B`, predicate or `when` guard reads a clock is refused at the
+/// check, so it cannot reach the sampler's window start, which reads
+/// `state.discrete()` only and ends a run with no started window `complete`.
+/// Each form fails this test if the refusal is bypassed, that is if the claim
+/// checks.
+#[trace("TC-709")]
 #[test]
 fn a_clock_reading_claim_never_reaches_the_sampler() {
-    for form in [
-        "probability >= 0.5 [elapsed from holds(c.x >= 2 ms) until holds(c.phase = 0) \
-         within 2 ms <= 1 ms]",
-        "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.x >= 2 ms) \
-         within 2 ms <= 1 ms]",
-        "mean of (fraction holds(c.x >= 2 ms) over [0, 4 ms]) <= 0.25",
+    let elapsed = "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.phase = 1) \
+                   within 2 ms <= 1 ms]";
+    for (on, form) in [
+        (
+            "on origin",
+            "probability >= 0.5 [elapsed from holds(c.x >= 2 ms) until holds(c.phase = 0) \
+             within 2 ms <= 1 ms]",
+        ),
+        (
+            "on origin",
+            "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.x >= 2 ms) \
+             within 2 ms <= 1 ms]",
+        ),
+        (
+            "on origin",
+            "mean of (fraction holds(c.x >= 2 ms) over [0, 4 ms]) <= 0.25",
+        ),
+        ("on each (q: M::Call) when (q.x >= 2 ms)", elapsed),
+        ("on each (q: M::Call) when (c.x >= 2 ms)", elapsed),
     ] {
-        let refusals =
-            timed_world::try_refusals(&document(), PROFILES, &body(&sampled("W", "Clk", form)))
-                .expect_err("the clock-reading claim must be refused, not checked");
+        let claim = claim_on(on, form);
+        let refusals = timed_world::try_refusals(&document(), PROFILES, &body(&claim))
+            .expect_err("the clock-reading claim must be refused, not checked");
         assert!(
             refusals.iter().any(is_clock_predicate_refusal),
-            "{form}: {refusals:?}"
+            "{on} {form}: {refusals:?}"
         );
     }
 }
 
+/// The refusal is at the read: its span is the text `c.x`, not the start of
+/// the unit.
+#[trace("TC-709")]
+#[test]
+fn the_refusal_is_located_at_the_clock_read() {
+    let claim = clock_claim();
+    let body = body(&claim);
+    let refusals = timed_world::refusals(&document(), PROFILES, &body);
+    let [refusal] = refusals.as_slice() else {
+        panic!("one refusal: {refusals:?}");
+    };
+    let CheckCause::TimedNotChecked { span, .. } = refusal.cause.as_ref() else {
+        panic!("a timed refusal: {refusal:?}");
+    };
+    let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &body);
+    assert_eq!(&unit[span.start..span.end], "c.x");
+}
+
 /// The same claim over the discrete `phase` reads no clock and checks.
-#[trace("TC-374")]
+#[trace("TC-709")]
 #[test]
 fn a_claim_predicate_reading_no_clock_checks() {
     let claims = sampled(

@@ -740,6 +740,8 @@ pub(crate) struct ProbabilisticInput<'a> {
     pub(crate) signatures: &'a Signatures,
     pub(crate) dispatch_tables: &'a [DispatchTable],
     pub(crate) models: &'a [AdmittedModel],
+    /// The unit's clock-reading declarations, whose calls read clocks.
+    pub(crate) clock_reading: &'a [super::super::assemble::ClockReadingDeclaration],
     /// Each `model` alias's object types, by artifact id.
     pub(crate) model_objects: &'a BTreeMap<String, BTreeMap<Identifier, DeclarationKey>>,
     /// Each object type's effective identity, by its declaration key.
