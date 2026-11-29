@@ -72,7 +72,7 @@ pub(super) fn build<'s, 'a>(
     claim: &CheckedProbabilisticClaim,
     limits: &ExactProbLimits,
     cancel: &Cancel,
-    force_region: bool,
+    decided: Option<bool>,
 ) -> Result<ProbBuild, ProductRefusal> {
     let probabilistic = system.input().probabilistic;
     let workload = match &claim.scheduler {
@@ -85,7 +85,11 @@ pub(super) fn build<'s, 'a>(
     };
     let form = Form::of(claim)?;
     admit(system, claim)?;
-    let (base_scale, subdivisions) = scale_of(system, &timed, claim, &form, force_region)?;
+    // The route the caller read once, with its one time-lock search (a stop of
+    // which is the caller's stop); a build with no such reading takes the
+    // strict reading and runs no search.
+    let region = decided.unwrap_or_else(|| region_route(&timed, claim));
+    let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
     let scale = base_scale
         .checked_mul(subdivisions)
         .ok_or_else(|| fault("region-scale-fits-u64"))?;
@@ -556,9 +560,8 @@ fn region_preflight(
 fn scale_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
     form: &Form<'_>,
-    force_region: bool,
+    region: bool,
 ) -> Result<(u64, u64), ProductRefusal> {
     let mut denominators: Vec<BigInt> = Vec::new();
     let mut note = |value: &Rational| denominators.push(value.denominator().as_big().clone());
@@ -604,7 +607,7 @@ fn scale_of(
         .to_u64()
         .filter(|scale| *scale > 0)
         .ok_or_else(|| fault("digital-scale-fits-u64"))?;
-    if force_region || region_route(timed, claim) {
+    if region {
         // For n model clocks plus the optional deadline clock, the standard
         // region partition has at most n+1 distinct fractional ranks. This
         // refinement gives each rank a representative on the integer grid,
@@ -662,9 +665,10 @@ pub(super) fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
+    region: bool,
 ) -> Result<u64, ProductRefusal> {
     let form = Form::of(claim)?;
-    let (base, subdivisions) = scale_of(system, timed, claim, &form, false)?;
+    let (base, subdivisions) = scale_of(system, timed, &form, region)?;
     // A plain deadline form states the plain LCD (FR-920 "Keys"); the grid the
     // walk of the other forms refines is the producer's own representative.
     if plain_form(&form) {
