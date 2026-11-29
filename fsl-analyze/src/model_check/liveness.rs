@@ -910,6 +910,7 @@ fn hit_verdict<T: SubjectTransition>(hit: FirstHit<T>) -> Verdict<T> {
             stats: RunStats::default(),
         })),
         FirstHit::Stopped(cause, limit) => stop_verdict(cause, limit),
+        FirstHit::ConcretisationStopped(cause, limit) => stop_verdict(cause, limit),
     }
 }
 
@@ -2272,6 +2273,7 @@ struct Explored<'r, S: LiveSubject> {
 enum Built<T: SubjectTransition> {
     Counterexample(Box<TemporalCounterexample<T>>),
     Stopped(IncompleteCause, Option<ReachedLimit>),
+    ConcretisationStopped(IncompleteCause, Option<ReachedLimit>),
 }
 
 /// The first phase's finding: a counterexample, or a refused contract.
@@ -2280,6 +2282,8 @@ enum FirstHit<T: SubjectTransition> {
     Undecided,
     /// Concretising the counterexample stopped the run.
     Stopped(IncompleteCause, Option<ReachedLimit>),
+    /// Constructing the concrete path exhausted the shared transition budget.
+    ConcretisationStopped(IncompleteCause, Option<ReachedLimit>),
 }
 
 /// A first-phase finding with the depth it was found at.
@@ -2290,6 +2294,7 @@ impl<T: SubjectTransition> From<Built<T>> for FirstHit<T> {
         match built {
             Built::Counterexample(counterexample) => Self::Violated(counterexample),
             Built::Stopped(cause, limit) => Self::Stopped(cause, limit),
+            Built::ConcretisationStopped(cause, limit) => Self::ConcretisationStopped(cause, limit),
         }
     }
 }
@@ -2379,6 +2384,8 @@ enum Second<T: SubjectTransition> {
     /// A limit stopped the annotated quotient's analysis or the lasso's
     /// concretisation.
     Stopped(IncompleteCause, Option<ReachedLimit>),
+    /// A concrete lasso path exhausted the shared transition budget.
+    ConcretisationStopped(IncompleteCause, Option<ReachedLimit>),
     NoneFair,
 }
 
@@ -2387,6 +2394,7 @@ impl<T: SubjectTransition> From<Built<T>> for Second<T> {
         match built {
             Built::Counterexample(counterexample) => Self::Lasso(counterexample),
             Built::Stopped(cause, limit) => Self::Stopped(cause, limit),
+            Built::ConcretisationStopped(cause, limit) => Self::ConcretisationStopped(cause, limit),
         }
     }
 }
@@ -2436,9 +2444,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         self.diagnostic_fairness.unwrap_or(self.fairness)
     }
 
-    /// Decide the bindings in canonical order and settle the run: each
-    /// binding settles on its own, and the one fold of FR-126 "TP-4 items"
-    /// ends the loop and picks the item's outcome.
+    /// Decide the bindings in canonical order and settle the run. Reduced
+    /// lassos are retained while later bindings are checked so every
+    /// concretisation consumes the shared transition budget; a later run
+    /// limit preserves the retained refutation, while a concretisation stop
+    /// does not (FR-126-AC-28, FR-161-AC-5).
     #[implements(
         "FR-126-AC-14",
         "FR-126-AC-15",
@@ -2453,11 +2463,61 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             .ok_or_else(|| fault("a-liveness-run-has-a-binding"))?;
         let mut fold = InstanceFold::new(count);
         let mut explored = Vec::with_capacity(self.bindings.len());
+        let mut reduced_refutation: Option<Box<TemporalCounterexample<Tr<S>>>> = None;
         for binding in self.bindings {
-            let verdict = self.decide_binding(binding, &mut totals, &mut explored)?;
+            let mut concretisation_stopped = false;
+            let verdict = self.decide_binding(
+                binding,
+                &mut totals,
+                &mut explored,
+                &mut concretisation_stopped,
+            )?;
+            let verdict = match verdict {
+                InstanceVerdict::Refuted(Some(ModelCheckOutcome::Violated {
+                    counterexample,
+                    ..
+                })) if binding.applied.is_some() => {
+                    if reduced_refutation.is_none() {
+                        reduced_refutation = Some(counterexample);
+                    }
+                    InstanceVerdict::Proved(None)
+                }
+                InstanceVerdict::RunStop {
+                    outcome: Some(ModelCheckOutcome::Stopped { cause, limit, .. }),
+                    cancel: true,
+                } if reduced_refutation.is_some() => {
+                    return Ok(stopped(cause, limit, totals.stats(self.system)));
+                }
+                InstanceVerdict::RunStop { cancel, .. }
+                    if reduced_refutation.is_some() && !cancel && !concretisation_stopped =>
+                {
+                    let Some(counterexample) = reduced_refutation else {
+                        return Err(fault("a-kept-reduced-refutation-is-held"));
+                    };
+                    return Ok(ModelCheckOutcome::Violated {
+                        counterexample,
+                        stats: totals.stats(self.system),
+                    });
+                }
+                InstanceVerdict::RunStop { outcome, .. }
+                    if reduced_refutation.is_some() && concretisation_stopped =>
+                {
+                    let Some(ModelCheckOutcome::Stopped { cause, limit, .. }) = outcome else {
+                        return Err(fault("a-concretisation-stop-is-a-stop"));
+                    };
+                    return Ok(stopped(cause, limit, totals.stats(self.system)));
+                }
+                other => other,
+            };
             if fold.push(verdict) == Step::Stop {
                 break;
             }
+        }
+        if let Some(counterexample) = reduced_refutation {
+            return Ok(ModelCheckOutcome::Violated {
+                counterexample,
+                stats: totals.stats(self.system),
+            });
         }
         let combined = fold
             .finish()
@@ -2467,12 +2527,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// One binding's verdict (FR-126 "TP-4 items"): a refutation, a proof, a
     /// stop that ends only this binding, or a run-level end.
-    #[implements("FR-126-AC-30", "FR-126-AC-31")]
+    #[implements("FR-126-AC-30", "FR-126-AC-31", "FR-161-AC-5")]
     fn decide_binding(
         &self,
         binding: &'r Binding,
         totals: &mut Totals,
         explored: &mut Vec<Explored<'r, S>>,
+        concretisation_stopped: &mut bool,
     ) -> Result<Verdict<Tr<S>>, ModelCheckRefusal> {
         // The model-only passes' sets are this binding's own.
         self.dead_limited.take();
@@ -2486,6 +2547,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             Err(_) => return Err(fault("an-unexplored-binding-ends-stopped")),
         };
         let live = self.first_phase(&run)?;
+        if live
+            .as_ref()
+            .is_some_and(|(_, hit)| matches!(hit, FirstHit::ConcretisationStopped(..)))
+        {
+            *concretisation_stopped = true;
+        }
         if let Ending::Stopped(cause, limit) = &run.ending {
             // A stopped binding can still settle its own canonical
             // finding, but cannot be used to rank or cap another binding.
@@ -2507,6 +2574,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     // The binding's model-only pass has not run: a dead
                     // root below the finding may hold a shallower one.
                     let dead = self.dead_phase(&run, Some(depth), totals)?;
+                    if dead
+                        .hit
+                        .as_ref()
+                        .is_some_and(|(_, hit)| matches!(hit, FirstHit::ConcretisationStopped(..)))
+                    {
+                        *concretisation_stopped = true;
+                    }
                     if let Some(Ending::Stopped(cause, limit)) = dead.stopped {
                         return Ok(stop_verdict(cause, limit));
                     }
@@ -2520,6 +2594,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             };
         }
         let dead = self.dead_phase(&run, live.as_ref().map(|(depth, _)| *depth), totals)?;
+        if dead
+            .hit
+            .as_ref()
+            .is_some_and(|(_, hit)| matches!(hit, FirstHit::ConcretisationStopped(..)))
+        {
+            *concretisation_stopped = true;
+        }
         run.dead_cut = dead.cut;
         if let Some(Ending::Stopped(cause, limit)) = dead.stopped {
             // The pass did not finish, so a shallower finding may be
@@ -2563,6 +2644,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 return Ok(stop_verdict(IncompleteCause::Cancelled { source }, None));
             }
             Second::Stopped(cause, limit) => return Ok(stop_verdict(cause, limit)),
+            Second::ConcretisationStopped(cause, limit) => {
+                *concretisation_stopped = true;
+                return Ok(stop_verdict(cause, limit));
+            }
             Second::NoneFair => {}
         }
         let chain = self.binding_chain(&run, ignored_fairness_lasso, totals)?;
@@ -3477,6 +3562,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// A counterexample, or the stop its concretisation settles: an
     /// expansion's limit as the exploration settles it, or
     /// `max_transitions` (FR-161 "Length and limits").
+    #[implements("FR-161-AC-5")]
     fn built(
         &self,
         lifted: Result<TemporalCounterexample<Tr<S>>, LiftStop>,
@@ -3487,7 +3573,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 Ending::Stopped(cause, limit) => Ok(Built::Stopped(cause, limit)),
                 Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
             },
-            Err(LiftStop::Transitions) => Ok(Built::Stopped(
+            Err(LiftStop::Transitions) => Ok(Built::ConcretisationStopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
                     limit: ModelCheckLimit::MaxTransitions,
@@ -3591,6 +3677,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// which it does within the order of the pass's word (FR-161 "Loop
     /// closure"); every pass polls the cancellation and every concrete step
     /// spends `max_transitions`, so no pass count is computed up front.
+    #[implements("FR-161-AC-5")]
     fn lasso(
         &self,
         run: &Explored<'_, S>,
