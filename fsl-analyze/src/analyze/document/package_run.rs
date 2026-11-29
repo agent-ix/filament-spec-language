@@ -1865,7 +1865,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 PackageOperationContractInput::not_step_simulatable(occurrence.clone())
             }
             "generated" => {
-                let input = self.input.ok_or_else(|| fault())?;
+                let input = self.input.ok_or_else(fault)?;
                 let abstract_initial = selection
                     .temporal
                     .as_ref()

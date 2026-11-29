@@ -108,7 +108,7 @@ fn has_operation_contract_node_for_claim(wire: &Value, claim: &Value) -> bool {
         node["node_tag"] == "claim"
             && node["semantic_form"] == "operation_contract"
             && path.is_some_and(|path| {
-                path.get(0) == Some(&json!("claim"))
+                path.first() == Some(&json!("claim"))
                     && path.get(1) == Some(&json!("operation_contract"))
                     && path.get(2) == Some(&json!({"node": owner_index}))
                     && path.get(3) == Some(&json!(role))

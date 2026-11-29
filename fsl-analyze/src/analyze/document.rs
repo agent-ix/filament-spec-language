@@ -1873,20 +1873,14 @@ fn refinement_operation_contract_occurrences(
     if selection.kind.as_deref() != Some(Capability::OperationContract.to_wire()) {
         return None;
     }
-    let Some(name) = selection.claim.as_deref() else {
-        return None;
-    };
+    let name = selection.claim.as_deref()?;
     let declarations = declarations(package);
-    let Some(node) = declarations.get(name) else {
-        return None;
-    };
-    let Some(refinement) = package.graph().refinements().iter().find(|refinement| {
+    let node = declarations.get(name)?;
+    let refinement = package.graph().refinements().iter().find(|refinement| {
         refinement
             .requirement_occurrence()
             .is_some_and(|occurrence| occurrence.node() == node)
-    }) else {
-        return None;
-    };
+    })?;
     if refinement.proof_eligible() {
         Some(fsl_replay::operation_contract_simulation_occurrences(
             node, refinement,

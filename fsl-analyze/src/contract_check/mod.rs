@@ -113,9 +113,9 @@ pub enum ContractInput<'a> {
     /// A package-owned step relation and its admitted form.
     PackageStepRelation {
         /// The relation descriptor read from package bytes.
-        relation: fsl_eval::simulation::model::ModelRelationDescriptor,
+        relation: Box<fsl_eval::simulation::model::ModelRelationDescriptor>,
         /// The exact admitted package relation form.
-        form: fsl_package::PackageModelRelationForm,
+        form: Box<fsl_package::PackageModelRelationForm>,
     },
     /// The route-owned typed input for a refinement simulation.
     Simulation(&'a dyn ContractSimulationInput),
