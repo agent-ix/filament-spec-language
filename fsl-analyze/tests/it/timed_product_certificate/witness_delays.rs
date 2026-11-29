@@ -17,12 +17,18 @@ use crate::timed_world::{self, World};
 /// The subject whose `first` has the guard `first` and whose `third` has the
 /// guard `third`, with one claim `Claim`.
 fn two_steps(first: &str, third: &str, claim: &str) -> World {
+    two_steps_with(first, third, "", claim)
+}
+
+/// [`two_steps`] with the time invariants `invariants`.
+fn two_steps_with(first: &str, third: &str, invariants: &str, claim: &str) -> World {
     let body = format!(
         "{}\
          pre First using v on M::Call::first {{ self.phase = 0 and {first} }}\n\
          post FirstDone using v on M::Call::first {{ self.phase = 1 and self.x = 0 ms }}\n\
          pre Third using v on M::Call::third {{ self.phase = 1 and {third} }}\n\
          post ThirdDone using v on M::Call::third {{ self.phase = 2 and self.late = true }}\n\
+         {invariants}\
          probabilistic Claim using ev on M over (c: M::Call) under every scheduler on origin \
          {{ {claim} }}\n",
         timed_world::DENSE,
@@ -131,21 +137,31 @@ fn a_tampered_stated_delay_is_refused_on_digital_clocks() {
 }
 
 /// The measure starts after `first`, so the region path runs with an inactive
-/// measure clock before it. `third` needs a positive delay after `first`, and
-/// the scheduler can make it more than 1 ms, so the claim is refuted; with no
+/// measure clock before it. `third` may follow after any positive delay, so
+/// the measure can be below 3 ms on every run and the claim is refuted; with no
 /// delay after activation the guard of `third` does not hold.
 #[trace("FR-204-AC-36")]
 #[test]
 fn an_elapsed_region_witness_replays_through_an_inactive_clock() {
-    let world = two_steps(
+    let world = two_steps_with(
         "self.x > 0 ms",
         "self.x > 0 ms",
+        "time invariant Early when { self.phase = 0 } { self.y <= 1 ms }\n\
+         time invariant Late when { self.phase = 1 } { self.y <= 3 ms }\n",
         "quantile 0.5 of (elapsed from holds(c.phase = 1) until holds(c.late) within 4 ms) \
-         <= 1 ms",
+         >= 3 ms",
     );
     let record = settle(&world, "Claim");
     assert!(is_refuted(&record), "{record:#?}");
-    assert_eq!(delays(&record).len(), 2, "{record:#?}");
+    let witness = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the refutation carries its witness");
+    // `first` waits before the measure is active.
+    assert!(witness.evidence().paths.iter().all(|path| path
+        .steps
+        .first()
+        .is_some_and(|step| step.elapsed != ratio(0, 1))));
     let tampered = settle_witness_tampered(&world, "Claim", |witness| {
         for path in &mut witness.paths {
             let last = path
