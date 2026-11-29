@@ -1607,12 +1607,10 @@ fn tc235_m08_persistence_interface_binder() {
     );
 
     let mut document = k2();
-    type_named_mut(&mut document, "OrderStore")["operations"][1]["pre"] = json!([{
-        "language": "quire",
-        "text": "true",
-        "origin": origin("OrderStore/save"),
-    }]);
-    assert_unsupported_refusal(&document, "OrderStore/save", "Operation.pre", 21);
+    type_named_mut(&mut document, "OrderStore")["clauses"] =
+        json!([clause("OrderStore", "SaveContract", "true")]);
+    type_named_mut(&mut document, "OrderStore")["operations"][1]["pre"] = json!(["SaveContract"]);
+    assert_unsupported_refusal(&document, "OrderStore/save", "Operation.pre", 22);
 
     let mut document = k2();
     type_named_mut(&mut document, "OrderStore")["clauses"] =
