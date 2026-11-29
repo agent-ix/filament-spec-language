@@ -190,6 +190,7 @@ pub(super) fn check(
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
@@ -306,6 +307,10 @@ pub(super) fn check(
             limits: request.limits,
             meter,
             max_candidates,
+            #[cfg(feature = "engine-probe")]
+            probe,
+            #[cfg(not(feature = "engine-probe"))]
+            probe: None,
         },
         cancel,
     )
@@ -442,6 +447,7 @@ where
             limits: options.limits,
             meter: simulation.meter,
             max_candidates: simulation.expansion.max_candidates,
+            probe: None,
         },
         cancel,
     )
@@ -492,7 +498,7 @@ struct Certify<'r> {
 fn decide_bindings<S: LiveSubject>(
     system: &S,
     bound: Bound<'_, S>,
-    request: RunRequest,
+    request: RunRequest<'_>,
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
     let totals = Totals::default();
@@ -1038,7 +1044,7 @@ impl Totals {
 }
 
 /// What a run needs of the request beyond the subject and the item.
-struct RunRequest {
+struct RunRequest<'p> {
     max_depth: Option<usize>,
     workers: usize,
     /// Whether partial-order reduction is selected (FR-156).
@@ -1048,6 +1054,7 @@ struct RunRequest {
     limits: fsl_replay::ModelCheckLimits,
     meter: ScalarLimits,
     max_candidates: u64,
+    probe: Option<&'p super::probe::ModelCheckProbe>,
 }
 
 /// One position's letter for one binding, or the first condition (a guarded
@@ -1451,6 +1458,8 @@ struct ExpansionReuse<T, State> {
 /// One binding's product as a `TransitionSystem`.
 struct LassoSystem<'r, S: LiveSubject> {
     system: &'r S,
+    #[cfg(feature = "engine-probe")]
+    probe: Option<&'r super::probe::ModelCheckProbe>,
     letters: &'r dyn ModelLetters,
     binding: &'r ModelInstance,
     atoms: Vec<FormulaNodeId>,
@@ -1566,7 +1575,14 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             .saturating_add(widen(state.model_key.as_bytes().len()))
             .saturating_add(EN1_STATE_OVERHEAD_BYTES);
         let halt = match retained.charge(Setting::AnalysisRetainedBytes, bytes) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                #[cfg(feature = "engine-probe")]
+                if let Some(probe) = self.probe {
+                    probe.product_state();
+                    probe.model_key(state.model_key.as_bytes());
+                }
+                return Ok(());
+            }
             Err(BudgetStop::Limit(limit)) => Halt::RetainedBytes(limit.configured_bound()),
             Err(BudgetStop::Cancelled(source)) => Halt::Cancelled(source),
             Err(BudgetStop::Accounting(_)) => {
@@ -1653,6 +1669,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     /// second pass has no automaton state to key, but still commits its result
     /// on the coordinator.
     fn expand_raw(&self, state: &S::State) -> Result<Bounded<Tr<S>, S::State>, ExpansionStop> {
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.probe {
+            probe.raw_liveness_expansion(1);
+        }
         self.system
             .expand_live(state, self.enforce, self.stutter_closure)
     }
@@ -1666,6 +1686,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 .map(|state| (Self::raw_expansion_key(state), state.model.clone())),
             worker_batch,
             |states| {
+                #[cfg(feature = "engine-probe")]
+                if let Some(probe) = self.probe {
+                    probe.raw_liveness_expansion(states.len());
+                }
                 self.system.expand_live_batch(
                     states,
                     self.enforce,
@@ -1771,6 +1795,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             }
             self.poll()?;
             let mut meter = Meter::new(self.meter);
+            #[cfg(feature = "engine-probe")]
+            if let Some(probe) = self.probe {
+                probe.liveness_atom();
+            }
             let value = self
                 .letters
                 .atom(*atom, self.binding, state, &mut meter)
@@ -2522,7 +2550,7 @@ struct Run<'r, S: LiveSubject> {
     /// The model states the constraint cut in the model-only passes.
     dead_constrained: RefCell<BTreeSet<StateKey>>,
     instance_bound: Option<InstanceBound>,
-    request: RunRequest,
+    request: RunRequest<'r>,
     cancel: &'r Cancel,
     /// The run's meter, which the annotated quotient's work of every
     /// product charges (FR-153 "Limits").
@@ -2950,6 +2978,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let atoms = automaton.atoms().to_vec();
         let mut product = LassoSystem {
             system: self.system,
+            #[cfg(feature = "engine-probe")]
+            probe: self.request.probe,
             letters: self.letters,
             binding: &binding.instance,
             atoms,

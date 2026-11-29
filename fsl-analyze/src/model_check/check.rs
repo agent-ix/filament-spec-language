@@ -634,7 +634,25 @@ pub fn check_model(
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(&request.subject, cancel);
-    check_model_with_stutter_closure(request, cancel, false, &retained)
+    check_model_with_probe(
+        request,
+        cancel,
+        false,
+        &retained,
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
+}
+
+/// Decide a model item while recording engine work in `probe`.
+#[cfg(feature = "engine-probe")]
+pub fn check_model_with_probe_counters(
+    request: ModelCheckRequest<'_>,
+    cancel: &Cancel,
+    probe: &super::ModelCheckProbe,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    let retained = published_budget(&request.subject, cancel);
+    check_model_with_probe(request, cancel, false, &retained, Some(probe))
 }
 
 /// The allowance of a run whose caller set no engine setting.
@@ -649,6 +667,23 @@ pub(crate) fn check_model_with_stutter_closure(
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    check_model_with_probe(
+        request,
+        cancel,
+        stutter_closure,
+        retained,
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
+}
+
+fn check_model_with_probe(
+    request: ModelCheckRequest<'_>,
+    cancel: &Cancel,
+    stutter_closure: bool,
+    retained: &Budget,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
@@ -669,7 +704,14 @@ pub(crate) fn check_model_with_stutter_closure(
                     }));
                 }
             }
-            return super::liveness::check(request, cancel, stutter_closure, retained);
+            return super::liveness::check(
+                request,
+                cancel,
+                stutter_closure,
+                retained,
+                #[cfg(feature = "engine-probe")]
+                probe,
+            );
         }
     }
     if !request.reductions.is_empty() {
@@ -678,7 +720,16 @@ pub(crate) fn check_model_with_stutter_closure(
         });
     }
     first_refuted_instance(request.limits, |cap, limits, listed| {
-        check_safety(&request, cancel, cap, limits, listed, retained)
+        check_safety(
+            &request,
+            cancel,
+            cap,
+            limits,
+            listed,
+            retained,
+            #[cfg(feature = "engine-probe")]
+            probe,
+        )
     })
 }
 
@@ -849,6 +900,7 @@ fn check_safety(
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
@@ -932,6 +984,8 @@ fn check_safety(
         max_depth: request.max_depth,
         meter,
         max_candidates,
+        #[cfg(feature = "engine-probe")]
+        probe,
         cancel,
         retained,
         nodes: Vec::new(),
@@ -1579,6 +1633,8 @@ impl ProtocolRun<'_> {
             max_depth: self.max_depth,
             meter: self.meter,
             max_candidates: self.max_candidates,
+            #[cfg(feature = "engine-probe")]
+            probe: None,
             cancel: self.cancel,
             retained: self.retained,
             nodes: Vec::new(),
@@ -1827,6 +1883,8 @@ fn check_reduced(
             max_depth: request.max_depth,
             meter,
             max_candidates,
+            #[cfg(feature = "engine-probe")]
+            probe: None,
             cancel,
             retained,
             nodes: Vec::new(),
@@ -2557,6 +2615,8 @@ struct Run<'r, S: SubjectSystem> {
     max_depth: Option<usize>,
     meter: filament_exact::ScalarLimits,
     max_candidates: u64,
+    #[cfg(feature = "engine-probe")]
+    probe: Option<&'r super::probe::ModelCheckProbe>,
     cancel: &'r Cancel,
     /// The item's allowance for the states this run stores.
     retained: &'r Budget,
@@ -3835,6 +3895,11 @@ where
             }
         }
         self.retain(&product, &node, &canonical)?;
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.probe {
+            probe.product_state();
+            probe.model_key(node.state_key.as_bytes());
+        }
         let at = self.nodes.len();
         self.nodes.push(node);
         self.canonical.push(canonical);
@@ -4087,6 +4152,10 @@ where
             let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
             self.poll()?;
             let mut meter = Meter::new(self.meter);
+            #[cfg(feature = "engine-probe")]
+            if let Some(probe) = self.probe {
+                probe.safety_atom();
+            }
             let reading = letters
                 .atom(
                     *formula_atom,
