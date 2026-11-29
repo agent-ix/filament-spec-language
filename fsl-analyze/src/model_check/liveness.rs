@@ -310,7 +310,7 @@ pub(super) fn check(
             #[cfg(feature = "engine-probe")]
             probe,
             #[cfg(not(feature = "engine-probe"))]
-            probe: None,
+            _probe: std::marker::PhantomData,
         },
         cancel,
     )
@@ -447,7 +447,10 @@ where
             limits: options.limits,
             meter: simulation.meter,
             max_candidates: simulation.expansion.max_candidates,
+            #[cfg(feature = "engine-probe")]
             probe: None,
+            #[cfg(not(feature = "engine-probe"))]
+            _probe: std::marker::PhantomData,
         },
         cancel,
     )
@@ -1054,7 +1057,10 @@ struct RunRequest<'p> {
     limits: fsl_replay::ModelCheckLimits,
     meter: ScalarLimits,
     max_candidates: u64,
+    #[cfg(feature = "engine-probe")]
     probe: Option<&'p super::probe::ModelCheckProbe>,
+    #[cfg(not(feature = "engine-probe"))]
+    _probe: std::marker::PhantomData<&'p ()>,
 }
 
 /// One position's letter for one binding, or the first condition (a guarded

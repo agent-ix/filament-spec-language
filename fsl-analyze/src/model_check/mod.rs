@@ -25,6 +25,7 @@ mod initial;
 pub(crate) mod instance_end;
 mod liveness;
 pub mod manifest;
+#[cfg(feature = "engine-probe")]
 mod probe;
 mod product;
 mod quotient;

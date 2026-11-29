@@ -188,13 +188,16 @@ impl ModelLetters for CountingLetters {
 fn safety_atoms_are_memoized_by_model_key_and_instance() {
     let world = model_world::World::new(
         model_world::counter(),
-        "post Toggle using v on M::Counter::inc { self.value = (pre(self.value) + 1) mod 2 }\n",
+        "post Toggle using v on M::Counter::inc { self.value = 3 - pre(self.value) }\n",
         BOUNDED,
         &[model_world::Clause {
             activation: ORIGIN,
             formula: "always[0,2] (holds(c.value = 0) or holds(c.value = 1))",
         }],
-        &[("a", json!({"value": 0})), ("b", json!({"value": 0}))],
+        &[
+            ("a", json!({"value": {"integer": "0"}})),
+            ("b", json!({"value": {"integer": "0"}})),
+        ],
     );
 
     let decide = || {
@@ -232,27 +235,20 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
         stats.product_states > 4,
         "the bounded monitor advances over repeated model keys"
     );
-    assert_eq!(
-        evaluations,
-        BTreeMap::from([
-            (("a".to_owned(), 0, 0, 0), 1),
-            (("a".to_owned(), 1, 0, 0), 1),
-            (("b".to_owned(), 0, 0, 0), 1),
-            (("b".to_owned(), 1, 0, 0), 1),
-            (("a".to_owned(), 0, 0, 1), 1),
-            (("a".to_owned(), 1, 0, 1), 1),
-            (("b".to_owned(), 0, 0, 1), 1),
-            (("b".to_owned(), 1, 0, 1), 1),
-            (("a".to_owned(), 0, 1, 0), 1),
-            (("a".to_owned(), 1, 1, 0), 1),
-            (("b".to_owned(), 0, 1, 0), 1),
-            (("b".to_owned(), 1, 1, 0), 1),
-            (("a".to_owned(), 0, 1, 1), 1),
-            (("a".to_owned(), 1, 1, 1), 1),
-            (("b".to_owned(), 0, 1, 1), 1),
-            (("b".to_owned(), 1, 1, 1), 1),
-        ])
-    );
+    assert_eq!(evaluations.len(), 4 * 4 * 2 * 2);
+    for a in 0..=3 {
+        for b in 0..=3 {
+            for instance in ["a", "b"] {
+                for atom in 0..2 {
+                    assert_eq!(
+                        evaluations.get(&(instance.to_owned(), atom, a, b)),
+                        Some(&1),
+                        "atom {atom} for {instance} at model state ({a}, {b})"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// The integer field `field` of `object` at each position of
