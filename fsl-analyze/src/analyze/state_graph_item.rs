@@ -1459,7 +1459,6 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             end: None,
             undefined,
         };
-        let selected_instance = item_instance(&record, read.claim, instance.as_ref());
         let certificate_document = serde_json::json!({
             "state_graph": {
                 "form": form.as_str(),
@@ -1469,6 +1468,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                     .map_or_else(Vec::new, |part| part.ef_nodes.clone())
             }
         });
+        let selected_instance = item_instance(&record, read.claim, instance.as_ref());
         let report = GraphReport {
             record,
             instance: selected_instance,
