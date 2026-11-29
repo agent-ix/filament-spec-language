@@ -176,7 +176,7 @@ fn correspondence_fixture(diamond: bool) -> (Emission, Vec<u8>) {
 /// The unit of `declarations` emitted against the TC-195 domain package, and
 /// that package's document.
 fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>) {
-    use correspondence_fixture::{construct, declaration, domain_document, field, id};
+    use correspondence_fixture::{declaration, field, id};
 
     let mut types = vec![
         declaration(
@@ -227,12 +227,19 @@ fn correspondence_unit(diamond: bool, declarations: &str) -> (Emission, Vec<u8>)
             ),
         ]);
     }
-    let document = crate::emit::tests::wire_bytes(&domain_document(
+    let things = correspondence_fixture::construct(
+        "thing",
+        fsl_semantics::model::intake::meaning::OBJECT_TYPE,
+    );
+    unit_over_types(types, things, declarations)
+}
+
+/// The unit of `declarations` emitted against a domain package of `types`, and
+/// that package's document.
+fn unit_over_types(types: Vec<Value>, construct: Value, declarations: &str) -> (Emission, Vec<u8>) {
+    let document = crate::emit::tests::wire_bytes(&correspondence_fixture::domain_document(
         types,
-        vec![construct(
-            "thing",
-            fsl_semantics::model::intake::meaning::OBJECT_TYPE,
-        )],
+        vec![construct],
     ))
     .expect("the TC-195 domain package encodes");
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
@@ -773,6 +780,62 @@ fn tc195_reader_refuses_the_legacy_repeated_type_literal_body() {
             Read::Refused(_)
         ),
         "the strict reader rejects the pre-FR-322-AC-553 repeated-type body"
+    );
+}
+
+/// A domain package of one scalar value type has no declaration in its view:
+/// such a view holds no text value, so its table is the integer type alone and
+/// its one member is the zero row count.
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn a_selected_view_with_no_declaration_emits_a_one_entry_literal_type_table() {
+    let amount = correspondence_fixture::declaration(
+        "Amount",
+        "value_type",
+        json!({"scalar": "integer", "constraints": []}),
+    );
+    let value_types = json!({
+        "kind": {"module": correspondence_fixture::BUSINESS, "name": "value_type"},
+        "moduleVersion": "1.0.0",
+        "construct": {"identity": "none", "shape": "record", "members": {},
+            "meaning": fsl_semantics::model::intake::meaning::VALUE_TYPE},
+    });
+    let (emission, document) = unit_over_types(
+        vec![amount],
+        value_types,
+        "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n",
+    );
+    let mut wire = wire(&emission);
+    assert_eq!(correspondence_literal_kinds(&wire), ["integer"]);
+    assert_eq!(
+        *correspondence_members_mut(&mut wire),
+        [json!({"type_ref": 0, "value": "0"})]
+    );
+    assert_eq!(read_correspondence(&emission, &document), []);
+}
+
+/// A decimal spelling is a valid Text value too, so IR admits the moved
+/// member: only FSL's preimage grammar, which reads an integer there, refuses.
+#[trace("FR-400-AC-14", "FSpec-FR-322-AC-553", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_refuses_an_integer_member_retyped_as_text() {
+    let (emission, document) = correspondence_fixture(false);
+    let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
+    assert_eq!(kinds, ["integer", "text"]);
+    let members = correspondence_members_mut(&mut edited);
+    let ordinal = find_first_derivation_ordinal(members, &kinds);
+    members[ordinal]["type_ref"] = json!(1);
+
+    assert_eq!(
+        read_mutated_correspondence(&edited, &document, &emission),
+        Read::Refused(crate::checked_v2::V2ReadRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "I2",
+                "admitted-model-correspondence-has-closed-preimage-shape",
+            ),
+        )),
+        "a text member where the preimage grammar reads an integer is refused",
     );
 }
 
