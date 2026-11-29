@@ -688,6 +688,8 @@ pub enum ExactProbabilityGraphError {
     UnsupportedBinding,
     /// No unique checked claim has the requested complete obligation identity.
     ClaimNotBound,
+    /// A checked claim's occurrence ordinal exceeds O-09's `u32` field.
+    ClaimIdentity(fsl_package::ObligationIdentityError),
     /// The bound claim is not an unbounded `eventually` reachability claim,
     /// the only form this bounded slice checks.
     UnsupportedClaimForm,
@@ -1337,17 +1339,17 @@ pub fn check_claim_exact_reachability(
 ///
 /// # Errors
 ///
-/// Returns `ClaimNotBound` for an unassembled claim or an unrepresentable ordinal.
+/// Returns `ClaimNotBound` for an unassembled claim, or the typed identity
+/// error when the occurrence ordinal cannot be represented.
+#[implements("FR-201-AC-87")]
 pub fn probabilistic_claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    if u32::try_from(occurrence.origin().ordinal()).is_err() {
-        return Err(ExactProbabilityGraphError::ClaimNotBound);
-    }
-    Ok(ObligationIdentity::from_claim_occurrence(occurrence))
+    ObligationIdentity::from_claim_occurrence(occurrence)
+        .map_err(ExactProbabilityGraphError::ClaimIdentity)
 }
 
 fn bind_claim<'a>(
@@ -1402,17 +1404,25 @@ pub fn claim_binding(
     let filament_exact::ValueType::Reference(object) = &over.value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
-    let mut instances = system
-        .instances(&over.value_type)
-        .map_err(instance_graph_error)?;
-    let (Some(instance), None) = (instances.pop(), instances.pop()) else {
+    let instances = system
+        .claim_instances(&over.value_type)
+        .map_err(|refusal| match refusal {
+            fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
+                instance_graph_error(error)
+            }
+            fsl_eval::simulation::model::NoClaimInstances::NoInitialState
+            | fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                ExactProbabilityGraphError::UnsupportedBinding
+            }
+        })?;
+    let [instance] = instances.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
     };
     let reference = system
-        .written_reference(object.clone(), &instance)
+        .written_reference(object.clone(), instance)
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     Ok(Some(ClaimBinding {
-        instance,
+        instance: instance.clone(),
         reference,
     }))
 }

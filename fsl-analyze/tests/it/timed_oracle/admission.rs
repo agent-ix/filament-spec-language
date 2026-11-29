@@ -159,13 +159,23 @@ fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
         matches!(
             record.terminal().map(|terminal| terminal.value()),
             Some(TerminalValue::Incomplete(
-                IncompleteCause::UnresolvedDynamics
+                IncompleteCause::RouteUnavailableRegionMdp
             ))
         ),
         "{claim}: {record:#?}"
     );
     assert_eq!(record.region_cause, Some(cause), "{claim}");
     assert!(record.exact_probabilistic.is_none(), "{claim}");
+    let outcome = record
+        .outcome_item(&world.package)
+        .expect("the analysis has a terminal outcome")
+        .expect("the route-unavailable result spells without evidence");
+    let wire = serde_json::to_value(outcome).expect("the incomplete outcome serializes");
+    assert_eq!(
+        wire["cause"],
+        serde_json::json!({"kind": "route-unavailable", "reason": "region-mdp"}),
+        "{claim}: the required exact route's incomplete cause reaches the analyze result"
+    );
     let found = checker(world, claim);
     assert!(
         matches!(found, Err(ProbabilityDocumentError::ObjectiveMismatch)),
@@ -205,6 +215,7 @@ fn assert_digital_proof(world: &World, claim: &str) {
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-10")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn overtake_mixed_delays_are_not_read_at_integer_times() {
     let world = overtake(&unbounded(
@@ -216,6 +227,7 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-12")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn pinch_expected_elapsed_under_a_time_lock_is_not_read_at_integer_times() {
     let world = pinch(&every(
@@ -226,6 +238,7 @@ fn pinch_expected_elapsed_under_a_time_lock_is_not_read_at_integer_times() {
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-13")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn fair_loop_is_not_read_at_integer_times() {
     let world = fair_loop(
@@ -284,6 +297,7 @@ fn assert_region(world: &World, claim: &str) {
 /// The minimum reads the region process, on both sides.
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-8")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_time_lock_admits_digital_clocks_for_the_maximum_only() {
     let form = "eventually[0 ms, 3 ms] holds(c.phase = 2)";
@@ -296,6 +310,7 @@ fn a_time_lock_admits_digital_clocks_for_the_maximum_only() {
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_free_subject_read_from_a_later_position_needs_regions() {
     let world = models::skew(&every(
@@ -306,6 +321,7 @@ fn a_free_subject_read_from_a_later_position_needs_regions() {
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_nested_window_over_free_delays_needs_regions() {
     let world = models::skew(&every(
@@ -317,6 +333,7 @@ fn a_nested_window_over_free_delays_needs_regions() {
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn an_unweighted_time_fraction_needs_regions() {
     let world = models::send_reply(
@@ -334,6 +351,7 @@ fn an_unweighted_time_fraction_needs_regions() {
 /// TC-374's `Skew` reading: a delay-weighted fraction over free delays.
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-11")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_delay_weighted_fraction_over_free_delays_needs_regions() {
     let world = models::skew(&every(

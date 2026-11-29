@@ -702,6 +702,7 @@ fn a_region_delay_instant_is_not_a_predicate_position() {
 /// verdict. Interim: the Block's wiring commit removes the guard and changes
 /// this test to `Low` refuted and `High` proved with value 0.
 #[trace("FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn qsl_3324_interim_guard_holds_a_strict_nested_window_off_the_grid_walk() {
     let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
@@ -724,7 +725,7 @@ fn qsl_3324_interim_guard_holds_a_strict_nested_window_off_the_grid_walk() {
             matches!(
                 record.terminal().map(|terminal| terminal.value()),
                 Some(TerminalValue::Incomplete(
-                    IncompleteCause::UnresolvedDynamics
+                    IncompleteCause::RouteUnavailableRegionMdp
                 ))
             ),
             "{claim}: the true value is 0; checker on its certificate: {checked:?}; {record:#?}"

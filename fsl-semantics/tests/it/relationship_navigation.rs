@@ -887,6 +887,29 @@ fn n12_a_deref_or_a_non_reference_receiver_is_a_type_mismatch() {
     );
 }
 
+/// A role owned only by an unrelated object type does not turn an absent
+/// dereferenced model field into a relationship-end access.
+#[trace("FR-363-AC-9", "TC-1031")]
+#[test]
+fn an_unrelated_relationship_role_does_not_mask_a_missing_dereferenced_field() {
+    let mut links = links();
+    links.push(link(
+        "Tag/ghost",
+        Bidirectional,
+        end("Tag", Some("ghost"), Some(mult(0, Some(1)))),
+        end("Person", None, Some(mult(0, Some(1)))),
+    ));
+
+    assert_refused(
+        &links,
+        "Order",
+        "present(deref(self).ghost)",
+        Code::MissingDeclaration,
+        "missing-name",
+        vec![0],
+    );
+}
+
 /// FR-363-AC-5 (N13): in a function body, `o.lines` over an `Option` or a
 /// collection of references refuses `type-mismatch` at the receiver operand
 /// `o`, as it does in an invariant; the receiver's type, not the context,
