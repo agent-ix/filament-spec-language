@@ -192,7 +192,8 @@ impl<S, T, F> RetainedGraph<S, T, F> {
                 }
                 let (successor, _) = canonical(system, &self.group, successor)
                     .map_err(StateRebuildError::Canonicalization)?;
-                if encode(&system.key(&successor), self.identity)? == *target_key {
+                let successor_key = encode(&system.key(&successor), self.identity)?;
+                if successor_key == *target_key {
                     replayed = Some(successor);
                     break;
                 }

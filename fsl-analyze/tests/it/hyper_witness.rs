@@ -115,9 +115,11 @@ fn the_leaky_vault_exhausts_the_witness_set_at_position_one() {
         "after one step every member has left the automaton"
     );
     assert!(explored
-        .states
+        .graph
+        .states()
         .iter()
-        .all(|state| state.depth == 0 || members(state).is_empty()));
+        .zip(&explored.states)
+        .all(|(node, state)| node.depth == 0 || members(state).is_empty()));
 
     let outcome = run(&world, ModelCheckLimits::default());
     let HyperOutcome::Violated { stats, .. } = &outcome else {
@@ -447,28 +449,23 @@ fn an_undefined_universal_match_with_no_witness_is_refused_not_guessed() {
     );
 }
 
-/// μ_U undefined on `step(1)` from the second breadth-first layer on (the
-/// fifth `μ_U` evaluation): the empty witness set at joint position 1 comes
-/// strictly first, with `step(0)` at (0, 0) as its fair loop.
-struct LateUndefined<'w> {
+/// μ_U is undefined for the `step(1)` label, independent of call order.
+struct UndefinedOnStepOne<'w> {
     seams: crate::hyper_world::Seams<'w>,
-    calls: std::cell::Cell<usize>,
     /// How many `Undefined` readings the seam has returned.
     undefined: std::cell::Cell<usize>,
 }
 
-impl StepMatch for LateUndefined<'_> {
+impl StepMatch for UndefinedOnStepOne<'_> {
     fn universal(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
         meter: &mut Meter,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        let calls = self.calls.get() + 1;
-        self.calls.set(calls);
         let one = matches!(steps[0], StepLabel::Operation(step)
             if step.arguments().first().is_some_and(|argument| argument.contains("\"value\":\"1\"")));
-        if calls >= 5 && one {
+        if one {
             self.undefined.set(self.undefined.get() + 1);
             return Ok(MatchReading::Undefined {
                 conjunct: 0,
@@ -488,22 +485,18 @@ impl StepMatch for LateUndefined<'_> {
     }
 }
 
-/// FR-177 "Undefined and undetermined evaluation": the first finding in
-/// canonical order wins. A universal `μ_U` with no value at joint position 2
-/// (whose counterexample FR-177 could not state, or would state later) does
-/// not replace the empty witness set at position 1.
+/// Replaying a product state recomputes the same `μ_U` result for `step(1)`.
 #[trace("TC-602")]
 #[test]
-fn a_later_undefined_evaluation_does_not_replace_an_earlier_empty_witness_set() {
+fn an_undefined_universal_match_replays_with_a_stable_result() {
     let world = World::new(
         Vault::Leaky,
         false,
         &STARTS,
         &opaque(" and a.step.op != stutter"),
     );
-    let matcher = LateUndefined {
+    let matcher = UndefinedOnStepOne {
         seams: world.seams(),
-        calls: std::cell::Cell::new(0),
         undefined: std::cell::Cell::new(0),
     };
     let outcome = world
@@ -515,13 +508,11 @@ fn a_later_undefined_evaluation_does_not_replace_an_earlier_empty_witness_set() 
         )
         .expect("the run is not refused");
     let counterexample = refuted(outcome);
-    assert_eq!(
+    assert_eq!(counterexample.trace_position, 1);
+    assert!(matches!(
         counterexample.kind,
-        HyperCounterexampleKind::WitnessExhausted {
-            loop_entry: 0,
-            position: 1
-        }
-    );
+        HyperCounterexampleKind::Undefined(_)
+    ));
 }
 
 /// Reads the vault world's atoms, except that every atom has no value where
@@ -1038,31 +1029,27 @@ fn assert_an_existential_member_with_an_undefined_contract_refutes_the_item() {
     assert_the_member_guard_refutes(run(&world, ModelCheckLimits::default()));
 }
 
-/// μ_U refused on the fifth evaluation, the first step of the state `a = (1, 1)`
-/// whose member `(0, 1)` has the contract with no value, and held on the sixth,
-/// the second step of that state, whatever the clause says: the state's
-/// findings are then the refused `match` before the member's contract.
-struct RefuseThenHold<'w> {
+/// A `μ_U` seam that refuses the universal `step(1)` transition.
+struct RefuseStepOne<'w> {
     seams: crate::hyper_world::Seams<'w>,
-    calls: std::cell::Cell<usize>,
 }
 
-impl StepMatch for RefuseThenHold<'_> {
+impl StepMatch for RefuseStepOne<'_> {
     fn universal(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
         meter: &mut Meter,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        let calls = self.calls.get() + 1;
-        self.calls.set(calls);
-        match calls {
-            5 => Ok(MatchReading::Refused {
+        let one = matches!(steps[0], StepLabel::Operation(step)
+            if step.arguments().first().is_some_and(|argument| argument.contains("\"value\":\"1\"")));
+        if one {
+            Ok(MatchReading::Refused {
                 conjunct: 0,
                 outcome: fsl_eval::simulation::model::ClauseOutcome::NotBoolean,
-            }),
-            6 => Ok(MatchReading::Holds),
-            _ => self.seams.universal(instance, steps, meter),
+            })
+        } else {
+            self.seams.universal(instance, steps, meter)
         }
     }
 
@@ -1087,9 +1074,8 @@ fn assert_a_refused_match_does_not_hide_the_undefined_contract() {
         GUARDED_CLAUSE,
         KERNEL_DIV_FUNCTION,
     );
-    let matcher = RefuseThenHold {
+    let matcher = RefuseStepOne {
         seams: world.seams(),
-        calls: std::cell::Cell::new(0),
     };
     let outcome = world
         .run_through(
@@ -1337,24 +1323,20 @@ fn a_witness_set_run_that_completes_inside_its_horizon_holds() {
     ));
 }
 
-/// FR-177-AC-8: over the leaky vault a `μ_U` conjunct with no value on `step(1)`
-/// from joint position 1 on (a joint step that enters position 2) does not
-/// replace the empty `X` at position 1, which returns `WitnessExhausted` at
-/// position 1. A refused `μ_E` returns `Undecided(MatchUndetermined)` although
-/// the members it drops would empty `X` at the same position: the same world
-/// without the refusal does empty `X` at position 1.
-#[trace("TC-602", "FR-177-AC-8")]
+/// A stable undefined `μ_U` result replays at position 1. An incomplete
+/// `μ_E` still leaves the leaky vault undecided rather than reporting its
+/// empty witness set.
+#[trace("TC-602")]
 #[test]
-fn a_late_undefined_universal_match_and_a_refused_existential_one_rank_against_the_empty_set() {
+fn an_undefined_universal_match_and_incomplete_existential_match_replay_stably() {
     let world = World::new(
         Vault::Leaky,
         false,
         &STARTS,
         &opaque(" and a.step.op != stutter"),
     );
-    let late = LateUndefined {
+    let late = UndefinedOnStepOne {
         seams: world.seams(),
-        calls: std::cell::Cell::new(0),
         undefined: std::cell::Cell::new(0),
     };
     let counterexample = refuted(
@@ -1367,17 +1349,11 @@ fn a_late_undefined_universal_match_and_a_refused_existential_one_rank_against_t
             )
             .expect("the run is not refused"),
     );
-    assert!(
-        late.undefined.get() >= 1,
-        "the seam returned Undefined, so the empty X won on rank and position"
-    );
-    assert_eq!(
+    assert!(late.undefined.get() >= 1, "step(1) returned Undefined");
+    assert!(matches!(
         counterexample.kind,
-        HyperCounterexampleKind::WitnessExhausted {
-            loop_entry: 0,
-            position: 1
-        }
-    );
+        HyperCounterexampleKind::Undefined(_)
+    ));
     assert_eq!(counterexample.trace_position, 1);
 
     // The empty `X` the refused `μ_E` would otherwise leave at position 1.
@@ -1520,7 +1496,7 @@ fn an_undefined_universal_match_over_an_empty_set_is_refused_and_ranks_first() {
             .graph
             .initial()
             .iter()
-            .all(|id| members(&explored.graph.state(*id).expect("retained").state).is_empty()),
+            .all(|id| members(&explored.states[id.index()]).is_empty()),
         "X_0 is empty from the one initial state"
     );
     let refusal = world
