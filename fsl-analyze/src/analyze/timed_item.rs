@@ -39,6 +39,7 @@ use super::{
     AnalyzeItem, AnalyzeLimits, EngineBounds, EngineReport, Refusal, SourceProvision,
     SubjectBinding, TemporalItem, ENGINE_SETTINGS,
 };
+use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckLimits, ZoneCheckRequest};
 
 /// The alias of the model whose time source the package declares, which the
@@ -224,8 +225,13 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
         TimedSubjectRefusal::Unbounded { .. } => Refusal::Failed(INVALID_VALUE),
         TimedSubjectRefusal::ParameterizedGuard { .. }
         | TimedSubjectRefusal::NestedUnboundedCollection { .. } => Refusal::Unsupported(NOT_YET),
-        TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(ClassifyFailure::Limit(_))) => {
-            Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+        TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
+            match classify_extent_failure(failure) {
+                ExtentFailureDisposition::ResourceExhausted => {
+                    Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+                }
+                ExtentFailureDisposition::Failed(code) => Refusal::Failed(code),
+            }
         }
         TimedSubjectRefusal::NoTimedModel { .. } | TimedSubjectRefusal::NotSimulated(_) => {
             Refusal::Failed(BROKEN)

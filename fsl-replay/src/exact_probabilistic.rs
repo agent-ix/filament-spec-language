@@ -24,6 +24,9 @@ pub enum ExactProbBuildIssue {
         /// The configured value.
         value: u64,
     },
+    /// A subject-owned extent check reached a resource bound before the
+    /// product build could begin.
+    ResourceExhausted,
     /// The request was cancelled.
     Cancelled(CancelCause),
     /// Dyadic refinement reached its maximum precision with this interval
@@ -122,6 +125,11 @@ pub fn settle_exact_prob_build_issue(
     };
     match issue {
         ExactProbBuildIssue::Limit { limit, value } => incomplete(*limit, *value),
+        ExactProbBuildIssue::ResourceExhausted => ExactProbBuildRecord {
+            value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            diagnostic: None,
+            region: None,
+        },
         ExactProbBuildIssue::Cancelled(source) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::Cancelled { source: *source }),
             diagnostic: None,
