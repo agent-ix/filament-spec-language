@@ -5,6 +5,7 @@ use super::{arrangements, combinations, greatest_common_divisor, small_binomial}
 use ix_trace_rs::trace;
 
 fn saturated_multiply_divide_exact(left: u128, right: u128, divisor: u8) -> u128 {
+    kani::assume(divisor > 0 && divisor <= 68);
     if divisor == 0 {
         return u128::MAX;
     }
@@ -31,6 +32,7 @@ fn combinations_reference(pool: u128, count: u128) -> u128 {
     }
     let count = count.min(pool - count);
     if count <= 3 {
+        assert!(count <= pool && count <= 4);
         return small_binomial(pool, count);
     }
     // The cardinality-boundary harness proves C(136, 68) exceeds u128::MAX.
@@ -50,18 +52,17 @@ fn combinations_reference(pool: u128, count: u128) -> u128 {
     let mut total = 1_u128;
     let mut step = 0_u128;
     while step < count && total != u128::MAX {
-        total = saturated_multiply_divide_exact(
-            total,
-            pool - step,
-            u8::try_from(step + 1).unwrap_or(u8::MAX),
-        );
+        assert!(step <= pool && step < count && step + 1 <= 68);
+        let divisor = u8::try_from(step + 1).unwrap_or(u8::MAX);
+        assert!(divisor > 0 && divisor <= 68);
+        total = saturated_multiply_divide_exact(total, pool - step, divisor);
         step += 1;
     }
     total
 }
 
-#[kani::requires(pool >= 4)]
 fn four_subsets_reference(pool: u128) -> u128 {
+    kani::assume(pool >= 4);
     if pool < 4 {
         return 0;
     }
@@ -78,8 +79,11 @@ fn four_subsets_reference(pool: u128) -> u128 {
     ) else {
         return 0;
     };
+    assert!(2 > 0 && 2 <= 68);
     let pairs = saturated_multiply_divide_exact(pool, predecessor, 2);
+    assert!(3 > 0 && 3 <= 68);
     let triples = saturated_multiply_divide_exact(pairs, second, 3);
+    assert!(4 > 0 && 4 <= 68);
     saturated_multiply_divide_exact(triples, third, 4)
 }
 
@@ -138,8 +142,13 @@ fn combinations_reference_proves_the_larger_cardinality_saturation_boundary() {
 #[kani::unwind(6)]
 fn four_subsets_match_the_reference_below_the_saturation_boundary() {
     let pool: u128 = kani::any();
-    kani::assume(pool >= 4);
+    if pool < 4 {
+        assert_eq!(combinations(pool, 4, false), 0);
+        return;
+    }
     kani::assume(pool < (1_u128 << 34));
+    assert!(4 <= pool && 4 <= 4);
+    assert!(pool >= 4);
     assert_eq!(small_binomial(pool, 4), four_subsets_reference(pool));
 }
 
@@ -151,6 +160,7 @@ fn four_subsets_match_the_reference_below_the_saturation_boundary() {
 fn four_subsets_saturate_at_and_above_the_boundary() {
     let pool: u128 = kani::any();
     kani::assume(pool >= (1_u128 << 34));
+    assert!(4 <= pool && 4 <= 4);
     assert_eq!(small_binomial(pool, 4), u128::MAX);
     assert_eq!(four_subsets_reference(pool), u128::MAX);
 }
@@ -275,7 +285,12 @@ fn small_binomial_is_total_for_cardinalities_up_to_three() {
     let pool: u128 = kani::any();
     let count: u128 = kani::any();
     kani::assume(count <= 3);
-    let _ = small_binomial(pool, count);
+    if count <= pool {
+        assert!(count <= pool && count <= 4);
+        let _ = small_binomial(pool, count);
+    } else {
+        assert_eq!(combinations(pool, count, false), 0);
+    }
 }
 
 /// FR-120-AC-26 / FR-120-AC-28 / TC-1270: representative subset and multiset

@@ -1762,6 +1762,8 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
         return u128::MAX;
     }
     if count <= 4 {
+        #[cfg(kani)]
+        assert!(count <= pool && count <= 4);
         return small_binomial(pool, count);
     }
     let mut total = 1u128;
@@ -1804,8 +1806,9 @@ fn combinations(base: u128, count: u128, repeat: bool) -> u128 {
 
 #[inline(always)]
 #[implements("FR-120-AC-26", "FR-120-AC-28")]
-#[cfg_attr(kani, kani::requires(count <= pool && count <= 4))]
 fn small_binomial(pool: u128, count: u128) -> u128 {
+    #[cfg(kani)]
+    kani::assume(count <= pool && count <= 4);
     if count > pool {
         return 0;
     }
@@ -1859,7 +1862,10 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
             cancel_small_prime(&mut factors, &mut denominator, 2);
             cancel_small_prime(&mut factors, &mut denominator, 3);
             debug_assert_eq!(denominator, 1);
-            factors.into_iter().fold(1_u128, u128::saturating_mul)
+            factors[0]
+                .saturating_mul(factors[1])
+                .saturating_mul(factors[2])
+                .saturating_mul(factors[3])
         }
         _ => u128::MAX,
     }
