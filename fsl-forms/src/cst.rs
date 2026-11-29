@@ -3,7 +3,10 @@
 //!
 //! The forms crate owns access to layer-1 parsing for downstream layers. These
 //! wrappers expose only the source, token and diagnostic facts model intake
-//! needs; no layer-1 CST type appears in this module's public API.
+//! needs, and return no layer-1 type. Layer 3 parses through
+//! [`ParserContext`]'s methods. The free [`parse`] and [`parse_source`] take
+//! layer 1's `fsl_cst::ParserContext`, for callers that already depend on
+//! layer 1 and hold one.
 
 use crate::{ClauseTextRefusal, TypeForm};
 use fsl_foundation::source::provenance::SourceRegion;
