@@ -855,8 +855,9 @@ fn assert_no_per_step_reading(
 }
 
 /// FSpec FR-485-AC-14 (OC-23, OC-24): FR-141-AC-4's `Coin` with `side`
-/// hidden. (A refinement with a history field has no V2 refinement node, so
-/// no claim can name one of its rules.)
+/// hidden. A refinement with a history field has a V2 node, but is ineligible
+/// and exposes only its declaration occurrence, with no generated history
+/// occurrence for an individual rule.
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-14")]
 #[test]
 fn a_rule_of_a_refinement_with_a_hidden_field_has_no_contract_level_reading() {
