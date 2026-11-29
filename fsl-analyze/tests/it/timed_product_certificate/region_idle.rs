@@ -244,8 +244,10 @@ fn the_tickets_claims_are_refuted() {
 /// settles `Inconclusive` instead of a verdict. A plain window, an `until` and
 /// a window opening later, each on both sides. A nested monitor is held off
 /// the strict grid walk on both sides until QSL-3324's window monitor, and
-/// settles `incomplete` with no verdict; the wiring commit that removes that
-/// guard returns it to the verdict list.
+/// settles `incomplete` with no verdict, cause `route-unavailable{reason:
+/// region-mdp}` since its required region MDP is not built (FSpec
+/// FR-331-AC-74); the wiring commit that removes that guard returns it to the
+/// verdict list.
 #[trace("FR-196-AC-22")]
 #[test]
 fn plain_and_non_plain_claims_are_certified_by_the_matching_checker_rule() {
@@ -283,6 +285,9 @@ fn plain_and_non_plain_claims_are_certified_by_the_matching_checker_rule() {
     }
     for side in ["Low", "High"] {
         let settled = outcome(&settle(&world, &format!("{side}Nested")));
-        assert_eq!(settled, "Incomplete(UnresolvedDynamics)", "{side} {nested}");
+        assert_eq!(
+            settled, "Incomplete(RouteUnavailableRegionMdp)",
+            "{side} {nested}"
+        );
     }
 }
