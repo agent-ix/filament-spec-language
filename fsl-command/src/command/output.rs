@@ -1727,7 +1727,7 @@ mod tests {
             let call = fsl_replay::spine::Call::new(
                 "never-called".to_owned(),
                 Vec::new(),
-                filament_exact::ScalarLimits::default(),
+                fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
                 filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             );
             let fsl_replay::spine::RunRefusal::Compile(refusal) = *fsl_replay::spine::run(
