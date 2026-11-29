@@ -10,9 +10,9 @@ relationships:
 
 ## Description
 
-Verify FR-187's `actions` and `weighted_steps` on `Service` and `Link`, `NotMarkov` on the `Health` variants, the reward non-negativity check and support-graph equality.
+Verify FR-187's `actions` and `weighted_steps` on `Service` and `Link`, `NotMarkov` on the `Health` variants, the reward non-negativity check, support-graph equality and the undefined contract an undecided successor carries.
 
-Scope: FR-187-AC-1 to FR-187-AC-4.
+Scope: FR-187-AC-1 to FR-187-AC-4, FR-187-AC-7 and FR-187-AC-8.
 
 ## Test Procedure
 
@@ -23,6 +23,8 @@ Fixtures: `Service` (ADR-024 §7.2); the `Link` model and workload `Even` of FR-
 3. `weighted_steps` and `actions` on each `Health` variant at its initial state.
 4. Admit the `refund` model; compare positive-probability transitions with FR-120's successors over every state of `Service`.
 
+5. A counter model with `inc` below 3 and a model with two postconditions on `inc`, one with no value at the candidate 3 and one refused there (`Int[0, 2]` holds 3 out of range), under a workload weighting `inc`: `actions` and `weighted_steps` at the state with value 2, with the undefined clause named first and named second; and with the refused postcondition alone.
+
 Tag the tests `#[trace("TC-622", "FR-187-AC-n")]`.
 
 ## Expected Results
@@ -31,3 +33,4 @@ Tag the tests `#[trace("TC-622", "FR-187-AC-n")]`.
 - Step 2: `9/20`, `1/20`, `2/5`, `1/10`; two actions with draws summing to 1; the stutter step with probability 1.
 - Step 3: `NotMarkov` with 2 post-states and an action whose draws carry two successors; `NotMarkov` with 0 post-states.
 - Step 4: `invalid_probabilistic_model`/`negative-reward` naming the operation, `refund` and `n = 0`; equal sets.
+- Step 5: both calls return an `UndecidedSuccessor` whose `undefined` names the undefined clause, no guarded transition and division by zero, in either name order; with the refused postcondition alone, `undefined` is `None`.

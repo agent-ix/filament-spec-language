@@ -6,7 +6,11 @@ use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_replay::{CounterexampleKind, ModelCheckLimits, RefinementFailure, SafetyOutcome};
+use fsl_replay::{
+    open_systems, replay_refinement_trace, settle_refinement_safety, CounterexampleKind,
+    ModelCheckLimits, RefinementFailure, RefinementRead, SafetyOutcome, SettlementBasis,
+    SimulationCertificateRequest, TerminalValue,
+};
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{cas_refines_counter, Variant, World, UNLIMITED};
@@ -20,11 +24,14 @@ const Q: &str = "function q using v(x: Integer): Integer pure { 6 mod x }\n";
 
 /// The refinement's safety outcome over the counter pair with `contracts`.
 fn outcome_of(contracts: &str) -> SafetyOutcome {
-    let world = World::with_mode(
+    outcome_in(&World::with_mode(
         Variant::CAS,
         &format!("{Q}{contracts}{}", cas_refines_counter()),
         CheckMode::Kernel,
-    );
+    ))
+}
+
+fn outcome_in(world: &World) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
             refinement: world.refinement(),
@@ -89,4 +96,64 @@ fn ue6_refinement_abstract_guard() {
          post AbsPost using v on Spec::Counter::inc { true }\n",
     );
     assert_eq!((position, clause.as_str()), (POSITION_ABSTRACT, "AbsGuard"));
+}
+
+/// FR-144-AC-6: the reachable concrete contract guard `PeekPre` with no value
+/// settles the item `refuted`, `decisive-counterexample`, and only because
+/// FR-145's replay reproduces the undefined contract at the same position and
+/// clause (ADR-018 UE-6, ADR-020 RE-5).
+#[trace("FR-144-AC-6")]
+#[test]
+fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
+    let contracts = "pre PeekPre using v on Impl::Counter::peek { q(2 - self.value) >= 0 }\n\
+         post PeekPost using v on Impl::Counter::peek { self.value = pre(self.value) }\n";
+    let world = World::with_mode(
+        Variant::CAS,
+        &format!("{Q}{contracts}{}", cas_refines_counter()),
+        CheckMode::Kernel,
+    );
+    let outcome = outcome_in(&world);
+    let concrete = world.concrete_request(UNLIMITED);
+    let initials = vec![world.abstract_initial()];
+    let replays = std::cell::Cell::new(0_u32);
+    let record = settle_refinement_safety(
+        &outcome,
+        &ModelCheckLimits::default(),
+        &SimulationCertificateRequest {
+            concrete: concrete.clone(),
+            refinement: RefinementRead::name(world.refinement()).to_owned(),
+            abstract_initial: initials.clone().into(),
+        },
+        &filament_exact::Cancel::new(),
+        |payload| {
+            replays.set(replays.get() + 1);
+            let systems = open_systems(
+                world.refinement(),
+                &concrete,
+                world.package(),
+                initials.clone(),
+            )
+            .expect("the subjects open");
+            let settled = replay_refinement_trace(
+                world.refinement(),
+                &systems,
+                payload,
+                &ModelCheckLimits::default(),
+            );
+            if let Ok(fsl_replay::RefinementTraceSettlement::Reproduced { failure, .. }) = &settled
+            {
+                assert_eq!(
+                    failure,
+                    &RefinementFailure::UndefinedContract {
+                        position: POSITION_PEEK,
+                        clause: "PeekPre".to_owned(),
+                    }
+                );
+            }
+            settled
+        },
+    );
+    assert_eq!(replays.get(), 1, "the settlement consults the replay once");
+    assert_eq!(record.value, TerminalValue::Refuted);
+    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
 }
