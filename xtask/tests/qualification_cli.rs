@@ -247,6 +247,10 @@ fn qualify_empty_default_scope_refusal_names_cause_and_resolved_scope() {
     value["vectors"][0]["subject"]["consumer_type"] = Value::String("monitor".into());
     value["vectors"][0]["applicability"]["consumer_types"] =
         serde_json::json!(["monitor"]);
+    value["coverage"]["consumer_rollups"] = serde_json::json!([{
+        "consumer_type": "monitor",
+        "capability_ids": ["CAP-F"]
+    }]);
     write_canonical(&corpus_file, &value);
 
     for text_mode in [false, true] {
