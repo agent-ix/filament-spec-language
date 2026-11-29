@@ -616,12 +616,6 @@ fn refused(request: &Value, reason: &str) {
     );
 }
 
-fn unsupported(request: &Value) {
-    let (code, output) = run(request);
-    assert_eq!(code, 2, "{output}");
-    assert_eq!(output["status"], "unsupported", "{output}");
-}
-
 fn stopped_at_max_states(request: &Value, bound: u64) {
     let (code, output) = run(request);
     assert_eq!(code, 2, "{output}");
