@@ -258,7 +258,7 @@ fn contract_refusal_reason(item: &Value) -> &str {
     item["record"]["cause"]["refusal"]
         .as_str()
         .or_else(|| item["record"]["diagnostic"]["detail"]["reason"].as_str())
-        .expect("unsupported generated operation-contract reason")
+        .unwrap_or_else(|| panic!("unsupported operation-contract item has a refusal reason: {item}"))
 }
 
 fn operation_contract_nodes(wire: &Value) -> usize {
