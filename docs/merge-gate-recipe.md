@@ -140,7 +140,9 @@ fails, and prints no recipe, when no target declares a changed module file or a
 filter matches no test.
 
 A file under a crate's `tests/fixtures/` or `tests/support/` runs where its
-targets declare it as a module. A crate file no target declares as a module
+targets declare it as a module. Because its items are used beside it, it runs
+the whole top-level module that declares it, or every test of the target when
+the target root, or a top-level module with no test, declares it. A crate file no target declares as a module
 (data a test reads, or a file only `include!`d) runs every integration module
 of its crate, with a note; readers outside the crate are not inferred.
 
