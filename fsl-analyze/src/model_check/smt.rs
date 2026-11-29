@@ -17,9 +17,9 @@ use fsl_route::request::ItemKind;
 /// Raw terminal status of a temporal SMT solver invocation.
 ///
 /// This FSL-owned type carries Codegen's observed status across the handoff;
-/// it does not itself assert a terminal result. FSL maps `Unknown` to
-/// `SolverInconclusive`, and requires a matching replayed AnalyzeRun record
-/// before accepting `Sat` as a refutation.
+/// it does not itself assert a terminal result. FSL maps `Unknown` and
+/// `StoppedAtMemoryLimit` to `SolverInconclusive`, and requires a matching
+/// replayed AnalyzeRun record before accepting `Sat` as a refutation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SolverStatus {
     /// The solver answered `sat`; FSL must reproduce a refutation.
@@ -188,9 +188,10 @@ impl TemporalSmtOutcomeEvidence {
 /// Bind one cvc5 temporal SMT outcome to its negotiated request.
 ///
 /// `outcome` is the raw cvc5 proof outcome or its observed non-proof status.
-/// FSL checks and settles proof outcomes; it maps `Unknown` to
-/// `SolverInconclusive`, and leaves other non-proof results to the matching
-/// AnalyzeRun record. `cross_check_runs` contains zero or one Z3 run for this request.
+/// FSL checks and settles proof outcomes; it maps `Unknown` and
+/// `StoppedAtMemoryLimit` to `SolverInconclusive`, and leaves other non-proof
+/// results to the matching AnalyzeRun record. `cross_check_runs` contains
+/// zero or one Z3 run for this request.
 /// The FR-621 writer interprets no run as `cross-check-absent{z3}` and applies
 /// FR-290-AC-16 once to the request's terminal record.
 ///
