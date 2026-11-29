@@ -103,7 +103,7 @@ fn lexed_significant(source_text: &str) -> Option<Vec<Vec<u8>>> {
     fsl_cst::lexer::recognize(&source, Limits::default())
         .ok()?
         .into_iter()
-        .filter(|token| token.kind != fsl_cst::token::Kind::Comment)
+        .filter(|token| token.kind != fsl_cst::token::Kind::End)
         .map(|token| {
             source
                 .slice(token.span)
