@@ -1487,6 +1487,7 @@ mod refusal_locus_tests {
 }
 
 /// FR-100's command refusal table fixes these rows' cause and detail shapes.
+#[implements("FR-267-AC-35")]
 #[ix_trace_rs::string_edge]
 fn validate_command_details(
     document: &CommandErrorRead,
@@ -1543,24 +1544,83 @@ fn validate_command_details(
                 ));
             }
         }
-        Code::MissingDeclaration | Code::UnsupportedConstruct if document.stage == "call" => {
+        Code::MissingDeclaration if document.stage == "call" => {
             if document.cause.is_some() {
                 return Err(invalid("cause", "call selection refusal has no cause"));
             }
-            if len != 1 || string("function").is_none() {
-                return Err(invalid("details", "call selection needs function"));
+            let function = len == 1 && string("function").is_some();
+            let claim = details.get("claim").is_some_and(|claim| {
+                let Node::Object(claim_members) = claim.node() else {
+                    return false;
+                };
+                claim_members.len() == 2
+                    && claim.get("node").is_some_and(|node| !matches!(node.node(), Node::Null))
+                    && matches!(
+                        claim.get("occurrence").map(|node| node.node()),
+                        Some(Node::Number(number)) if number.text().parse::<u64>().is_ok()
+                    )
+            });
+            if !function && !(len == 1 && claim) {
+                return Err(invalid(
+                    "details",
+                    "call selection needs function or a closed claim",
+                ));
+            }
+        }
+        Code::UnsupportedConstruct if document.stage == "call" => {
+            if document.cause.is_some() {
+                return Err(invalid("cause", "call unsupported construct has no cause"));
+            }
+            let valid = (len == 1 && string("function").is_some())
+                || (len == 1 && unsigned("position").is_some())
+                || len == 0;
+            if !valid {
+                return Err(invalid(
+                    "details",
+                    "call unsupported construct needs function, position, or empty details",
+                ));
             }
         }
         Code::InvalidRuntimeInput if document.stage == "call" => {
-            if document.cause.is_some() {
-                return Err(invalid("cause", "call argument refusal has no cause"));
-            }
             let parameter = string("parameter");
             let position = unsigned("position");
-            if len != 1 || (parameter.is_some() == position.is_some()) {
+            let argument_causes = [
+                "invalid-value",
+                "wrong-value-kind",
+                "missing-member",
+                "unknown-member",
+                "duplicate-member",
+                "wrong-role-mapping",
+            ];
+            let has_argument_details = {
+                let constraint = string("constraint");
+                let keyword = string("keyword");
+                let bound = string("bound");
+                position.is_some()
+                    && string("path").is_some()
+                    && ((len == 2 && constraint.is_none() && keyword.is_none() && bound.is_none())
+                        || (len == 5
+                            && constraint.is_some()
+                            && matches!(keyword, Some("min" | "max"))
+                            && bound.is_some()))
+            };
+            let cause = document.cause.as_deref();
+            let source_not_supplied = cause == Some("missing-member")
+                && len == 1
+                && string("field") == Some("sources");
+            let object_environment = cause == Some("wrong-value-kind")
+                && len == 2
+                && string("object").is_some()
+                && string("field").is_some();
+            let argument = cause.is_some_and(|cause| argument_causes.contains(&cause))
+                && has_argument_details;
+            let legacy_argument = cause.is_none()
+                && len == 1
+                && (parameter.is_some() ^ position.is_some());
+            if !(source_not_supplied || object_environment || argument || legacy_argument) {
                 return Err(invalid(
                     "details",
-                    "call argument needs parameter or position",
+                    "call refusal details do not match their cause",
                 ));
             }
         }
