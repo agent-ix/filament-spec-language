@@ -104,7 +104,7 @@ impl ExactProbBuildRecord {
 }
 
 /// FR-203's exhaustive map for FR-196's build stops and predicate refusals.
-#[implements("FSpec-FR-331-AC-74")]
+#[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
 pub fn settle_exact_prob_build_issue(
     issue: &ExactProbBuildIssue,
     subject: SubjectLimits<'_>,
