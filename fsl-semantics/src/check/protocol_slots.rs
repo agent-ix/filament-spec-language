@@ -54,7 +54,9 @@ use super::lowering::{protocol_location, ProtocolSite};
 use super::protocol_clause::{
     record_binder, written_owner, BoundAttempt, CheckedProtocol, ProtocolNodeId,
 };
-use super::protocol_obligation::{model_state_reads, span_of, type_named_body, wraps, Goal};
+use super::protocol_obligation::{
+    model_state_reads, span_of, type_named_body, wraps, BodyTypingOptions, Goal,
+};
 use super::refusal::{
     ArmFault, CheckCause, ObservationReason, ProtocolAnchorCause, RelatedEnd, SemanticCheckRefusal,
     ShadowedDeclaration, SlotKind,
@@ -628,7 +630,10 @@ impl Checker<'_, '_> {
             bound,
             slot.goal,
             &declarations,
-            named,
+            BodyTypingOptions {
+                named,
+                protocol_capture_definedness: false,
+            },
             &mut nodes,
             cx,
         );
