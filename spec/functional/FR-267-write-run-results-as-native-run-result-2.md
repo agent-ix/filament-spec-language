@@ -153,7 +153,9 @@ change `WireFormat` names `native-run-result/2` and no `native-run-result/1`
     one;
   - `message`: a human-readable message naming the input;
   - `details`: an object holding the code's structured context, as FR-100's
-    refusal table states per row;
+    refusal table states per row; no route writes it as `null`, and a refusal
+    whose row states no context names its locus as `{"path": <locus>}` or
+    `{"member": <member>}`, as the owning requirement states;
   - `basis`: `unavailable`.
   It SHALL carry no `witness`.
 - When reading `native-run-result/2`, the FSL strict reader SHALL return
@@ -804,6 +806,7 @@ disposition kinds the document carries are the ones FSpec FR-352 registers.
 | FR-267-AC-32 | AC-30's actually produced model binding and transition references strictly read and round-trip with `universe` a `NodeId`, `object_type` an `EffectiveId` and `identity` UTF-8 text (`a` in the Counter fixture), including references nested in typed arguments. Independently deleting or adding a reference member, giving `universe` the wrong kind, replacing `object_type` with a backend `NodeId`, corrupting its effective identity, or making `identity` non-text refuses naming the offending member in each reference position. Substituting FR-650's run-value wrapper refuses. These native shape assertions establish no backend-schema reference conformance and do not replace semantic replay authentication. | Test (TC-1160) |
 | FR-267-AC-33 | Replacing AC-25's refusal locus with TC-3081's imported origin reads back with the exact `sourceIdentity`, path and coordinates and absent bytes. Its ordinary native-span control reads back with both byte offsets and no `sourceIdentity`. The same loci in `filament-outcome/1` diagnostics read back equally. Case-distinct admitted identities remain distinct; neither reading case-folds the name or derives native source labels from the URI. | Test |
 | FR-267-AC-34 | In each document kind, TC-3081's missing imported identity, identity on a byte-bearing span, one-sided byte, null identity, null byte and added native source-pair mutations each refuse at the locus or its defective member. A byte-zero endpoint does not repair an imported location with unavailable bytes. Complete authored range endpoints read back exactly even when unequal. | Test |
+| FR-267-AC-35 | Every command-error document a route writes reads back through the strict `/2` reader and through the route's own reader as a command error: the `tl-lower` refusals `unknown_profile`/`unsupported-selection` and `missing_declaration`/`missing-name` (FR-931-AC-3) and the `refinement-transfer` refusal `missing_declaration`/`missing-name` at stage `select` (FR-1031-AC-2) carry an object `details`, never `null`. | Test (TC-2602, TC-2921) |
 
 ## Dependencies
 

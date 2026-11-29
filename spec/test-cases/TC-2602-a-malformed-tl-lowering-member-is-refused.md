@@ -23,4 +23,5 @@ Test: `tests/it/request_surface_s1_16.rs` `a_malformed_tl_lowering_member_is_ref
 - The unknown identity refuses `unknown_profile`/`unsupported-selection` naming `tl_lowering.correspondence` and `mltl.closed-trace/v2`, exit 20.
 - Each malformed member refuses `invalid-request` at stage `request`, exit 20, naming the member.
 - `Nothing` refuses `missing_declaration`/`missing-name` naming `tl_lowering.clause`.
+- The unknown identity's `details` are `{"member": "tl_lowering.correspondence", "value": "mltl.closed-trace/v2"}` and `Nothing`'s are `{"member": "tl_lowering.clause", "name": "Nothing"}`; `read_native_run_result` and `read_tl_lowering_result` each read both as a command error (FR-267-AC-35).
 - No refusal writes a result document.
