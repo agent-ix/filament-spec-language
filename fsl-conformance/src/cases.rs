@@ -54,9 +54,23 @@ mod differential_route_tests {
     }
 
     #[derive(Clone, Debug, Eq, PartialEq)]
-    enum ProbabilityObservation {
-        Sampled { decision: bool, lower: Rational, upper: Rational },
-        Exact { decision: bool, value: Rational },
+    enum ProbabilityEvidence {
+        Sampled {
+            decision: bool,
+            lower: Rational,
+            upper: Rational,
+        },
+        Exact {
+            decision: bool,
+            value: Rational,
+        },
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct ProbabilityObservation {
+        category: String,
+        exit_code: u8,
+        evidence: ProbabilityEvidence,
     }
 
     fn rational(value: &serde_json::Value) -> Option<Rational> {
@@ -94,6 +108,8 @@ mod differential_route_tests {
             Ok(outcome) => outcome,
             Err(error) => return RouteResult::NonDecision(format!("case-error:{error}")),
         };
+        let category = format!("{:?}", outcome.category());
+        let exit_code = outcome.exit_code();
         let Report::Document(document) = outcome.report() else {
             return RouteResult::NonDecision("unexpected-item-report".to_owned());
         };
@@ -114,7 +130,11 @@ mod differential_route_tests {
             let Some(upper) = rational(&item["verdict"]["interval"]["upper"]) else {
                 return RouteResult::NonDecision(format!("sample-without-upper-bound:{item}"));
             };
-            ProbabilityObservation::Sampled { decision, lower, upper }
+            ProbabilityEvidence::Sampled {
+                decision,
+                lower,
+                upper,
+            }
         } else {
             let decision = match item["result"].as_str() {
                 Some("proved") => true,
@@ -124,9 +144,13 @@ mod differential_route_tests {
             let Some(value) = rational(&item["basis"]["entries"][0]["value"]["value"]) else {
                 return RouteResult::NonDecision(format!("exact-without-value:{item}"));
             };
-            ProbabilityObservation::Exact { decision, value }
+            ProbabilityEvidence::Exact { decision, value }
         };
-        RouteResult::Decided(observation)
+        RouteResult::Decided(ProbabilityObservation {
+            category,
+            exit_code,
+            evidence: observation,
+        })
     }
 
     /// TC-3211: generated decided samples must contain the exact route value
@@ -154,12 +178,23 @@ mod differential_route_tests {
                     },
                 )
             },
-            |sampled, exact| match (sampled, exact) {
-                (
-                    ProbabilityObservation::Sampled { decision: sampled_decision, lower, upper },
-                    ProbabilityObservation::Exact { decision: exact_decision, value },
-                ) => sampled_decision == exact_decision && lower <= value && value <= upper,
-                _ => false,
+            |sampled, exact| {
+                sampled.category == exact.category
+                    && sampled.exit_code == exact.exit_code
+                    && match (&sampled.evidence, &exact.evidence) {
+                        (
+                            ProbabilityEvidence::Sampled {
+                                decision: sampled_decision,
+                                lower,
+                                upper,
+                            },
+                            ProbabilityEvidence::Exact {
+                                decision: exact_decision,
+                                value,
+                            },
+                        ) => sampled_decision == exact_decision && lower <= value && value <= upper,
+                        _ => false,
+                    }
             },
             6,
             6,
