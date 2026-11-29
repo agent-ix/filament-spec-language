@@ -65,6 +65,7 @@ pub mod analyze;
 pub mod claim_family;
 pub mod contract_check;
 pub mod exact_probabilistic;
+mod extent_failure;
 pub mod model_check;
 pub mod monitor;
 pub mod monitor_entries;

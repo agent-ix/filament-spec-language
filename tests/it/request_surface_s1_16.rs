@@ -2508,7 +2508,7 @@ fn a_timed_clause_lowers_to_no_formula() {
 /// FR-931-AC-3: every malformed `tl_lowering` member is refused, exit 20,
 /// naming the member.
 #[test]
-#[trace("TC-2602", "FR-931-AC-3", "FR-267-AC-35")]
+#[trace("TC-2602", "FR-931-AC-3", "FR-267-AC-36")]
 fn a_malformed_tl_lowering_member_is_refused() {
     let unit = low(EVENT_POSITION, LOW_BODY);
     let lower = |member: Value| run(&unit, true, ("tl_lowering", member));
@@ -2557,7 +2557,7 @@ fn a_malformed_tl_lowering_member_is_refused() {
     assert!(value.to_string().contains("missing-name"), "{value}");
     refusal_names(&value, "tl_lowering.clause");
 
-    // FR-931-AC-3 and FR-267-AC-35: each refusal's `details` is an object that
+    // FR-931-AC-3 and FR-267-AC-36: each refusal's `details` is an object that
     // names the member, so the `/2` reader and the route's reader both read it
     // as a command error.
     let refused_details = |member: Value, details: Value| {
