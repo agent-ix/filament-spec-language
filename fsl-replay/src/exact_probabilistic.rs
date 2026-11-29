@@ -6,6 +6,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ClauseOutcome, RegionCause};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::{BackendId, RequestIndex};
+use ix_trace_rs::implements;
 
 use crate::model_check::limits::{meter_bound, ModelCheckLimit};
 use crate::proof_result::{
@@ -100,6 +101,7 @@ impl ExactProbBuildRecord {
 }
 
 /// FR-203's exhaustive map for FR-196's build stops and predicate refusals.
+#[implements("FSpec-FR-331-AC-74")]
 pub fn settle_exact_prob_build_issue(
     issue: &ExactProbBuildIssue,
     subject: SubjectLimits<'_>,
@@ -158,12 +160,10 @@ pub fn settle_exact_prob_build_issue(
         ExactProbBuildIssue::Predicate(outcome) => predicate(outcome, incomplete, failed),
         ExactProbBuildIssue::BrokenInvariant => failed(BROKEN),
         ExactProbBuildIssue::Failed(diagnostic) => failed(*diagnostic),
-        // FSpec FR-421: the run stops `incomplete`, with no verdict. FSpec
-        // FR-331's closed cause set has no member for an unbuilt region
-        // process; the record carries the cause beside the nearest member,
-        // dense dynamics the run cannot resolve.
+        // The missing required region MDP is incomplete, not a digital value
+        // or an unsupported route.
         ExactProbBuildIssue::RegionNotBuilt(cause) => ExactProbBuildRecord {
-            value: TerminalValue::Incomplete(IncompleteCause::UnresolvedDynamics),
+            value: TerminalValue::Incomplete(IncompleteCause::RouteUnavailableRegionMdp),
             diagnostic: None,
             region: Some(*cause),
         },

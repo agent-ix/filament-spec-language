@@ -227,6 +227,7 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-12")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn pinch_expected_elapsed_under_a_time_lock_is_not_read_at_integer_times() {
     let world = pinch(&every(
@@ -237,6 +238,7 @@ fn pinch_expected_elapsed_under_a_time_lock_is_not_read_at_integer_times() {
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-13")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn fair_loop_is_not_read_at_integer_times() {
     let world = fair_loop(
@@ -282,6 +284,7 @@ fn admitted_rows_are_digital_for_the_engine_and_the_checker() {
 /// 1/2 on dense and integer times alike, the minimum 0 against 1/2.
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-8")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_time_lock_admits_the_maximum_only() {
     let form = "eventually[0 ms, 3 ms] holds(c.phase = 2)";
@@ -294,6 +297,7 @@ fn a_time_lock_admits_the_maximum_only() {
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_free_subject_read_from_a_later_position_needs_regions() {
     let world = models::skew(&every(
@@ -304,6 +308,7 @@ fn a_free_subject_read_from_a_later_position_needs_regions() {
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_nested_window_over_free_delays_needs_regions() {
     let world = models::skew(&every(
@@ -315,6 +320,7 @@ fn a_nested_window_over_free_delays_needs_regions() {
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn an_unweighted_time_fraction_needs_regions() {
     let world = models::send_reply(
@@ -332,6 +338,7 @@ fn an_unweighted_time_fraction_needs_regions() {
 /// TC-374's `Skew` reading: a delay-weighted fraction over free delays.
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-11")]
+#[trace("FSpec-FR-331-AC-74")]
 #[test]
 fn a_delay_weighted_fraction_over_free_delays_needs_regions() {
     let world = models::skew(&every(
