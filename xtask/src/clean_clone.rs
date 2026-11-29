@@ -39,6 +39,20 @@ fn run_at_in(
     include_examples: bool,
     tmp_root: &Path,
 ) -> Outcome {
+    run_at_in_with_examples(repo, rev, include_examples, tmp_root, run_examples)
+}
+
+#[implements("NFR-017-AC-1", "NFR-017-AC-3", "NFR-017-AC-4")]
+fn run_at_in_with_examples<F>(
+    repo: &std::ffi::OsStr,
+    rev: &str,
+    include_examples: bool,
+    tmp_root: &Path,
+    examples_runner: F,
+) -> Outcome
+where
+    F: FnOnce(&Path, &Path, &Path) -> Result<String, String>,
+{
     let temp = match tempfile::tempdir_in(tmp_root) {
         Ok(temp) => temp,
         Err(error) => {
@@ -115,7 +129,9 @@ fn run_at_in(
             check_sources(&clone, &output.stdout)
         })?;
         if include_examples {
-            step(&mut lines, 5, || run_examples(&clone, &cargo_home, &target))?;
+            step(&mut lines, 5, || {
+                examples_runner(&clone, &cargo_home, &target)
+            })?;
         } else {
             lines.push("step 5 (documented examples): skipped for release check".to_owned());
         }
@@ -217,6 +233,7 @@ fn require_success(label: &str, output: &Output) -> Result<String, String> {
     }
 }
 
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
 fn reject_ambient_cargo_config(clone: &Path) -> Result<(), String> {
     let mut dir = Some(clone);
     while let Some(path) = dir {
@@ -237,6 +254,7 @@ fn reject_ambient_cargo_config(clone: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
 fn repository_alias_only(path: &Path) -> Result<bool, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
@@ -255,6 +273,7 @@ fn repository_alias_only(path: &Path) -> Result<bool, String> {
         && aliases.get("xtask").and_then(toml::Value::as_str) == Some("run --locked -p xtask --"))
 }
 
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
 fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
     let value: serde_json::Value = serde_json::from_slice(metadata)
         .map_err(|error| format!("invalid cargo metadata: {error}"))?;
@@ -289,7 +308,7 @@ fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
         }
         let source = source.unwrap_or_default();
         if source.starts_with("registry+") {
-            if source.starts_with("registry+https://github.com/rust-lang/crates.io-index") {
+            if source == "registry+https://github.com/rust-lang/crates.io-index" {
                 checked += 1;
                 continue;
             }
@@ -329,6 +348,7 @@ fn check_sources(clone: &Path, metadata: &[u8]) -> Result<String, String> {
     Ok(format!("passed ({checked} package sources)"))
 }
 
+#[implements("NFR-017-AC-1", "NFR-017-AC-3")]
 fn check_patch_paths(
     clone: &Path,
     packages: &[serde_json::Value],
@@ -639,6 +659,36 @@ mod tests {
     }
 
     #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn metadata_rejects_crates_io_registry_prefix_lookalike() {
+        let root = tempfile::tempdir().expect("temp root");
+        let clone = root.path().join("clone");
+        std::fs::create_dir_all(&clone).expect("clone directory");
+        let manifest = clone.join("Cargo.toml");
+        std::fs::write(
+            &manifest,
+            "[package]\nname = \"lookalike-registry\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("manifest");
+        let source = "registry+https://github.com/rust-lang/crates.io-index.evil";
+        let metadata = serde_json::json!({
+            "packages": [{
+                "name": "lookalike-registry",
+                "manifest_path": manifest,
+                "source": source
+            }]
+        });
+
+        let refusal = check_sources(&clone, metadata.to_string().as_bytes())
+            .expect_err("registry URL sharing the crates.io prefix must be refused");
+
+        assert!(
+            refusal.contains(&format!("non-crates.io source {source}")),
+            "unexpected registry refusal: {refusal}"
+        );
+    }
+
+    #[test]
     #[trace("TC-1397", "NFR-017-AC-3", "NFR-017-AC-4")]
     fn missing_locked_dependency_fails_at_step_three_and_cleans_tmpdir() {
         let root = tempfile::tempdir().expect("fixture root");
@@ -801,6 +851,56 @@ mod tests {
             "{}",
             result.stdout
         );
+        assert_tmpdir_empty(&tmpdir);
+    }
+
+    #[test]
+    #[trace("TC-1398", "NFR-017-AC-2", "NFR-017-AC-4")]
+    fn gate_invokes_step_five_and_cleans_tmpdir() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let tmpdir = root.path().join("tmpdir");
+        std::fs::create_dir(&tmpdir).expect("gate temp root");
+        let repo = scratch_repo(root.path(), base_manifest(), base_lock());
+        let examples_called = std::cell::Cell::new(false);
+
+        let result = run_at_in_with_examples(
+            repo.as_os_str(),
+            "HEAD",
+            true,
+            &tmpdir,
+            |clone, home, target| {
+                let temp = clone.parent().expect("clone has temporary parent");
+                assert!(
+                    clone.join(".git").is_dir(),
+                    "step 5 did not receive the clone"
+                );
+                assert!(clone.join("Cargo.toml").is_file(), "clone manifest missing");
+                assert!(home.is_dir(), "step 5 did not receive Cargo home");
+                assert!(target.is_dir(), "step 5 did not receive Cargo target");
+                assert_eq!(home, temp.join("cargo-home"));
+                assert_eq!(target, temp.join("target"));
+                examples_called.set(true);
+                Ok("passed (bounded step-five fixture)".to_owned())
+            },
+        );
+
+        assert!(
+            examples_called.get(),
+            "include_examples did not invoke step 5"
+        );
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        for step in [
+            "step 3 (locked workspace build): passed",
+            "step 4 (verify package sources): passed",
+            "step 5 (run documented examples): passed (bounded step-five fixture)",
+            "step 7 (temporary directory cleanup): passed",
+        ] {
+            assert!(
+                result.stdout.contains(step),
+                "missing {step}: {}",
+                result.stdout
+            );
+        }
         assert_tmpdir_empty(&tmpdir);
     }
 
