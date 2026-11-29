@@ -179,7 +179,7 @@ impl<T: ClaimSampler> BehaviourSampler for T {
         self.read(test, seed, trace).map(|sample| Drawn {
             sample,
             steps: Vec::new(),
-            end: None,
+            timed: false,
         })
     }
 
@@ -1469,7 +1469,7 @@ impl RegenerationWalk for UndefinedWalk {
         Ok(WalkStep::Undefined {
             evaluation: undefined_evaluation(0),
             steps: Vec::new(),
-            end: None,
+            timed: false,
         })
     }
 }

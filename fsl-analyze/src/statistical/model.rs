@@ -32,7 +32,7 @@ use fsl_eval::simulation::model::{
     TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleEnd, SampleStop,
+    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
     SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup,
     TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
@@ -1480,7 +1480,7 @@ impl ModelWalk<'_, '_, '_> {
                         cause: cause.clone(),
                     },
                     steps: walk.steps,
-                    end: Some(SampleEnd::Complete),
+                    timed: true,
                 });
             }
             PredicateReading::Refused(outcome) => {
@@ -1594,7 +1594,7 @@ impl ModelWalk<'_, '_, '_> {
                 return Ok(WalkStep::Undefined {
                     evaluation: *evaluation,
                     steps: cursor.steps,
-                    end: None,
+                    timed: false,
                 });
             }
         };
@@ -1619,7 +1619,7 @@ impl ModelWalk<'_, '_, '_> {
                 return Ok(WalkStep::Undefined {
                     evaluation,
                     steps: cursor.steps,
-                    end: None,
+                    timed: false,
                 });
             }
             Err(stop) => return Err(stop.into()),

@@ -214,10 +214,10 @@ pub enum WalkStep {
         evaluation: UndefinedEvaluation,
         /// The walk's steps from its initial state to the position.
         steps: Vec<SampledStep>,
-        /// How a timed walk ends there: `complete`, since it draws no step
-        /// from the position and has no window to cross or idle in (FSpec
-        /// FR-410 "Sampled witness"); `None` for an untimed walk.
-        end: Option<SampleEnd>,
+        /// Whether the walk is over a timed subject, whose witness ends
+        /// `complete` there: it draws no step from the position and has no
+        /// window to cross or idle in (FSpec FR-410 "Sampled witness").
+        timed: bool,
     },
     /// A contract conjunction evaluated undecided during the step.
     UndecidedSuccessor,
@@ -967,9 +967,10 @@ impl Plan<'_> {
                 Ok(WalkStep::Undefined {
                     evaluation,
                     steps,
-                    end,
+                    timed,
                 }) => {
                     let value = WitnessValue::Undefined(evaluation.clone());
+                    let end = timed.then_some(SampleEnd::Complete);
                     witnesses.undefined = Some(witness(index, trace, steps, end, value));
                     return Ok(undefined(
                         index,
@@ -1088,9 +1089,10 @@ impl Plan<'_> {
                     Ok(WalkStep::Undefined {
                         evaluation,
                         steps,
-                        end,
+                        timed,
                     }) => {
                         let value = WitnessValue::Undefined(evaluation.clone());
+                        let end = timed.then_some(SampleEnd::Complete);
                         witnesses.undefined = Some(witness(index, trace, steps, end, value));
                         return Ok(undefined(index, trace, None, evaluation));
                     }
