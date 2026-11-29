@@ -159,7 +159,7 @@ fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
         matches!(
             record.terminal().map(|terminal| terminal.value()),
             Some(TerminalValue::Incomplete(
-                IncompleteCause::UnresolvedDynamics
+                IncompleteCause::RouteUnavailableRegionMdp
             ))
         ),
         "{claim}: {record:#?}"
