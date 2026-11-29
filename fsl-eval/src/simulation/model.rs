@@ -1380,11 +1380,16 @@ impl<'a> ModelSystem<'a> {
             return Some(domain::Domain::Listed(Vec::new()));
         }
         if !field.optional && matches!(&field.value_type, ValueType::Integer) {
-            let owner = self
+            let effective_type = self
                 .types
                 .object_types()
                 .map(|declaration| declaration.key())
                 .find(|owner| self.model.type_key(owner.clone()) == Some(type_key))?;
+            let attributes = self.types.attributes(effective_type)?;
+            let attribute = attributes
+                .into_iter()
+                .find(|attribute| attribute.field().name() == field.name)?;
+            let owner = attribute.owner();
             let original = owner.original();
             let node = fsl_semantics::model::key::model_node_key(
                 original.package(),
