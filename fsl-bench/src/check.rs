@@ -27,6 +27,7 @@ use fsl_semantics::value::enumeration::{
 };
 use fsl_semantics::value::{NodeOwner, OwnerSelection, OwnerSubject};
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::trace;
 
 /// One pre-admitted source unit and model selection for measuring type
 /// assembly independently of source parsing and model intake.
@@ -420,7 +421,7 @@ pub fn admit_object_types(
 mod tests {
     use super::*;
 
-    #[ix_trace_rs::trace("NFR-141-AC-16")]
+    #[trace("NFR-141-AC-16")]
     #[test]
     fn package_typed_widening_redefinitions_assemble_to_the_root_field_type() {
         let types = 4;

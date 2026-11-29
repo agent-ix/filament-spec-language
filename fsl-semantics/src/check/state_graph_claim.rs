@@ -535,7 +535,7 @@ fn anchor_reads(operand: &ExpressionForm) -> Vec<Span> {
         ) {
             found.extend(located.and_then(|id| spans.span(id)));
         }
-        for (index, child) in node.children().into_iter().enumerate() {
+        for (index, child) in node.children_iter().enumerate() {
             pending.push((child, located.and_then(|id| spans.child(id, index))));
         }
     }

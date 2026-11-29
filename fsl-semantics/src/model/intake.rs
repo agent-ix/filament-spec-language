@@ -1377,14 +1377,6 @@ impl PackageInput {
         self.parse_count.load(Ordering::Relaxed)
     }
 
-    fn cached(&self, identity: &str) -> Option<Arc<PackageDocument>> {
-        self.parsed
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(identity)
-            .cloned()
-    }
-
     fn cache(&self, identity: String, document: Arc<PackageDocument>) {
         self.parsed
             .write()
@@ -1394,6 +1386,27 @@ impl PackageInput {
 
     fn record_parse(&self) {
         self.parse_count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[implements("NFR-141-AC-28")]
+    fn parse_once(
+        &self,
+        identity: &str,
+        bytes: &[u8],
+        limits: IntakeLimits,
+    ) -> Result<Arc<PackageDocument>, ModelRefusal> {
+        let mut parsed = self
+            .parsed
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(document) = parsed.get(identity) {
+            document.check_collection_maxima(limits.sequence_maximum)?;
+            return Ok(Arc::clone(document));
+        }
+        let document = Arc::new(PackageDocument::parse(bytes, limits)?);
+        parsed.insert(identity.to_owned(), Arc::clone(&document));
+        self.record_parse();
+        Ok(document)
     }
 
     /// Appends documents from another input, refusing any duplicate identity.
@@ -1608,7 +1621,7 @@ fn declared_member(document: &PackageDocument, member: &str) -> String {
 /// this returns alongside the admitted selection; [`read_records`] reads
 /// that same tree rather than parsing the bytes again.
 #[ix_trace_rs::string_edge]
-#[implements("NFR-141-AC-5")]
+#[implements("NFR-141-AC-28")]
 pub fn admit(
     identity: &str,
     packages: &PackageInput,
@@ -1647,15 +1660,7 @@ pub fn admit(
     if length > limits.input_bytes {
         return Err(input_bytes_exceeded(limits.input_bytes, length));
     }
-    let document = if let Some(document) = packages.cached(identity) {
-        document.check_collection_maxima(limits.sequence_maximum)?;
-        document
-    } else {
-        let document = Arc::new(PackageDocument::parse(bytes, limits)?);
-        packages.cache(identity.to_owned(), Arc::clone(&document));
-        packages.record_parse();
-        document
-    };
+    let document = packages.parse_once(identity, bytes, limits)?;
     let actual_identity = declared_member(&document, "identity");
     if actual_identity != identity {
         return Err(ModelRefusal {
