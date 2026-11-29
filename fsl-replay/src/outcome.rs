@@ -28,10 +28,10 @@ pub(crate) use counterexample::model_clause_wire;
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
-    hyper_counterexample_wire, probabilistic_undefined_wire, probabilistic_wire,
-    protocol_temporal_wire, read_task_temporal_counterexample, read_task_temporal_document,
-    read_temporal_counterexample, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    graph_evidence_wire_for_parameters, hyper_counterexample_wire, probabilistic_undefined_wire,
+    probabilistic_wire, protocol_temporal_wire, read_task_temporal_counterexample,
+    read_task_temporal_document, read_temporal_counterexample, replay_model_trace_document,
+    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
     task_transition_wire, temporal_wire, CounterexampleWireError, ProbabilisticValueSchema,
     ProtocolWire, ReadCounterexample, TaskProductCounterexampleDocument,
@@ -4358,6 +4358,61 @@ mod tests {
 
             assert_eq!(wire["operation"], written, "{identity}");
         }
+    }
+
+    /// FR-120-AC-40 (TC-471): source transitions encode every reference's
+    /// object identity bytes as FR-181 lowercase hexadecimal.
+    #[trace("TC-471", "FR-120-AC-40", "FSpec-FR-181-AC-21")]
+    #[test]
+    fn task_source_transition_wire_encodes_reference_identity_bytes() {
+        let reference = json!({
+            "type": "reference",
+            "universe": {
+                "package": "example/counter-cas",
+                "path": ["model", "object_type", "ix://example/counter-cas/Counter"],
+                "ordinal": 0,
+            },
+            "object_type": {
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            },
+            "identity": "c",
+        });
+        let reference_text = serde_json::to_string(&reference).expect("reference JSON");
+        let unicode_reference = json!({"type": "reference",
+            "universe": reference["universe"],
+            "object_type": reference["object_type"],
+            "identity": "é",
+        });
+        let transition = filament_semantic_value::model_transition::ModelTransition::new(
+            r#""inc""#.to_owned(),
+            Some(reference_text.clone()),
+            vec![
+                reference_text,
+                serde_json::to_string(&unicode_reference).expect("unicode reference JSON"),
+            ],
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("valid canonical model transition");
+
+        let wire = task_source_transition_wire(&transition).expect("a spelling");
+
+        assert_eq!(wire["receiver"]["identity"], "63");
+        assert_eq!(wire["arguments"][0]["identity"], "63");
+        assert_eq!(wire["arguments"][1]["identity"], "c3a9");
+        assert_eq!(
+            wire["receiver"]["object_type"],
+            json!({
+                "owner_effective_type": null,
+                "original": {
+                    "package": "example/counter-cas",
+                    "node": "ix://example/counter-cas/Counter",
+                },
+            })
+        );
     }
 
     #[trace("FR-237-AC-10")]
