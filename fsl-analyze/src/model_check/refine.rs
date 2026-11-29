@@ -46,7 +46,9 @@ use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Vertex,
 };
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ModelSubject};
-use fsl_eval::simulation::model::{check_model_bounds, ModelFinding, ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{
+    check_model_bounds, guard_stop, GuardSite, GuardStop, ModelFinding, ModelSimState, ModelSystem,
+};
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
     ExpansionLimit, ExpansionStop, InitialStateRefusal, SubjectSystem, TransitionSystem,
@@ -2232,11 +2234,18 @@ impl Run<'_, '_> {
         // A contract conjunction with no value at a reachable concrete state
         // refutes the refinement (ADR-018 UE-6, ADR-020 RE-5), whatever the
         // fairness set reads; only a refused one is undecided below.
-        if let Some(contract) = expansion
-            .findings
-            .iter()
-            .find_map(ModelFinding::undefined_contract)
-        {
+        let undefined = match guard_stop(&expansion.findings) {
+            Some(GuardStop::Undefined(GuardSite::Contract(contract))) => Some(contract),
+            Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
+                // A model expansion records no protocol finding.
+                return Err(End::Fault(InternalFault::new(
+                    "refinement-check",
+                    "a-model-expansion-has-no-protocol-finding",
+                )));
+            }
+            Some(GuardStop::Refused) | None => None,
+        };
+        if let Some(contract) = undefined {
             let (bytes, _) = Self::encoding(self.concrete.state_key(
                 &self.nodes[at].state,
                 fsl_foundation::IdentityLimits::default(),

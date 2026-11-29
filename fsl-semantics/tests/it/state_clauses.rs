@@ -236,7 +236,7 @@ fn the_configversion_state_clauses_check() {
 /// and a missing field, a missing operation, a scalar used as a reference and
 /// a field read straight off the reference carrier each refuse with no
 /// checked clause.
-#[trace("TC-044", "FR-015-AC-5")]
+#[trace("TC-044", "FR-015-AC-5", "FR-363-AC-9", "FR-056-AC-9")]
 #[test]
 fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
     let document = config_version_document(
@@ -293,7 +293,7 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
         (
             "invariant M using v on Config::ConfigVersion at current { \
              present(self.parent) implies deref(value(self.parent)).missing <= 1 }\n",
-            (Code::IllTyped, Some("type-mismatch")),
+            (Code::MissingDeclaration, Some("missing-name")),
         ),
         (
             "invariant S using v on Config::ConfigVersion at current { \
@@ -311,12 +311,11 @@ fn dereference_fields_and_operation_roles_resolve_on_the_checked_route() {
     }
 }
 
-/// TC-044 / FR-015-AC-5, CHANGED CODE: an absent declared field after `deref`
-/// is a typing failure (`ill_typed`/`type-mismatch`) located at the field
-/// read, not a declaration lookup (`missing_declaration`).
-#[trace("TC-044", "FR-015-AC-5")]
+/// TC-044 / FR-015-AC-5: an absent declared field after `deref` is a missing
+/// declaration located at the field read, with the owner's field locus kept.
+#[trace("TC-044", "FR-015-AC-5", "FR-363-AC-9", "FR-056-AC-9")]
 #[test]
-fn an_absent_field_after_deref_refuses_ill_typed_at_the_field_read() {
+fn an_absent_field_after_deref_refuses_missing_name_at_the_field_read() {
     let document = config_version_document(
         attempt_update_modifies_version_number(),
         Vec::new(),
@@ -329,8 +328,8 @@ fn an_absent_field_after_deref_refuses_ill_typed_at_the_field_read() {
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal, got {refusals:?}");
     };
-    assert_eq!(refusal.cause.code(), Code::IllTyped);
-    assert_eq!(refusal.cause.cause(), Some("type-mismatch"));
+    assert_eq!(refusal.cause.code(), Code::MissingDeclaration);
+    assert_eq!(refusal.cause.cause(), Some("missing-name"));
     assert_eq!(
         refusal.location,
         Location::at(
