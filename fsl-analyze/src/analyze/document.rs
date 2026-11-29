@@ -31,7 +31,7 @@ use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -1021,7 +1021,8 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
                 }
                 if temporal.profile.is_some() || temporal.max_history.is_some() {
                     return Err(ItemSelectionReadError {
-                        message: "a non-protocol item carries an unsupported protocol member or count",
+                        message:
+                            "a non-protocol item carries an unsupported protocol member or count",
                     });
                 }
             }
@@ -1872,20 +1873,14 @@ fn refinement_operation_contract_occurrences(
     if selection.kind.as_deref() != Some(Capability::OperationContract.to_wire()) {
         return None;
     }
-    let Some(name) = selection.claim.as_deref() else {
-        return None;
-    };
+    let name = selection.claim.as_deref()?;
     let declarations = declarations(package);
-    let Some(node) = declarations.get(name) else {
-        return None;
-    };
-    let Some(refinement) = package.graph().refinements().iter().find(|refinement| {
+    let node = declarations.get(name)?;
+    let refinement = package.graph().refinements().iter().find(|refinement| {
         refinement
             .requirement_occurrence()
             .is_some_and(|occurrence| occurrence.node() == node)
-    }) else {
-        return None;
-    };
+    })?;
     if refinement.proof_eligible() {
         Some(fsl_replay::operation_contract_simulation_occurrences(
             node, refinement,
@@ -1907,8 +1902,8 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    PackageRun, PackageRunError, PendingFamily, PendingPackageFamily, settle_package_call,
-    settle_package_run,
+    settle_package_call, settle_package_run, PackageRun, PackageRunError, PendingFamily,
+    PendingPackageFamily,
 };
 
 /// One requirement item of a run call (FR-395 "Item of the call") with the
@@ -3248,7 +3243,11 @@ fn read_identities<'p>(
                 .any(|universe| universe.population.package == *identity)
         })
         .collect();
-    if read.is_empty() { all } else { read }
+    if read.is_empty() {
+        all
+    } else {
+        read
+    }
 }
 
 fn candidate_list(candidates: &CandidateOutcome) -> Vec<fsl_route::Candidate> {
@@ -4045,11 +4044,9 @@ impl ClaimItem {
                     );
                     member.insert(
                         "max_witnesses".to_owned(),
-                        json!(
-                            probabilistic
-                                .max_witnesses
-                                .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)
-                        ),
+                        json!(probabilistic
+                            .max_witnesses
+                            .unwrap_or(crate::statistical::DEFAULT_MAX_WITNESSES)),
                     );
                     member.insert(
                         "workers".to_owned(),
@@ -5263,6 +5260,7 @@ fn write_run(
                     .producer(targets.get(&index))
                     .map(|backend| backend.as_str().to_owned()),
                 disposed,
+                smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
         );
         hold_item(&mut item, &outcome.graphs, echo)?;
@@ -5435,6 +5433,33 @@ struct ItemMembers {
     producer: Option<String>,
     /// Whether a disposition settled the record.
     disposed: bool,
+    /// The solver parity evidence not representable on an FR-331
+    /// `certificate-rejected` record.
+    smt_cross_check_disagreement: Option<Value>,
+}
+
+/// FR-621's note for the cvc5 proof claim and a disagreeing Z3 result when the
+/// certificate checker rejection remains the item's one terminal cause.
+#[implements("FR-621-AC-29")]
+fn smt_cross_check_disagreement_note(record: &TerminalRecord) -> Option<Value> {
+    if !matches!(
+        record.value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+    ) {
+        return None;
+    }
+    let cross_check = record.cross_check()?;
+    if cross_check.verdict == fsl_replay::CrossCheckVerdict::Proved {
+        return None;
+    }
+    Some(json!({
+        "code": "smt-cross-check-disagreement",
+        "details": {
+            "tool": cross_check.tool,
+            "primary": "proved",
+            "cross_check": cross_check.verdict,
+        }
+    }))
 }
 
 /// FSpec FR-323's replay target member object for the reproduced
@@ -5590,7 +5615,7 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
 
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
-#[implements("FR-191-AC-3", "FR-191-AC-4")]
+#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-29")]
 fn item_document(written: Value, members: ItemMembers) -> Value {
     let ItemMembers {
         claim_name,
@@ -5602,6 +5627,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         axes,
         producer,
         disposed,
+        smt_cross_check_disagreement,
     } = members;
     let Value::Object(mut record) = written else {
         return written;
@@ -5620,6 +5646,9 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     );
     item.insert("request".to_owned(), request.unwrap_or(Value::Null));
     item.insert("category".to_owned(), category);
+    if let Some(note) = smt_cross_check_disagreement {
+        item.insert("notes".to_owned(), Value::Array(vec![note]));
+    }
     let task_search_identity = identity.clone();
     if record.get("result").and_then(Value::as_str) == Some("measured") {
         if let Some(identity) = task_search_identity.clone() {

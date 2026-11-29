@@ -1117,7 +1117,8 @@ pub struct OutcomeItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
     /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
-    /// independent solver result, when it ran (FR-290).
+    /// independent solver result, when it ran (FR-290). An SMT disagreement
+    /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
     /// The warnings the item's terminal record keeps (FSpec FR-331
@@ -1400,6 +1401,7 @@ impl OutcomeItem {
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
     #[implements("FR-290-AC-16")]
+    #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
@@ -1630,7 +1632,9 @@ impl OutcomeItem {
             diagnostic,
             basis,
             certification,
-            cross_check: record.cross_check().cloned(),
+            cross_check: matches!(value, TerminalValue::Proved { .. })
+                .then(|| record.cross_check().cloned())
+                .flatten(),
             warnings: record.cross_check_warning().into_iter().collect(),
             measured,
             verdict,

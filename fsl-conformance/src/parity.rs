@@ -2012,6 +2012,7 @@ struct ProgramGenerator {
 }
 
 /// Generate the deterministic source bytes used by the parity corpus.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn generated_sources(seed: u64, count: u64) -> impl Iterator<Item = (u64, Vec<u8>)> {
     let mut generator = ProgramGenerator::new(seed);
     (0..count).map(move |index| {

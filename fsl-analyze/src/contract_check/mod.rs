@@ -32,8 +32,8 @@ use filament_exact::{CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
-use fsl_foundation::RequestIndex;
 use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{
     CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
@@ -41,8 +41,8 @@ use fsl_replay::contract_check::{
     ReproducedContractViolation,
 };
 use fsl_replay::{Cancel, DeclineCode, ProofRefusalCause, SubjectRefusal};
-use fsl_route::Mode;
 use fsl_route::request::ItemKind;
+use fsl_route::Mode;
 use fsl_semantics::check::Capability;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
@@ -113,9 +113,9 @@ pub enum ContractInput<'a> {
     /// A package-owned step relation and its admitted form.
     PackageStepRelation {
         /// The relation descriptor read from package bytes.
-        relation: fsl_eval::simulation::model::ModelRelationDescriptor,
+        relation: Box<fsl_eval::simulation::model::ModelRelationDescriptor>,
         /// The exact admitted package relation form.
-        form: fsl_package::PackageModelRelationForm,
+        form: Box<fsl_package::PackageModelRelationForm>,
     },
     /// The route-owned typed input for a refinement simulation.
     Simulation(&'a dyn ContractSimulationInput),
