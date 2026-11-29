@@ -12,7 +12,7 @@ relationships:
 
 The timed checker trusts no stated timed fact.
 
-Scope: FR-921-AC-1, FR-921-AC-2, FR-921-AC-3, FR-921-AC-5, FR-921-AC-6, FR-921-AC-7, FR-921-AC-9, FR-921-AC-10.
+Scope: FR-921-AC-1, FR-921-AC-2, FR-921-AC-3, FR-921-AC-5, FR-921-AC-6, FR-921-AC-7, FR-921-AC-9 to FR-921-AC-15.
 
 ## Test Procedure
 
@@ -24,7 +24,7 @@ For FR-921-AC-7, check the workload documents of an infinite expected time, the 
 
 For FR-921-AC-5, give each row of the route admission table and each entry of the locked-run value mapping to EN-5 and to the checker, and compare each answer with the route or value written by hand in the test.
 
-For FR-921-AC-9 and FR-921-AC-10, alter the every-scheduler documents and witnesses of FR-204-AC-30, AC-33 and AC-34 as those criteria state and check each directly; check the stopping rule on hand-built products.
+For FR-921-AC-9 to FR-921-AC-13, alter the every-scheduler documents and witnesses of FR-204-AC-30, AC-33, AC-34 and AC-35 as those criteria state and check each directly; for FR-921-AC-14 and FR-921-AC-15, check the stopping rule and the best-exit value on hand-built products.
 
 Tag each test with `#[trace("TC-2490", ...)]` and the FR-921 criterion it asserts.
 
@@ -35,4 +35,4 @@ Tag each test with `#[trace("TC-2490", ...)]` and the FR-921 criterion it assert
 - Missing or extra row: `Malformed` at `values`.
 - Table and mapping: EN-5 and the checker each give every hand-written route and value.
 - A row in the infinite document, or no row in the finite one: `Malformed`.
-- Every-scheduler documents and witnesses: the refusals, rejections and `replay-parity` outcomes FR-921-AC-9 and FR-921-AC-10 state; the positive-time self-loop refused as unsupported, and the zero-delay end component with an exit passing only once collapsed.
+- Every-scheduler documents and witnesses: the refusals, rejections and `replay-parity` outcomes FR-921-AC-9 to FR-921-AC-15 state; the positive-time self-loop refused as unsupported, and the zero-delay end component with an exit passing only once collapsed.
