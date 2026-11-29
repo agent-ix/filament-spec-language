@@ -9,6 +9,7 @@
 //! native path set or subsystem certificate; a solved value alone never does.
 
 mod candidate;
+mod chain_search;
 mod elapsed;
 mod instances;
 mod long_run;
@@ -55,10 +56,11 @@ use super::items::{admission, instance_stop, InstanceStop, BROKEN, NOT_YET};
 use super::timed_item::subject_refusal;
 use super::{AnalyzeItem, EngineReport, Refusal};
 use crate::exact_probabilistic::{
-    admit_in_scope, build_retaining_monitor_in_scope, decide_always, decide_bounded_event,
-    decide_expected_reward, decide_reachability, decide_until, manifest as en5,
-    settle_product_refusal, timed_route, ExtRational, FhError, FhResult, ProbBuild, ProbProduct,
-    ProductRefusal, ProductRequest, ProductStop, TimedRoute, UnboundedError, UnboundedObjective,
+    admit_in_scope, build_retaining_monitor_in_scope, build_retaining_monitor_routed,
+    decide_always, decide_bounded_event, decide_expected_reward, decide_reachability, decide_until,
+    manifest as en5, settle_product_refusal, timed_route, ExtRational, FhError, FhResult,
+    ProbBuild, ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute,
+    UnboundedError, UnboundedObjective,
 };
 
 /// The certificate EN-5 produced and the core's checker accepted for a
@@ -150,6 +152,9 @@ pub(crate) type SpelledWitness = (Box<ReproducedProbabilityWitness>, Probability
 pub(crate) enum ExactReport {
     /// Only independently reproduced path evidence can settle refuted.
     Refuted(Box<ReproducedProbabilityWitness>, Box<ProbabilityWire>),
+    /// The checker accepted a refuting chain of an expected-elapsed claim
+    /// (FR-922-AC-6).
+    RefutedByChain(Box<fsl_replay::ReproducedTimedChain>),
     /// The `on each` claim has no instance to read (FR-875).
     NoInstance,
     /// The subject has no initial state (FR-125, FR-201 "Instancing outcomes").
@@ -236,6 +241,16 @@ impl ExactReport {
                     None,
                     Some((reproduced, *wire)),
                 );
+            }
+            Self::RefutedByChain(reproduced) => {
+                let record = TerminalRecord::refuted_by_timed_chain(
+                    index,
+                    backend.clone(),
+                    reproduced.item(),
+                    &reproduced,
+                )
+                .unwrap_or_else(|| TerminalRecord::failed_with(index, backend, BROKEN));
+                return (record, None, None);
             }
             Self::NoInstance => (
                 TerminalRecord::inconclusive(index, backend, InconclusiveCause::NoInstance),
@@ -358,7 +373,7 @@ pub fn exact_probabilistic_item<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, None, None),
+        move |cancel| run(request, cancel, None, None, None),
     )
 }
 
@@ -376,7 +391,7 @@ pub fn settle_exact_engine_report(
         RequestIndex::new(0),
         Capability::ProbabilisticSatisfaction,
         engine,
-        run(request, cancel, None, None),
+        run(request, cancel, None, None, None),
     )
 }
 
@@ -395,7 +410,26 @@ pub fn exact_probabilistic_item_tampered<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, Some(&tamper), None),
+        move |cancel| run(request, cancel, Some(&tamper), None, None),
+    )
+}
+
+/// [`exact_probabilistic_item`] whose refuting chain `tamper` alters after the
+/// producer's search and before the checker's replay: the way a test shows a
+/// chain the checker refuses never settles `refuted`.
+#[cfg(feature = "test-support")]
+pub fn exact_probabilistic_item_chain_tampered<'a>(
+    index: RequestIndex,
+    request: ProductRequest<'a>,
+    tamper: impl Fn(&mut fsl_replay::TimedChain) + 'a,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new(
+        index,
+        Capability::ProbabilisticSatisfaction,
+        Some(DeclarationFamily::Probabilistic),
+        Mode::Unbounded,
+        en5::BACKEND_ID,
+        move |cancel| run(request, cancel, None, None, Some(&tamper)),
     )
 }
 
@@ -711,6 +745,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    decided: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
@@ -755,13 +790,17 @@ fn run_timed(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let route = if crate::exact_probabilistic::timed_region_route(&timed, claim) {
+    let region = match region_of(decided, &system, &timed, claim, &limits, cancel) {
+        Ok(region) => region,
+        Err(stop) => return settled(&stop_issue(stop), subject),
+    };
+    let route = if region {
         TimedProbabilityRoute::Region
     } else {
         TimedProbabilityRoute::Digital
     };
     let certificate_scale =
-        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim) {
+        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, region) {
             Ok(scale) => scale,
             Err(refusal) => return build_refusal(refusal, subject),
         };
@@ -770,7 +809,8 @@ fn run_timed(
         claim,
         limits,
     };
-    let built = match build_retaining_monitor_in_scope(product_request, work.clone(), cancel) {
+    let built = match build_retaining_monitor_routed(product_request, work.clone(), region, cancel)
+    {
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
     };
@@ -905,6 +945,7 @@ fn run_timed(
                     unit: timed.source().unit_node.clone(),
                     scale: certificate_scale,
                     form: TimedProbabilityForm::Deadline,
+                    chain: None,
                 }),
                 values: certificate.values.clone(),
                 ranking: Vec::new(),
@@ -1161,7 +1202,9 @@ fn same_mean_time_choice(
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    decided: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::MeanTime { bound, .. } = &claim.form else {
@@ -1196,24 +1239,30 @@ fn run_timed_mean(
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let route = if crate::exact_probabilistic::timed_region_route(&timed, claim) {
+    let region = match region_of(decided, &system, &timed, claim, &limits, cancel) {
+        Ok(region) => region,
+        Err(stop) => return settled(&stop_issue(stop), subject),
+    };
+    let route = if region {
         TimedProbabilityRoute::Region
     } else {
         TimedProbabilityRoute::Digital
     };
-    let scale = match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim) {
-        Ok(scale) => scale,
-        Err(refusal) => {
-            return build_refusal(refusal, subject);
-        }
-    };
-    let built = match build_retaining_monitor_in_scope(
+    let scale =
+        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, region) {
+            Ok(scale) => scale,
+            Err(refusal) => {
+                return build_refusal(refusal, subject);
+            }
+        };
+    let built = match build_retaining_monitor_routed(
         ProductRequest {
             subject: request.subject,
             claim,
             limits,
         },
         work.clone(),
+        region,
         cancel,
     ) {
         Ok((built, _)) => built,
@@ -1295,10 +1344,42 @@ fn run_timed_mean(
         (Some(ExtRational::Finite(value)), Bound::AtMost(threshold)) => value <= threshold,
         _ => false,
     };
+    // FR-922-AC-6: where the grid does not state the dense value (a region
+    // route: it proves 39/10 for `<= 3.9` where a dense run reaches 98/25) or
+    // the bound already fails, a finite chain the checker solves itself
+    // refutes the bound, or the value route decides. A bound the grid holds
+    // on a closed route is never searched.
+    let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
+    let identity = fsl_replay::probabilistic_claim_identity(claim);
+    let binding = claim_binding(&system, claim);
+    if !workload && !fair && !unreachable_minimum && (region || !holds) {
+        // Without an identity or a binding there is no chain document to
+        // write; the value route below reports the failure.
+        if let (Ok(identity), Ok(binding)) = (&identity, &binding) {
+            let refutation = chain_search::Refutation {
+                system: &system,
+                timed: &timed,
+                claim,
+                identity,
+                binding: binding.as_ref().map(|binding| &binding.reference),
+                route,
+                limits: &limits,
+                document_limits,
+                work: &work,
+                cancel,
+                subject,
+                required: !holds,
+                tamper: tamper_chain,
+            };
+            if let Some(report) = chain_search::refute(&refutation) {
+                return report;
+            }
+        }
+    }
     if !holds {
         return not_yet();
     }
-    let identity = match fsl_replay::probabilistic_claim_identity(claim) {
+    let identity = match identity {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -1373,6 +1454,7 @@ fn run_timed_mean(
             unit: timed.source().unit_node.clone(),
             scale,
             form: TimedProbabilityForm::ExpectedElapsed,
+            chain: None,
         }),
         values: certificate.values.clone(),
         ranking,
@@ -1402,7 +1484,7 @@ fn run_timed_mean(
             &work,
         )
     })();
-    let binding = match claim_binding(&system, claim) {
+    let binding = match binding {
         Ok(binding) => binding,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -1427,12 +1509,15 @@ fn run_timed_mean(
     "FSpec-FR-421-AC-13",
     "FR-940-AC-39"
 )]
-fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
+fn region_not_built(
+    request: &ProductRequest<'_>,
+    cancel: &Cancel,
+) -> Result<Option<bool>, Box<EngineReport>> {
     // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
     // delay-weighted guard stays `unsupported` from `long_run`), so the
     // region route does not override it.
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
-        return None;
+        return Ok(None);
     }
     let simulation = request.subject.simulation.clone();
     let meter = simulation.meter;
@@ -1440,21 +1525,47 @@ fn region_not_built(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Eng
         expansion: simulation.expansion,
         meter: &meter,
     };
-    let system = ModelSystem::new_with_cancel(simulation, cancel).ok()?;
-    let timed = TimedSystem::new(&system, &request.claim.subject.alias).ok()?;
-    let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel)? {
-        TimedRoute::Product => return None,
-        TimedRoute::RegionNotBuilt(cause) => ExactProbBuildIssue::RegionNotBuilt(cause),
-        TimedRoute::Stopped(ProductStop::Limit { limit, value }) => {
-            ExactProbBuildIssue::Limit { limit, value }
-        }
-        TimedRoute::Stopped(ProductStop::Cancelled(cause)) => ExactProbBuildIssue::Cancelled(cause),
+    let Ok(system) = ModelSystem::new_with_cancel(simulation, cancel) else {
+        return Ok(None);
     };
-    Some(settled(&issue, subject))
+    let Ok(timed) = TimedSystem::new(&system, &request.claim.subject.alias) else {
+        return Ok(None);
+    };
+    let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
+        None => return Ok(None),
+        Some(TimedRoute::Product { region }) => return Ok(Some(region)),
+        Some(TimedRoute::RegionNotBuilt(cause)) => ExactProbBuildIssue::RegionNotBuilt(cause),
+        Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
+    };
+    Err(Box::new(settled(&issue, subject)))
+}
+
+/// The route of a timed claim: the one `region_not_built` already read, or the
+/// strict reading where the table does not apply.
+fn region_of(
+    decided: Option<bool>,
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    limits: &crate::exact_probabilistic::ExactProbLimits,
+    cancel: &Cancel,
+) -> Result<bool, ProductStop> {
+    match decided {
+        Some(region) => Ok(region),
+        None => crate::exact_probabilistic::region_product(system, timed, claim, limits, cancel),
+    }
+}
+
+/// The issue a stopped time-lock search settles.
+fn stop_issue(stop: ProductStop) -> ExactProbBuildIssue {
+    match stop {
+        ProductStop::Limit { limit, value } => ExactProbBuildIssue::Limit { limit, value },
+        ProductStop::Cancelled(cause) => ExactProbBuildIssue::Cancelled(cause),
+    }
 }
 
 pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) -> EngineReport {
-    run(request, cancel, None, None)
+    run(request, cancel, None, None, None)
 }
 
 /// The report of an `over` claim with no admitted instance, by the one
@@ -1490,10 +1601,13 @@ fn run(
     cancel: &Cancel,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
+    tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
-    if let Some(report) = region_not_built(&request, cancel) {
-        return report;
-    }
+    // The one reading of the route, and so of the time-lock search, per claim.
+    let region = match region_not_built(&request, cancel) {
+        Ok(region) => region,
+        Err(report) => return *report,
+    };
     // Every `on each` form is settled by its instances first (FR-875), so an
     // empty instance set is `no-instance` whatever the form.
     if matches!(
@@ -1520,7 +1634,7 @@ fn run(
         return measure::run(request, cancel, tamper, tamper_witness);
     }
     if matches!(&request.claim.form, ProbForm::MeanTime { .. }) {
-        return run_timed_mean(request, cancel, tamper);
+        return run_timed_mean(request, cancel, region, tamper, tamper_chain);
     }
     if matches!(
         &request.claim.form,
@@ -1533,7 +1647,7 @@ fn run(
             ..
         } if timed_horizon.is_some() || is_nested_timed_profile(formula)
     ) {
-        return run_timed(request, cancel, tamper, tamper_witness);
+        return run_timed(request, cancel, region, tamper, tamper_witness);
     }
     if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
         return long_run::run(request, cancel, tamper, tamper_witness);
@@ -2858,6 +2972,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
         | ProbabilityDocumentError::IdentityMismatch
         | ProbabilityDocumentError::ObjectiveMismatch
         | ProbabilityDocumentError::OptimizationMismatch
+        | ProbabilityDocumentError::Chain(_)
         | ProbabilityDocumentError::Graph(_) => broken(),
     }
 }
@@ -4443,7 +4558,7 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run(request, cancel, None, Some(&tamper)),
+        move |cancel| run(request, cancel, None, Some(&tamper), None),
     )
 }
 
@@ -4592,7 +4707,11 @@ fn replay_timed_paths(
             None
         };
         let mut steps = Vec::with_capacity(path.steps.len());
+        let mut from = initial;
         for mut step in path.steps {
+            // Read before the realiser replaces the product's stated delay.
+            let runs = step_runs(product, from, &step);
+            from = step.to;
             if cancel.poll() {
                 if let Some(cause) = cancel.tripped() {
                     return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
@@ -4619,51 +4738,73 @@ fn replay_timed_paths(
                 Err(error) => return document_failure(error, subject),
             };
             let (action, transition, draw, post, resume) = match &step.action {
-                ProductAction::Identity(identity)
-                | ProductAction::WorkloadResolve { identity, .. } => {
+                ProductAction::Identity(_)
+                | ProductAction::WorkloadResolve { .. }
+                | ProductAction::FreeDelays(_) => {
+                    // One product edge resolves all tied operations of an
+                    // instant, so its model state may be several transitions
+                    // beyond the source state's discrete value.
                     let wanted = timed_key_discrete(&post_key);
-                    let result = system.actions_with_cancel(&state, cancel);
-                    if let Some(cause) = cancel.tripped() {
-                        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
-                    }
-                    let actions = match result {
-                        Ok(Ok(actions)) => actions,
-                        Err(stop) => {
-                            return settled(&ExactProbBuildIssue::Expansion(stop), subject);
+                    // A free-delays step records no operation; it still runs
+                    // the one its edge runs, for that operation's resets.
+                    let records = !matches!(step.action, ProductAction::FreeDelays(_));
+                    // The transitions of the operation the edge runs, and the
+                    // first of them that reaches the wanted state unaided.
+                    let mut found = None;
+                    let own = match &runs {
+                        None => None,
+                        Some(ran) => {
+                            let result = system.actions_with_cancel(&state, cancel);
+                            if let Some(cause) = cancel.tripped() {
+                                return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+                            }
+                            let actions = match result {
+                                Ok(Ok(actions)) => actions,
+                                Err(stop) => {
+                                    return settled(&ExactProbBuildIssue::Expansion(stop), subject);
+                                }
+                                Ok(Err(_)) => return broken(),
+                            };
+                            let draws = actions
+                                .into_iter()
+                                .filter(|action| &action.identity == ran)
+                                .flat_map(|action| action.draws)
+                                .filter(|draw| {
+                                    step.draw.as_ref().is_none_or(|expected| {
+                                        fsl_eval::simulation::model::same_values(
+                                            expected,
+                                            &draw.random,
+                                        )
+                                    })
+                                });
+                            let mut own = Vec::new();
+                            for draw in draws {
+                                for (transition, post) in draw.successors {
+                                    let reaches = found.is_none()
+                                        && system
+                                            .state_key(
+                                                &post,
+                                                fsl_foundation::IdentityLimits::default(),
+                                            )
+                                            .ok()
+                                            .and_then(|key| serde_json::from_slice(&key.0).ok())
+                                            .is_some_and(|discrete: serde_json::Value| {
+                                                Some(&discrete) == wanted.as_ref()
+                                            });
+                                    if reaches {
+                                        found =
+                                            Some((transition.clone(), draw.random.clone(), post));
+                                    }
+                                    own.push(transition);
+                                }
+                            }
+                            Some(own)
                         }
-                        Ok(Err(_)) => return broken(),
                     };
-                    let found = actions
-                        .into_iter()
-                        .filter(|action| &action.identity == identity)
-                        .flat_map(|action| action.draws)
-                        .filter(|draw| {
-                            step.draw.as_ref().is_none_or(|expected| {
-                                fsl_eval::simulation::model::same_values(expected, &draw.random)
-                            })
-                        })
-                        .find_map(|draw| {
-                            draw.successors.into_iter().find_map(|(transition, post)| {
-                                let key = system
-                                    .state_key(&post, fsl_foundation::IdentityLimits::default())
-                                    .ok()?
-                                    .0;
-                                let discrete: serde_json::Value =
-                                    serde_json::from_slice(&key).ok()?;
-                                (Some(&discrete) == wanted.as_ref())
-                                    .then(|| (transition, draw.random.clone(), post))
-                            })
-                        });
-                    match found.filter(|_| walk.is_none()) {
+                    match found.filter(|_| records && walk.is_none()) {
                         Some((transition, random, post)) => {
                             let resume = post.clone();
-                            (
-                                Some(identity.clone()),
-                                Some(transition),
-                                Some(random),
-                                post,
-                                resume,
-                            )
+                            (runs.clone(), Some(transition), Some(random), post, resume)
                         }
                         None => {
                             // A clock-guarded operation is not enabled at the bare
@@ -4675,7 +4816,7 @@ fn replay_timed_paths(
                                 &state,
                                 &previous_key,
                                 walk.as_ref().map(|walk| &walk.clocks),
-                                Some(identity),
+                                own.as_deref(),
                                 &step.elapsed,
                                 wanted.as_ref(),
                             ) {
@@ -4685,36 +4826,13 @@ fn replay_timed_paths(
                                 }
                             };
                             stepped = Some(clocks);
-                            (
-                                Some(identity.clone()),
-                                transition,
-                                step.draw.clone(),
-                                post,
-                                resume,
-                            )
+                            if records {
+                                (runs.clone(), transition, step.draw.clone(), post, resume)
+                            } else {
+                                (None, None, None, post, resume)
+                            }
                         }
                     }
-                }
-                ProductAction::FreeDelays(_) => {
-                    // One product edge resolves all tied operations of an
-                    // instant, so its model state may be several transitions
-                    // beyond the source state's discrete value.
-                    let wanted = timed_key_discrete(&post_key);
-                    let (_, post, resume, clocks) = match timed_step_for(
-                        system,
-                        claim,
-                        &state,
-                        &previous_key,
-                        walk.as_ref().map(|walk| &walk.clocks),
-                        None,
-                        &step.elapsed,
-                        wanted.as_ref(),
-                    ) {
-                        Ok(found) => found,
-                        Err(failure) => return timed_step_failure(failure, cancel, subject),
-                    };
-                    stepped = Some(clocks);
-                    (None, None, None, post, resume)
                 }
                 _ => (None, None, None, state.clone(), state.clone()),
             };
@@ -4782,6 +4900,39 @@ fn replay_timed_paths(
     )
 }
 
+/// The operation the product edge behind a produced step runs, if it runs one.
+/// A race's choice names a representative identity and its edge may only pass
+/// time (a drawn delay, a tie's delay), so the edge's own operation is read,
+/// never the choice's. A merged `FreeDelays` step is matched by any of its
+/// rows; every other step copies its edge's probability and draw.
+fn step_runs(
+    product: &ProbProduct,
+    from: crate::exact_probabilistic::ProbStateId,
+    step: &crate::exact_probabilistic::ProducedStep,
+) -> Option<fsl_eval::simulation::model::ScheduledIdentity> {
+    use crate::exact_probabilistic::ProductAction;
+    product
+        .outgoing(from)
+        .iter()
+        .filter(|edge| edge.to == step.to && edge.elapsed == step.elapsed)
+        .filter(|edge| match (&edge.choice, &step.action) {
+            (ProductAction::FreeDelays(edge), ProductAction::FreeDelays(rows)) => {
+                edge.iter().all(|row| rows.contains(row))
+            }
+            (choice, action) => {
+                choice == action
+                    && edge.probability == step.probability
+                    && match (&edge.draw, &step.draw) {
+                        (Some(left), Some(right)) => {
+                            fsl_eval::simulation::model::same_values(left, right)
+                        }
+                        (left, right) => left.is_none() && right.is_none(),
+                    }
+            }
+        })
+        .find_map(|edge| edge.action.clone())
+}
+
 /// The discrete model-state component of a timed product-state key.
 fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> {
     let root: serde_json::Value = serde_json::from_slice(key.as_bytes()).ok()?;
@@ -4794,12 +4945,15 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 ///
 /// The product resolves every tied zero-time operation of an instant in one
 /// step, so the step's model state can lie several operations after the first.
-/// The search follows a chain whose FIRST operation is `identity`'s and
-/// returns that operation's transition, the model state right after it (what a
-/// single recorded transition produces) and the model state at the end of the
-/// chain (what the product key names, and where the next step starts).
-/// When a timed edge leaves the discrete state unchanged, it returns no
-/// transition.
+/// The search follows a chain whose FIRST transition is one of `runs` (the
+/// edge's own operation with its arguments and draw) and returns it, the model
+/// state right after it (what a single recorded transition produces) and the
+/// model state at the end of the chain (what the product key names, and where
+/// the next step starts).
+/// An edge that runs no operation (`runs` is none: a drawn delay) and leaves
+/// the discrete state unchanged returns no transition. An edge that runs one
+/// takes it even when the discrete state is unchanged, so the returned clocks
+/// carry its resets.
 /// A region key names a region, not a valuation (D-001): the caller threads the
 /// valuation itself through `threaded`, recomputed from the stated delays. A
 /// previous digital key is read as before. A chain still open after `CHAIN`
@@ -4814,7 +4968,7 @@ fn timed_step_for(
     state: &fsl_eval::simulation::model::ModelSimState,
     previous: &ProbabilityProductKey,
     threaded: Option<&fsl_eval::simulation::model::ClockValuation>,
-    identity: Option<&fsl_eval::simulation::model::ScheduledIdentity>,
+    runs: Option<&[filament_semantic_value::model_transition::ModelTransition]>,
     elapsed: &Rational,
     wanted: Option<&serde_json::Value>,
 ) -> Result<
@@ -4854,10 +5008,12 @@ fn timed_step_for(
         for level in 0..CHAIN {
             let mut next = Vec::new();
             for (at, first) in frontier {
-                // A free-delay product edge may advance only the clocks. Its
+                // A delay product edge may advance only the clocks. Its
                 // discrete model state is unchanged, even when an operation
-                // happens to be enabled at the resulting time.
-                if first.is_none() {
+                // happens to be enabled at the resulting time. An edge that
+                // runs an operation always takes it: one that only resets
+                // clocks also leaves the discrete state unchanged.
+                if first.is_none() && runs.is_none() {
                     let key = system
                         .state_key(at.discrete(), fsl_foundation::IdentityLimits::default())
                         .map_err(|error| {
@@ -4874,10 +5030,7 @@ fn timed_step_for(
                 let steps = timed.steps(&at).map_err(TimedStepFailure::Stopped)?;
                 for (step, post) in steps {
                     let first = if level == 0 {
-                        if identity.is_some_and(|identity| {
-                            step.operation() != identity.operation
-                                || step.receiver() != &identity.receiver
-                        }) {
+                        if runs.is_some_and(|runs| !runs.contains(step.transition())) {
                             continue;
                         }
                         Some((step.transition().clone(), post.discrete().clone()))

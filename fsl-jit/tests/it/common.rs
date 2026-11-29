@@ -155,7 +155,11 @@ pub fn unsupported_names(prepared: &impl PreparedEntries) -> Vec<String> {
     prepared
         .unsupported()
         .iter()
-        .map(|(selection, _)| selection.name.to_string())
+        .map(|(selection, _)| {
+            selection
+                .name()
+                .map_or_else(|| "<expression>".to_owned(), ToString::to_string)
+        })
         .collect()
 }
 

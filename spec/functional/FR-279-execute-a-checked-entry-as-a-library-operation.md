@@ -1,6 +1,6 @@
 ---
 id: FR-279
-title: "Execute a checked function or clause as a library operation"
+title: "Execute a checked function, clause or expression as a library operation"
 type: FR
 relationships:
   - target: ix://agent-ix/filament-spec-language/US-029
@@ -30,8 +30,9 @@ relationships:
 
 ## Description
 
-FSL SHALL expose `execute`, which calls a checked function or evaluates a
-checked clause through the execution-backend seam (FR-294, ADR-029 OP-1).
+FSL SHALL expose `execute`, which calls a checked function, evaluates a
+checked clause, or evaluates a checked expression through the
+execution-backend seam (FR-294, ADR-029 OP-1).
 
 FR-100's native-run/1 request for a `1-draft` program is the command encoding
 of `execute` with a function selection.
@@ -92,6 +93,11 @@ pub enum ExecuteSelection {
         clause: QualifiedName,
         input: AdmittedObservations,
     },
+    Expression {
+        expression: Arc<CheckedExpression>,
+        arguments: Vec<Value>,
+        environment: ObjectEnvironment,
+    },
 }
 
 pub struct ExecuteLimits {
@@ -109,6 +115,11 @@ pub struct ExecuteLimits {
   - a state clause: its `QualifiedName` and the `AdmittedObservations`
     (FR-106) admitted for that clause, which supply every object and value
     the clause reads, so a clause selection has no `ObjectEnvironment`.
+  - a checked expression: its checked expression handle, values for its
+    parameters in order and the `ObjectEnvironment` it reads. The selected
+    prepared entry identifies the expression by its root `NodeKey` when the
+    checked graph has one; inline forms without a key remain a valid
+    expression selection.
 - The execution backend the caller chose, `ExecutionBackendChoice`, and the
   backends the caller supplies, `SuppliedBackends` (FR-296).
 - The limits: the accounting limits (`filament_exact::ScalarLimits`), the
@@ -145,6 +156,14 @@ chosen backend is not supplied or did not prepare the entry.
   observations and `limits.accounting`; `limits.supplied` bounds supplied-value
   admission of function arguments only and is not read for a clause, whose
   input FR-106 has already admitted.
+- For an expression selection, the `execute` operation shall prepare that
+  checked expression, then evaluate it through
+  `PreparedEntries::evaluate_expression` with its parameter values, object
+  environment, accounting limits, session limits and cancellation handle.
+- When the chosen backend is the interpreter, an expression selection shall
+  return the result of `CheckedPackageEvaluation::evaluate_with_session_limits`
+  for the same checked expression, parameter values, object environment and
+  limits.
 - If the chosen backend is not supplied, then `execute` shall return
   `CallFailure::Unsupported(UnsupportedEntry { backend, cause: NotSupplied
   })` naming the chosen backend, without calling any backend's `prepare`.
@@ -175,6 +194,7 @@ chosen backend is not supplied or did not prepare the entry.
 | FR-279-AC-3 | For each FR-100-AC-1, AC-4 and AC-6 request, the `outcome` member of FR-100's `spine-run-result/1` document equals the rendering of `execute`'s result for the same source, function, arguments and accounting limits. | Test (TC-760) |
 | FR-279-AC-4 | `execute` choosing a supplied test backend standing in for `aot` whose `prepare` returns `PrepareFailure::Limit` naming `prepare.code_bytes` with configured value 1 and counter 2 returns `CallFailure::Limit(PrepareLimitReached { setting: PrepareSetting::CodeBytes, bound: 1, actual: 2 })`, whose `setting.name()` is `prepare.code_bytes`, whose category is incomplete (exit 22) and which is built at the path `filament_eval::PrepareLimitReached`; with one whose `prepare` returns `PrepareFailure::Fault`, `CallFailure::Fault` with the same `InternalFault`. Through `fsl_replay::backends::run_with_backends` with a `Call` choosing `jit` and a supplied test `jit`, a `prepare` parameter whose `code_bytes` is below the entry's generated size returns the incomplete outcome naming `prepare.code_bytes`, and the same call with a `prepare` parameter above it completes, so the parameter reaches the supplied backend. | Test (TC-760) |
 | FR-279-AC-5 | A `compile_fail` doctest that builds `ExecuteLimits` with `..Default::default()` and no `accounting` fails to compile, and a control that states `accounting` explicitly with `SuppliedLimits::default()` and `PrepareLimits::default()` compiles. Over FR-100-AC-4's unit, `execute` with the interpreter for `id(4)` under `supplied.admission_work_units` 0 returns the same `CallFailure::Supplied` that `CheckedPackageEvaluation::call_supplied` returns under a supplied-value run with those `SuppliedLimits`, while the same request under `SuppliedLimits::default()` returns the `Evaluation` of AC-1. | Test (TC-760) |
+| FR-279-AC-6 | `execute` accepts a checked expression selection, prepares its checked root as `EntrySelection::Expression` when the graph has a root key, and calls `PreparedEntries::evaluate_expression` with the expression's arguments, environment, accounting and session limits. The interpreter returns the same result as `CheckedPackageEvaluation::evaluate_with_session_limits` for expressions from both `check_expression` and `check_postcondition_expression`; a standalone `pre(...)` returns the FR-403-AC-13 outside-value-family fault. | Test (TC-1121) |
 
 ## Dependencies
 
