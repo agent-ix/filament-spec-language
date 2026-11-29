@@ -625,7 +625,7 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
 /// Verify a handoff directory: read `checked-package.json` with the strict
 /// reader, bound to a definition catalog with no extension definition, using
 /// the evidence its named inputs compile to, then check the admitted package
-/// against the selection sidecar (FSpec FR-301).
+/// against the selection sidecar.
 ///
 /// The command's inspect/read-back surface uses this entry point; the return
 /// value retains the admitted package and the checked in-process package for

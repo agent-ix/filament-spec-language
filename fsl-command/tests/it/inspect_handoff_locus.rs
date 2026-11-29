@@ -168,7 +168,7 @@ fn damaged_package_bytes_get_the_strict_readers_refusal() {
 }
 
 /// A package the reader admits and the sidecar accepts is verified, though it
-/// is not the bytes the listed sources compile to (FSpec FR-301).
+/// is not the bytes the listed sources compile to.
 #[trace("TC-1748", "FR-665-AC-2")]
 #[test]
 fn an_admitted_package_that_agrees_with_the_sidecar_is_verified() {
