@@ -59,8 +59,9 @@ test asserts what its criterion states, the exact `message` string and
     among them, and those over AC-15's request in a build with
     `quire-extraction`.
 13. In an empty directory, make each export call of FR-1047-AC-17, adding one
-    run member at a time under each export selection, then the `bogus` and
-    present-`export` requests.
+    run member at a time under each export selection, then the unknown-member
+    requests beside `call` and `sources` under each selection, and the
+    present-`export` request.
 
 ## Expected Results
 

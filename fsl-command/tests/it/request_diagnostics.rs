@@ -350,12 +350,34 @@ fn a_run_request_given_to_export_lacks_the_export_member() {
         "call",
         json!({"function": "Ready", "arguments": []}),
     );
-    let (unknown, exit) = refusal(
-        Entry::Export(ExportSelection::Ordinary),
-        &with(call.clone(), "bogus", json!(1)),
+    // Both sides of `call` and `sources` in member-name order.
+    let sources = with(program_request(), "sources", json!([]));
+    let law = with(
+        call.clone(),
+        "libraries",
+        json!([{"identity": "l", "integer_division": "x",
+            "source": {"authority": "a", "identity": "i", "document": "D",
+                "formal_revision": 1, "file": "l.fsl"}}]),
     );
-    assert_eq!(exit, 20, "{unknown}");
-    assert!(unknown["details"].get("missing").is_none(), "{unknown}");
+    for (selection, _, _) in &selections {
+        for (document, defect) in [
+            (with(call.clone(), "bogus", json!(1)), "bogus"),
+            (with(call.clone(), "zzz", json!(1)), "zzz"),
+            (with(sources.clone(), "bogus", json!(1)), "bogus"),
+            (with(sources.clone(), "zzz", json!(1)), "zzz"),
+            (law.clone(), "integer_division"),
+        ] {
+            let (value, exit) = refusal(Entry::Export(*selection), &document);
+            assert_eq!(exit, 20, "{value}");
+            let message = value["message"].as_str().expect("a message");
+            let named = format!("unknown field `{defect}`");
+            assert!(message.contains(&named), "{value}");
+            for member in ["`call`", "`sources`", "/request/sources"] {
+                assert!(!message.contains(member), "{value}");
+            }
+            assert!(value["details"].get("missing").is_none(), "{value}");
+        }
+    }
     let present = with(
         call,
         "export",

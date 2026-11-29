@@ -346,8 +346,9 @@ pub(super) fn require_object_request(bytes: &[u8]) -> Result<()> {
 
 /// The export entry's checks ahead of the shared run-request checks.
 ///
-/// A request that lacks the selected export member is refused for its missing
-/// members here, so no run member it carries is read.
+/// A request that lacks the selected export member is refused here, for its
+/// missing members or for its own defect, so no run member it carries is
+/// read.
 #[implements("FR-1047-AC-17")]
 pub(super) fn check_selected(bytes: &[u8], selection: ExportSelection) -> Result<()> {
     require_object_request(bytes)?;
@@ -365,7 +366,11 @@ pub(super) fn check_selected(bytes: &[u8], selection: ExportSelection) -> Result
         })
         .is_some_and(|request| !request.contains_key(selected));
     if lacks_member {
+        admitted_document(bytes)?;
         super::request_shape::admit(super::request_shape::Family::Export(selection), bytes)?;
+        if let Some(defect) = super::request_shape::lacking_export_member_defect(selection, bytes) {
+            return Err(defect);
+        }
     }
     Ok(())
 }
