@@ -12,15 +12,8 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
         .parent()
         .expect("test executable directory")
         .to_owned();
-    let temp_dir = std::env::temp_dir().join(format!(
-        "fsl-fr400-ac5-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock after Unix epoch")
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&temp_dir).expect("temporary compile-fail directory");
+    let temp_dir = tempfile::tempdir().expect("temporary compile-fail directory");
+    let temp_path = temp_dir.path();
 
     let old_paths = [
         ("fsl_semantics", "fsl_semantics::check::CheckedBody"),
@@ -73,13 +66,13 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
     ];
 
     for (crate, old_path) in old_paths {
-        let source = temp_dir.join("old_path.rs");
+        let source = temp_path.join("old_path.rs");
         std::fs::write(
             &source,
             format!("use {old_path} as OldValue;\npub fn old_path(_: Option<OldValue>) {{}}\n"),
         )
         .expect("compile-fail source");
-        let rlib = std::fs::read_dir(&dependency_dir)
+        let mut rlibs = std::fs::read_dir(&dependency_dir)
             .expect("dependency directory")
             .filter_map(Result::ok)
             .map(|entry| entry.path())
@@ -90,6 +83,11 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
                         name.starts_with(&format!("lib{crate}-")) && name.ends_with(".rlib")
                     })
             })
+            .collect::<Vec<_>>();
+        rlibs.sort();
+        let rlib = rlibs
+            .into_iter()
+            .next()
             .unwrap_or_else(|| panic!("compiled {crate} rlib for {old_path}"));
         let output = Command::new("rustc")
             .arg("--edition=2021")
@@ -102,7 +100,7 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
             .arg("-L")
             .arg(format!("dependency={}", dependency_dir.display()))
             .arg("--out-dir")
-            .arg(&temp_dir)
+            .arg(temp_path)
             .output()
             .expect("rustc compile-fail invocation");
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -115,6 +113,4 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
             "expected unresolved old path {old_path}, got: {stderr}"
         );
     }
-
-    std::fs::remove_dir_all(temp_dir).expect("remove temporary compile-fail directory");
 }
