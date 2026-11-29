@@ -414,6 +414,10 @@ pub struct ProtocolBinding {
 pub struct QuireRoleAssignmentBinding {
     /// The checked FSL role this provenance accompanies.
     pub role: String,
+    /// The expected RoleSpec supplied independently of the assignment.
+    pub expected_role_spec: super::document::QuireIdentity,
+    /// The selected scope supplied independently of the assignment.
+    pub selected_scope: super::document::QuireIdentity,
     /// The already-resolved Quire inputs and PLAT-1864 classification.
     pub assignment: super::document::QuireRoleAssignmentSelection,
 }

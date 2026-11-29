@@ -175,6 +175,12 @@ pub struct RoleSelection {
     pub kind: String,
     /// The domain package identity bound to the role.
     pub selection: String,
+    /// The caller's expected external RoleSpec, independent of the assignment.
+    #[serde(default)]
+    pub expected_role_spec: Option<QuireIdentity>,
+    /// The caller's selected organizational unit/team, independent of the assignment.
+    #[serde(default)]
+    pub selected_scope: Option<QuireIdentity>,
     /// The optional, already-classified Quire RoleAssignment used as input
     /// provenance for this protocol role. FSL never resolves or classifies it.
     #[serde(default)]
@@ -254,9 +260,19 @@ impl ProtocolSelection {
         let mut assignments = BTreeSet::new();
         for role in self.roles.values() {
             let Some(input) = &role.quire_assignment else {
+                if role.expected_role_spec.is_some() || role.selected_scope.is_some() {
+                    return Err("subject.protocol.roles expected_role_spec and selected_scope require quire_assignment");
+                }
                 continue;
             };
+            let (Some(expected_role_spec), Some(selected_scope)) =
+                (&role.expected_role_spec, &role.selected_scope)
+            else {
+                return Err("subject.protocol.roles.quire_assignment requires independent expected_role_spec and selected_scope identities");
+            };
             let identities = [
+                expected_role_spec,
+                selected_scope,
                 &input.declaration,
                 &input.principal,
                 &input.role_spec,
@@ -276,6 +292,9 @@ impl ProtocolSelection {
             if input.assigned_role != input.role_spec {
                 return Err("subject.protocol.roles.quire_assignment assigned_role does not resolve to its RoleSpec");
             }
+            if input.role_spec != *expected_role_spec {
+                return Err("subject.protocol.roles.quire_assignment RoleSpec does not match expected_role_spec");
+            }
             if input.applies_to_scope.is_empty()
                 || input.applies_to_scope.iter().any(|reference| {
                     reference.authority.is_empty() || reference.identity.is_empty()
@@ -286,6 +305,9 @@ impl ProtocolSelection {
             let scopes: BTreeSet<_> = input.applies_to_scope.iter().collect();
             if scopes.len() != input.applies_to_scope.len() {
                 return Err("subject.protocol.roles.quire_assignment.applies_to_scope contains an ambiguous duplicate reference");
+            }
+            if !input.applies_to_scope.contains(selected_scope) {
+                return Err("subject.protocol.roles.quire_assignment.applies_to_scope does not include selected_scope");
             }
             if !declarations.insert((
                 input.declaration.authority.as_str(),
@@ -372,11 +394,11 @@ impl ProtocolSelection {
                 .roles
                 .iter()
                 .filter_map(|(role, selection)| {
-                    selection.quire_assignment.clone().map(|assignment| {
-                        super::request::QuireRoleAssignmentBinding {
-                            role: role.clone(),
-                            assignment,
-                        }
+                    Some(super::request::QuireRoleAssignmentBinding {
+                        role: role.clone(),
+                        expected_role_spec: selection.expected_role_spec.clone()?,
+                        selected_scope: selection.selected_scope.clone()?,
+                        assignment: selection.quire_assignment.clone()?,
                     })
                 })
                 .collect(),
@@ -407,6 +429,12 @@ impl ProtocolSelection {
                             json!({"type": binding.kind, "selection": binding.selection});
                         if let Some(assignment) = &binding.quire_assignment {
                             value["quire_assignment"] = json!(assignment);
+                        }
+                        if let Some(expected_role_spec) = &binding.expected_role_spec {
+                            value["expected_role_spec"] = json!(expected_role_spec);
+                        }
+                        if let Some(selected_scope) = &binding.selected_scope {
+                            value["selected_scope"] = json!(selected_scope);
                         }
                         (role.clone(), value)
                     })

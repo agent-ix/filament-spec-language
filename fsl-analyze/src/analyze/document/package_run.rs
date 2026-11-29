@@ -1744,6 +1744,9 @@ fn protocol_binding(
     let Some(selection) = subject.protocol.as_ref() else {
         return Ok(None);
     };
+    selection
+        .validate_quire_assignments()
+        .map_err(|_| "subject.protocol.roles")?;
     let capacities = selection
         .capacities
         .iter()
@@ -1806,11 +1809,11 @@ fn protocol_binding(
             .roles
             .iter()
             .filter_map(|(role, selection)| {
-                selection.quire_assignment.clone().map(|assignment| {
-                    super::super::request::QuireRoleAssignmentBinding {
-                        role: role.clone(),
-                        assignment,
-                    }
+                Some(super::super::request::QuireRoleAssignmentBinding {
+                    role: role.clone(),
+                    expected_role_spec: selection.expected_role_spec.clone()?,
+                    selected_scope: selection.selected_scope.clone()?,
+                    assignment: selection.quire_assignment.clone()?,
                 })
             })
             .collect(),

@@ -389,10 +389,8 @@ fn analyze_embedded_protocol_with_classification(body: &[u8], classification: &s
     request["request"]["subject"]["universes"] =
         json!([{"authority": "synthetic", "identity": "synthetic:review-process-start"}]);
     request["request"]["subject"]["protocol"]["roles"] = json!({
-        "Requester": {"type": "model-binding", "selection": "test/counter",
-            "quire_assignment": quire_assignment("requester", classification)},
-        "Reviewer": {"type": "model-binding", "selection": "test/counter",
-            "quire_assignment": quire_assignment("reviewer", classification)}
+        "Requester": quire_role_binding("requester", classification),
+        "Reviewer": quire_role_binding("reviewer", classification)
     });
     assert_eq!(
         request["request"]["program"]["source"]["identity"],
@@ -417,6 +415,18 @@ fn quire_assignment(role: &str, classification: &str) -> Value {
         "assignment": identity("assignment"),
         "applies_to_scope": [identity("scope")],
         "classification": classification
+    })
+}
+
+fn quire_role_binding(role: &str, classification: &str) -> Value {
+    let identity =
+        |kind: &str| json!({"authority": "synthetic", "identity": format!("review/{role}/{kind}")});
+    json!({
+        "type": "model-binding",
+        "selection": "test/counter",
+        "expected_role_spec": identity("role-spec"),
+        "selected_scope": identity("scope"),
+        "quire_assignment": quire_assignment(role, classification)
     })
 }
 
@@ -496,6 +506,16 @@ fn an_embedded_review_trace_keeps_source_identity_and_repeats_deterministically(
         "review/reviewer/declaration"
     );
     assert_eq!(
+        protocol_document["items"][0]["request"]["temporal"]["subject"]["protocol"]["roles"]
+            ["Reviewer"]["expected_role_spec"]["identity"],
+        "review/reviewer/role-spec"
+    );
+    assert_eq!(
+        protocol_document["items"][0]["request"]["temporal"]["subject"]["protocol"]["roles"]
+            ["Reviewer"]["selected_scope"]["identity"],
+        "review/reviewer/scope"
+    );
+    assert_eq!(
         assignment["principal"]["identity"],
         "review/reviewer/principal"
     );
@@ -553,8 +573,8 @@ fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_rol
         json!([{"authority":"synthetic","identity":"start"}]);
     request["request"]["subject"]["protocol"]["protocol"] = json!("Review");
     request["request"]["subject"]["protocol"]["roles"] = json!({
-        "Requester": {"type":"model-binding", "selection":"test/counter", "quire_assignment":quire_assignment("requester", "effective")},
-        "Reviewer": {"type":"model-binding", "selection":"test/counter", "quire_assignment":quire_assignment("reviewer", "effective")}
+        "Requester": quire_role_binding("requester", "effective"),
+        "Reviewer": quire_role_binding("reviewer", "effective")
     });
     for classification in ["not_yet_effective", "expired", "out_of_scope"] {
         request["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
@@ -567,6 +587,16 @@ fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_rol
         assert_eq!(
             assignment["declaration"]["identity"],
             "review/reviewer/declaration"
+        );
+        assert_eq!(
+            result.document["items"][0]["request"]["temporal"]["subject"]["protocol"]["roles"]
+                ["Reviewer"]["expected_role_spec"]["identity"],
+            "review/reviewer/role-spec"
+        );
+        assert_eq!(
+            result.document["items"][0]["request"]["temporal"]["subject"]["protocol"]["roles"]
+                ["Reviewer"]["selected_scope"]["identity"],
+            "review/reviewer/scope"
         );
         assert_eq!(
             assignment["principal"]["identity"],
@@ -613,6 +643,18 @@ fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_rol
     missing_scope["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
         ["applies_to_scope"] = json!([]);
 
+    let mut missing_expected_role = request.clone();
+    missing_expected_role["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        .as_object_mut()
+        .expect("role selection is an object")
+        .remove("expected_role_spec");
+
+    let mut missing_selected_scope = request.clone();
+    missing_selected_scope["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        .as_object_mut()
+        .expect("role selection is an object")
+        .remove("selected_scope");
+
     let mut mismatched_principal = request.clone();
     mismatched_principal["request"]["subject"]["protocol"]["roles"]["Reviewer"]
         ["quire_assignment"]["assigned_principal"]["identity"] =
@@ -621,6 +663,21 @@ fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_rol
     let mut mismatched_role = request.clone();
     mismatched_role["request"]["subject"]["protocol"]["roles"]["Reviewer"]["quire_assignment"]
         ["assigned_role"]["identity"] = json!("review/reviewer/other-role");
+
+    let mut wrong_expected_role = request.clone();
+    wrong_expected_role["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        ["quire_assignment"]["role_spec"]["identity"] = json!("review/reviewer/other-role");
+    wrong_expected_role["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        ["quire_assignment"]["assigned_role"]["identity"] = json!("review/reviewer/other-role");
+    wrong_expected_role["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        ["quire_assignment"]["classification"] = json!("effective");
+
+    let mut wrong_selected_scope = request.clone();
+    wrong_selected_scope["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        ["quire_assignment"]["applies_to_scope"][0]["identity"] =
+        json!("review/reviewer/other-scope");
+    wrong_selected_scope["request"]["subject"]["protocol"]["roles"]["Reviewer"]
+        ["quire_assignment"]["classification"] = json!("effective");
 
     let mut ambiguous_scope = request.clone();
     let scope = ambiguous_scope["request"]["subject"]["protocol"]["roles"]["Reviewer"]
@@ -651,11 +708,21 @@ fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_rol
         ),
         ("RoleSpec reference is missing", missing_role_spec),
         ("scope reference is missing", missing_scope),
+        ("expected RoleSpec is missing", missing_expected_role),
+        ("selected scope is missing", missing_selected_scope),
         (
             "assigned Principal reference disagrees",
             mismatched_principal,
         ),
         ("assigned RoleSpec reference disagrees", mismatched_role),
+        (
+            "internally consistent RoleSpec is unexpected",
+            wrong_expected_role,
+        ),
+        (
+            "internally consistent scope does not contain selected scope",
+            wrong_selected_scope,
+        ),
         ("scope reference is ambiguous", ambiguous_scope),
         (
             "RoleAssignment reference is ambiguous",
