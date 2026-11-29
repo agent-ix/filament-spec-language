@@ -552,10 +552,15 @@ block. AC-20 to AC-22 are PLANNED: route parity and admission (this block).
 AC-23, the call-site count of the exception rows, is implemented.
 
 The exception rows record the sharing on origin/main as of this requirement.
-The restructuring that removes S-1 and S-3 to S-14, P-1 to P-14 and O-1 to O-9
-(QSL-3501, in row groups; see "Removal order and call-site counts"), the
-removal of S-5's post-spec growth (QSL-3659) and of S-15 (QSL-3656) and the
-separate timed monitor that removes S-2 (QSL-3324) are not yet built; the
+The first QSL-3501 group is built: P-1, P-2's untimed key builders, P-3, P-4,
+P-5, O-1 and O-7 (66 entries) are removed, and the rows P-1, P-3, P-4, P-5,
+O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
+S-5's post-spec growth (five entries) is removed (QSL-3659). P-2 keeps its
+three timed items and S-1 its 27 entries, with their counts. The
+restructuring that removes S-1 and S-3 to S-14, P-6 to P-14, O-2 to O-6, O-8
+and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts"),
+the removal of P-2's timed items and of S-15 (QSL-3656) and the separate
+timed monitor that removes S-2 (QSL-3324) are not yet built; the
 locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
 removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds; seeds QSL-3324 and QSL-3445 commit after
 the producer fixes they need (S-2 and QSL-3445), or land as expected-fail
