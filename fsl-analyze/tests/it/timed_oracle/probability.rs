@@ -509,7 +509,7 @@ fn gap() -> Row {
         name: "3324-gap",
         world: models::two_step(&(extrema_claims(form) + &formula("F", form))),
         space: Space::new(3, Lock::Frozen),
-        claims: waiting_on_regions(extrema_rows(&Payoff::Holds("F"))),
+        claims: extrema_rows(&Payoff::Holds("F")),
     }
 }
 
