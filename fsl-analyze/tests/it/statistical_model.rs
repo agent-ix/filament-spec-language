@@ -4375,8 +4375,8 @@ fn delay_of(
     }
 }
 
-/// `witness` with the delay of its step-0 draw `draw` set to `delay`, and the
-/// step's delay to the least recorded one.
+/// `witness` with the delay of its step-0 draw `draw` set to `delay`; the
+/// step's own `delay` is left as recorded.
 fn with_delay(
     witness: &fsl_replay::statistical::SampledWitness,
     draw: usize,
@@ -4426,9 +4426,17 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
     let TransitionId::Operation(taken) = &step.transition else {
         panic!("an operation step");
     };
-    // `a`, the winner, is the step's transition; `b` lost.
-    let a = usize::from(delay_of(first).0 != taken);
-    let b = 1 - a;
+    // Canonical transition order races `a` first, at choice 0, and `b` at
+    // choice 1; `a`, the winner, is the step's transition.
+    let (a, b) = (0, 1);
+    assert!(
+        delay_of(first).0.operation().contains("Call/a"),
+        "{first:?}"
+    );
+    assert!(
+        delay_of(second).0.operation().contains("Call/b"),
+        "{second:?}"
+    );
     assert_eq!(delay_of(&step.draws[a]).0, taken);
     assert_eq!(*delay_of(&step.draws[a]).1, ratio(1, 1));
     let lost = delay_of(&step.draws[b]).1.clone();
@@ -4611,6 +4619,45 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
         replay_recorded(&world, "Probe", &verdict.provenance, &later),
         parity(0, Some(0))
     );
+    // The re-derived draws the replay compares the record with.
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let initial = timed.initial().remove(0);
+    let windows = timed.scheduled_windows(&initial).expect("the windows read");
+    let [window] = &windows[..] else {
+        panic!("one racer: {windows:?}");
+    };
+    let derive = |seed: u64, q: u32| {
+        fsl_eval::simulation::draw_timed_delay(
+            window.distribution.as_ref().expect("a delay law"),
+            &window.intervals,
+            fsl_eval::simulation::ChoicePoint {
+                seed,
+                trace: 0,
+                step: 0,
+                choice: 0,
+            },
+            q,
+        )
+        .expect("the law draws")
+    };
+    let recorded = derive(424_242, 2);
+    assert_eq!(
+        (recorded.delay, recorded.consumed_choice),
+        (ratio(2, 1), true)
+    );
+    let reseeded_draw = derive(424_243, 2);
+    assert_eq!(
+        (reseeded_draw.delay, reseeded_draw.consumed_choice),
+        (ratio(0, 1), true),
+        "k = 0 at seed 424243"
+    );
+    let coarse_draw = derive(424_242, 0);
+    assert_eq!(
+        (coarse_draw.delay, coarse_draw.consumed_choice),
+        (ratio(0, 1), false),
+        "u = 0 at q 0, with no choice index"
+    );
     let mut reseeded = verdict.provenance.clone();
     reseeded.seed = 424_243;
     assert_eq!(
@@ -4639,4 +4686,251 @@ fn window_world_uniform() -> crate::timed_world::World {
             window_claim("probability >= 0.9 [eventually[0 ms, 1 ms] holds(c.phase = 1)]")
         ),
     )
+}
+
+/// A timed long-run fraction has no window, and the timed record checker
+/// replays windowed runs only: a witness that records a timed run end, read
+/// under a provenance with no time horizon, refuses `TimedUnsupported`
+/// (`unsupported_projection`) rather than reaching the untimed checker,
+/// which would read its delay draws as item draws.
+#[test]
+fn a_windowless_timed_witness_refuses_timed_unsupported() {
+    let world = race_world("");
+    let verdict = one_witness(&world, "Early", 64, 7);
+    let witness = &verdict.witnesses[0];
+    let mut windowless = verdict.provenance.clone();
+    windowless.timed_horizon = None;
+    let refusal = replay_recorded(&world, "Early", &windowless, witness)
+        .expect_err("the walk is not replayed");
+    assert_eq!(
+        refusal,
+        fsl_replay::statistical::SampledWitnessRefusal::Read(
+            fsl_replay::statistical::WitnessReadStop::TimedUnsupported
+        )
+    );
+}
+
+/// Ties of `discrete { 1 ms: 1 }` laws: `a` sets `inflight`, `b` sets `late`
+/// and, with `middle`, `c` moves `phase` 0 to 2 while `a` moves it 0 to 1, so
+/// `a` and `c` disable each other. `cost` 1 is declared on `a` only.
+fn tie_world(middle: bool) -> crate::timed_world::World {
+    let a_writes: &[&str] = if middle {
+        &["inflight", "phase"]
+    } else {
+        &["inflight"]
+    };
+    let mut operations: Vec<(&str, &[&str])> = vec![("a", a_writes), ("b", &["late"])];
+    let (mut extra, mut weight) = (String::new(), "");
+    let a_pre = if middle { " and self.phase = 0" } else { "" };
+    let a_post = if middle { " and self.phase = 1" } else { "" };
+    if middle {
+        operations.push(("c", &["phase"]));
+        extra = "pre C using v on M::Call::c { self.phase = 0 }\n\
+                 post Cd using v on M::Call::c { self.phase = 2 }\n\
+                 delay M::Call::c ~ discrete { 1 ms: 1 };\n"
+            .to_owned();
+        weight = " weight Call::c = 1;";
+    }
+    timed_world_with(
+        &operations,
+        &format!(
+            "pre A using v on M::Call::a {{ not self.inflight{a_pre} }}\n\
+             post Ad using v on M::Call::a {{ self.inflight{a_post} }}\n\
+             pre B using v on M::Call::b {{ not self.late }}\n\
+             post Bd using v on M::Call::b {{ self.late }}\n\
+             delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+             {extra}\
+             reward cost on M::Call::a = 1;\n\
+             workload Even on M {{ weight Call::a = 1; weight Call::b = 1;{weight} }}\n\
+             {}",
+            window_claim("probability >= 0.5 [eventually[0 ms, 5 ms] holds(c.inflight)]")
+        ),
+    )
+}
+
+/// The sampled run of `world` at `trace` over `[0, 5 ms]`, and its replay
+/// from `steps` and `end` with no sampler.
+fn tie_run(
+    world: &crate::timed_world::World,
+    trace: u64,
+) -> fsl_eval::simulation::model::TimedSample {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let workload = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .workload("Even")
+        .expect("the workload checks");
+    let initial = timed.initial().remove(0);
+    fsl_eval::simulation::model::sample_timed(
+        &timed,
+        &initial,
+        workload,
+        fsl_eval::simulation::ChoicePoint {
+            seed: 7,
+            trace,
+            step: 0,
+            choice: 0,
+        },
+        64,
+        &ratio(5, 1),
+        100,
+    )
+    .expect("the run samples")
+}
+
+fn tie_replay(
+    world: &crate::timed_world::World,
+    trace: u64,
+    steps: &[fsl_eval::simulation::SampledStep],
+    end: &SampleEnd,
+) -> Result<fsl_eval::simulation::TimedReplay, fsl_eval::simulation::SampledReplayRefusal> {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let workload = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .workload("Even")
+        .expect("the workload checks");
+    let initial = timed.initial().remove(0);
+    fsl_eval::simulation::replay_timed_record(
+        &timed,
+        &initial,
+        workload,
+        fsl_eval::simulation::ChoicePoint {
+            seed: 7,
+            trace,
+            step: 0,
+            choice: 0,
+        },
+        64,
+        fsl_eval::simulation::TimedRecord { steps, end },
+        &ratio(5, 1),
+        &mut |_| true,
+        &Cancel::new(),
+    )
+}
+
+/// The tie-break draws among `draws`, as the selected items.
+fn tie_picks(draws: &[Draw]) -> Vec<u32> {
+    draws
+        .iter()
+        .filter_map(|draw| match draw.value {
+            DrawValue::Item { selected } => Some(selected),
+            DrawValue::Delay { .. } => None,
+        })
+        .collect()
+}
+
+/// FR-254 "Replay of draws", FSpec FR-420 "The race" (TC-709 step 7): `a`
+/// and `b` tie at 1 ms and both are taken. Every draw of the race (two delay
+/// draws with no index, one point each, and the tie-break at choice 0) is on
+/// the race's first step, the second tied step records none, and the run
+/// replays `Reproduced`; with the tie-break moved to the second step it
+/// settles parity at the first step. FSpec FR-410-AC-15's rewards: the `a`
+/// step records `cost` 1, the `b` step, whose operation declares no reward,
+/// records none, and a `b` step recording `cost` 0 refuses `invalid-value`.
+#[test]
+fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
+    let world = tie_world(false);
+    let run = tie_run(&world, 0);
+    let [first, second] = &run.steps[..] else {
+        panic!("both tied steps are taken: {:?}", run.steps);
+    };
+    assert_eq!(first.delay, Some(ratio(1, 1)));
+    assert_eq!(second.delay, Some(ratio(0, 1)));
+    let delays: Vec<_> = first.draws.iter().take(2).map(|draw| draw.choice).collect();
+    assert_eq!(delays, [None, None], "one-point laws draw no index");
+    assert_eq!(first.draws.len(), 3, "{:?}", first.draws);
+    assert_eq!(
+        first.draws[2].choice,
+        Some(0),
+        "the tie-break is at choice 0"
+    );
+    assert_eq!(second.draws, []);
+    assert!(matches!(
+        tie_replay(&world, 0, &run.steps, &run.end),
+        Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))
+    ));
+
+    let mut moved = run.steps.clone();
+    let tie = moved[0].draws.pop().expect("the tie-break");
+    moved[1].draws.push(tie);
+    let Ok(fsl_eval::simulation::TimedReplay::Disagrees(disagreement)) =
+        tie_replay(&world, 0, &moved, &run.end)
+    else {
+        panic!("a tie-break on the later step disagrees");
+    };
+    assert_eq!(
+        disagreement,
+        SampledDisagreement::Draw {
+            step: 0,
+            choice: Some(0)
+        }
+    );
+
+    let operation = |step: &fsl_eval::simulation::SampledStep| match &step.transition {
+        TransitionId::Operation(transition) => transition.operation().to_owned(),
+        TransitionId::Stutter => panic!("an operation step"),
+    };
+    let (a_step, b_step) = if operation(first).contains("Call/a") {
+        (0, 1)
+    } else {
+        (1, 0)
+    };
+    let names = |step: &fsl_eval::simulation::SampledStep| -> Vec<String> {
+        step.rewards
+            .iter()
+            .map(|(name, _)| name.as_str().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&run.steps[a_step]), ["cost"]);
+    assert!(run.steps[b_step].rewards.is_empty());
+    let mut zero_filled = run.steps.clone();
+    zero_filled[b_step].rewards = run.steps[a_step]
+        .rewards
+        .iter()
+        .map(|(name, _)| (name.clone(), Value::Integer(Integer::from(0_i64))))
+        .collect();
+    let refusal = tie_replay(&world, 0, &zero_filled, &run.end).expect_err("b declares no reward");
+    assert_eq!(
+        refusal,
+        fsl_eval::simulation::SampledReplayRefusal::Rewards {
+            step: u64::try_from(b_step).expect("small")
+        }
+    );
+}
+
+/// FR-254 "Replay of draws" (TC-709 step 7): a three-way tie whose second
+/// pick is disabled by the first (`a` and `c` both leave `phase` 0). The
+/// race's five draws (three one-point delays and the two tie-breaks) are all
+/// on its first taken step, none is dropped, the later taken step records
+/// none, and the run replays `Reproduced`.
+#[test]
+fn a_disabled_middle_tied_pick_drops_no_race_draw() {
+    let world = tie_world(true);
+    // The first pick is `a` or `c` (items 0 or 2 of `[a, b, c]`) and the
+    // second the other of them (item 0 or 1 of the two left): the middle pick
+    // is not taken and `b` is.
+    let (trace, run) = (0_u64..64)
+        .map(|trace| (trace, tie_run(&world, trace)))
+        .find(|(_, run)| {
+            let picks = run.steps.first().map(|step| tie_picks(&step.draws));
+            matches!(picks.as_deref(), Some([0, 1] | [2, 0]))
+        })
+        .expect("some trace disables its middle pick");
+    let [first, second] = &run.steps[..] else {
+        panic!("two of the three tied steps are taken: {:?}", run.steps);
+    };
+    assert_eq!(first.draws.len(), 5, "{:?}", first.draws);
+    let indices: Vec<_> = first.draws.iter().map(|draw| draw.choice).collect();
+    assert_eq!(indices, [None, None, None, Some(0), Some(1)]);
+    assert_eq!(second.draws, []);
+    assert!(matches!(
+        tie_replay(&world, trace, &run.steps, &run.end),
+        Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))
+    ));
 }

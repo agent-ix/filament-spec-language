@@ -19,7 +19,7 @@ use fsl_foundation::selection::DefinitionRef;
 use fsl_semantics::check::Workload;
 use ix_trace_rs::implements;
 
-use super::{Draw, DrawValue, SampleStop, SampledStep, StepAt};
+use super::{Draw, DrawValue, SampleStop, SampledPosition, SampledStep, StepAt};
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
 use crate::simulation::key::StateKey;
 use crate::simulation::model::probabilistic::{order_key, same_value, same_values, sorted_by_key};
@@ -86,8 +86,9 @@ pub enum SampledDisagreement {
 /// What a recorded sampled behaviour replays to (FR-193).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SampledReplay {
-    /// Every check agrees.
-    Reproduced,
+    /// Every check agrees: the positions the replay of the record reaches,
+    /// the start first, on which the claim is read.
+    Reproduced(Vec<SampledPosition>),
     /// A recomputed draw, step or the path probability disagrees.
     Disagrees(SampledDisagreement),
 }
@@ -396,7 +397,7 @@ pub(crate) fn drawn_step(
         post: post.clone(),
         random: draw.random.clone(),
         probability,
-        rewards: draw.rewards.clone(),
+        rewards: system.declared_rewards_of(operation, &draw.rewards),
     })
 }
 
@@ -484,7 +485,7 @@ fn replay_step(
         if let Some(disagreement) = draw_difference(step, &recorded.draws, &[]) {
             return Err(Departs::Parity(disagreement));
         }
-        check_rewards(step, &recorded.rewards, &system.zero_rewards())?;
+        check_rewards(step, &recorded.rewards, &[])?;
         let stutter = recorded.transition == TransitionId::Stutter
             && recorded.delay.is_none()
             && recorded.post_state == key
@@ -546,7 +547,14 @@ pub fn replay_record(
     if let Some((step, parameter)) = outside_support(system, record.steps) {
         return Err(SampledReplayRefusal::OutsideSupport { step, parameter });
     }
+    let position = |state: ModelSimState| -> Result<SampledPosition, SampledReplayRefusal> {
+        let key = system
+            .canonical_state_key(&state)
+            .map_err(|_| SampledReplayRefusal::from(super::broken()))?;
+        Ok(SampledPosition { state, key })
+    };
     let mut state = start.clone();
+    let mut positions = vec![position(start.clone())?];
     for (step, recorded) in (0_u64..).zip(record.steps) {
         if let Some(cause) = cancel.cause() {
             return Err(SampleStop::Cancelled(cause).into());
@@ -557,7 +565,10 @@ pub fn replay_record(
             step,
         };
         state = match replay_step(system, workload, &state, at, recorded) {
-            Ok(post) => post,
+            Ok(post) => {
+                positions.push(position(post.clone())?);
+                post
+            }
             Err(Departs::Parity(disagreement)) => {
                 return Ok(SampledReplay::Disagrees(disagreement));
             }
@@ -575,7 +586,7 @@ pub fn replay_record(
             SampledDisagreement::PathProbability { recomputed },
         ));
     }
-    Ok(SampledReplay::Reproduced)
+    Ok(SampledReplay::Reproduced(positions))
 }
 
 #[cfg(test)]
@@ -659,10 +670,18 @@ mod tests {
         let world = World::new(&world::service(""));
         let behaviour = service_sample(&world);
         let path = product(&behaviour.steps);
-        assert_eq!(
-            replay(&world, 7, &behaviour.steps, &path),
-            Ok(SampledReplay::Reproduced)
-        );
+        let Ok(SampledReplay::Reproduced(positions)) = replay(&world, 7, &behaviour.steps, &path)
+        else {
+            panic!("the recorded behaviour reproduces");
+        };
+        let keys: Vec<_> = positions
+            .iter()
+            .map(|position| position.key().clone())
+            .collect();
+        let recorded: Vec<_> = std::iter::once(behaviour.start.clone())
+            .chain(behaviour.steps.iter().map(|step| step.post_state.clone()))
+            .collect();
+        assert_eq!(keys, recorded, "the replay reaches the recorded states");
 
         let attempt = behaviour
             .steps

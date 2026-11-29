@@ -31,9 +31,10 @@ pub struct TimedRaceStep {
     pub state: TimedState,
     /// This ordered race outcome's probability factor.
     pub probability: Rational,
-    /// The draws the step consumed, in consumption order: on the race's
-    /// first step every racing identity's delay draw, the losers included,
-    /// then its tie-break draws; on a later tied step its tie-break draws.
+    /// The draws the step consumed, in consumption order. Every draw of a
+    /// race is a choice of its one step (FSpec FR-420 "The race"): the first
+    /// step the race takes carries every racing identity's delay draw, the
+    /// losers included, then every tie-break draw; a later tied step none.
     pub draws: Vec<Draw>,
     /// The enabled step taken, the one the reached position records.
     pub(crate) guarded: GuardedStep,
@@ -503,7 +504,7 @@ pub fn step_rewards(
         .iter()
         .flat_map(|action| &action.draws)
         .find(|draw| draw.successors.iter().any(|(taken, _)| taken == transition))
-        .map(|draw| draw.rewards.clone())
+        .map(|draw| model.declared_rewards_of(transition.operation(), &draw.rewards))
         .ok_or_else(|| TimedRaceStop::StateKey.into())
 }
 
@@ -801,13 +802,13 @@ pub fn sample_timed_race(
         let _ = operation;
         ordered.push(candidate);
     }
+    for candidate in &mut ordered {
+        pending.append(&mut candidate.ties);
+    }
     let mut current = state.clone();
     let mut steps = Vec::new();
     let mut remaining_probability = delay_mass;
     for (index, candidate) in ordered.into_iter().enumerate() {
-        // A tied step no longer enabled at its turn passes its draws on to
-        // the next step taken, keeping the consumption order.
-        pending.extend(candidate.ties);
         let after_delay = if index == 0 {
             system
                 .delay(&current, &delay)
@@ -838,6 +839,7 @@ pub fn sample_timed_race(
             delay: if index == 0 { delay.clone() } else { zero() },
             state: reached.clone(),
             probability: factor,
+            // The race's draws go on the first step it takes.
             draws: std::mem::take(&mut pending),
             guarded: candidate.step,
         });

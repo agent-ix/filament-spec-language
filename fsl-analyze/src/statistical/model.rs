@@ -33,8 +33,8 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{
     ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleEnd, SampleStop,
-    SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup, TimedRecord,
-    TotalAboveDrawRange, TransitionSystem,
+    SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup,
+    TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::selection::DefinitionRef;
@@ -837,11 +837,11 @@ fn broken() -> SampleHalt {
 
 /// A step's reward `name`, as a magnitude in the reward's own unit.
 fn magnitude(step: &SampledStep, name: &Identifier) -> Result<Rational, SampleHalt> {
-    let (_, value) = step
-        .rewards
-        .iter()
-        .find(|(reward, _)| reward == name)
-        .ok_or_else(broken)?;
+    // A step records only the rewards its operation declares: any other is
+    // 0 on it (FSpec FR-405).
+    let Some((_, value)) = step.rewards.iter().find(|(reward, _)| reward == name) else {
+        return Ok(Rational::from_integer(Integer::zero()));
+    };
     match value {
         Value::Integer(integer) => Ok(Rational::from_integer(integer.clone())),
         Value::Quantity(quantity) => Ok(quantity.magnitude().clone()),
@@ -850,12 +850,18 @@ fn magnitude(step: &SampledStep, name: &Identifier) -> Result<Rational, SampleHa
 }
 
 /// One behaviour being drawn: its position, its steps, and where its next
-/// step draws.
+/// step draws; or, replaying a witness, the recorded steps still to take.
 struct Cursor {
     position: SampledPosition,
     steps: Vec<SampledStep>,
     seed: u64,
     trace: u64,
+    /// A witness's replayed positions after the current one, each with the
+    /// recorded step that reaches it: the cursor takes its steps from these
+    /// and runs no sampler (FSpec FR-410 "Witness replay").
+    record: Option<std::collections::VecDeque<(SampledPosition, SampledStep)>>,
+    /// Whether the reading asked for a step past the record.
+    exhausted: bool,
 }
 
 impl Shared<'_, '_, '_> {
@@ -879,6 +885,8 @@ impl Shared<'_, '_, '_> {
             steps: Vec::new(),
             seed,
             trace,
+            record: None,
+            exhausted: false,
         })
     }
 
@@ -886,6 +894,16 @@ impl Shared<'_, '_, '_> {
     fn advance(&mut self, cursor: &mut Cursor) -> Result<(), Ended> {
         if let Some(cause) = self.cancel.cause() {
             return Err(SampleHalt::Cancelled(cause).into());
+        }
+        if let Some(record) = &mut cursor.record {
+            // A reading past the record ends here; the caller reports it.
+            let Some((position, taken)) = record.pop_front() else {
+                cursor.exhausted = true;
+                return Err(Ended::Undecided);
+            };
+            cursor.position = position;
+            cursor.steps.push(taken);
+            return Ok(());
         }
         let step = u64::try_from(cursor.steps.len()).map_err(|_| broken())?;
         let at = StepAt {
@@ -1022,10 +1040,74 @@ impl<'c> Shared<'_, '_, 'c> {
             Err(Ended::Halt(halt)) => return Err(halt),
             Err(Ended::Undecided | Ended::Contract(_)) => return Err(broken()),
         };
+        self.read_untimed(binding, &mut cursor)
+    }
+
+    /// FSpec FR-410 "Witness replay": read the claim on `positions`, the
+    /// positions the replay of an untimed record of `test` reaches, taking
+    /// each step from `steps` and running no sampler. `None` where the
+    /// reading needs a step past the record.
+    fn read_record(
+        &mut self,
+        test: &TestSubject,
+        positions: &[SampledPosition],
+        steps: &[SampledStep],
+    ) -> Result<Option<Drawn>, SampleHalt> {
+        let (binding, _) = self.start(test)?;
+        let (first, rest) = positions.split_first().ok_or_else(broken)?;
+        let mut cursor = Cursor {
+            position: first.clone(),
+            steps: Vec::new(),
+            seed: 0,
+            trace: 0,
+            record: Some(rest.iter().cloned().zip(steps.iter().cloned()).collect()),
+            exhausted: false,
+        };
+        let drawn = self.read_untimed(binding, &mut cursor)?;
+        Ok((!cursor.exhausted).then_some(drawn))
+    }
+
+    /// A long-run fraction's undefined witness read on the last position of
+    /// its replayed record, `at` steps from the start (FR-190): `P` at the
+    /// position, then the contract conjunctions of the step the walk would
+    /// take from it, expanded and not drawn.
+    fn read_walk_end(
+        &mut self,
+        test: &TestSubject,
+        position: &SampledPosition,
+        at: u64,
+    ) -> Result<Option<UndefinedEvaluation>, SampleHalt> {
+        let Reading::LongRun { predicate, .. } = &self.reading else {
+            return Err(broken());
+        };
+        let predicate = *predicate;
+        let (binding, _) = self.start(test)?;
+        let reads = [(
+            UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
+            predicate,
+        )];
+        if let Err(evaluation) = self.read(binding, position, at, &reads)? {
+            return Ok(Some(*evaluation));
+        }
+        match self.generator.is_terminal(position) {
+            Ok(_) | Err(SampleStop::UndecidedSuccessor) => Ok(None),
+            Err(SampleStop::UndefinedContract(contract)) => {
+                Ok(Some(contract_evaluation(at, position.key(), contract)))
+            }
+            Err(stop) => match Ended::from(stop) {
+                Ended::Halt(halt) => Err(halt),
+                Ended::Undecided | Ended::Contract(_) => Ok(None),
+            },
+        }
+    }
+
+    /// The claim read on `cursor`'s behaviour, whose next step the cursor
+    /// takes.
+    fn read_untimed(&mut self, binding: usize, cursor: &mut Cursor) -> Result<Drawn, SampleHalt> {
         let read = match &self.reading {
-            Reading::Formula { .. } => self.formula(binding, &mut cursor),
-            Reading::Measure { .. } => self.measure(binding, &mut cursor),
-            Reading::Fraction { .. } => self.fraction(binding, &mut cursor),
+            Reading::Formula { .. } => self.formula(binding, cursor),
+            Reading::Measure { .. } => self.measure(binding, cursor),
+            Reading::Fraction { .. } => self.fraction(binding, cursor),
             Reading::LongRun { .. } => Err(Ended::Halt(broken())),
         };
         let sample = match read {
@@ -1043,7 +1125,7 @@ impl<'c> Shared<'_, '_, 'c> {
         };
         Ok(Drawn {
             sample,
-            steps: cursor.steps,
+            steps: std::mem::take(&mut cursor.steps),
             end: None,
         })
     }
@@ -1667,64 +1749,51 @@ impl From<SampleHalt> for WitnessReadStop {
 }
 
 impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
-    fn read(
+    fn read_replayed(
         &mut self,
         test: &TestProvenance,
-        seed: u64,
-        trace: u64,
-        steps: u64,
-    ) -> Result<WitnessReading, WitnessReadStop> {
+        witness: &SampledWitness,
+        positions: &[SampledPosition],
+    ) -> Result<RecordedReading, WitnessReadStop> {
         let subject = TestSubject {
             initial: test.initial,
             binding: test.binding.clone(),
             reference: test.reference.clone(),
         };
-        let long_run = matches!(self.shared.borrow().reading, Reading::LongRun { .. });
-        if long_run {
-            // A long-run fraction keeps only an undefined witness: walk to
-            // the recorded position.
-            let mut walk = ModelWalk {
-                shared: Rc::clone(&self.shared),
-                test: subject,
-                seed,
-                trace,
-                walk: None,
-                timed: None,
-            };
-            for _ in 0..=steps {
-                match walk.step_or_end() {
-                    Ok(WalkStep::Undefined {
-                        evaluation, steps, ..
-                    }) => {
-                        return Ok(WitnessReading {
-                            value: Some(WitnessValue::Undefined(evaluation)),
-                            steps,
-                            end: None,
-                        });
-                    }
-                    Ok(WalkStep::Position { .. }) => {}
-                    Ok(
-                        WalkStep::UndecidedSuccessor
-                        | WalkStep::Terminal { .. }
-                        | WalkStep::TimeLocked,
-                    )
-                    | Err(Ended::Undecided | Ended::Contract(_)) => break,
-                    Err(Ended::Halt(halt)) => return Err(halt.into()),
+        let mut shared = self.shared.borrow_mut();
+        if matches!(shared.reading, Reading::LongRun { .. }) {
+            // A long-run fraction keeps only an undefined witness: the first
+            // replayed position where its walk meets an undefined value.
+            for (at, position) in (0_u64..).zip(positions) {
+                if let Some(evaluation) = shared.read_walk_end(&subject, position, at)? {
+                    let taken = usize::try_from(at).map_err(|_| WitnessReadStop::from(broken()))?;
+                    return Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+                        value: Some(WitnessValue::Undefined(evaluation)),
+                        steps: witness.steps.get(..taken).unwrap_or_default().to_vec(),
+                        end: None,
+                    })));
                 }
             }
-            return Ok(WitnessReading {
+            return Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
                 value: None,
-                steps: Vec::new(),
+                steps: witness.steps.clone(),
                 end: None,
-            });
+            })));
         }
-        let Drawn { sample, steps, end } =
-            self.shared.borrow_mut().sample(&subject, seed, trace)?;
+        let Some(Drawn { sample, steps, end }) =
+            shared.read_record(&subject, positions, &witness.steps)?
+        else {
+            return Ok(RecordedReading::Disagrees(SampledDisagreement::End));
+        };
         let value = match sample {
             Sample::Undefined(evaluation) => Some(WitnessValue::Undefined(evaluation)),
             other => violating(&self.bound, &other),
         };
-        Ok(WitnessReading { value, steps, end })
+        Ok(RecordedReading::Reproduced(Box::new(WitnessReading {
+            value,
+            steps,
+            end,
+        })))
     }
 
     fn read_recorded(

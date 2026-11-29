@@ -20,8 +20,8 @@ use filament_exact::{Integer, Rational};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, TimedSystem, TransitionId};
 use fsl_eval::simulation::{
-    replay_record, SampleEnd, SampleStop, SampledDisagreement, SampledRecord, SampledReplay,
-    SampledReplayRefusal, SampledStep, TransitionSystem,
+    replay_record, SampleEnd, SampleStop, SampledDisagreement, SampledPosition, SampledRecord,
+    SampledReplay, SampledReplayRefusal, SampledStep, TransitionSystem,
 };
 use fsl_semantics::check::{NegotiationOutcome, Workload};
 
@@ -70,28 +70,31 @@ pub enum WitnessReadStop {
     /// The recorded timed run is one the subject does not admit, or the
     /// subject stopped while it replayed.
     Record(Box<SampledReplayRefusal>),
-    /// The witness reader does not implement timed claim readings.
+    /// The witness reader does not implement this timed claim reading: a
+    /// reader with no timed readings, or a timed long-run fraction, whose
+    /// windowless walk the timed record checker does not replay.
     TimedUnsupported,
 }
 
 /// The seam to the layer-A engine that read the claim when the witness was
 /// kept (FR-189 "Per sample").
 pub trait WitnessReader {
-    /// Draw the sample of `test` at `trace` again under `seed` and read the
-    /// claim on it. `steps` is the recorded witness's step count, which
-    /// bounds the walk of a long-run fraction, whose only witness is an
-    /// undefined one.
+    /// Read the claim on `positions`, the positions the replay of
+    /// `witness`, an untimed sample of `test`, reaches (the start first),
+    /// with no sampler (FSpec FR-410 "Witness replay"). The reading takes
+    /// each step from the record; one that needs a step past it disagrees
+    /// with [`SampledDisagreement::End`]. A long-run fraction, whose only
+    /// witness is an undefined one, is read at the record's last position.
     ///
     /// # Errors
     ///
-    /// A [`WitnessReadStop`] when the sample cannot be drawn and read.
-    fn read(
+    /// A [`WitnessReadStop`] when the claim cannot be read.
+    fn read_replayed(
         &mut self,
         test: &TestProvenance,
-        seed: u64,
-        trace: u64,
-        steps: u64,
-    ) -> Result<WitnessReading, WitnessReadStop>;
+        witness: &SampledWitness,
+        positions: &[SampledPosition],
+    ) -> Result<RecordedReading, WitnessReadStop>;
 
     /// Replay `witness`, a timed sample of `test` at `trace` under `seed`
     /// with the delay grid `q`, from its recorded draws with the window rule
@@ -281,6 +284,13 @@ pub fn replay_sampled_witness(
     // A timed claim's reader owns the rule that starts and ends a sample's
     // window (an `elapsed` window starts at the first `A`), so the record is
     // replayed through the reader, which checks it draw by draw.
+    // A long-run fraction over a timed subject has no window, and the timed
+    // record checker replays windowed runs only.
+    if replay.provenance.timed_horizon.is_none() && witness.end.is_some() {
+        return Err(SampledWitnessRefusal::Read(
+            WitnessReadStop::TimedUnsupported,
+        ));
+    }
     if replay.provenance.timed_horizon.is_some() {
         let timed = replay.timed.ok_or(SampledWitnessRefusal::Read(
             WitnessReadStop::TimedUnsupported,
@@ -348,15 +358,26 @@ pub fn replay_sampled_witness(
         },
         replay.cancel,
     )?;
-    if let SampledReplay::Disagrees(disagreement) = drawn {
-        return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
-            disagreement,
-        )));
-    }
+    let positions = match drawn {
+        SampledReplay::Reproduced(positions) => positions,
+        SampledReplay::Disagrees(disagreement) => {
+            return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+                disagreement,
+            )));
+        }
+    };
     let recorded = u64::try_from(witness.steps.len()).unwrap_or(u64::MAX);
-    let reading = reader
-        .read(test, replay.provenance.seed, witness.trace, recorded)
-        .map_err(SampledWitnessRefusal::Read)?;
+    let reading = match reader
+        .read_replayed(test, witness, &positions)
+        .map_err(SampledWitnessRefusal::Read)?
+    {
+        RecordedReading::Reproduced(reading) => *reading,
+        RecordedReading::Disagrees(disagreement) => {
+            return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+                disagreement,
+            )));
+        }
+    };
     let replayed = u64::try_from(reading.steps.len()).unwrap_or(u64::MAX);
     if replayed != recorded {
         return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Length {

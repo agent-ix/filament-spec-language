@@ -638,6 +638,29 @@ impl ModelSystem<'_> {
             .collect()
     }
 
+    /// The rewards among `rewards` that the operation whose identity text is
+    /// `operation` declares, in their order: a sampled step's rewards (FSpec
+    /// FR-410 "Sampled witness", FR-405).
+    pub(crate) fn declared_rewards_of(
+        &self,
+        operation: &str,
+        rewards: &[(Identifier, Value)],
+    ) -> Vec<(Identifier, Value)> {
+        rewards
+            .iter()
+            .filter(|(name, _)| {
+                self.declared_rewards().any(|reward| {
+                    reward.name() == name.as_str()
+                        && self.operation_text(
+                            reward.operation().declaring(),
+                            reward.operation().name(),
+                        ) == Some(operation)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Every reward of the model at 0: the stutter step's rewards.
     pub fn zero_rewards(&self) -> Vec<(Identifier, Value)> {
         self.probabilistic.names.clone()

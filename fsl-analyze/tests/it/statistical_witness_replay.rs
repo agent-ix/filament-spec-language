@@ -188,12 +188,14 @@ fn a_witness_with_another_value_or_length_is_inconclusive() {
             .expect("one"),
         |product, step| product.mul(&step.probability),
     );
-    assert!(matches!(
+    // The claim is read on the replayed record, not on a regenerated sample:
+    // the reading needs the step the short record lacks.
+    assert_eq!(
         replay(&world, "Two", &verdict.provenance, &short),
-        Ok(SampledWitnessReplay::Inconclusive(
-            SampledParity::Length { .. }
-        ))
-    ));
+        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+            SampledDisagreement::End
+        )))
+    );
 }
 
 /// Checks FR-193-AC-4 (TC-640 step 3): FR-189-AC-6's undefined sample is

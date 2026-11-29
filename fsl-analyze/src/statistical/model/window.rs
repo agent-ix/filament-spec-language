@@ -294,6 +294,7 @@ impl Shared<'_, '_, '_> {
                 record,
                 &window.within,
                 starts_here,
+                self.cancel,
             )
         })?;
         match replayed.map_err(ReplayHalt::Refused)? {

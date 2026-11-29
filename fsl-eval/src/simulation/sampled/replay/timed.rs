@@ -13,7 +13,7 @@
 //! allocation or tie order is caught here rather than reproduced (FSL
 //! FR-1051).
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Cancel, Integer, Rational};
 use fsl_semantics::check::{DelayDistribution, Workload};
 use ix_trace_rs::implements;
 
@@ -27,7 +27,8 @@ use crate::simulation::model::{
     TimedState, TimedStop, TimedSystem, TransitionId,
 };
 use crate::simulation::sampled::{
-    draw_timed_delay, Draw, DrawValue, SampleEnd, SampledStep, StepAt, TimedDelayRefusal,
+    draw_timed_delay, Draw, DrawValue, SampleEnd, SampleStop, SampledStep, StepAt,
+    TimedDelayRefusal,
 };
 
 /// A recorded timed run, as a witness keeps it (FSpec FR-410 "Sampled
@@ -406,10 +407,15 @@ impl<'r> Replaying<'r, '_, '_> {
         else {
             return Ok(None);
         };
+        // Every draw of the race is a choice of its one step: the first step
+        // it takes records them all, a later tied step none.
         let mut pending = race.delays;
+        let mut ordered = race.ordered;
+        for racer in &mut ordered {
+            pending.append(&mut racer.ties);
+        }
         let mut current = state;
-        for (tie, (racer, factor)) in race.ordered.into_iter().zip(race.factors).enumerate() {
-            pending.extend(racer.ties);
+        for (tie, (racer, factor)) in ordered.into_iter().zip(race.factors).enumerate() {
             let after_delay = if tie == 0 {
                 self.system
                     .delay(&current, &race.least)
@@ -425,8 +431,7 @@ impl<'r> Replaying<'r, '_, '_> {
                 .into_iter()
                 .find(|(step, _)| step.transition() == racer.step.transition())
                 .map(|(_, reached)| reached);
-            // A tied step no longer enabled at its turn passes its draws to
-            // the next step taken.
+            // A tied step no longer enabled at its turn is not taken.
             let Some(reached) = reached else {
                 continue;
             };
@@ -596,8 +601,9 @@ impl<'r> Replaying<'r, '_, '_> {
 /// as the winner's) is re-derived at its choice index by
 /// [`draw_timed_delay`], a `null`-choice delay checked as the one point
 /// holding its window's mass; the least delay is the step's, ties are ordered
-/// by the re-derived tie-break draws, and a tied step no longer enabled
-/// passes its draws to the next step taken. Each step is taken by
+/// by the re-derived tie-break draws, and every draw of the race is recorded
+/// on the first step it takes, at that step's index, with no draw on a later
+/// tied step; a tied step no longer enabled is not taken. Each step is taken by
 /// [`TimedBehaviour::advance`] and compared with the record: transition,
 /// delay, post-state key, probability and rewards. The run must end as the
 /// record's `end` says: a crossing step, a time-lock with its state and
@@ -610,7 +616,8 @@ impl<'r> Replaying<'r, '_, '_> {
 /// [`SampledReplayRefusal::NotAdmitted`] for a race no sample takes (a free
 /// delay among them); [`SampledReplayRefusal::Rewards`] for a malformed
 /// reward list; [`SampledReplayRefusal::Timed`] and
-/// [`SampledReplayRefusal::Sample`] when the subject stops.
+/// [`SampledReplayRefusal::Sample`] when the subject stops or `cancel` is
+/// cancelled, checked before each step.
 #[implements("FR-193-AC-7")]
 #[implements("FR-254-AC-10")]
 #[implements("FSpec-FR-410-AC-13")]
@@ -626,8 +633,11 @@ pub fn replay_timed_record(
     record: TimedRecord<'_>,
     within: &Rational,
     starts: &mut dyn FnMut(&TimedState) -> bool,
+    cancel: &Cancel,
 ) -> Result<TimedReplay, SampledReplayRefusal> {
-    match replay(system, initial, workload, at, q, record, within, starts) {
+    match replay(
+        system, initial, workload, at, q, record, within, starts, cancel,
+    ) {
         Ok(sample) => Ok(TimedReplay::Reproduced(Box::new(sample))),
         Err(Departs::Parity(disagreement)) => Ok(TimedReplay::Disagrees(disagreement)),
         Err(Departs::Refused(refusal)) => Err(refusal),
@@ -644,6 +654,7 @@ fn replay(
     record: TimedRecord<'_>,
     within: &Rational,
     starts: &mut dyn FnMut(&TimedState) -> bool,
+    cancel: &Cancel,
 ) -> Result<TimedSample, Departs> {
     let start = system.state_key(initial).map_err(|_| broken())?;
     let mut replaying = Replaying {
@@ -655,6 +666,9 @@ fn replay(
         within,
     };
     let end = loop {
+        if let Some(cause) = cancel.cause() {
+            return Err(SampleStop::Cancelled(cause).into());
+        }
         if let Some(period) = system.tick_period() {
             if let Some(end) = replaying.tick(workload, at, period, starts)? {
                 break end;

@@ -119,8 +119,8 @@ pub struct SampledStep {
     pub random: Vec<Value>,
     /// The exact step probability FR-187 gives the transition.
     pub probability: Rational,
-    /// The step's rewards, in ascending name order; every reward 0 on the
-    /// stutter step.
+    /// The step's rewards: one per reward its operation declares, in
+    /// ascending name order; none on the stutter step (FSpec FR-410).
     pub rewards: Vec<(Identifier, Value)>,
 }
 
@@ -312,12 +312,20 @@ pub struct StepAt {
 }
 
 /// One position of a sampled behaviour: its state and that state's
-/// Its state and canonical state key.
+/// canonical state key. Two positions are equal when their keys are.
 #[derive(Clone, Debug)]
 pub struct SampledPosition {
     state: ModelSimState,
     key: StateKey,
 }
+
+impl PartialEq for SampledPosition {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for SampledPosition {}
 
 impl SampledPosition {
     /// The position's state.
@@ -466,7 +474,7 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
                     draws: Vec::new(),
                     random: Vec::new(),
                     probability: Rational::from_integer(Integer::one()),
-                    rewards: self.system.zero_rewards(),
+                    rewards: Vec::new(),
                 },
             ));
         }
@@ -630,7 +638,7 @@ fn take_step(
         transition: TransitionId::Operation(transition.clone()),
         random: draw.random.clone(),
         probability,
-        rewards: draw.rewards.clone(),
+        rewards: system.declared_rewards_of(operation, &draw.rewards),
     })
 }
 
