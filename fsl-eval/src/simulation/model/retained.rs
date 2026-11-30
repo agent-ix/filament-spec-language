@@ -204,6 +204,7 @@ mod tests {
         );
     }
 
+    #[trace("FR-277-AC-1")]
     #[test]
     fn lazy_numeric_images_in_shared_payloads_and_types_fit_the_bound() {
         use filament_exact::{IntegerInterval, RationalDomain};

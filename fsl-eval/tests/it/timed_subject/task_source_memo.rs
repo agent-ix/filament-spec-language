@@ -384,6 +384,7 @@ fn ordered_admission_alone_bypasses_a_warm_task_source_memo() {
     assert_eq!(timed.task_source_memo_entries(), 1);
 }
 
+#[trace("FR-277-AC-1")]
 #[test]
 fn optional_source_key_refusal_preserves_fresh_expansion() {
     let world = task_world("");
@@ -418,6 +419,7 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
     assert!(system.optional_result_retention_units() <= limits.result_units);
 }
 
+#[trace("FR-277-AC-1")]
 #[test]
 fn concurrent_anchor_insertion_keeps_the_shared_retention_ledger_bounded() {
     let world = task_world("");

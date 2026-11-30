@@ -2592,6 +2592,7 @@ impl<'a> ModelSystem<'a> {
 
     /// Publish an optional source key only after the owning retention ledger
     /// admits its new shared storage. Encoding/refusal never escapes the memo.
+    #[implements("FR-277-AC-1")]
     fn optional_source_key<'s>(
         &self,
         state: &'s ModelSimState,
