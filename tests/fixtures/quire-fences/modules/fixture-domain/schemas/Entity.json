@@ -12,30 +12,6 @@
 			"contains": {
 				"$ref": "https://schemas.agent-ix.org/fixture/domain/0.1.0/IdentityField.json"
 			}
-		},
-		"relations": {
-			"type": "array",
-			"items": {
-				"$ref": "https://schemas.agent-ix.org/semantic-core/0.4.4/RelationDecl.json"
-			}
-		},
-		"clauses": {
-			"type": "array",
-			"items": {
-				"$ref": "https://schemas.agent-ix.org/semantic-core/0.4.4/ClauseRef.json"
-			}
-		},
-		"operations": {
-			"type": "array",
-			"items": {
-				"$ref": "https://schemas.agent-ix.org/semantic-core/0.4.4/OperationDecl.json"
-			}
-		},
-		"operationExpressions": {
-			"type": "array",
-			"items": {
-				"$ref": "https://schemas.agent-ix.org/fixture/domain/0.1.0/OperationExpression.json"
-			}
 		}
 	},
 	"required": ["fields"],
