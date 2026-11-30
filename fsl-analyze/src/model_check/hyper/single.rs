@@ -1421,7 +1421,6 @@ fn decide_closed(
         closed_executions, horizon, judge_closed_tuple, ClosedInputs, ClosedStop, ClosedVerdict,
     };
     let evaluator_clause = request.evaluator_clause;
-    let source_clause = request.clause;
     let depth = horizon(evaluator_clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
     let limits = request.limits;
     let mut stats = RunStats::default();
@@ -1541,7 +1540,7 @@ fn decide_closed(
     let mut outcomes = Vec::with_capacity(bindings.len());
     for binding in bindings {
         let inputs = ClosedInputs {
-            clause: source_clause,
+            clause: evaluator_clause,
             instance: binding,
             letters: request.letters,
             matcher: &matcher,
@@ -1573,7 +1572,7 @@ fn decide_closed(
                             .map_err(|_| fault("a-position-fits-usize"))?;
                         let state_key = fsl_eval::hyper::closed_state_key(
                             system,
-                            source_clause,
+                            evaluator_clause,
                             execution,
                             found.position,
                         )
