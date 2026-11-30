@@ -17,6 +17,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-351
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-331
+    type: depends_on
   - target: ix://agent-ix/filament-specification/FR-352
     type: implements
   - target: ix://agent-ix/filament-spec-language/FR-109
@@ -351,6 +353,39 @@ A locus is report content. It enters no checked-package identity (FSpec
 FR-322) and no `package_id`: two runs of the same package whose refusals
 differ only in locus write the same `package_id`.
 
+### Run identity wire
+
+A clause-run document binds its outcome to the compiled package and to the
+claim the run drove, in two top-level members:
+
+- `package_id` is the compiled package's identity as the structural
+  `{"name", "lock"}` object: the checked package's `name` and complete lock,
+  in the checked-package/v2 reader's own `ContractSourceV1` type. It is not a
+  digest. A producer SHALL write it on every report of a run that compiled
+  its unit, and SHALL omit it when compile did not complete.
+- `claim` is the FSpec FR-331 `{node, occurrence}` locus of the state clause
+  or temporal clause the run's selection names: `node` is the clause's node
+  identity, in the spelling a request item's `claim` takes, and `occurrence`
+  is `{"role": "claim", "ordinal": n}`. A producer SHALL write it when the
+  run compiled its unit and a `Clause`, `ClauseWithPath`, `Temporal`,
+  `SampledTemporal` or trace-subject selection names a clause the package
+  declares. It SHALL omit it for a `Function`, `CanonicalFunction` or `Frame`
+  selection and for a name the package does not declare.
+
+A run over a checked package the caller already holds compiles no unit and
+writes neither member. A value-invariant item document of a request that
+compiled writes `package_id` and no `claim`; an item document of a population
+the request does not hold writes neither.
+
+The strict reader SHALL restore both members as typed values. It SHALL refuse,
+naming `package_id` or `claim`: `null`; a missing or unknown member at any
+depth; a malformed node identity; an `occurrence.role` other than `claim`; a
+`claim` in a document with no `package_id`; and either member beside a
+`compile` disposition stage. A document with neither member reads back with
+both absent: a consumer that binds a result to a claim SHALL require both.
+
+Neither member authenticates the run (see "CG source-identity boundary").
+
 ### Temporal disposition wire
 
 A stage `evaluate` disposition of a `Temporal` selection (FR-330) whose
@@ -617,7 +652,8 @@ same imported identity information in their respective existing carriers.
 | Class | Member | Owner FR | Encoding | Decoding |
 | --- | --- | --- | --- | --- |
 | Clause run | `format` | FSpec FR-352 | Exact `native-run-result/2` | Check before variant selection |
-| Clause run | `package_id` | FR-109 | Compiled package's hex identity when compile completed | Restore identity or absence |
+| Clause run | `package_id` | FR-109, FR-267 | `{name, lock}` of the compiled package when compile completed | Restore typed identity or absence |
+| Clause run | `claim` | FSpec FR-331, FR-267 | `{node, occurrence}` of the driven state or temporal clause | Restore occurrence key or absence |
 | Clause run | `disposition` | FR-109 | Closed report disposition below | Restore typed disposition |
 | Clause run | `usage` | FR-109, FSpec FR-352 | Closed accounting object below | Restore all counters |
 | Clause run | `basis` | FSpec FR-352, FR-266 | FR-243 label on every report | Validate label and verdict relation |
@@ -809,6 +845,10 @@ disposition kinds the document carries are the ones FSpec FR-352 registers.
 | FR-267-AC-34 | In each document kind, TC-3081's missing imported identity, identity on a byte-bearing span, one-sided byte, null identity, null byte and added native source-pair mutations each refuse at the locus or its defective member. A byte-zero endpoint does not repair an imported location with unavailable bytes. Complete authored range endpoints read back exactly even when unequal. | Test |
 | FR-267-AC-35 | The command writer's stage-`call` errors read back with the same `stage`, `code`, `cause` and closed `details`: an FR-650 argument defect retains its catalog cause and `position`/`path` (plus the unit-bound triple when present); FR-283's `SourceNotSupplied` retains `invalid_runtime_input`/`missing-member` and `{"field":"sources"}`; FR-960's unknown requirement claim retains `missing_declaration` and `{"claim":{"node":N,"occurrence":O}}`; FR-100's unqualified supplied helper retains `unsupported_construct` and either its parameter `position` or `{}`; and FR-049's object-environment refusal retains its typed code/cause and `object`/`field`. A replay recompile that refuses `unknown_edition` writes no cause, stage `profile` and FR-027's profile diagnostic (`phase`, `code`, `path`), and reads back. The reader refuses each form when its cause, closed members or required value types are changed. | Test |
 | FR-267-AC-36 | These command-error documents read back through the strict `/2` reader as a command error and carry an object `details`, never `null`: the `tl-lower` refusals `unknown_profile`/`unsupported-selection` and `missing_declaration`/`missing-name` (FR-931-AC-3) and the `refinement-transfer` refusal `missing_declaration`/`missing-name` at stage `select` (FR-1031-AC-2), each of which the route's own reader also reads as a command error; and the documents of the causes `ClocksGivenTwice`, `OutputGivenTwice`, `ExtractionRequiresRun`, `ExtractionPackageConflict`, `EmptyCompileProgram`, `AnalyzeFault`, `MonitorFault`, `MonitorCancelled`, `ItemsFault`, `TlFault`, `ExtensionCatalog`, `UnknownExtensionCapability`, `OutputExists`, `IntegerDivisionLaw`, `TlCorrespondence` and `TlClause`. | Test (TC-2602, TC-2921) |
+| FR-267-AC-37 | A source run of a `Clause` selection and of a `Temporal` selection each write `package_id` equal to the `name` and lock of the strictly read emitted package, and `claim` naming the selected clause's node, which that package declares, with role `claim` and the clause's ordinal; the strict reader restores both equal. | Test |
+| FR-267-AC-38 | A `Function` selection and a `Clause` selection naming an undeclared clause write `package_id` and no `claim`; a unit that refuses at compile writes neither. | Test |
+| FR-267-AC-39 | The strict reader refuses, naming the member: `package_id` or `claim` of `null`; a `package_id` lacking `lock` or carrying an unknown member; a `claim` lacking `occurrence`, carrying an unknown member, with a malformed node identity or with an occurrence role other than `claim`; a `claim` without `package_id`; and either member beside a `compile` stage. | Test |
+| FR-267-AC-40 | A value-invariant item document of a compiled request writes `package_id` and no `claim`, and reads back; the population-not-held item document writes neither. | Test |
 
 ## Dependencies
 
