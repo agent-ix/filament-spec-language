@@ -1105,7 +1105,7 @@ impl<'a> Run<'_, 'a> {
     /// the search, and when none is refuted the item takes the first such
     /// outcome. `holds` builds the outcome of a run whose instances all
     /// held.
-    #[implements("FR-176-AC-8", "FR-177-AC-11", "FR-177-AC-12", "FR-125-AC-14")]
+    #[implements("FR-176-AC-8", "FR-177-AC-11", "FR-177-AC-12")]
     fn each_instance<'x>(
         &'x self,
         instances: &'x [Vec<ParameterBinding>],

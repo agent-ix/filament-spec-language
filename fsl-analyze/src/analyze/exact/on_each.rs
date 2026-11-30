@@ -16,6 +16,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::num::NonZeroUsize;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, RationalArithmetic, WorkScope};
@@ -28,10 +29,10 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue, ModelCheckLimit,
-    ProbabilisticCounterexample, ProbabilityDocumentError, ProbabilityDocumentIoLimits,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityProductKey,
-    ProbabilityWitnessPath, ProbabilityWitnessStep, ProductAction,
+    Combined, ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue, InstanceFold,
+    InstanceVerdict, ModelCheckLimit, ProbabilisticCounterexample, ProbabilityDocumentError,
+    ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
+    ProbabilityProductKey, ProbabilityWitnessPath, ProbabilityWitnessStep, ProductAction, Step,
 };
 use fsl_semantics::check::{
     ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm,
@@ -271,6 +272,9 @@ fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocume
         fsl_eval::simulation::NotSimulated::Extent(
             fsl_semantics::family::ClassifyFailure::Limit(_),
         ) => ExactProbabilityGraphError::ExtentLimit,
+        fsl_eval::simulation::NotSimulated::ConflictingIdentity(_) => {
+            ExactProbabilityGraphError::ConflictingIdentity
+        }
         _ => ExactProbabilityGraphError::ExpansionRefused,
     })
 }
@@ -722,7 +726,7 @@ pub fn on_each_has_instance(
 /// # Errors
 /// An unsupported claim form or subject, a refused expansion or predicate,
 /// the configured limits or the cancellation cause.
-#[implements("FR-203-AC-29")]
+#[implements("FR-203-AC-29", "FR-875-AC-3")]
 #[allow(clippy::too_many_arguments)]
 pub fn on_each_outcome(
     system: &ModelSystem<'_>,
@@ -752,19 +756,38 @@ pub fn on_each_outcome(
     };
     let (numerator, denominator, heights) = solve(&found, &mut arith)?;
     let ranking: Vec<(Key, u64)> = heights.into_iter().collect();
+    // FR-621: the shared fold over the roots in key order, so the first
+    // failing instance is the item's.
+    let count = NonZeroUsize::new(found.len()).ok_or(ProbabilityDocumentError::Malformed)?;
+    let mut fold = InstanceFold::new(count);
     let mut activating = false;
     for root in &found {
         let value = conditioned(&root.walk.root, &numerator, &denominator, &mut arith)?;
         activating |= value.is_some();
-        if value
+        let fails = value
             .as_ref()
-            .is_some_and(|value| !meets(subject.bound, value))
-        {
+            .is_some_and(|value| !meets(subject.bound, value));
+        let verdict = if fails {
+            InstanceVerdict::Refuted(Some(root))
+        } else {
+            InstanceVerdict::Proved(None)
+        };
+        if fold.push(verdict) == Step::Stop {
+            break;
+        }
+    }
+    match fold.finish() {
+        Ok(Combined::Proved { .. }) => {}
+        Ok(Combined::Refuted {
+            outcome: Some(root),
+            ..
+        }) => {
             let evidence = evidence(system, root, subject.bound, item, max_paths, &mut arith)?;
             return Ok(OnEach::Fails {
                 evidence: Box::new(evidence),
             });
         }
+        _ => return Err(ProbabilityDocumentError::Malformed),
     }
     let parts = activating.then(|| (values(&numerator), values(&denominator)));
     let document = encode(
