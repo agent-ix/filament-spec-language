@@ -893,6 +893,7 @@ enum ModelVisitPhase {
 /// nothing here, since the caller bounds `expand` by it, and `max_edges` still
 /// bounds the successors kept.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-201-AC-67")]
 fn enumerate_model_graph_visiting<P: StatePredicate>(
     system: &ModelSystem<'_>,
     target: Option<&P>,
