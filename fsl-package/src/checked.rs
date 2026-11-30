@@ -894,11 +894,8 @@ impl EmittedPackage {
         lock: &filament_contract_model::CheckedPackageLockV2,
         encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
-        let mut bytes = encode(name)?;
-        // The encoder grows its buffer; the package keeps only the bytes.
-        bytes.shrink_to_fit();
         Ok(Self {
-            bytes: Arc::new(bytes),
+            bytes: Arc::new(encode(name)?),
             identity: filament_contract_model::ContractSourceV1 {
                 name: name.into(),
                 lock: lock.clone(),
