@@ -55,8 +55,8 @@ use fsl_replay::{
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{
-    Bound, Capability, CheckedInterval, DeclarationFamily, Event, FormulaNode, ProbForm,
-    ProbScheduler, ReachTarget, UnaryTemporal,
+    Bound, Capability, CheckedInterval, CheckedProbabilisticClaim, DeclarationFamily, Event,
+    FormulaNode, ProbForm, ProbScheduler, ReachTarget, UnaryTemporal,
 };
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -1272,7 +1272,10 @@ pub(super) fn on_each_window_document(
     cancel: &Cancel,
     start: fsl_eval::simulation::model::TimedState,
     binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
-) -> Result<Vec<u8>, ProbabilityDocumentError> {
+) -> Result<(Vec<u8>, ProbabilityProductKey), ProbabilityDocumentError> {
+    let unit = timed.source().unit_node.clone();
+    let scale = crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let built = crate::exact_probabilistic::build_digital_from_timed_roots(
         system,
         timed,
@@ -1290,6 +1293,10 @@ pub(super) fn on_each_window_document(
     let [(_, _, initial)] = product.initial.as_slice() else {
         return Err(ProbabilityDocumentError::Malformed);
     };
+    let window_initial = product.states[initial.index()]
+        .certificate_state
+        .clone()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
     let bound = match &claim.form {
         ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
         _ => return Err(ProbabilityDocumentError::Unsupported),
@@ -1317,10 +1324,10 @@ pub(super) fn on_each_window_document(
             terminal[state.index()] = Some(value);
         }
         crate::exact_probabilistic::decide_terminal_values(
-            &product, &terminal, bound, limits, cancel,
+            &product, &terminal, &bound, limits, cancel,
         )
     } else {
-        crate::exact_probabilistic::decide_bounded_event(&product, bound, limits, cancel)
+        crate::exact_probabilistic::decide_bounded_event(&product, &bound, limits, cancel)
     }
     .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let values = match solved {
@@ -1361,11 +1368,8 @@ pub(super) fn on_each_window_document(
         },
         timed: Some(TimedProbabilityObjective {
             route: TimedProbabilityRoute::Digital,
-            unit: timed.source().unit_node.clone(),
-            scale: crate::exact_probabilistic::timed_certificate_scale(
-                system, &timed, claim, false,
-            )
-            .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+            unit,
+            scale,
             form: TimedProbabilityForm::TimeWindowMeasure,
             chain: None,
         }),
@@ -1383,10 +1387,10 @@ pub(super) fn on_each_window_document(
         ranking: Vec::new(),
         policy: None,
     };
-    if !product.states[initial.index()].certificate_state.is_some() {
-        return Err(ProbabilityDocumentError::Malformed);
-    }
-    write_probability_certificate(&objective, document_limits, cancel)
+    Ok((
+        write_probability_certificate(&objective, document_limits, cancel)?,
+        window_initial,
+    ))
 }
 
 /// Whether `product` has a cycle of positive-probability edges.

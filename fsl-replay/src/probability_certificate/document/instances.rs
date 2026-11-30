@@ -33,8 +33,10 @@ pub(super) const WINDOW_PROFILE: &str = "filament.probability-objective/on-each-
 /// One first activation's inner FR-921 timed-window certificate.
 #[derive(Clone, Debug)]
 pub struct OnEachWindowActivation {
-    /// The complete digital product key at first activation.
+    /// The complete prefix-product key at first activation.
     pub key: ProbabilityProductKey,
+    /// The initial state key of this activation's inner timed-window product.
+    pub window_initial: ProbabilityProductKey,
     /// Exact prefix values for reaching this activation root.
     pub mass_values: Vec<ExactProbabilityValue>,
     /// The independently checked FR-921 timed-window document.
@@ -88,6 +90,7 @@ struct WireWindowRoot {
 #[serde(deny_unknown_fields)]
 struct WireWindowActivation {
     key: String,
+    window_initial: String,
     values: Vec<WireValue>,
     document: String,
 }
@@ -122,6 +125,8 @@ pub fn write_on_each_window_document(
                         .collect::<Vec<_>>();
                     Ok(WireWindowActivation {
                         key: URL_SAFE_NO_PAD.encode(activation.key.as_bytes()),
+                        window_initial: URL_SAFE_NO_PAD
+                            .encode(activation.window_initial.as_bytes()),
                         values,
                         document: URL_SAFE_NO_PAD.encode(&activation.document),
                     })
@@ -159,9 +164,15 @@ pub fn write_on_each_window_document(
     }
     let wire = WireOnEachWindow {
         identity: WireIdentity {
-            node_id: fsl_foundation::node_wire::node_key_to_json(document.identity.node())
-                .map_err(|_| ProbabilityDocumentError::Unsupported)?,
-            model: document.identity.model().map(ToString::to_string),
+            node_id: serde_json::value::to_raw_value(
+                &fsl_foundation::node_wire::node_key_to_json(document.identity.node())
+                    .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+            )
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+            model: document
+                .identity
+                .model()
+                .map(|model| model.as_str().to_owned()),
             ordinal: document.identity.ordinal(),
         },
         objective: WireProfile {
@@ -833,6 +844,16 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+    let claim = bind_claim(claims, item, cancel)?;
+    if matches!(claim.activation, ClaimActivation::Each { .. })
+        && super::timed::is_window_claim(&claim)
+        && evidence.instance.is_some()
+        && evidence.subsystem.is_some()
+    {
+        return replay_on_each_window_subsystem(
+            system, claims, &claim, item, evidence, limits, cancel, work,
+        );
+    }
     let subject = subject(system, claims, item, cancel)?;
     if &evidence.item != item || evidence.subsystem.is_some() {
         return Ok(ProbabilityWitnessReplay::Parity);
@@ -954,6 +975,140 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     )))
 }
 
+pub(super) fn admit_on_each_window_subsystem(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<(), ProbabilityDocumentError> {
+    let mut meter = limits.accounting_meter(cancel);
+    decode_timed_windows(bytes, limits, cancel, &mut meter).map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-39")]
+fn replay_on_each_window_subsystem(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    claim: &CheckedProbabilisticClaim,
+    item: &ObligationIdentity,
+    evidence: &ProbabilisticCounterexample,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+    use crate::probability_certificate::ProbabilityWitnessReplay as Replay;
+
+    if &evidence.item != item || !evidence.paths.is_empty() || !evidence.scheduler.is_empty() {
+        return Ok(Replay::Parity);
+    }
+    let Some(named_instance) = &evidence.instance else {
+        return Ok(Replay::Parity);
+    };
+    let Some(subsystem) = &evidence.subsystem else {
+        return Ok(Replay::Parity);
+    };
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let (identity, roots) = decode_timed_windows(subsystem.as_bytes(), limits, cancel, &mut meter)?;
+    if &identity != item {
+        return Ok(Replay::Parity);
+    }
+    let instance_text = fsl_eval::simulation::model::reference_canonical_text(named_instance)
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let over_text = evidence
+        .binding
+        .as_ref()
+        .map(fsl_eval::simulation::model::reference_canonical_text)
+        .transpose()
+        .map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let Some(root) = roots.iter().find(|root| {
+        root.initial == evidence.initial_key
+            && root.instance == instance_text
+            && root.over == over_text
+    }) else {
+        return Ok(Replay::Parity);
+    };
+    if roots
+        .iter()
+        .filter(|candidate| {
+            candidate.initial == evidence.initial_key
+                && candidate.instance == instance_text
+                && candidate.over == over_text
+        })
+        .count()
+        != 1
+    {
+        return Ok(Replay::Parity);
+    }
+    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let initials = timed.initial();
+    let Some(initial) = initials.get(root.initial_index as usize) else {
+        return Ok(Replay::Parity);
+    };
+    let named_initial = system
+        .state_key(
+            &evidence.initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .map(|(model, _)| model);
+    let expected_initial = system
+        .state_key(
+            initial.discrete(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .map(|(model, _)| model);
+    if !matches!((named_initial, expected_initial), (Ok(named), Ok(expected)) if named == expected)
+    {
+        return Ok(Replay::Parity);
+    }
+    let checked = check_timed_windows_mode(
+        system,
+        claims,
+        item,
+        subsystem.as_bytes(),
+        limits,
+        cancel,
+        work,
+        false,
+    )?;
+    let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
+        return Ok(Replay::Parity);
+    };
+    let (Some(values), Some(bindings), Some(instances)) = (
+        accepted.initial_values(),
+        accepted.initial_bindings(),
+        accepted.initial_instances(),
+    ) else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let row = values.iter().zip(bindings).zip(instances).find_map(
+        |(((initial_index, value), binding), instance)| {
+            (*initial_index == root.initial_index
+                && *binding == evidence.binding
+                && *instance == Some(named_instance.clone()))
+            .then_some(value.as_ref())
+            .flatten()
+        },
+    );
+    let Some(value) = row else {
+        return Ok(Replay::Parity);
+    };
+    let bound = match &claim.form {
+        ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } => bound,
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let violates = match bound {
+        Bound::AtLeast(threshold) => value < &threshold,
+        Bound::AtMost(threshold) => value > &threshold,
+    };
+    if !violates {
+        return Ok(Replay::Parity);
+    }
+    Ok(Replay::Reproduced(Box::new(
+        ReproducedProbabilityWitness::reproduced(evidence.clone(), rational(1)),
+    )))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireProfile {
@@ -1026,7 +1181,7 @@ struct DecodedWindowRoot {
     initial: Key,
     over: Option<String>,
     instance: String,
-    activations: BTreeMap<Key, (Vec<ExactProbabilityValue>, Vec<u8>)>,
+    activations: BTreeMap<Key, (Vec<ExactProbabilityValue>, ProbabilityProductKey, Vec<u8>)>,
 }
 
 pub(super) fn timed_window_identity(
@@ -1073,6 +1228,7 @@ fn decode_timed_windows(
         for activation in root.activations {
             poll(cancel)?;
             let key = decode_key_with(&activation.key, limits, true)?;
+            let window_initial = decode_key_with(&activation.window_initial, limits, true)?;
             if previous.as_ref().is_some_and(|known| known >= &key) {
                 return Err(ProbabilityDocumentError::MalformedMember("activations"));
             }
@@ -1097,7 +1253,7 @@ fn decode_timed_windows(
                     u64::try_from(document.len()).unwrap_or(u64::MAX),
                 ));
             }
-            activations.insert(key, (mass_values, document));
+            activations.insert(key, (mass_values, window_initial, document));
         }
         roots.push(DecodedWindowRoot {
             initial_index: root.initial_index,
@@ -1478,7 +1634,6 @@ pub(super) fn check(
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let mut storage = 0_u64;
     let document = decode(bytes, limits, cancel, &mut meter)?;
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -1705,6 +1860,21 @@ pub(super) fn check_timed_windows(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_timed_windows_mode(system, claims, item, bytes, limits, cancel, work, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-39")]
+fn check_timed_windows_mode(
+    system: &ModelSystem<'_>,
+    claims: &[CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+    enforce_bound: bool,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0_u64;
     let (identity, roots) = decode_timed_windows(bytes, limits, cancel, &mut meter)?;
@@ -1788,13 +1958,13 @@ pub(super) fn check_timed_windows(
                 let mass_rows = root
                     .activations
                     .iter()
-                    .map(|(key, (values, _))| (key.clone(), values.clone()))
+                    .map(|(key, (values, _, _))| (key.clone(), values.clone()))
                     .collect();
                 let prefix = super::timed::check_activation_prefix(
                     system,
                     &timed,
                     &claim,
-                    initial,
+                    initial.clone(),
                     reference,
                     references,
                     scale,
@@ -1821,13 +1991,16 @@ pub(super) fn check_timed_windows(
                 let mut numerator = rational(0);
                 let mut denominator = rational(0);
                 for (key, (mass, start)) in activation_roots {
-                    let (_, inner) = root
+                    let (_, window_initial, inner) = root
                         .activations
                         .get(&key)
                         .ok_or(ProbabilityDocumentError::Malformed)?;
-                    let checked = super::timed::check_window_from_activation(
+                    let (checked, checked_initial) = super::timed::check_window_from_activation(
                         system, claims, item, inner, start, reference, limits, cancel, work,
                     )?;
+                    if &checked_initial != window_initial {
+                        return Err(ProbabilityDocumentError::Malformed);
+                    }
                     let value = match checked {
                         ExactProbabilityCertificateCheck::Accepted(accepted) => {
                             accepted.value().clone()
@@ -1864,7 +2037,7 @@ pub(super) fn check_timed_windows(
                     )
                 };
                 if let Some(value) = &value {
-                    if !meets(bound, value) {
+                    if enforce_bound && !meets(bound, value) {
                         return Ok(reject(
                             ProbabilityCertificateRule::ThresholdMissed,
                             ProbabilityCertificateLocus::ProductState(root.initial.clone()),

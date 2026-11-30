@@ -974,6 +974,31 @@ pub(super) fn check_with_starts(
     starts: Option<&[fsl_eval::simulation::model::TimedState]>,
     binding: Option<&filament_exact::ObjectReference>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_with_starts_and_initial(
+        system, claim, document, timed, route, scale, bound, limits, cancel, meter, storage,
+        starts, binding,
+    )
+    .map(|(checked, _)| checked)
+}
+
+/// Check the timed-window document and return the independently rebuilt
+/// product's initial key for an activation-envelope identity check.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_with_starts_and_initial(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    document: ProbabilityCertificateDocument,
+    timed: &TimedSystem<'_, '_>,
+    route: TimedProbabilityRoute,
+    scale: u64,
+    bound: Option<&Bound>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    starts: Option<&[fsl_eval::simulation::model::TimedState]>,
+    binding: Option<&filament_exact::ObjectReference>,
+) -> Result<(ExactProbabilityCertificateCheck, ProbabilityProductKey), ProbabilityDocumentError> {
     let Some(measure) = window_claim(system, claim, scale, limits, cancel, storage)? else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     };
@@ -992,6 +1017,7 @@ pub(super) fn check_with_starts(
         system, claim, &measure, timed, scale, limits, cancel, meter, storage, starts, binding,
     );
     let (graph, terminals) = rebuilt?;
+    let initial = graph.initial.clone();
     let residual = graph.states.values().any(|state| state.choices.len() > 1);
     let optimization = super::workload_objective_for(&measure.bound, residual);
     if document.optimization != optimization {
@@ -1056,7 +1082,9 @@ pub(super) fn check_with_starts(
             cancel,
         )
     };
-    checked.map_err(unsupported_graph)
+    checked
+        .map_err(unsupported_graph)
+        .map(|checked| (checked, initial))
 }
 
 /// FR-923's path-set replay of a refuted time-window event (`probability op

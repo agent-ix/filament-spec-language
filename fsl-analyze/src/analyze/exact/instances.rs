@@ -13,7 +13,7 @@ use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue,
     OnEachWindowActivation, OnEachWindowDocument, OnEachWindowRoot, ProbabilisticCounterexample,
-    ProbabilityDocumentLimits,
+    ProbabilityDocumentLimits, ProbabilitySubsystemCertificate, ProbabilityWitnessReplay,
 };
 
 use super::on_each::{on_each_outcome, OnEach};
@@ -64,7 +64,7 @@ pub(super) fn run(
     };
     let claims = source_probabilistic.claims();
     if crate::exact_probabilistic::is_window_claim(claim) {
-        let document = match on_each_window_document(
+        let generated = match on_each_window_document(
             &system,
             claim,
             &item,
@@ -83,7 +83,7 @@ pub(super) fn run(
         let checked = checker.check_document_as_with_work_scope(
             claims,
             &item,
-            &document,
+            &generated.bytes,
             fsl_replay::CertificateRole::Claim,
             document_limits,
             cancel,
@@ -95,6 +95,64 @@ pub(super) fn run(
             }
             _ => ExactProbabilityCertificate { values: Vec::new() },
         };
+        if let Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(rejection)) = &checked {
+            if rejection.rule == fsl_replay::ProbabilityCertificateRule::ThresholdMissed {
+                let rejected_initial = match &rejection.at {
+                    fsl_replay::ProbabilityCertificateLocus::ProductState(key) => Some(key),
+                    _ => None,
+                };
+                let subsystem = match ProbabilitySubsystemCertificate::from_bytes(
+                    &generated.bytes,
+                    document_limits,
+                    cancel,
+                ) {
+                    Ok(subsystem) => subsystem,
+                    Err(error) => return failure(error, &limits, subject),
+                };
+                for root in generated
+                    .roots
+                    .iter()
+                    .filter(|root| rejected_initial.is_some_and(|key| key == &root.initial_key))
+                {
+                    let witness = ProbabilisticCounterexample {
+                        item: item.clone(),
+                        binding: root.over.clone(),
+                        instance: Some(root.instance.clone()),
+                        initial: root.initial.clone(),
+                        initial_key: root.initial_key.clone(),
+                        scheduler: Vec::new(),
+                        paths: Vec::new(),
+                        subsystem: Some(Box::new(subsystem.clone())),
+                    };
+                    match checker.replay_on_each_witness_with_work_scope(
+                        claims,
+                        &item,
+                        &witness,
+                        document_limits,
+                        limits.max_witness_paths,
+                        cancel,
+                        Some(&work),
+                    ) {
+                        Ok(replayed @ ProbabilityWitnessReplay::Reproduced(_)) => {
+                            return finish_replay(
+                                Ok(replayed),
+                                claim,
+                                &system,
+                                &witness,
+                                &[],
+                                &limits,
+                                subject,
+                            );
+                        }
+                        Ok(ProbabilityWitnessReplay::Parity) => {}
+                        Err(fsl_replay::ProbabilityDocumentError::Unsupported) => {
+                            return super::not_yet();
+                        }
+                        Err(error) => return failure(error, &limits, subject),
+                    }
+                }
+            }
+        }
         return checked_report(checked, certificate, None, None, subject);
     }
     let outcome = match on_each_outcome(
@@ -166,6 +224,18 @@ enum WindowDocumentFailure {
     Document(fsl_replay::ProbabilityDocumentError),
 }
 
+struct WindowWitnessRoot {
+    initial: fsl_eval::simulation::model::ModelSimState,
+    initial_key: fsl_replay::ProbabilityProductKey,
+    over: Option<filament_exact::ObjectReference>,
+    instance: filament_exact::ObjectReference,
+}
+
+struct WindowDocument {
+    bytes: Vec<u8>,
+    roots: Vec<WindowWitnessRoot>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn on_each_window_document(
     system: &ModelSystem<'_>,
@@ -174,7 +244,7 @@ fn on_each_window_document(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-) -> Result<Vec<u8>, WindowDocumentFailure> {
+) -> Result<WindowDocument, WindowDocumentFailure> {
     let fsl_semantics::check::ClaimActivation::Each { value_type, .. } = &claim.activation else {
         return Err(WindowDocumentFailure::Document(
             fsl_replay::ProbabilityDocumentError::Unsupported,
@@ -212,6 +282,7 @@ fn on_each_window_document(
             WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Unsupported)
         })?;
     let mut roots = Vec::new();
+    let mut witness_roots = Vec::new();
     for (initial_index, initial) in timed.initial().into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {
             WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Malformed)
@@ -242,7 +313,7 @@ fn on_each_window_document(
             .map_err(WindowDocumentFailure::Product)?;
             let crate::exact_probabilistic::ProbBuild::ActivationFrontier {
                 product,
-                activations,
+                roots: activations,
             } = built
             else {
                 return Err(WindowDocumentFailure::Document(
@@ -260,6 +331,12 @@ fn on_each_window_document(
                 .ok_or_else(|| {
                     WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Malformed)
                 })?;
+            witness_roots.push(WindowWitnessRoot {
+                initial: initial.discrete().clone(),
+                initial_key: initial_key.clone(),
+                over: None,
+                instance: reference.clone(),
+            });
             let mut window_activations = Vec::with_capacity(activations.len());
             for activation in activations {
                 let mut target = vec![false; product.states.len()];
@@ -303,7 +380,7 @@ fn on_each_window_document(
                                 fsl_replay::ProbabilityDocumentError::Unsupported,
                             )
                         })?;
-                let document = super::on_each_window_document(
+                let (document, window_initial) = super::on_each_window_document(
                     system,
                     timed,
                     claim,
@@ -317,6 +394,7 @@ fn on_each_window_document(
                 .map_err(WindowDocumentFailure::Document)?;
                 window_activations.push(OnEachWindowActivation {
                     key: activation.key,
+                    window_initial,
                     mass_values,
                     document,
                 });
@@ -330,7 +408,7 @@ fn on_each_window_document(
             });
         }
     }
-    fsl_replay::write_on_each_window_document(
+    let bytes = fsl_replay::write_on_each_window_document(
         &OnEachWindowDocument {
             identity: item.clone(),
             roots,
@@ -338,7 +416,11 @@ fn on_each_window_document(
         document_limits,
         cancel,
     )
-    .map_err(WindowDocumentFailure::Document)
+    .map_err(WindowDocumentFailure::Document)?;
+    Ok(WindowDocument {
+        bytes,
+        roots: witness_roots,
+    })
 }
 
 /// An `on each` claim requested with statistical evidence: `no-instance`

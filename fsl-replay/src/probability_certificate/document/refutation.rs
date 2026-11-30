@@ -911,6 +911,9 @@ pub(in crate::probability_certificate) fn admit_subsystem(
         ProfileDispatch::Timed => {
             return super::read_probability_certificate(bytes, limits, cancel).map(|_| ());
         }
+        ProfileDispatch::OnEachWindow => {
+            return super::instances::admit_on_each_window_subsystem(bytes, limits, cancel);
+        }
         _ => {}
     }
     if super::measure::bounds::is_bound(bytes)? && owns(bytes)? {

@@ -321,7 +321,7 @@ pub(super) fn check_window_from_activation(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
-) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+) -> Result<(ExactProbabilityCertificateCheck, ProbabilityProductKey), ProbabilityDocumentError> {
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
     let mut fairness_records = Vec::new();
@@ -356,7 +356,7 @@ pub(super) fn check_window_from_activation(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let neutral_bound = Bound::AtLeast(zero());
-    let mut checked = window::check_with_starts(
+    let (mut checked, initial) = window::check_with_starts_and_initial(
         system,
         &claim,
         document,
@@ -374,7 +374,7 @@ pub(super) fn check_window_from_activation(
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
         accepted.document = Some(bytes.into());
     }
-    Ok(checked)
+    Ok((checked, initial))
 }
 
 pub(super) fn window_digital_scale(
@@ -3682,7 +3682,7 @@ pub(super) fn check_activation_prefix(
     key_binding: &filament_exact::ObjectReference,
     references: Vec<filament_exact::ObjectReference>,
     scale: u64,
-    mass_rows: BTreeMap<ProbabilityProductKey, Vec<ExactProbabilityValue>>,
+    mut mass_rows: BTreeMap<ProbabilityProductKey, Vec<ExactProbabilityValue>>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
@@ -3710,14 +3710,16 @@ pub(super) fn check_activation_prefix(
         let rows = mass_rows
             .remove(&key)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let target = targets
-            .iter()
-            .map(|state| state == &key)
-            .collect::<Vec<_>>();
+        let mut target_graph = graph.clone();
+        for (state_key, state) in &mut target_graph.states {
+            if state.terminal == Some(true) {
+                state.terminal = Some(state_key == &key);
+            }
+        }
         let result = crate::probability_certificate::check_reachability_values(
-            &graph,
+            &target_graph,
             &ExactProbabilityCertificate { values: rows },
-            ProbabilityObjective::Workload,
+            ProbabilityObjective::Maximum,
             &Bound::AtLeast(zero()),
             GraphCycles::CollapseNonprogressive,
             ValueRelation::Exact,
@@ -3731,7 +3733,7 @@ pub(super) fn check_activation_prefix(
             }
             _ => return Err(ProbabilityDocumentError::Malformed),
         };
-        if !target.contains(&true) {
+        if !targets.contains(&key) {
             return Err(ProbabilityDocumentError::Malformed);
         }
         checked.insert(key, (mass, timed_state));
@@ -7087,6 +7089,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     let clock_bound = match &watch {
         Watch::Bounded { .. } | Watch::Nested { .. } => watch.horizon(),
         Watch::Steps(_) => watch.horizon(),
+        Watch::Activation { .. } => 0,
         Watch::Deadline(_) | Watch::Elapsed(_) | Watch::Until(_) | Watch::Window(_) => {
             time_bound(claim, grid).map_err(from_document)?
         }

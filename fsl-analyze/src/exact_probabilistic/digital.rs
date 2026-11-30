@@ -1531,6 +1531,19 @@ impl<'c> Builder<'_, '_, 'c> {
             .enumerate()
             .filter(|(_, node)| node.state.window.is_some())
             .map(|(index, node)| {
+                let binding = self.binding_of(index).map_err(|halt| match halt {
+                    Halt::Refusal(refusal) => refusal,
+                    Halt::Undefined(_) => fault("activation-root-binding-exists"),
+                })?;
+                let mut prefix_state = node.state.clone();
+                prefix_state.deadline = None;
+                prefix_state.window = None;
+                let key = self
+                    .certificate_key(&prefix_state, binding, None, None)
+                    .map_err(|halt| match halt {
+                        Halt::Refusal(refusal) => refusal,
+                        Halt::Undefined(_) => fault("activation-root-certificate-key-exists"),
+                    })?;
                 Ok(crate::exact_probabilistic::TimedActivationRoot {
                     initial: node.initial,
                     state: TimedState::new(
@@ -1543,16 +1556,19 @@ impl<'c> Builder<'_, '_, 'c> {
                                 }
                             })?,
                     ),
-                    key: node
-                        .key
-                        .certificate_state
-                        .clone()
-                        .ok_or_else(|| fault("activation-root-has-certificate-key"))?,
+                    key,
                     id: ProbStateId(index),
                 })
             })
             .collect::<Result<Vec<_>, ProductRefusal>>()?;
-        let product = self.finish(initial)?;
+        let mut product = self.finish(initial)?;
+        for root in &roots {
+            product
+                .states
+                .get_mut(root.id.index())
+                .ok_or_else(|| fault("activation-root-state-exists"))?
+                .certificate_state = Some(root.key.clone());
+        }
         Ok(ProbBuild::ActivationFrontier { product, roots })
     }
 
@@ -2328,18 +2344,9 @@ impl<'c> Builder<'_, '_, 'c> {
         match reading {
             PredicateReading::True => Ok(true),
             PredicateReading::False => Ok(false),
-            PredicateReading::Undefined { cause, .. } => Err(Halt::Undefined(Hit {
-                read: UndefinedRead::Predicate(super::PredicateRole::Activation),
-                state_key: self
-                    .system
-                    .state_key(
-                        state,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
-                    .map_err(|_| fault("activation-state-key-encodes"))?
-                    .1,
-                cause,
-            })),
+            PredicateReading::Undefined { .. } => {
+                Err(fault("on-each-activation-predicate-is-defined").into())
+            }
             PredicateReading::Refused(outcome) => {
                 Err(Halt::Refusal(ProductRefusal::PredicateRefused(outcome)))
             }
@@ -2772,7 +2779,12 @@ impl<'c> Builder<'_, '_, 'c> {
         if let Some(taken) = taken.filter(|taken| !taken.chain.is_empty()) {
             let mut taken = taken.clone();
             let mut source = self.nodes[at].key.monitor;
+            let mut source_state = self.nodes[at].state.clone();
             let mut letters = Vec::with_capacity(taken.chain.len());
+            let weights = self.step_weights.take().unwrap_or_default();
+            if matches!(self.form, Form::Window(_)) && weights.len() != taken.chain.len() {
+                return Err(fault("each-window-chain-step-has-its-reward").into());
+            }
             for hop_index in 0..taken.chain.len() {
                 let truths = match self.truths(&taken.chain[hop_index].reached.model, binding)? {
                     Ok(truths) => truths,
@@ -2797,10 +2809,28 @@ impl<'c> Builder<'_, '_, 'c> {
                     }
                 };
                 let mut state = taken.chain[hop_index].reached.clone();
-                source = self.control_after(source, &mut state, std::slice::from_ref(&truths))?;
+                let monitor = if matches!(self.form, Form::Window(_)) {
+                    let landed = [state.model.clone()];
+                    self.window_after(
+                        &source_state,
+                        &mut state,
+                        &landed,
+                        std::slice::from_ref(&truths),
+                        Some(std::slice::from_ref(&weights[hop_index])),
+                        binding,
+                    )?
+                } else {
+                    self.control_after(source, &mut state, std::slice::from_ref(&truths))?
+                };
+                source = monitor;
+                source_state = state.clone();
                 taken.chain[hop_index].target = Some(self.key_of(&state, binding, source, None)?);
                 taken.chain[hop_index].reached = state;
                 letters.push(truths);
+                if self.activation_frontier && source_state.window.is_some() {
+                    taken.chain.truncate(hop_index + 1);
+                    break;
+                }
             }
             reached = taken
                 .chain
