@@ -1412,6 +1412,8 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
         )
         .expect("key")
         .0;
+    #[cfg(feature = "test-support")]
+    let original_encodes = system.canonical_encode_count();
     assert_eq!(format!("{state:?}"), cold_debug);
     assert_eq!(
         system
@@ -1422,6 +1424,12 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
             .expect("cloned key")
             .0,
         original
+    );
+    #[cfg(feature = "test-support")]
+    assert_eq!(
+        system.canonical_encode_count(),
+        original_encodes,
+        "a clone reuses the raw state encoding"
     );
 
     let (population, objects) = state
@@ -1469,6 +1477,244 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
             .0,
         original
     );
+}
+
+#[trace("FR-101-AC-1", "FR-101-AC-2")]
+#[test]
+fn walk_and_transition_memos_reuse_shared_canonical_results() {
+    let world = World::new(&world::link());
+    let system = world.system();
+    let state = initial(&system);
+    let memo = super::super::WalkMemo::new();
+    let first = memo.successors(&system, &state).expect("expands");
+    let repeated = memo.successors(&system, &state.clone()).expect("memo hit");
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &repeated),
+        "cache hits share the expansion rather than clone its states"
+    );
+    let (transition, successor) = first.successors.first().expect("the model has a successor");
+    let key = system
+        .shared_transition_key(transition)
+        .expect("transition key");
+    let repeated_key = system
+        .shared_transition_key(transition)
+        .expect("transition key hit");
+    assert!(std::sync::Arc::ptr_eq(&key, &repeated_key));
+    assert_eq!(
+        &*key,
+        quire_canonical::to_vec(
+            transition,
+            quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+        )
+        .expect("reference encoding")
+    );
+    let anchor = successor
+        .required_anchor()
+        .expect("an actual handler anchor")
+        .clone();
+    assert_ne!(state.anchor(), Some(&anchor));
+    let other = super::super::ModelSimState::anchored(state.state().clone(), anchor);
+    let other_expansion = memo
+        .successors(&system, &other)
+        .expect("another anchor expands");
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &other_expansion),
+        "equal state bytes with another observation anchor are separate cache entries"
+    );
+}
+
+#[trace("FR-101-AC-3", "FR-101-AC-4")]
+#[test]
+fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
+    use crate::simulation::model::{sample_model_walk, WalkMemo};
+    use crate::simulation::{StopReason, BOUND_POSITIONS};
+    let model = world::Model {
+        package: "test/memo-noop",
+        object: "Cell",
+        population: "cells",
+        key: "c0",
+        integers: vec![("Bit", 0, 1)],
+        fields: vec![("value", "ix://test/memo-noop/Bit".to_owned())],
+        operations: Vec::new(),
+        body: String::new(),
+        initial: serde_json::json!({"value": {"integer": "0"}}),
+    };
+    let world = World::new(&model);
+    let mut system = world.system();
+    system.meter.work_units = 0;
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("the pinned sampler");
+    let memo = WalkMemo::new();
+    let draw = |memo| {
+        sample_model_walk(
+            &system,
+            0,
+            BOUND_POSITIONS,
+            &sampler,
+            17,
+            23,
+            8,
+            memo,
+            |_| false,
+        )
+        .expect("the no-operation subject admits a walk")
+    };
+    let ordinary = draw(None);
+    assert!(ordinary.steps.is_empty());
+    assert_eq!(
+        ordinary.provenance.as_ref().expect("provenance").stopped,
+        StopReason::NoSuccessors
+    );
+    assert_eq!(
+        draw(Some(&memo)),
+        ordinary,
+        "memoization preserves the work boundary and full trace identity"
+    );
+    assert_eq!(
+        draw(Some(&memo)),
+        ordinary,
+        "repeated memo reads preserve the same trace"
+    );
+}
+
+#[trace("FR-101-AC-1")]
+#[test]
+fn a_full_transition_memo_recomputes_the_same_identity_without_refusing() {
+    let world = World::new(&world::link());
+    let ample = world.system();
+    let generated = ample.successors(&initial(&ample)).expect("expands");
+    let (transition, _) = generated.successors.first().expect("a real transition");
+    let mut system = world.system();
+    system.meter.result_units = 0;
+    let first = system
+        .shared_transition_key(transition)
+        .expect("uncached identity");
+    let repeated = system
+        .shared_transition_key(transition)
+        .expect("another uncached identity");
+    assert_eq!(first, repeated);
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &repeated),
+        "a full memo declines retention"
+    );
+    assert_eq!(
+        &*first,
+        quire_canonical::to_vec(
+            transition,
+            quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+        )
+        .expect("reference identity")
+    );
+    assert!(system
+        .transition_keys
+        .lock()
+        .expect("cache lock")
+        .entries
+        .is_empty());
+}
+
+#[cfg(feature = "test-support")]
+#[trace("FR-101-AC-2")]
+#[test]
+fn each_generated_successor_is_encoded_once_across_key_consumers() {
+    let world = World::new(&world::link());
+    let system = world.system();
+    let start = initial(&system);
+    system.canonical_state_key(&start).expect("initial key");
+    let before = system.canonical_encode_count();
+    let generated = system.successors(&start).expect("expands").successors;
+    assert!(!generated.is_empty());
+    for (_, state) in &generated {
+        let (bytes, key) = system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .expect("state key");
+        assert_eq!(
+            key,
+            system.canonical_state_key(state).expect("canonical key")
+        );
+        assert_eq!(
+            bytes,
+            system
+                .state_key(
+                    &state.clone(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
+                .expect("clone key")
+                .0
+        );
+        assert_eq!(
+            bytes,
+            quire_canonical::to_vec(
+                &system.key(state),
+                quire_canonical::Limits::new(super::super::identity_limits().input_bytes)
+            )
+            .expect("reference key")
+        );
+        let small = filament_semantic_value::identity_limits::IdentityLimits {
+            input_bytes: u64::try_from(bytes.len() - 1).expect("small key length"),
+        };
+        let warm_refusal = system
+            .state_key(state, small)
+            .expect_err("custom bound is still enforced after memo warming");
+        let cold = super::super::ModelSimState::restored(state.state().clone());
+        assert_eq!(
+            warm_refusal,
+            system
+                .state_key(&cold, small)
+                .expect_err("the cold key has the same refusal")
+        );
+    }
+    let custom_limit_attempts = u64::try_from(generated.len()).unwrap() * 2;
+    let encodes = system.canonical_encode_count() - before - custom_limit_attempts;
+    println!(
+        "generated_successors={} raw_state_encodes={encodes}",
+        generated.len()
+    );
+    assert!(
+        encodes > 0 && encodes <= u64::try_from(generated.len()).unwrap(),
+        "every successor's default identity is encoded at most once, independent of consumers and clones"
+    );
+    let system = world.system();
+    let start = initial(&system);
+    system.canonical_state_key(&start).expect("initial key");
+    let before = system.canonical_encode_count();
+    let crate::simulation::order::Expanded::Successors { successors, .. } =
+        crate::simulation::order::expand(
+            &system,
+            &start,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("canonical expansion")
+    else {
+        panic!("the expansion is not stopped");
+    };
+    assert!(!successors.is_empty());
+    let after_ordering = system.canonical_encode_count();
+    for successor in &successors {
+        assert_eq!(
+            successor.key,
+            system
+                .canonical_state_key(&successor.state)
+                .expect("the generic explorer populated the model key memo")
+        );
+    }
+    let encodes = system.canonical_encode_count() - before;
+    assert_eq!(
+        system.canonical_encode_count(),
+        after_ordering,
+        "canonical ordering seeds the key memo used by later consumers"
+    );
+    println!(
+        "ordered_generated_successors={} raw_state_encodes={encodes}",
+        successors.len()
+    );
+    assert!(encodes > 0 && encodes <= u64::try_from(successors.len()).unwrap());
 }
 
 /// FR-185-AC-7 (TC-620 step 7): `Service`, with `d` typed `Millis = Int[1,

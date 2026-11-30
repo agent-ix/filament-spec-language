@@ -3329,7 +3329,7 @@ where
     }
 
     /// The breadth-first first phase.
-    #[implements("FR-126-AC-26")]
+    #[implements("FR-126-AC-26", "FR-101-AC-1")]
     fn explore(&mut self) -> Step<()> {
         self.poll()?;
         let start = self.monitor.initial().map_err(Self::automaton)?;

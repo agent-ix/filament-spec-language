@@ -576,14 +576,13 @@ impl ModelSystem<'_> {
     ///
     /// [`crate::simulation::EncodingRefusal`] when the key has no RFC 8785
     /// encoding.
+    #[implements("FR-140-AC-1", "FR-101-AC-2")]
     pub fn state_key_of(
         &self,
         state: &ModelState,
     ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::EncodingRefusal> {
-        key::state_key(
-            &encode::model_key(&self.model, state, self.typing()),
-            identity_limits(),
-        )
+        self.encode_state_key(state, identity_limits())
+            .map(|key| (key.as_bytes().to_vec(), key))
     }
 
     /// The reference to the object `object` of the type `type_key`.
