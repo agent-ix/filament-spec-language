@@ -1476,7 +1476,7 @@ fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
     assert_eq!(
         draw(Some(&memo)),
         ordinary,
-        "a cache hit preserves the same trace"
+        "repeated memo reads preserve the same trace"
     );
 }
 
