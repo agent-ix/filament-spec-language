@@ -795,8 +795,7 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
 #[test]
 fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
     use fsl_analyze::analyze::document::{
-        settle_run, AnalyzeRun, ResolvedClaim,
-        ResolvedItem, SubjectSelection,
+        settle_run, AnalyzeRun, ResolvedClaim, ResolvedItem, SubjectSelection,
     };
     use fsl_analyze::analyze::{ClaimItem, ItemOptions};
     use fsl_route::request::ExtentClassification;
@@ -829,32 +828,38 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
                 package: &world.package,
                 binding: world.binding(&["c"]),
                 provision: world.provision.clone(),
-                items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
-                    item: ClaimItem {
-                        request_index: RequestIndex::new(0),
-                        claim: claim.clone(),
-                        kind: Capability::TemporalSatisfaction,
-                        extent: ExtentClassification::Bounded,
-                        backend: None,
-                        candidates: set.candidates().to_vec(),
-                        options: ItemOptions {
-                            required: true,
-                            ..ItemOptions::default()
+                items: vec![
+                    ResolvedItem::Claim(Box::new(ResolvedClaim {
+                        item: ClaimItem {
+                            request_index: RequestIndex::new(0),
+                            claim: claim.clone(),
+                            kind: Capability::TemporalSatisfaction,
+                            extent: ExtentClassification::Bounded,
+                            backend: None,
+                            candidates: set.candidates().to_vec(),
+                            options: ItemOptions {
+                                required: true,
+                                ..ItemOptions::default()
+                            },
+                            form: None,
                         },
-                        form: None,
+                        claim_name: "Bounded".to_owned(),
+                        candidates: candidates.clone(),
+                        subject: subject.clone(),
+                        unrouted: false,
+                    })),
+                    ResolvedItem::Settled {
+                        claim_name: Some("Missing".to_owned()),
+                        record: Box::new(fsl_replay::TerminalRecord::disposition_invalid_request(
+                            RequestIndex::new(1),
+                            filament_semantic_value::catalog::CatalogCode::new(
+                                "invalid_capability",
+                                "unknown-claim",
+                            ),
+                            serde_json::Map::from_iter([("name".to_owned(), json!("Missing"))]),
+                        )),
                     },
-                    claim_name: "Bounded".to_owned(),
-                    candidates: candidates.clone(),
-                    subject: subject.clone(),
-                    unrouted: false,
-                })), ResolvedItem::Settled {
-                    claim_name: Some("Missing".to_owned()),
-                    record: Box::new(fsl_replay::TerminalRecord::disposition_invalid_request(
-                        RequestIndex::new(1),
-                        filament_semantic_value::catalog::CatalogCode::new("invalid_capability", "unknown-claim"),
-                        serde_json::Map::from_iter([("name".to_owned(), json!("Missing"))]),
-                    )),
-                }],
+                ],
                 engines: &engines,
                 limits,
                 certification: Default::default(),
@@ -879,12 +884,25 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
     assert_eq!(item["claim_name"], "Bounded", "{item}");
     assert_eq!(item["record"]["result"], "incomplete", "{item}");
     assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
-    assert_eq!(item["record"]["diagnostic"]["code"], "stage_limit_exceeded", "{item}");
-    assert!(item["record"]["diagnostic"]["cause"].as_str()
-        .is_some_and(|cause| cause.ends_with("-exceeded")), "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"]["code"], "stage_limit_exceeded",
+        "{item}"
+    );
+    assert!(
+        item["record"]["diagnostic"]["cause"]
+            .as_str()
+            .is_some_and(|cause| cause.ends_with("-exceeded")),
+        "{item}"
+    );
     assert_eq!(limited.document["items"][1], settled.document["items"][1]);
     assert_eq!(limited.document["last_stage"], "S4");
-    assert_eq!(limited.document["aggregate"]["gaps"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        limited.document["aggregate"]["gaps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     assert_eq!(limited.exit_code, 22);
     crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
 }
