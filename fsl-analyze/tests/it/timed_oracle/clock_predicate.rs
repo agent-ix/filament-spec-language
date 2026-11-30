@@ -12,6 +12,7 @@
 use filament_exact::{
     Cancel, Integer, NodeKey, ObjectReference, Origin, Rational, Role, ValueType,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
     sample_timed_from, PlaceConstraint, PredicateReading, TimedReading, TimedSample, TimedState,
     TimedSystem, WindowStart,
@@ -19,7 +20,6 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     replay_timed_record, ChoicePoint, SampleEnd, SampledDisagreement, TimedRecord, TimedReplay,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{AnalysisView, BareClauseRefusal, BarePackage, EmitLimits, V2ReadLimits};
 use fsl_replay::statistical::{
     Decision, IdleTailReason, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
