@@ -295,7 +295,10 @@ fn a_reference_field_lifts_to_the_declared_type_among_two_rows() {
             "cell_first {cell_first}"
         );
         let cells = &mapped.visible.populations[&key(QUEUE, "cells")];
-        assert_eq!(cells.keys().collect::<Vec<_>>(), ["r"]);
+        assert_eq!(
+            cells.keys().map(|key| key.as_ref()).collect::<Vec<_>>(),
+            ["r"]
+        );
     }
 }
 
@@ -940,9 +943,7 @@ fn an_internal_fault_replaces_the_row_outcome_a_state_would_give() {
             .expect("a reference"),
     );
     state
-        .populations
-        .get_mut(&key(RING, "slots"))
-        .and_then(|slots| slots.get_mut("s1"))
+        .object_mut(&key(RING, "slots"), "s1")
         .expect("the slot s1")
         .fields
         .insert(key(RING, "Slot/ring"), ghost);
@@ -1126,8 +1127,9 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
             .clone();
         let view = fsl_package::AnalysisView::refinement(&bare, &refinement_node)
             .expect("the admitted refinement view");
-        let refinement = PackageRefinement::read(view, &bare, &input)
-            .expect("the package refinement reads its target_type rows");
+        let refinement =
+            PackageRefinement::read(view, &bare, &input, fsl_replay::OpenArgumentRows::Refuse)
+                .expect("the package refinement reads its target_type rows");
 
         let concrete = world.concrete_system(UNLIMITED);
         let abstracted = world.abstract_system(UNLIMITED);

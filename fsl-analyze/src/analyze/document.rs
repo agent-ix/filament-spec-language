@@ -2150,6 +2150,8 @@ fn generated_operation_contract_occurrences(
 mod composition_item;
 mod held_identity;
 mod package_run;
+#[cfg(feature = "test-support")]
+pub use package_run::simulation_extents;
 pub(crate) mod package_value;
 
 pub use composition_item::{ComponentOwner, CompositionClaim};
@@ -4695,7 +4697,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let mut outcome = super::request::analyze_bound(
-        &super::RunInput::source(package),
+        super::RunInput::source(package),
         &binding,
         &provision,
         &negotiated,

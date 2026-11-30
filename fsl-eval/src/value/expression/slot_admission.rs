@@ -57,10 +57,10 @@ pub(super) fn admit_objects(
         };
         for attribute in declared {
             let field = attribute.field();
-            let Some(slot) = held.get(field.name()) else {
+            let identity = attribute.identity();
+            let Some(slot) = objects.attribute(types, reference, &identity) else {
                 return Err(refused(reference, Some(field.name())));
             };
-            let identity = attribute.identity();
             let witnesses: Vec<&OutOfRange> =
                 objects.witnesses(types, reference, &identity).collect();
             if !admits_slot(types, field, slot, &witnesses, objects.holds_out_of_range())

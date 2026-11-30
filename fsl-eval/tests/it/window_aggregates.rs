@@ -3,12 +3,12 @@
 //! under both trace profiles, and hand the temporal evaluator a Boolean per
 //! position.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
     Charge, ChargePoint, ComparisonOperator, EffectiveId, FieldValue, Integer, IntegerInterval,
     LimitKind, Meter, ObjectId, ObjectReference, Presence, Rational, RationalDomain, ScalarLimits,
     Undefined, Value, ValueType,
 };
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::{

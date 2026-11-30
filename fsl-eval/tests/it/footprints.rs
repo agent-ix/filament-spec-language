@@ -31,9 +31,10 @@ use fsl_semantics::model::population::{
     decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop,
 };
 use fsl_semantics::model::refusal::ModelRefusalCause;
-use fsl_semantics::model::state::StateObject;
+use fsl_semantics::model::state::StateObjects;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
+use std::sync::Arc;
 
 const PACKAGE: &str = "test/footprints";
 
@@ -837,11 +838,11 @@ fn a_post_state_read_outside_the_footprint_stops_the_expansion() {
     assert_eq!(violation.cause().code(), "runtime_invariant");
 }
 
-fn frame_objects(objects: &BTreeMap<String, StateObject>) -> Vec<FrameObject<'_, Value>> {
+fn frame_objects(objects: &StateObjects) -> Vec<FrameObject<'_, Value>> {
     objects
         .iter()
         .map(|(key, object)| FrameObject {
-            object: key.as_str(),
+            object: key.as_ref(),
             type_identity: object.type_identity.clone(),
             fields: object.fields.clone(),
         })
@@ -902,14 +903,20 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
     let after = |changed: &[&str]| {
         let mut after = before.clone();
         for object in changed {
-            after.get_mut(*object).expect("an object").fields.insert(
+            Arc::make_mut(
+                Arc::make_mut(&mut after)
+                    .get_mut(*object)
+                    .expect("an object"),
+            )
+            .fields
+            .insert(
                 key("Counter/v"),
                 Value::Integer(filament_exact::Integer::from(1_i64)),
             );
         }
         after
     };
-    let decide = |post: &BTreeMap<String, StateObject>| {
+    let decide = |post: &StateObjects| {
         decide_frame(
             &FrameDecision {
                 index: model

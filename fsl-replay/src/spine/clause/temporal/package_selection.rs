@@ -133,7 +133,21 @@ fn named_populations(
 ///
 /// [`PackageSelectionNotRead`] for a trace the package route does not read,
 /// and for a violation, whose decisive atom a package cannot report.
+#[implements("FR-267-AC-42")]
 pub fn run_package_snapshots(
+    request: &PackageSnapshotRequest<'_, '_>,
+) -> Result<ClauseRunReport, PackageSelectionNotRead> {
+    let mut report = evaluate_snapshots(request)?;
+    super::bind_admitted(
+        &mut report,
+        request.package.package(),
+        request.name,
+        request.clause.map(|(_, key)| key),
+    )?;
+    Ok(report)
+}
+
+fn evaluate_snapshots(
     request: &PackageSnapshotRequest<'_, '_>,
 ) -> Result<ClauseRunReport, PackageSelectionNotRead> {
     let PackageSnapshotRequest {

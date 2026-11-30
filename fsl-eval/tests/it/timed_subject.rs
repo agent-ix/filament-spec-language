@@ -8,6 +8,8 @@
 //! `ix://filament/native/Clock`. The guards, resets and time invariants are
 //! the unit's own clauses, checked at S3 (FR-230).
 
+use std::sync::Arc;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -573,9 +575,7 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
         .expect("reply window");
     assert!(matches!(
         reply.distribution,
-        Some(filament_checked::model::probabilistic::DelayDistribution::Discrete(
-            _
-        ))
+        Some(filament_checked::model::probabilistic::DelayDistribution::Discrete(_))
     ));
     assert_eq!(reply.intervals.len(), 1);
     assert_eq!(reply.intervals[0].lower(), (&exact(1, 1), true));
@@ -1831,10 +1831,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     assert_eq!(
         behaviour
-            .clause_reading(
-                &timed,
-                fsl_semantics::check::TemporalProfile::InfiniteTrace,
-            )
+            .clause_reading(&timed, fsl_semantics::check::TemporalProfile::InfiniteTrace,)
             .expect("an idle tail"),
         BehaviourReading::Untimed(TemporalTrace::Lasso {
             prefix: 2,
@@ -5350,13 +5347,13 @@ fn clock_state(
     let state = ModelState {
         populations: BTreeMap::from([(
             clock_fixture_key("calls"),
-            BTreeMap::from([(
-                "c".to_owned(),
-                StateObject {
+            Arc::new(BTreeMap::from([(
+                Arc::<str>::from("c"),
+                Arc::new(StateObject {
                     type_identity: clock_fixture_key("Call"),
                     fields,
-                },
-            )]),
+                }),
+            )])),
         )]),
         extents: Vec::new(),
     };
@@ -8033,6 +8030,7 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
             member: "clause",
             code: "invalid_model_binding",
             cause: "malformed-declaration",
+            details: None,
         }
     );
 }

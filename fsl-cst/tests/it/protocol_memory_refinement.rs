@@ -113,7 +113,7 @@ fn a_protocol_parses_terminal_scheduling_and_on_each_activation() {
 
 /// FR-503-AC-1 (TC-1298 row 1): a missing closing protocol brace is inserted
 /// at the next declaration boundary, retaining the following protocol CST.
-#[trace("TC-1298", "FR-503-AC-1")]
+#[trace("TC-1298", "FR-503-AC-1", "FR-002-AC-9")]
 #[test]
 fn a_missing_protocol_close_recovers_before_the_next_protocol() {
     let w = protocol("on origin", "", "sequence Main { }");

@@ -122,6 +122,25 @@ fn a_quantity_negation_evaluates_to_the_exact_negation_in_its_own_unit() {
     assert_eq!(quantity(&package, "b").magnitude(), &integer(-1));
     // In `ms`, not in the root unit.
     assert_eq!(quantity(&package, "c").magnitude(), &integer(-3));
+    let mut negation_meter = Meter::new(UNLIMITED);
+    let negated = package
+        .call(
+            &QualifiedName::unqualified("c").expect("an identifier"),
+            vec![],
+            &ObjectEnvironment::default(),
+            &mut negation_meter,
+        )
+        .expect("negation runs");
+    assert!(matches!(
+        negated.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(ref value)))
+            if value.magnitude() == &integer(-3)
+    ));
+    assert_eq!(
+        negation_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        0,
+        "U39 unary negation traverses no unit edge"
+    );
     assert_eq!(quantity(&package, "c2"), quantity(&package, "c"));
     assert_eq!(quantity(&package, "z").magnitude(), &integer(0));
     for name in ["q", "v2", "v2_value"] {

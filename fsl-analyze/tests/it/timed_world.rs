@@ -637,6 +637,26 @@ pub(crate) const METER: ScalarLimits = ScalarLimits {
 };
 
 impl World {
+    /// The reference of the object `key` of the world's `Call` type.
+    pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
+        let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
+            self.package.graph().model_selections(),
+            &self.packages,
+            ModelNormalizationLimits::default(),
+            &DeclarationKey {
+                package: self.identity.clone(),
+                node: format!("ix://{}/Call", self.identity),
+            },
+        )
+        .expect("the universe derives")
+        .expect("Call is declared");
+        filament_exact::ObjectReference::new(
+            universe,
+            effective,
+            filament_exact::ObjectId::new(key).expect("an id"),
+        )
+    }
+
     /// The model system over the world's universe.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
         ModelSystem::new(self.request()).expect("the system admits")

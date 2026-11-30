@@ -173,7 +173,7 @@ impl ModelSystem<'_> {
             if transition.receiver() != Some(receiver.as_str()) {
                 continue;
             }
-            let Some(application) = self.applications.get(&row.type_id()).and_then(|found| {
+            let Some(application) = self.applications.get(row.type_id()).and_then(|found| {
                 found
                     .iter()
                     .find(|application| application.text == transition.operation())
@@ -314,7 +314,7 @@ impl ModelSystem<'_> {
             .map_err(|_| stop(BROKEN))?;
         let application = self
             .applications
-            .get(&row.type_id())
+            .get(row.type_id())
             .and_then(|applications| applications.iter().find(|found| found.text == text))
             .ok_or_else(|| stop(BROKEN))?;
         let parameters = application.declaration.parameters();
@@ -339,18 +339,9 @@ impl ModelSystem<'_> {
                 .map(|domain| domain.as_ref().map_or(1, Domain::len))
                 .collect(),
         );
-        let preconditions = walk.applicable(
-            &self.clauses.preconditions,
-            row,
-            application.declaring.clone(),
-            &application.name,
-        );
-        let postconditions = walk.applicable(
-            &self.clauses.postconditions,
-            row,
-            application.declaring.clone(),
-            &application.name,
-        );
+        let selected = walk.selected(row, application, |_| true);
+        let preconditions = selected.preconditions;
+        let postconditions = selected.postconditions;
         let mut judged = Vec::new();
         let frames = super::ArgumentFrames::default();
         while let Some(digits) = arguments.next_digits() {

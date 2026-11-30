@@ -4,9 +4,11 @@
 //! clauses through FR-107.
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Outcome, Value};
+use filament_exact::{ObjectReference, Outcome, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, SelfKind};
+
+use ix_trace_rs::implements;
 
 use super::walk::{exhausted, rows_of, stop, Row, Walk};
 use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, BROKEN};
@@ -113,14 +115,63 @@ fn reference_order(rows: &[Row]) -> Vec<usize> {
     order
 }
 
+#[implements("FR-120-AC-5", "FR-120-AC-6")]
 fn evaluate_invariants(
     walk: &Walk<'_, '_>,
     alone: bool,
     selected: Option<&str>,
 ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    let mut findings = Vec::new();
+    visit_invariants(walk, alone, selected, |clause, reference, reading| {
+        match reading {
+            Verdict::True => {}
+            Verdict::False => findings.push(ModelFinding::InvariantViolated {
+                clause: clause.name.clone(),
+                self_object: reference.clone(),
+                anchor: walk.state.required_anchor()?.clone(),
+            }),
+            Verdict::Undecided(evaluation) => findings.push(ModelFinding::InvariantUndetermined {
+                clause: clause.name.clone(),
+                self_object: reference.clone(),
+                anchor: walk.state.required_anchor()?.clone(),
+                evaluation,
+            }),
+        }
+        Ok(())
+    })?;
+    findings.extend(bound_findings(
+        walk.system,
+        walk.state,
+        &walk.rows,
+        &reference_order(&walk.rows),
+    )?);
+    Ok(findings)
+}
+
+/// Native verdicts for the private generated-state oracle; no observation
+/// provenance is claimed by evaluating a predicate over a generated value.
+#[implements("FR-752-AC-22")]
+pub(super) fn invariant_values(
+    walk: &Walk<'_, '_>,
+    selected: Option<&str>,
+) -> Result<Vec<(ObjectReference, Verdict)>, ExpansionStop> {
+    let mut values = Vec::new();
+    visit_invariants(walk, true, selected, |_, reference, reading| {
+        values.push((reference.clone(), reading));
+        Ok(())
+    })?;
+    Ok(values)
+}
+
+#[implements("FR-120-AC-5", "FR-120-AC-6", "FR-752-AC-22")]
+fn visit_invariants(
+    walk: &Walk<'_, '_>,
+    alone: bool,
+    selected: Option<&str>,
+    mut visit: impl FnMut(&ClauseInfo, &ObjectReference, Verdict) -> Result<(), ExpansionStop>,
+) -> Result<(), ExpansionStop> {
     let system = walk.system;
     let order = reference_order(&walk.rows);
-    let mut findings = Vec::new();
     for clause in &system.clauses.invariants {
         if selected.is_some_and(|name| clause.name != name) {
             continue;
@@ -142,12 +193,11 @@ fn evaluate_invariants(
             ) {
                 Ok(evaluation) => evaluation,
                 Err(_) if alone => {
-                    findings.push(ModelFinding::InvariantUndetermined {
-                        clause: clause.name.clone(),
-                        self_object: reference.clone(),
-                        anchor: walk.state.required_anchor()?.clone(),
-                        evaluation: ClauseOutcome::Stopped(BROKEN),
-                    });
+                    visit(
+                        clause,
+                        reference,
+                        Verdict::Undecided(ClauseOutcome::Stopped(BROKEN)),
+                    )?;
                     continue;
                 }
                 Err(_) => return Err(stop(BROKEN)),
@@ -161,24 +211,10 @@ fn evaluate_invariants(
                     filament_exact::LimitKind::WorkUnits,
                 )));
             }
-            match verdict(&evaluation.evaluation.outcome) {
-                Verdict::True => {}
-                Verdict::False => findings.push(ModelFinding::InvariantViolated {
-                    clause: clause.name.clone(),
-                    self_object: reference.clone(),
-                    anchor: walk.state.required_anchor()?.clone(),
-                }),
-                Verdict::Undecided(outcome) => findings.push(ModelFinding::InvariantUndetermined {
-                    clause: clause.name.clone(),
-                    self_object: reference.clone(),
-                    anchor: walk.state.required_anchor()?.clone(),
-                    evaluation: outcome,
-                }),
-            }
+            visit(clause, reference, verdict(&evaluation.evaluation.outcome))?;
         }
     }
-    findings.extend(bound_findings(system, walk.state, &walk.rows, &order)?);
-    Ok(findings)
+    Ok(())
 }
 
 /// FR-634 "Invariant findings": the findings of `state` when its evaluation
@@ -235,7 +271,7 @@ fn bound_findings(
                 .state()
                 .populations
                 .get(&row.population)
-                .and_then(|objects| objects.get(&row.key))
+                .and_then(|objects| objects.get(row.key.as_str()))
                 .and_then(|object| object.fields.get(&bound.member))
                 .and_then(|value| bound.violation(value, system.types))
                 .is_some();

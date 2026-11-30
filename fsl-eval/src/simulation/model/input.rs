@@ -221,6 +221,10 @@ pub struct ModelCheckInput<'a> {
     /// The admitted package the tables were read from on the package route;
     /// `None` on the source route (FR-940).
     pub admitted: Option<&'a fsl_package::CheckedPackageV2>,
+    /// On the source route, the run's strict read of [`Self::source`]'s own
+    /// emission, which a root lookup borrows; `None` where the run holds no
+    /// such read.
+    pub source_read: Option<fsl_package::SourceRead<'a>>,
     /// Retain the constructor's owner so replay can reject mixed public tables.
     package_owner: Option<&'a PackageModelInput<'a>>,
     #[cfg(feature = "engine-probe")]
@@ -306,6 +310,7 @@ impl<'a> ModelCheckInput<'a> {
             evaluator: package,
             source: Some(package),
             admitted: None,
+            source_read: None,
             package_owner: None,
             #[cfg(feature = "engine-probe")]
             work_observer: None,
@@ -899,7 +904,7 @@ impl<'p> PackageModelInput<'p> {
     /// the package's nodes ([`BarePackage::temporal_clause_run_form`], each operator's
     /// step interval read) with the
     /// population domains of the supplied domain packages, and rebuilt as S3
-    /// builds it ([`CheckedTemporalClause::of_package_form`]) within S3's
+    /// builds it ([`fsl_semantics::source::CheckedTemporalClause::of_package_form`]) within S3's
     /// domain `position_limit`.
     ///
     /// # Errors
@@ -1024,7 +1029,7 @@ impl<'p> PackageModelInput<'p> {
     /// read from the package's nodes ([`BarePackage::hyper_clause_form`]) with
     /// the populations of the supplied domain packages that overlap each
     /// object parameter's type, and rebuilt as S3 builds it
-    /// ([`CheckedHyperClause::of_package_form`]) within S3's domain
+    /// ([`fsl_semantics::source::CheckedHyperClause::of_package_form`]) within S3's domain
     /// `position_limit`.
     ///
     /// # Errors
@@ -1180,6 +1185,7 @@ impl<'p> PackageModelInput<'p> {
 
     fn owns_input(&self, input: &ModelCheckInput<'_>) -> bool {
         input.source.is_none()
+            && input.source_read.is_none()
             && input
                 .admitted
                 .is_some_and(|package| std::ptr::eq(package, self.package.package()))
@@ -1264,6 +1270,7 @@ impl<'p> PackageModelInput<'p> {
             evaluator: self.package,
             source: None,
             admitted: Some(self.package.package()),
+            source_read: None,
             package_owner: Some(self),
             #[cfg(feature = "engine-probe")]
             work_observer: None,
@@ -2170,7 +2177,7 @@ impl ModelEvaluator for CheckedPackage {
             for (index, formula) in clause.formula().nodes().iter().enumerate() {
                 if matches!(
                     formula,
-                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                    filament_checked::model::temporal::FormulaNode::Holds
                 ) {
                     if let Some((condition, _)) =
                         fsl_semantics::source::temporal_condition(node, index)
@@ -2824,7 +2831,7 @@ impl ModelEvaluator for BarePackage<'_> {
         for (index, formula) in clause.formula().nodes().iter().enumerate() {
             if matches!(
                 formula,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             ) {
                 if let Ok(term) = self.project_holds(key, index) {
                     collect(term.projection());
@@ -2905,7 +2912,7 @@ impl ModelEvaluator for BarePackage<'_> {
         for (index, formula) in clause.formula().nodes().iter().enumerate() {
             if !matches!(
                 formula,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             ) {
                 continue;
             }

@@ -179,9 +179,7 @@ pub fn horizon(formula: &CheckedFormula) -> Option<u64> {
                 .flatten()
         };
         let total = match node {
-            FormulaNode::Constant(_)
-            | FormulaNode::Holds { .. }
-            | FormulaNode::Aggregate { .. } => 0,
+            FormulaNode::Constant(_) | FormulaNode::Holds | FormulaNode::Aggregate => 0,
             FormulaNode::Not(operand) => of(&reach, operand.index())?,
             FormulaNode::And(left, right)
             | FormulaNode::Or(left, right)
@@ -762,7 +760,7 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
         executions,
     };
     let mut meter = Meter::new(inputs.meter).with_cancel(inputs.cancel.clone());
-    match evaluate_closed_tuple(&evaluator_clause, &lens, &mut letters, &mut meter) {
+    match evaluate_closed_tuple(evaluator_clause, &lens, &mut letters, &mut meter) {
         Ok(TemporalOutcome::Holds) => ClosedVerdict::Holds,
         Ok(TemporalOutcome::Violated { at }) => ClosedVerdict::Violated { at: at.index() },
         Ok(TemporalOutcome::Undefined(found)) => {
@@ -777,7 +775,7 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
                     continue;
                 };
                 match read_closed_atom(
-                    &evaluator_clause,
+                    evaluator_clause,
                     &lens,
                     &mut letters,
                     atom,

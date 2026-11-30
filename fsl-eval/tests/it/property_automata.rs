@@ -12,8 +12,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::Meter;
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_exact::Meter;
 use fsl_eval::automaton::{
     translate, translate_counted, translate_negation, Atom, AtomSymmetry, AutomatonError,
     AutomatonKind, Gba, Letter, Monitor, PropertyAutomaton, StateId,

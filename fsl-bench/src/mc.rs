@@ -194,7 +194,7 @@ impl ModelLetters for FieldLetters {
             .state()
             .populations
             .get(&self.population)
-            .and_then(|objects| objects.get(&instance.key))
+            .and_then(|objects| objects.get(instance.key.as_str()))
             .and_then(|object| object.fields.get(&self.field));
         match value {
             Some(filament_exact::Value::Integer(integer)) => {
@@ -447,6 +447,7 @@ pub fn run_liveness(world: &World) -> Result<(Work, u64), AxisError> {
 /// Run a two-atom safety or liveness clause while collecting engine-owned
 /// counters for one focused measurement.
 #[cfg(feature = "engine-probe")]
+#[ix_trace_rs::string_edge]
 pub fn run_engine_probe(
     axis: &str,
     objects: usize,
@@ -569,6 +570,39 @@ pub fn observation(unrelated: usize, parser: &ParserContext) -> Result<World, Ax
 /// [`AxisError`] when the item is not decided `Holds`.
 pub fn run_observation(world: &World) -> Result<Work, AxisError> {
     run_frame_candidates(world)
+}
+
+/// The model system and one state for repeated observation measurements.
+/// System construction and its first catalog-backed observation happen
+/// before Criterion starts timing the repeated state observations.
+#[implements("NFR-141-AC-10")]
+pub fn observation_case(
+    world: &World,
+) -> Result<(ModelSystem<'_>, fsl_semantics::model::state::ModelState), AxisError> {
+    let system = ModelSystem::new(world.simulation())
+        .map_err(|failure| fail("ModelSystem::new", failure))?;
+    let initial = system
+        .initial_states()
+        .first()
+        .ok_or_else(|| fail("initial state", "none"))?
+        .clone();
+    let anchor = initial
+        .anchor()
+        .cloned()
+        .ok_or_else(|| fail("initial anchor", "none"))?;
+    let mut state = initial.state().clone();
+    // The package grows with R, but the measured state remains the one Cell.
+    // Omit the unrelated empty populations from the snapshot-derived state.
+    state
+        .populations
+        .retain(|population, _| population == &world.population);
+    let system = system
+        .with_initial_states([(state.clone(), anchor)])
+        .map_err(|failure| fail("ModelSystem::with_initial_states", failure))?;
+    system
+        .observe(&state)
+        .map_err(|failure| fail("observation", failure))?;
+    Ok((system, state))
 }
 
 /// `branches` parallel attempts of `inc` on one `Cell` whose `v` counts to
@@ -835,6 +869,7 @@ pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
 /// Run an existing model-check/key axis once with the shared engine probe.
 /// Timing measurements use the ordinary observer-free entry points.
 #[cfg(feature = "engine-probe")]
+#[ix_trace_rs::string_edge]
 pub fn run_identity_probe(
     axis: &str,
     objects: usize,

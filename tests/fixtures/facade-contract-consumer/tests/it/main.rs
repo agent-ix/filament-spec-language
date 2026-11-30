@@ -614,6 +614,7 @@ mod driver {
     fn cf_dr_02_01_driver_writer_and_bounded_reader_round_trip() {
         use fsl_replay::{ClauseDisposition, ClauseRunReport, NativeRunLimits, NativeRunResult};
         let report = ClauseRunReport {
+            binding: None,
             disposition: ClauseDisposition::MissingName {
                 name: "Absent".into(),
             },

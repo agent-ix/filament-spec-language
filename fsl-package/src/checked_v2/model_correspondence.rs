@@ -43,7 +43,7 @@ pub(super) fn read(package: &CheckedPackageV2) -> Result<Vec<EffectiveDeclaratio
             })
             .collect::<Result<Vec<_>, ()>>()?;
         let mut cursor = Cursor {
-            members,
+            members: members.as_slice(),
             literal_kinds: &literal_kinds,
             at: 0,
         };

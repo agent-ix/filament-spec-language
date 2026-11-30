@@ -1443,7 +1443,7 @@ pub(super) fn finish(
         }
         filament_contract_model::ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
-    let package = EmittedPackage::new(base.name(), |name| {
+    let package = EmittedPackage::new(base.name(), &lock, |name| {
         filament_contract_model::encode_checked_package_v2_with_path_condition_frames(
             name,
             &lock,

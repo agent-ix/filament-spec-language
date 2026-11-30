@@ -29,6 +29,11 @@ through `BENCH_ARGS`. Run benches with `-p fsl-bench`, never `--workspace`;
 other crates' dev-dependencies can enable `filament-exact/test-support` and make
 the meter log every charge.
 
+The EN-4 harness applies Criterion's filter before building the model or
+running its sample-count preflight. A filtered cell such as
+`make bench-en4 BENCH_ARGS='en4/sample/400/1'` builds only epsilon 400 and runs
+only the one-worker cell; it does not preflight or build epsilon 120 or 48.
+
 The assignment suite measures one expansion of a prepared Cell with two
 fields over `Int[0, r]`, at ranges 3, 10 and 30. `swap` assigns both fields;
 `step` assigns `a` and leaves `b` open. The solved clauses and their equivalent
@@ -245,6 +250,12 @@ and under `make bench-probe` (`fsl-bench-probe mc <axis> <sizes>`).
 | `mc/liveness` (`liveness`) | `ring_liveness(n, k)`: `always eventually holds(c.v = 0)` under `fair weak each step`, over the product with the property automaton | seconds per call; states and edges per second |
 | `mc/frame_candidates` (`frame_candidates`) | `wide(m, r)`: one object, one contract-free operation writing `m` fields of `Int[0, r]`, `(r+1)^m` candidates per expansion | seconds per call; edges per second |
 | `mc/observation` (`observation`) | `observation(R)`: a two-state model beside `R` unrelated object types and populations in the same domain package | seconds per call |
+
+The `mc/observation` Criterion case constructs one `ModelSystem` and its
+initial state before timing, then warms the system's first observation so the
+population catalog is admitted once. Each timed call observes that state on
+the same system. This isolates repeated observation work from model-system
+construction while keeping state completeness and extents in each observation.
 | `reach/workers` (`reach_1`, `reach_2`, `reach_4`, `reach_all`) | `protocol(b)`: `b` parallel attempts of one operation, reached under `Sc` with 1, 2, 4 and all available workers | seconds per call; states and edges per second |
 | `key/encode` (`encode`) | `keys(n, f)`: a state of `n` objects of `f` integer fields | seconds per call; key bytes |
 | `en4/sample` (`sample`) | `service(eps)`: the `Service` model, `P95` by Okamoto, indifference `eps` in ten-thousandths; each 400, 120 and 48 case runs with 1, 2, 4 and all available workers, drawing about 10^3, 10^4 and 10^5 samples | seconds per call; samples per second |

@@ -1150,9 +1150,7 @@ fn check_clause_typed(
         }
     }
     let mut body = body;
-    for (id, bound) in linked {
-        body.link_population(id, bound);
-    }
+    body.link_populations(linked);
     let mut claims = vec![ClauseClaim {
         subject: ClaimSubject::Clause,
         populations: clause_populations.into_iter().collect(),

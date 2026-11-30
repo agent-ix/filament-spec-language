@@ -1600,12 +1600,13 @@ impl Emission {
     #[cfg(feature = "test-support")]
     #[must_use]
     pub fn with_package_bytes(mut self, bytes: Vec<u8>) -> Self {
-        let name = self.package.name().to_owned();
-        self.package =
-            match EmittedPackage::new(&name, |_| Ok::<_, std::convert::Infallible>(bytes)) {
-                Ok(package) => package,
-                Err(never) => match never {},
-            };
+        let identity = self.package.identity().clone();
+        self.package = match EmittedPackage::new(&identity.name, &identity.lock, |_| {
+            Ok::<_, std::convert::Infallible>(bytes)
+        }) {
+            Ok(package) => package,
+            Err(never) => match never {},
+        };
         self
     }
 
@@ -2357,7 +2358,7 @@ impl<'g> Candidate<'g> {
                         .map_err(encoding)?;
                     let label = serde_json::to_string(&value);
                     fsl_foundation::node_wire::discard_node_json(value);
-                    Ok::<Box<str>, EmitRefusal>(label.map_err(encoding)?.into())
+                    Ok::<std::sync::Arc<str>, EmitRefusal>(label.map_err(encoding)?.into())
                 })
                 .transpose()?
                 .map(std::sync::Arc::from),
@@ -7486,7 +7487,7 @@ pub fn emit_timed_models(
         ),
         ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
-    let package = EmittedPackage::new(base.name(), |name| {
+    let package = EmittedPackage::new(base.name(), &lock, |name| {
         encode_checked_package_v2_with_path_condition_frames(
             name,
             &lock,
@@ -8966,7 +8967,7 @@ fn emit_package_nodes(
     drop((declared_forms, source_keys));
     drop(ids_table);
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::FinalEncode));
-    let package = EmittedPackage::new(graph.package_name(), |name| {
+    let package = EmittedPackage::new(graph.package_name(), &lock, |name| {
         encode_checked_package_v2_with_path_condition_frames(
             name,
             &lock,
@@ -9264,7 +9265,7 @@ fn model_union_rows(
                     original_type,
                 } => Payload::Data {
                     node: emitted
-                        .get(&node)
+                        .get(node)
                         .cloned()
                         .ok_or(EmitRefusal::SourceMapInvariant)?,
                     original_type: original_type.clone(),
@@ -9555,7 +9556,7 @@ fn source_object_rows(
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let optional = record.presence == filament_exact::Presence::Optional;
             let collections = collection_layers(&record.multiplicity);
-            let rendering = fsl_semantics::check::clock_field_member_type(&record);
+            let rendering = fsl_semantics::check::clock_field_member_type(record);
             let mut member = SelectedSourceObjectMember::clock(name, rendering);
             member.collections = collections;
             member.optional = optional;

@@ -161,11 +161,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-5", "fsl_eval::hyper::closed::search_partner", 2),
     shared("S-5", "fsl_eval::hyper::copy_swap::CopySwapInputs", 3),
     shared("S-5", "fsl_eval::hyper::copy_swap::copy_symmetry", 1),
-    shared(
-        "S-5",
-        "fsl_eval::hyper::copy_swap::fairness_preserving_copy_group",
-        1,
-    ),
     shared("S-5", "fsl_eval::hyper::finite::FiniteFalseTuple", 5),
     shared("S-5", "fsl_eval::hyper::finite::FiniteQuantifier", 3),
     shared("S-5", "fsl_eval::hyper::finite::FiniteTrace", 3),
@@ -508,7 +503,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::product_action::ProductAction::to_bytes",
         1,
     ),
-    shared("S-12", "fsl_replay::product_action::Schedule::of", 13),
+    shared("S-12", "fsl_replay::product_action::Schedule::of", 19),
     shared(
         "S-12",
         "fsl_replay::product_action::Schedule::read_transition",
@@ -578,12 +573,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     call(
         "P-6",
         "fsl_replay::refinement::package::PackageRefinement::read",
-        1,
-    ),
-    call(
-        "P-6",
-        "fsl_replay::refinement::package::PackageRefinement::read_with_position_limit",
-        1,
+        2,
     ),
     call(
         "P-6",
@@ -695,7 +685,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     call(
         "P-9",
-        "fsl_replay::certificate::task_product::TaskQueueBound::from_checked_task_set",
+        "fsl_replay::certificate::task_product::TaskQueueBound::from_evaluator_task_set",
         2,
     ),
     call(
@@ -721,7 +711,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     call(
         "P-10",
         "fsl_replay::certificate::product::product_state_key",
-        3,
+        2,
     ),
     call(
         "P-11",
@@ -769,27 +759,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::hybrid_replay::interval::Interval::whole",
         1,
     ),
-    call(
-        "P-12",
-        "fsl_replay::contract_check::ContractClaim::not_step_simulable",
-        1,
-    ),
-    call(
-        "P-12",
-        "fsl_replay::contract_check::ContractClaim::package_simulation",
-        1,
-    ),
-    call(
-        "P-12",
-        "fsl_replay::contract_check::ContractClaim::package_step_relation",
-        1,
-    ),
     call("P-12", "fsl_replay::contract_check::ContractTarget::new", 2),
-    call(
-        "P-12",
-        "fsl_replay::contract_check::ContractTarget::new_simulation",
-        2,
-    ),
     call("P-12", "fsl_replay::contract_check::select_contract", 6),
     call(
         "P-13",

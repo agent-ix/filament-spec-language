@@ -257,7 +257,7 @@ impl Env {
 
     pub(crate) fn obligation(&self) -> ObligationKey {
         ObligationKey::new(
-            self.declaration.package.to_string().into_boxed_str(),
+            &*self.declaration.package,
             serde_json::to_vec(&(&self.declaration, &claim(self.occurrence))).expect("encodes"),
             self.occurrence,
         )

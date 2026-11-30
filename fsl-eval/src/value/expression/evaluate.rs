@@ -32,9 +32,9 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::function::FormedUnits;
 use filament_checked::model::scope::CheckedScopeView as Scope;
-use filament_checked::node::Slot;
 #[cfg(test)]
 use filament_checked::node::CheckedNode;
+use filament_checked::node::Slot;
 use filament_eval::modulo as integer_modulo;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
@@ -5334,7 +5334,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .find(|attribute| attribute.stands_for(field))
             .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
         let slot = objects
-            .objects()
             .attribute(types, admitted_reference, field)
             .ok_or_else(refuse)?;
         let witnesses: Vec<&OutOfRange> = objects.witnesses(types, reference, field).collect();

@@ -10,7 +10,9 @@ use fsl_semantics::model::object_environment::PlacePresences;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::footprints::Enforcement;
 use super::{
@@ -172,14 +174,18 @@ pub(super) struct Row {
     pub(super) population: DeclarationKey,
     pub(super) key: String,
     pub(super) reference: ObjectReference,
+    pub(super) type_key: DeclarationKey,
 }
 
 impl Row {
     /// The object's most-specific type.
-    pub(super) fn type_id(&self) -> EffectiveId {
-        self.reference.object_type().clone()
+    pub(super) fn type_id(&self) -> &EffectiveId {
+        self.reference.object_type()
     }
 }
+
+/// Ordered, unselected clause metadata shared by receivers of one type.
+type SelectedCache<'s> = RefCell<BTreeMap<EffectiveId, BTreeMap<DeclarationKey, Rc<Selected<'s>>>>>;
 
 /// What an expansion reads: the system, the expanded state, its observation
 /// and its objects in ascending (population, key) order.
@@ -191,6 +197,7 @@ pub(super) struct Walk<'s, 'a> {
     pub(super) state: &'s ModelSimState,
     pub(super) observation: Observation,
     pub(super) rows: Vec<Row>,
+    pub(super) selected_cache: SelectedCache<'s>,
     /// The footprints each step's clauses are held to, when the expansion
     /// enforces them.
     pub(super) enforcement: Option<&'s Enforcement<'s>>,
@@ -235,7 +242,7 @@ pub(super) enum ResultPolicy {
 /// derived").
 pub(super) type PostPresence<'s> = &'s dyn Fn(&ModelState) -> PlacePresences;
 
-impl Walk<'_, '_> {
+impl<'s, 'a> Walk<'s, 'a> {
     pub(super) fn value_domain(
         &self,
         value_type: &filament_exact::ValueType,
@@ -302,58 +309,106 @@ impl Walk<'_, '_> {
     /// `select` admits by their checked identity: every applicable clause
     /// for a model step, the clauses an attempt's `contracts` select for a
     /// protocol attempt (ADR-027 ST-1).
+    #[implements("FR-120-AC-2", "FR-120-AC-15")]
     pub(super) fn selected<'c>(
         &'c self,
         row: &Row,
         application: &Application,
         select: impl Fn(filament_exact::NodeKey) -> bool,
     ) -> Selected<'c> {
-        let clauses = &self.system.clauses;
-        let pick = |group: &'c [ClauseInfo]| {
-            self.applicable(group, row, application.declaring.clone(), &application.name)
-                .into_iter()
-                .filter(|clause| select(clause.identity.clone()))
-                .collect()
-        };
+        let cached = self.unselected(row, application);
         Selected {
-            preconditions: pick(&clauses.preconditions),
-            postconditions: pick(&clauses.postconditions),
+            preconditions: cached
+                .preconditions
+                .iter()
+                .copied()
+                .filter(|clause| select(clause.identity.clone()))
+                .collect(),
+            postconditions: cached
+                .postconditions
+                .iter()
+                .copied()
+                .filter(|clause| select(clause.identity.clone()))
+                .collect(),
             operation_preconditions: Vec::new(),
             operation_postconditions: Vec::new(),
         }
     }
 
-    /// Source model steps additionally read the checked contracts of their
-    /// actual operation. Protocol contract selection stays unit-scoped.
+    /// Source model steps additionally read their actual operation's contracts.
+    #[implements("FR-120-AC-2")]
     pub(super) fn model_selected<'c>(
         &'c self,
         row: &Row,
         application: &Application,
         select: impl Fn(filament_exact::NodeKey) -> bool,
     ) -> Selected<'c> {
-        use filament_semantic_value::location::OperationClauseKind;
-
+        let cached = self.unselected(row, application);
         let mut selected = self.selected(row, application, select);
-        let Some(package) = self.system.source_package() else {
-            return selected;
-        };
-        for clause in package.graph().operation_clauses() {
-            if clause.operation() != &application.key
-                || clause.declaring() != &application.declaring
-            {
-                continue;
-            }
-            match clause.kind() {
-                OperationClauseKind::Requires => selected.operation_preconditions.push(clause),
-                OperationClauseKind::Ensures => selected.operation_postconditions.push(clause),
-            }
-        }
         selected
             .operation_preconditions
-            .sort_by_key(|clause| clause.position());
+            .clone_from(&cached.operation_preconditions);
         selected
             .operation_postconditions
-            .sort_by_key(|clause| clause.position());
+            .clone_from(&cached.operation_postconditions);
+        selected
+    }
+
+    /// Ordered clause metadata depends on type and actual operation, never on
+    /// the receiver, arguments or a caller's clause selection.
+    #[implements("FR-120-AC-2", "FR-120-AC-15")]
+    fn unselected(&self, row: &Row, application: &Application) -> Rc<Selected<'s>> {
+        use filament_semantic_value::location::OperationClauseKind;
+        if let Some(selected) = self
+            .selected_cache
+            .borrow()
+            .get(row.type_id())
+            .and_then(|operations| operations.get(&application.key))
+        {
+            return Rc::clone(selected);
+        }
+        let system: &'s ModelSystem<'a> = self.system;
+        let mut selected = Selected {
+            preconditions: self.applicable(
+                &system.clauses.preconditions,
+                row,
+                application.declaring.clone(),
+                &application.name,
+            ),
+            postconditions: self.applicable(
+                &system.clauses.postconditions,
+                row,
+                application.declaring.clone(),
+                &application.name,
+            ),
+            operation_preconditions: Vec::new(),
+            operation_postconditions: Vec::new(),
+        };
+        if let Some(package) = system.source_package() {
+            for clause in package.graph().operation_clauses() {
+                if clause.operation() != &application.key
+                    || clause.declaring() != &application.declaring
+                {
+                    continue;
+                }
+                match clause.kind() {
+                    OperationClauseKind::Requires => selected.operation_preconditions.push(clause),
+                    OperationClauseKind::Ensures => selected.operation_postconditions.push(clause),
+                }
+            }
+            selected
+                .operation_preconditions
+                .sort_by_key(|clause| clause.position());
+            selected
+                .operation_postconditions
+                .sort_by_key(|clause| clause.position());
+        }
+        let selected = Rc::new(selected);
+        self.selected_cache
+            .borrow_mut()
+            .entry(row.type_id().clone())
+            .or_default()
+            .insert(application.key.clone(), Rc::clone(&selected));
         selected
     }
 
@@ -361,6 +416,7 @@ impl Walk<'_, '_> {
     /// operation `name` declared by `declaring`: the clause resolves to that
     /// operation and the receiver's type conforms to the clause's context
     /// (FR-120 "Contract clauses").
+    #[implements("FR-120-AC-2")]
     pub(super) fn applicable<'c>(
         &self,
         group: &'c [ClauseInfo],
@@ -378,7 +434,7 @@ impl Walk<'_, '_> {
                     && self
                         .system
                         .types
-                        .conforms(row.type_id(), clause.context.clone())
+                        .conforms(row.type_id().clone(), clause.context.clone())
             })
             .collect()
     }
@@ -435,6 +491,7 @@ pub(crate) struct Applied {
 /// The objects of `state`, in ascending (population, key) order, with a
 /// shared native reference represented once even when several populations
 /// list that object.
+#[implements("FR-120-AC-2")]
 pub(super) fn rows_of(
     system: &ModelSystem<'_>,
     state: &fsl_semantics::model::state::ModelState,
@@ -442,7 +499,7 @@ pub(super) fn rows_of(
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
     for (population, objects) in &state.populations {
-        for (object_key, object) in objects {
+        for (object_key, object) in objects.iter() {
             let reference = system
                 .model
                 .object_reference(&object.type_identity, object_key)
@@ -452,7 +509,8 @@ pub(super) fn rows_of(
             }
             rows.push(Row {
                 population: population.clone(),
-                key: object_key.clone(),
+                key: object_key.to_string(),
+                type_key: object.type_identity.clone(),
                 reference,
             });
         }
@@ -480,6 +538,7 @@ pub(super) fn walk_of<'s, 'a>(
         state,
         observation,
         rows: rows_of(system, state.state())?,
+        selected_cache: RefCell::new(BTreeMap::new()),
         enforcement,
         clock_selectors: None,
         post_presence: None,
@@ -590,6 +649,34 @@ pub(super) fn expand_state_omitting_clause(
     )
 }
 
+/// A generated-state test view keeps predicate verdicts in its native oracle,
+/// rather than claiming anchored findings for generated values.
+#[implements("FR-752-AC-22")]
+pub(super) fn expand_state_for_test(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    omitted_clause: Option<&filament_exact::NodeKey>,
+) -> Result<ModelExpansion, ExpansionStop> {
+    let cancel = system
+        .request_cancel
+        .lock()
+        .expect("request cancellation lock")
+        .clone();
+    expand(
+        system,
+        state,
+        None,
+        None,
+        ExpansionSelection {
+            omitted_clause,
+            omit_invariants: true,
+            ..ExpansionSelection::default()
+        },
+        cancel.as_ref(),
+        None,
+    )
+}
+
 /// [`expand_state`] with no footprint enforcement, also returning every
 /// argument vector whose effective precondition holds, each with the
 /// positions of its successors in the expansion's list (FR-187).
@@ -665,13 +752,14 @@ pub(super) fn expand_enabled_with_key_policy<'s>(
 
 #[derive(Default)]
 struct ExpansionSelection<'s> {
+    omit_invariants: bool,
     result_policy: ResultPolicy,
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
     post_presence: Option<PostPresence<'s>>,
     omitted_clause: Option<&'s filament_exact::NodeKey>,
 }
 
-#[implements("FR-120-AC-5")]
+#[implements("FR-752-AC-22", "FR-120-AC-5")]
 fn expand<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,
@@ -709,11 +797,15 @@ fn expand<'s>(
         *meter = meter.clone().with_cancel(cancel.clone());
     }
 
-    let mut findings = contracts::invariants(&walk)?;
+    let mut findings = if selection.omit_invariants {
+        Vec::new()
+    } else {
+        contracts::invariants(&walk)?
+    };
     let mut contract = Vec::new();
     let mut successors = Vec::new();
     for row in &walk.rows {
-        let Some(applications) = system.applications.get(&row.type_id()) else {
+        let Some(applications) = system.applications.get(row.type_id()) else {
             continue;
         };
         for application in applications {
@@ -812,7 +904,7 @@ pub(super) fn identities_of(
         .or_else(|| system.probability_cancel.clone());
     let mut found = Vec::new();
     for row in &walk.rows {
-        let Some(applications) = system.applications.get(&row.type_id()) else {
+        let Some(applications) = system.applications.get(row.type_id()) else {
             continue;
         };
         for application in applications {
@@ -835,7 +927,7 @@ pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Ve
         let held = state.state().populations.get(&population.key);
         for key in keys
             .iter()
-            .filter(|key| !held.is_some_and(|held| held.contains_key(*key)))
+            .filter(|key| !held.is_some_and(|held| held.contains_key(key.as_str())))
         {
             for declaration in system.types.object_types() {
                 let Some(type_key) = system.model.type_key(declaration.key()) else {
@@ -854,6 +946,7 @@ pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Ve
                     rows.push(Row {
                         population: population.key.clone(),
                         key: key.clone(),
+                        type_key: type_key.clone(),
                         reference,
                     });
                 }
@@ -861,4 +954,119 @@ pub(super) fn absent_rows(system: &ModelSystem<'_>, state: &ModelSimState) -> Ve
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod selected_cache_tests {
+    use super::walk_of;
+    use crate::simulation::sampled::world::{initial, Model, Operation, World};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    #[test]
+    #[trace("FR-120-AC-2")]
+    fn clause_metadata_is_shared_by_type_and_operation_but_selection_stays_local() {
+        let package = "test/selected-cache";
+        let operation = |name| Operation {
+            name,
+            parameters: Vec::new(),
+            modifies: Vec::new(),
+        };
+        let world = World::new(&Model {
+            package,
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Level", 0, 1)],
+            fields: vec![("value", format!("ix://{package}/Level"))],
+            operations: vec![operation("touch"), operation("other")],
+            body: "pre A using v on M::Cell::touch { true }\npre B using v on M::Cell::touch { false }\npre C using v on M::Cell::other { true }".to_owned(),
+            initial: json!({"value": {"integer": "0"}}),
+        }).with_universe_keys(&["a", "b"]);
+        let system = world.system();
+        let mut state = initial(&system);
+        let objects = state
+            .state_mut()
+            .populations
+            .values_mut()
+            .next()
+            .expect("one population");
+        let template = objects.get("a").expect("a exists").clone();
+        Arc::make_mut(objects).insert(Arc::<str>::from("b"), template);
+        let walk = walk_of(&system, &state, None).expect("walk");
+        assert_eq!(walk.rows.len(), 2);
+        let first = &walk.rows[0];
+        let second = &walk.rows[1];
+        let operations = system
+            .applications
+            .get(first.type_id())
+            .expect("Cell operations");
+        let touch = operations
+            .iter()
+            .find(|operation| operation.name == "touch")
+            .expect("touch");
+        let other = operations
+            .iter()
+            .find(|operation| operation.name == "other")
+            .expect("other");
+        let all = walk.selected(first, touch, |_| true);
+        let names = |selected: &super::Selected<'_>| {
+            selected
+                .preconditions
+                .iter()
+                .map(|clause| clause.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&all), ["A", "B"]);
+        let omit = all.preconditions[1].identity.clone();
+        let filtered = walk.selected(second, touch, |identity| identity != omit);
+        assert_eq!(names(&filtered), ["A"]);
+        assert_eq!(names(&walk.selected(first, touch, |_| true)), ["A", "B"]);
+        assert_eq!(names(&walk.selected(second, other, |_| true)), ["C"]);
+        for (row, selected, expected) in [(first, &all, 0), (second, &filtered, 1)] {
+            let mut budget = system.budget();
+            let mut findings = Vec::new();
+            let mut successors = Vec::new();
+            super::frames::apply(
+                &walk,
+                row,
+                touch,
+                selected,
+                &mut budget,
+                super::frames::Outputs {
+                    recommendations: None,
+                    contract: &mut findings,
+                    successors: &mut successors,
+                    enabled: None,
+                    enabled_transitions: None,
+                    selected_transitions: None,
+                    charged: None,
+                },
+            )
+            .expect("selected application evaluates");
+            assert_eq!(
+                successors.len(),
+                expected,
+                "only a selection without the false precondition enables the receiver"
+            );
+            assert!(findings.is_empty());
+            if expected == 1 {
+                assert_eq!(successors[0].receiver, second.reference);
+            }
+        }
+        let first_metadata = walk.unselected(first, touch);
+        let second_metadata = walk.unselected(second, touch);
+        assert!(
+            std::rc::Rc::ptr_eq(&first_metadata, &second_metadata),
+            "receivers reuse the same metadata allocation"
+        );
+        let cache = walk.selected_cache.borrow();
+        assert_eq!(cache.len(), 1, "both receivers share one type");
+        assert_eq!(
+            cache.get(first.type_id()).expect("cached type").len(),
+            2,
+            "actual operations have separate metadata"
+        );
+    }
 }

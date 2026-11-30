@@ -241,7 +241,7 @@ fn probability_candidate_local_denial_precedes_shared_work_and_commits_only_admi
     assert_eq!(another.used(), 0);
 }
 
-#[trace("FR-120-AC-36", "FR-120-AC-29")]
+#[trace("FR-120-AC-36")]
 #[test]
 fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pairs() {
     use filament_exact::WorkScope;
@@ -1146,20 +1146,19 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
         used: 0,
         limit: 128_000_000,
     };
-    let result = system
-        .weighted_steps_with_budget(
-            &start,
-            world.workload("Unit"),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut budget,
-            &Cancel::new(),
-        )
-        .unwrap_or_else(|error| {
-            panic!(
-                "the bounded refusal fits its identity budget: {error:?}; used {} of {}",
-                budget.used, budget.limit
-            )
-        });
+    let result = match system.weighted_steps_with_budget(
+        &start,
+        world.workload("Unit"),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &Cancel::new(),
+    ) {
+        Ok(result) => result,
+        Err(error) => panic!(
+            "the bounded refusal fits its identity budget: {error:?}; used {} of {}",
+            budget.used, budget.limit
+        ),
+    };
     let refusal = not_markov_of(result, "the large draw is not Markov");
 
     assert_eq!(refusal.post_states, 2048);
@@ -1442,7 +1441,7 @@ fn model_state_key_memo_tracks_clones_and_cell_mutation() {
     let (field, _) = object.fields.iter().next().expect("one field");
     let cell = super::super::Cell {
         population: population.clone(),
-        key: key.clone(),
+        key: key.to_string(),
         field: field.clone(),
         name: "memo-test".to_owned(),
     };

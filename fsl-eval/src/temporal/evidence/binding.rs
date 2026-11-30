@@ -162,7 +162,7 @@ impl TraceBinding {
             return Err(mismatch);
         }
         Ok(AuthenticatedBinding {
-            package: selection.declaration.package.to_string().into_boxed_str(),
+            package: selection.declaration.package.as_ref().into(),
             declaration: selection.declaration.clone(),
             profile: selection.profile.definition.clone(),
             clock_name: "model-time".into(),
@@ -196,7 +196,7 @@ impl TraceBinding {
         }
         let row = authenticate_clock(&self.clock_name, &self.parameters, selection.clock)?;
         Ok(AuthenticatedBinding {
-            package: selection.declaration.package.to_string().into_boxed_str(),
+            package: selection.declaration.package.as_ref().into(),
             declaration: selection.declaration.clone(),
             profile: selection.profile.definition.clone(),
             clock_name: row.clock_name.clone(),

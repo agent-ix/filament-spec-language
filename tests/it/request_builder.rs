@@ -536,7 +536,7 @@ fn request_items_keep_integer_division_domains_unbounded() {
 ///
 /// FSpec FR-147-AC-3 coverage (FR-495's trace clause) is the request and
 /// route half only; end-to-end negotiation belongs to codegen's `negotiate_*`.
-#[trace("TC-1284", "FR-495-AC-7")]
+#[trace("TC-1284", "FR-495-AC-7", "FSpec-TC-192")]
 #[test]
 fn requires_bound_division_items_route_to_no_target_in_both_runs() {
     use fsl_route::routing::{route, Disposition};
