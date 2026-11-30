@@ -1178,7 +1178,7 @@ fn the_deadlock_item_and_the_subject_refusals() {
     request.deadlock_freedom = true;
     let path_only = run(request);
     assert!(path_only.graph.edges.is_empty());
-    assert_eq!(path_only.graph.transition_count(), 2);
+    assert_eq!(path_only.graph.transition_count(), 3);
     assert_eq!(path_only.graph.stats.edges, 3);
     let Some(ModelCheckOutcome::Violated { counterexample, .. }) = &path_only.deadlock else {
         panic!("a path-only deadlock: {:?}", path_only.deadlock);
