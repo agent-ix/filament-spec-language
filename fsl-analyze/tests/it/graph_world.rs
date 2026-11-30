@@ -509,13 +509,28 @@ impl World {
             BackendId::new("fsl-en-1"),
             document,
         );
-        let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&self.package);
+        let mut temporal_clock_selections =
+            crate::fill::tcb_01_event_position_selection(&self.package);
+        for hyper in self.package.graph().hyper_clauses() {
+            // FR-640: a hyper clause is configured per quantified trace.
+            for quantifier in hyper.quantifiers() {
+                let mut selection = fsl_package::TemporalClockSelection::new(
+                    self.package.graph().source().clone(),
+                    hyper.span(),
+                    fsl_package::ClockConfiguration::EventPosition {
+                        sequence_authority: "test-hyper-events".into(),
+                    },
+                );
+                selection.trace = Some(quantifier.variable.as_str().into());
+                temporal_clock_selections.push(selection);
+            }
+        }
         let emission = fsl_package::emit_checked_with_temporal_selections(
             &self.package,
             &temporal_clock_selections,
             fsl_package::EmitLimits::fixture(),
         )
-        .expect("the original checked graph package emits");
+        .unwrap_or_else(|error| panic!("the original checked graph package emits: {error:?}"));
         let wire = ReplayRequestWire {
             certificate: None,
             package: fsl_replay::ReplayPackage::read(
