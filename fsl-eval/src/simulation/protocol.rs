@@ -623,7 +623,253 @@ impl Default for Instance {
     }
 }
 
+fn tree_map_retained_bytes<K, V>(len: usize) -> usize {
+    len.saturating_mul(
+        std::mem::size_of::<(K, V)>().saturating_add(3 * std::mem::size_of::<usize>()),
+    )
+}
+
+fn tree_set_retained_bytes<T>(len: usize) -> usize {
+    len.saturating_mul(std::mem::size_of::<T>().saturating_add(3 * std::mem::size_of::<usize>()))
+}
+
+fn thread_path_retained_bytes(path: &ThreadPath) -> usize {
+    path.steps.iter().fold(
+        std::mem::size_of::<ThreadPath>().saturating_add(path.steps.capacity().saturating_mul(
+            std::mem::size_of::<crate::simulation::protocol::identity::PathStep>(),
+        )),
+        |bytes, step| {
+            let capacity = match step {
+                crate::simulation::protocol::identity::PathStep::Branch {
+                    node, branch, ..
+                } => node.capacity().saturating_add(branch.capacity()),
+                crate::simulation::protocol::identity::PathStep::Compensation {
+                    template, ..
+                } => template.capacity(),
+            };
+            bytes.saturating_add(capacity)
+        },
+    )
+}
+
+fn message_occurrence_retained_bytes(message: &MessageOccurrence) -> usize {
+    std::mem::size_of::<MessageOccurrence>()
+        .saturating_add(message.node().len())
+        .saturating_add(thread_path_retained_bytes(message.path()))
+}
+
+fn bound_retained_bytes(bound: &Bound) -> usize {
+    std::mem::size_of::<Bound>()
+        .saturating_add(bound.value.as_ref().map_or(0, Value::retained_bytes))
+}
+
+impl Thread {
+    fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            .saturating_add(
+                self.owner
+                    .as_ref()
+                    .map_or(0, |(_, branch)| branch.capacity()),
+            )
+            .saturating_add(self.pending_access.as_ref().map_or(0, |pending| {
+                std::mem::size_of::<PendingAccess>()
+                    .saturating_add(pending.transition.retained_bytes())
+                    .saturating_add(
+                        pending
+                            .arguments
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<Enc>()),
+                    )
+                    .saturating_add(
+                        pending
+                            .locations
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<Location>()),
+                    )
+                    .saturating_add(tree_map_retained_bytes::<Location, PendingRead>(
+                        pending.reads.len(),
+                    ))
+                    .saturating_add(pending.reads.values().fold(0usize, |bytes, read| {
+                        bytes
+                            .saturating_add(read.value.as_ref().map_or(0, Value::retained_bytes))
+                            .saturating_add(read.key.as_ref().map_or(0, String::capacity))
+                    }))
+            }))
+    }
+}
+
 impl Instance {
+    #[implements("FR-255-AC-42")]
+    fn retained_bytes(&self) -> usize {
+        let mut bytes = std::mem::size_of::<Self>()
+            .saturating_add(self.over.retained_bytes())
+            .saturating_add(self.trigger.as_ref().map_or(0, bound_retained_bytes))
+            .saturating_add(
+                self.captures
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Bound>()),
+            );
+        for bound in &self.captures {
+            bytes = bytes.saturating_add(bound_retained_bytes(bound));
+        }
+
+        bytes = bytes
+            .saturating_add(tree_map_retained_bytes::<
+                usize,
+                BTreeMap<ObjectReference, RoleStatus>,
+            >(self.roles.len()))
+            .saturating_add(tree_map_retained_bytes::<ThreadPath, Thread>(
+                self.threads.len(),
+            ))
+            .saturating_add(tree_map_retained_bytes::<ParallelKey, Parallel>(
+                self.parallels.len(),
+            ))
+            .saturating_add(tree_map_retained_bytes::<
+                ThreadPath,
+                BTreeMap<fsl_semantics::check::ProtocolNodeId, Bound>,
+            >(self.environments.len()))
+            .saturating_add(tree_map_retained_bytes::<
+                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                u64,
+            >(self.counters.len()))
+            .saturating_add(tree_map_retained_bytes::<
+                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                Value,
+            >(self.loop_variants.len()))
+            .saturating_add(tree_map_retained_bytes::<
+                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                u64,
+            >(self.message_ordinals.len()))
+            .saturating_add(tree_map_retained_bytes::<
+                (fsl_semantics::check::ProtocolNodeId, ThreadPath),
+                u64,
+            >(self.effect_ordinals.len()))
+            .saturating_add(tree_map_retained_bytes::<MessageOccurrence, u64>(
+                self.next_deliveries.len(),
+            ))
+            .saturating_add(tree_map_retained_bytes::<QueueKey, Vec<Entry>>(
+                self.queues.len(),
+            ))
+            .saturating_add(tree_map_retained_bytes::<
+                (ThreadPath, fsl_semantics::check::ProtocolNodeId),
+                PendingSend,
+            >(self.pending_sends.len()))
+            .saturating_add(tree_map_retained_bytes::<Registered, Registration>(
+                self.registrations.len(),
+            ))
+            .saturating_add(tree_map_retained_bytes::<ThreadPath, Compensating>(
+                self.compensating.len(),
+            ))
+            .saturating_add(tree_set_retained_bytes::<
+                fsl_semantics::check::ProtocolNodeId,
+            >(self.committed.len()))
+            .saturating_add(std::mem::size_of_val(&self.loop_proof_violation));
+
+        for objects in self.roles.values() {
+            bytes = bytes.saturating_add(tree_map_retained_bytes::<ObjectReference, RoleStatus>(
+                objects.len(),
+            ));
+        }
+        for (path, thread) in &self.threads {
+            bytes = bytes
+                .saturating_add(thread_path_retained_bytes(path))
+                .saturating_add(thread.retained_bytes());
+        }
+        for (key, parallel) in &self.parallels {
+            bytes = bytes
+                .saturating_add(thread_path_retained_bytes(&key.parent))
+                .saturating_add(tree_map_retained_bytes::<String, Disposition>(
+                    parallel.dispositions.len(),
+                ));
+            bytes =
+                bytes.saturating_add(parallel.dispositions.keys().fold(0usize, |bytes, branch| {
+                    bytes.saturating_add(branch.capacity())
+                }));
+        }
+        for (path, environment) in &self.environments {
+            bytes = bytes
+                .saturating_add(thread_path_retained_bytes(path))
+                .saturating_add(tree_map_retained_bytes::<
+                    fsl_semantics::check::ProtocolNodeId,
+                    Bound,
+                >(environment.len()));
+            for bound in environment.values() {
+                bytes = bytes.saturating_add(bound_retained_bytes(bound));
+            }
+        }
+        for ((_, path), value) in &self.loop_variants {
+            bytes = bytes
+                .saturating_add(thread_path_retained_bytes(path))
+                .saturating_add(value.retained_bytes());
+        }
+        for ((_, path), _) in self
+            .counters
+            .iter()
+            .chain(self.message_ordinals.iter())
+            .chain(self.effect_ordinals.iter())
+        {
+            bytes = bytes.saturating_add(thread_path_retained_bytes(path));
+        }
+        for (message, _) in &self.next_deliveries {
+            bytes = bytes.saturating_add(message_occurrence_retained_bytes(message));
+        }
+        for (queue, entries) in &self.queues {
+            bytes = bytes.saturating_add(
+                entries
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Entry>()),
+            );
+            if let Some(key) = &queue.fifo {
+                bytes = bytes.saturating_add(key.bytes.capacity());
+            }
+            for entry in entries {
+                bytes = bytes
+                    .saturating_add(entry.payload.retained_bytes())
+                    .saturating_add(entry.bytes.capacity())
+                    .saturating_add(message_occurrence_retained_bytes(&entry.message));
+            }
+        }
+        for ((path, _), send) in &self.pending_sends {
+            bytes = bytes
+                .saturating_add(thread_path_retained_bytes(path))
+                .saturating_add(send.payload.retained_bytes())
+                .saturating_add(message_occurrence_retained_bytes(&send.message));
+        }
+        for (registered, registration) in &self.registrations {
+            bytes = bytes
+                .saturating_add(thread_path_retained_bytes(&registered.thread))
+                .saturating_add(
+                    registration
+                        .captures
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<Bound>()),
+                )
+                .saturating_add(
+                    registration
+                        .attempts
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<AttemptFact>()),
+                );
+            for bound in &registration.captures {
+                bytes = bytes.saturating_add(bound_retained_bytes(bound));
+            }
+        }
+        for (path, compensating) in &self.compensating {
+            bytes = bytes
+                .saturating_add(thread_path_retained_bytes(path))
+                .saturating_add(thread_path_retained_bytes(
+                    &compensating.registration.thread,
+                ))
+                .saturating_add(
+                    compensating
+                        .attempt
+                        .as_ref()
+                        .map_or(0, bound_retained_bytes),
+                );
+        }
+        bytes
+    }
+
     /// FR-736's instance recovery summary over this instance's registrations.
     pub(super) fn recovery_summary(&self) -> &'static str {
         let mut successful = false;
@@ -749,6 +995,21 @@ impl<M: MemoryModel> ProtocolState<M> {
     /// The memory component.
     pub fn memory(&self) -> &M::Component {
         &self.memory
+    }
+
+    /// Conservative storage for the protocol state, its memory component,
+    /// and its owned instance records. Dynamic payloads represented by the
+    /// canonical state key are charged separately by the liveness cache.
+    #[implements("FR-255-AC-42")]
+    pub fn retained_bytes(&self, memory_model: &M) -> usize {
+        self.instances.values().fold(
+            std::mem::size_of::<Self>()
+                .saturating_add(memory_model.retained_component_bytes(&self.memory))
+                .saturating_add(tree_map_retained_bytes::<u64, Instance>(
+                    self.instances.len(),
+                )),
+            |bytes, instance| bytes.saturating_add(instance.retained_bytes()),
+        )
     }
 
     /// Whether some protocol instance is live (ADR-027 PD-1).
