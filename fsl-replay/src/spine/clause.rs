@@ -1937,6 +1937,7 @@ fn run_clause_reading_with_source_map(
 /// The run of one request from its unit's source; `binding` is set once the
 /// unit has compiled.
 #[ix_trace_rs::implements("NFR-141-AC-10")]
+#[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-6")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -3155,6 +3156,14 @@ pub(crate) struct FrameCheck<'a> {
 }
 
 /// [`check_clause`], keeping the admitted observations and the meter.
+#[implements(
+    "FR-107-AC-4",
+    "FR-107-AC-5",
+    "FR-107-AC-6",
+    "FR-107-AC-7",
+    "FR-107-AC-8",
+    "FR-107-AC-9"
+)]
 pub(crate) fn check_clause_admitted(
     run: &CompiledRun<'_>,
     clause: &CheckedStateClause,
@@ -3721,6 +3730,7 @@ fn run_canonical_function(
     report
 }
 
+#[implements("FR-109-AC-4")]
 fn run_function(
     run: &CompiledRun<'_>,
     models: &[fsl_semantics::model::intake::SelectedModel],
