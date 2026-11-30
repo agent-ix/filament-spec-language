@@ -129,6 +129,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 pub mod planner;
 mod probability_certificate;
+mod probability_certificate_wire;
 mod product_action;
 mod proof_result;
 pub mod protocol_analysis;
@@ -550,6 +551,9 @@ pub use probability_certificate::{
     TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
     ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
     WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
+};
+pub use probability_certificate_wire::{
+    check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{

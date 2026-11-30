@@ -49,6 +49,7 @@ mod native_run_result_reader;
 mod outcome_facade;
 mod parse_outcome_facade;
 mod probability_certificate;
+mod wire_probability_certificate;
 mod quantity_namespace_source;
 mod quantity_type_source;
 mod query_proof;

@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-201's public replay-wire certificate facade.
+
+use filament_exact::{Cancel, NodeKey, ScalarLimits};
+use fsl_eval::simulation::model::ExpansionLimits;
+use fsl_foundation::SourceIdentity;
+use fsl_package::ObligationIdentity;
+use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
+use fsl_replay::{
+    check_probability_certificate, CertificateCheck, Identifier, ModelTraceSubject,
+    ProbabilityCertificateDocument, ProbabilityDocumentLimits, ProbabilityObjective,
+    QualifiedName, ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource,
+    RequestTargetWire, StateEnvironment,
+};
+use fsl_semantics::model::intake::package_input;
+use fsl_semantics::model::observation::ObservationLimits;
+use ix_trace_rs::trace;
+use std::collections::BTreeMap;
+
+const CLAIM: &str = "probabilistic EmptyInitial using inf on M under every scheduler on origin { probability >= 0.5 [ eventually holds(true) ] }\n";
+const SOURCE: &str = include_str!("../../../tools/fsl-probability-check/tests/fixtures/coin.native");
+const MODEL: &[u8] = include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/coin.semantic-ir.json");
+
+const UNLIMITED: ScalarLimits = ScalarLimits {
+    integer_bits: u64::MAX,
+    decimal_digits: u64::MAX,
+    scale_expansion: u64::MAX,
+    text_input_bytes: u64::MAX,
+    text_scalars: u64::MAX,
+    normalized_scalars: u64::MAX,
+    unit_edges: u64::MAX,
+    value_occurrences: u64::MAX,
+    work_units: u64::MAX,
+    result_units: u64::MAX,
+};
+
+fn subject() -> ModelTraceSubject {
+    ModelTraceSubject {
+        initial: Vec::new(),
+        universes: Vec::new(),
+        expansion: ExpansionLimits::default(),
+        timed: None,
+        stutter_closure: false,
+    }
+}
+
+fn wire_and_item(cancel: &Cancel) -> (ReplayRequestWire, ObligationIdentity) {
+    let source = format!(
+        "{SOURCE}\nfunction identity using v(): Boolean pure {{ true }}\n{CLAIM}"
+    );
+    let identity = SourceIdentity::new("test", "coin.native");
+    let limits = SpineLimits::default();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &identity,
+            path: "coin.native",
+            bytes: source.as_bytes(),
+        },
+        limits.source,
+        cancel,
+    )
+    .expect("the probabilistic fixture parses")
+    .into_value();
+    let models = package_input(std::iter::once(MODEL))
+        .expect("the checked domain model is admitted");
+    let selected = spine::select(&parsed, &models, limits.model, cancel)
+        .expect("the model is selected")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        "test/coin".to_owned(),
+        &selected,
+        &DependencyInput::default(),
+        limits,
+        cancel,
+    )
+    .expect("the probabilistic claim checks")
+    .into_value();
+    let item_node = checked
+        .package()
+        .graph()
+        .probabilistic_model()
+        .claims()
+        .first()
+        .and_then(|claim| claim.occurrence())
+        .expect("the fixture has a checked probabilistic claim")
+        .node()
+        .clone();
+    let item = ObligationIdentity::new(item_node.clone(), None, 0);
+    let target = QualifiedName::new(vec![Identifier::new("identity").unwrap()])
+        .expect("the target name is valid");
+    let target_node = checked
+        .package()
+        .graph()
+        .callable(&target)
+        .expect("the target function is checked")
+        .identity
+        .clone();
+    let emitted = spine::package(&checked, limits.package, cancel)
+        .expect("the checked package emits")
+        .into_value();
+    let bytes = emitted.package().bytes();
+    let request = ReplayRequestWire {
+        certificate: None,
+        profile_selections: Vec::new(),
+        package: ReplayPackage::read(bytes, ReplayLimits::default().input_bytes)
+            .expect("the emitted package reads"),
+        dependencies: Vec::new(),
+        replay_target: RequestTargetWire::function(target, target_node),
+        source: ReplaySource::Input(Vec::new()),
+        obligation_identity: item.clone(),
+        backend: "wire-test".to_owned(),
+        state_environment: StateEnvironment::default(),
+        accounting_limits: UNLIMITED,
+        stage_limits: BTreeMap::new(),
+        supplied_limits: None,
+        object_environment: None,
+        declared_domains: Vec::new(),
+        byte_provision: vec![(
+            "test".to_owned(),
+            "coin.native".to_owned(),
+            source.into_bytes(),
+        )],
+        documents: vec![MODEL.to_vec()],
+    };
+    (request, item)
+}
+
+fn limits() -> fsl_replay::ProbabilitySourceLimits {
+    fsl_replay::ProbabilitySourceLimits {
+        spine: SpineLimits::default(),
+        observation: ObservationLimits::default(),
+        expansion: ExpansionLimits::default(),
+        scalar: UNLIMITED,
+        document: ProbabilityDocumentLimits {
+            bytes: 1 << 20,
+            storage_bytes: 1 << 24,
+            states: 128,
+            edges: 1024,
+            scalar_bits: 256,
+            accounting: UNLIMITED,
+        },
+    }
+}
+
+#[trace("TC-3241", "FR-201-AC-85")]
+#[test]
+fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
+    let cancel = Cancel::new();
+    let (wire, item) = wire_and_item(&cancel);
+    let document = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: item,
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: ProbabilityObjective::Minimum,
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    let certificate = fsl_replay::write_probability_certificate(
+        &document,
+        limits().document,
+        &cancel,
+    )
+    .expect("the certificate document is well formed");
+
+    let result = check_probability_certificate(
+        wire,
+        &subject(),
+        &certificate,
+        ReplayLimits::default(),
+        limits(),
+        &cancel,
+    );
+    assert_eq!(result.expect("the wire request checks"), CertificateCheck::NoInitialState);
+}
