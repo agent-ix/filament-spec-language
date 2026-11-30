@@ -656,6 +656,7 @@ pub(super) fn decode_clock_identity(
     })
 }
 
+#[implements("FR-106-AC-65", "FR-390-AC-6")]
 fn admit_protocol_clock_seed(
     types: &TypeEnvironment,
     environment: &ObjectEnvironment,
@@ -667,8 +668,6 @@ fn admit_protocol_clock_seed(
         filament_semantic_value::identity_limits::IdentityLimits,
     )>,
 ) -> Result<(), AdmissionRecord> {
-    use super::clock_reference::identity::DeclarationScope;
-
     let Some((table, limits)) = context else {
         return Err(
             admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
@@ -684,12 +683,6 @@ fn admit_protocol_clock_seed(
             admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
                 .with("reason", "missing-type-representation")
         })?;
-    if matches!(scope, DeclarationScope::Source { .. }) {
-        return Err(
-            admission_record(Code::UnknownRequiredFeature, "unsupported-feature")
-                .with("reason", "missing-type-representation"),
-        );
-    }
     let dangling = || {
         admission_record(
             Code::DanglingReference,

@@ -366,6 +366,19 @@ impl SourceDeclarations {
             .or_else(|| self.model_scopes.get(node))
     }
 
+    /// Resolve an exact original declaration scope to its retained node when
+    /// that scope identifies one node unambiguously. The caller must still
+    /// verify the node's role in its own checked or admitted package.
+    pub fn node_for_scope(&self, scope: &DeclarationScope) -> Option<&NodeKey> {
+        let mut matching = self
+            .node_scopes
+            .iter()
+            .chain(&self.model_scopes)
+            .filter_map(|(node, candidate)| (candidate == scope).then_some(node));
+        let node = matching.next()?;
+        matching.next().is_none().then_some(node)
+    }
+
     /// The original source scope attached to this actual checked node.
     /// Callers may not replace an absent join by a global short-name match.
     pub fn node_scope(&self, node: &NodeKey) -> Option<&DeclarationScope> {
