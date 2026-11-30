@@ -801,41 +801,73 @@ fn lock_closed_zero_time_classes(
 /// Whether every state of `graph` reaches a terminal state with positive
 /// probability under every one of its choices: the least set holding the
 /// terminals and every state each of whose choices has a positive edge into
-/// it (an attractor). One pass per round over the states, charged to the
-/// cancellation. With every choice proper, Bellman equality at each state
-/// has one solution on a cyclic graph too (QSL-3672 R4.1).
-fn absorbing(graph: &CheckerGraph, cancel: &Cancel) -> Result<bool, ProbabilityDocumentError> {
-    let mut absorbed: BTreeSet<&ProbabilityProductKey> = graph
-        .states
+/// it (an attractor). A backward worklist over a predecessor index visits
+/// each positive edge once and charges it to the checker's meter. With every
+/// choice proper, Bellman equality at each state has one solution on a
+/// cyclic graph too (QSL-3672 R4.1).
+fn absorbing(
+    graph: &CheckerGraph,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<bool, ProbabilityDocumentError> {
+    let keys: Vec<&ProbabilityProductKey> = graph.states.keys().collect();
+    let index: BTreeMap<&ProbabilityProductKey, usize> = keys
         .iter()
-        .filter(|(_, state)| state.terminal.is_some())
-        .map(|(key, _)| key)
+        .enumerate()
+        .map(|(at, key)| (*key, at))
         .collect();
-    loop {
-        if let Some(cause) = cancel.tripped() {
-            return Err(ProbabilityDocumentError::Cancelled(cause));
+    // Each state's choices not yet known to reach the set, and for each state
+    // the (state, choice) pairs with a positive edge into it.
+    let mut open = vec![0_usize; keys.len()];
+    let mut entered: Vec<Vec<bool>> = Vec::with_capacity(keys.len());
+    let mut predecessors: Vec<Vec<(usize, usize)>> = vec![Vec::new(); keys.len()];
+    let mut work = Vec::new();
+    for (at, state) in graph.states.values().enumerate() {
+        entered.push(vec![false; state.choices.len()]);
+        if state.terminal.is_some() {
+            work.push(at);
+            continue;
         }
-        let before = absorbed.len();
-        for (key, state) in &graph.states {
-            if absorbed.contains(key) || state.choices.is_empty() {
-                continue;
+        open[at] = state.choices.len();
+        for (choice, edges) in state.choices.iter().enumerate() {
+            super::charge_work(
+                meter,
+                cancel,
+                u64::try_from(edges.len()).unwrap_or(u64::MAX),
+            )?;
+            for edge in edges.iter().filter(|edge| edge.probability > int(0)) {
+                let target = *index
+                    .get(&edge.target)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                predecessors[target].push((at, choice));
             }
-            let reaches = state.choices.iter().all(|choice| {
-                choice
-                    .iter()
-                    .any(|edge| edge.probability > int(0) && absorbed.contains(&edge.target))
-            });
-            if reaches {
-                absorbed.insert(key);
-            }
-        }
-        if absorbed.len() == graph.states.len() {
-            return Ok(true);
-        }
-        if absorbed.len() == before {
-            return Ok(false);
         }
     }
+    let mut absorbed = vec![false; keys.len()];
+    for at in &work {
+        absorbed[*at] = true;
+    }
+    let mut count = work.len();
+    while let Some(target) = work.pop() {
+        super::charge_work(
+            meter,
+            cancel,
+            u64::try_from(predecessors[target].len()).unwrap_or(u64::MAX),
+        )?;
+        for &(state, choice) in &predecessors[target] {
+            if absorbed[state] || entered[state][choice] {
+                continue;
+            }
+            entered[state][choice] = true;
+            open[state] -= 1;
+            if open[state] == 0 {
+                absorbed[state] = true;
+                count += 1;
+                work.push(state);
+            }
+        }
+    }
+    Ok(count == keys.len())
 }
 
 /// A graph-check refusal the window check reports as typed `unsupported`
@@ -952,7 +984,7 @@ pub(super) fn check_with(
     let bound = bound.unwrap_or(&measure.bound);
     // QSL-3672 R4.1 step 1: the graph left after the lock pre-pass must be
     // absorbing; a closed class with no terminal is refused, never accepted.
-    if !absorbing(&graph, cancel)? {
+    if !absorbing(&graph, meter, cancel)? {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let certificate = ExactProbabilityCertificate {
@@ -1356,7 +1388,8 @@ mod tests {
     /// FSpec FR-407-AC-21's vectors read from position 0: `2/3`, `1/3` and,
     /// over `[0, 0]`, `1/2`.
     #[test]
-    #[trace("FSpec-FR-407-AC-21")]
+    // No route reaches the unweighted fraction yet (QSL-3495): this pins the
+    // monitor's branch and verifies no criterion.
     fn checker_divides_an_unweighted_window_by_its_positions() {
         let query = fraction(5, false);
         let first = run(
@@ -1624,7 +1657,7 @@ mod tests {
     /// window's positions, so it is closed there at `1/1`; a weighted window
     /// stays collecting until the step leaving position 0 weighs it.
     #[test]
-    #[trace("FSpec-FR-407-AC-21", "FSpec-FR-421-AC-15")]
+    #[trace("FSpec-FR-421-AC-15")]
     fn checker_closes_only_an_unweighted_fraction_on_a_delay_past_the_window() {
         let unweighted = fraction(5, false);
         let window = run(&unweighted, at(true), &[Event::Wait(6)]);
@@ -1699,5 +1732,138 @@ mod tests {
         let window = query.advance(&query.initial(ab(false, false)), 10);
         assert_eq!((window.w, &window.monitor), (4, &Monitor::Unactivated));
         assert_eq!(query.advance(&window, 1).w, 4);
+    }
+
+    fn graph_of(
+        states: Vec<(
+            ProbabilityProductKey,
+            Option<bool>,
+            Vec<Vec<(ProbabilityProductKey, Rational)>>,
+        )>,
+    ) -> CheckerGraph {
+        let initial = states[0].0.clone();
+        CheckerGraph {
+            initial,
+            states: states
+                .into_iter()
+                .map(|(key, terminal, choices)| {
+                    (
+                        key,
+                        CheckerState {
+                            terminal,
+                            choices: choices
+                                .into_iter()
+                                .map(|edges| {
+                                    edges
+                                        .into_iter()
+                                        .map(|(target, probability)| {
+                                            crate::probability_certificate::ProbabilityEdge {
+                                                target,
+                                                probability,
+                                            }
+                                        })
+                                        .collect()
+                                })
+                                .collect(),
+                        },
+                    )
+                })
+                .collect(),
+            scheduler_actions: BTreeMap::new(),
+            actions_by_state: None,
+        }
+    }
+
+    fn meter() -> filament_exact::Meter {
+        filament_exact::Meter::new(crate::AccountingLimits::default().0)
+    }
+
+    /// FR-921-AC-16: a two-state class with no terminal is not absorbing and
+    /// the window check refuses it; a leaky self-loop that exits to a
+    /// terminal, and a chain, are absorbing.
+    #[test]
+    #[trace("TC-2490", "FR-921-AC-16")]
+    fn checker_refuses_a_graph_that_is_not_absorbing() {
+        let key = |byte: u8| ProbabilityProductKey::from_canonical_bytes(vec![byte]);
+        let closed = graph_of(vec![
+            (key(0), None, vec![vec![(key(1), int(1))]]),
+            (key(1), None, vec![vec![(key(0), int(1))]]),
+        ]);
+        assert_eq!(absorbing(&closed, &mut meter(), &Cancel::new()), Ok(false));
+        let leaky = graph_of(vec![
+            (
+                key(0),
+                None,
+                vec![vec![(key(0), ratio(1, 2)), (key(1), ratio(1, 2))]],
+            ),
+            (key(1), Some(true), Vec::new()),
+        ]);
+        assert_eq!(absorbing(&leaky, &mut meter(), &Cancel::new()), Ok(true));
+        // A choice that stays in a closed pair keeps its state out, though
+        // another choice exits.
+        let partly = graph_of(vec![
+            (
+                key(0),
+                None,
+                vec![vec![(key(1), int(1))], vec![(key(2), int(1))]],
+            ),
+            (key(1), None, vec![vec![(key(0), int(1))]]),
+            (key(2), Some(false), Vec::new()),
+        ]);
+        assert_eq!(absorbing(&partly, &mut meter(), &Cancel::new()), Ok(false));
+    }
+
+    /// FR-921-AC-16: a member of a zero-time end component with no exit is
+    /// made terminal with its recorded time-lock value; with no value the
+    /// checker derived, the lock pre-pass refuses.
+    #[test]
+    #[trace("TC-2490", "FR-921-AC-16")]
+    fn checker_lock_pre_pass_needs_a_derived_value() {
+        let locked = crate::digital_probability_product_key(crate::DigitalProductKeyInput {
+            binding: None,
+            discrete: serde_json::json!([]),
+            unit: serde_json::json!("second"),
+            scale: 1,
+            clocks: Vec::new(),
+            deadline: None,
+            tail: crate::DigitalTail::Running,
+            monitor: Some(serde_json::json!(["fraction", null, "collecting"])),
+            accumulator: None,
+            pending: None,
+            elapsed: None,
+            window: Some((5, 2)),
+        })
+        .expect("a window key");
+        let graph = || {
+            graph_of(vec![(
+                locked.clone(),
+                None,
+                vec![vec![(locked.clone(), int(1))]],
+            )])
+        };
+        let watch = WindowWatch {
+            query: Rc::new(fraction(5, true)),
+            from: None,
+            until: None,
+            holds: None,
+            reward_name: None,
+            reward: None,
+            open: RefCell::new(BTreeMap::new()),
+        };
+        let mut terminals = BTreeMap::new();
+        assert_eq!(
+            lock_closed_zero_time_classes(&mut graph(), &watch, &mut terminals, &Cancel::new()),
+            Err(ProbabilityDocumentError::Unsupported)
+        );
+        watch
+            .open
+            .borrow_mut()
+            .insert(locked.clone(), Payoff::Value(int(0)));
+        let mut rebuilt = graph();
+        lock_closed_zero_time_classes(&mut rebuilt, &watch, &mut terminals, &Cancel::new())
+            .expect("the lock is valued");
+        assert_eq!(rebuilt.states[&locked].terminal, Some(false));
+        assert!(rebuilt.states[&locked].choices.is_empty());
+        assert_eq!(terminals.get(&locked), Some(&(int(0), false)));
     }
 }

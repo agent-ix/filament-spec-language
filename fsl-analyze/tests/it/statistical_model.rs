@@ -5080,7 +5080,16 @@ mod time_window_exact {
     const STEPS_5: &str =
         "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
 
-    fn request(world: &crate::timed_world::World) -> fsl_analyze::exact_probabilistic::ProductRequest<'_> {
+    fn request(
+        world: &crate::timed_world::World,
+    ) -> fsl_analyze::exact_probabilistic::ProductRequest<'_> {
+        request_with(world, fsl_analyze::exact_probabilistic::ExactProbLimits::default())
+    }
+
+    fn request_with(
+        world: &crate::timed_world::World,
+        limits: fsl_analyze::exact_probabilistic::ExactProbLimits,
+    ) -> fsl_analyze::exact_probabilistic::ProductRequest<'_> {
         fsl_analyze::exact_probabilistic::ProductRequest {
             subject: ModelSubject {
                 simulation: world.request(),
@@ -5092,7 +5101,7 @@ mod time_window_exact {
                 .probabilistic_model()
                 .claim("Probe")
                 .expect("the claim checks"),
-            limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            limits,
         }
     }
 
@@ -5254,7 +5263,7 @@ mod time_window_exact {
     /// collecting at `w = H + 1`, where `x` (cap 10 from the invariant) still
     /// takes delays; the checker offers them as the producer does, so the
     /// honest document is accepted: `3/4`.
-    #[trace("TC-709", "FR-204-AC-27")]
+    #[trace("TC-709", "FR-204-AC-36")]
     #[test]
     fn exact_window_at_its_cap_keeps_the_admissible_delays() {
         let rewards = format!(
@@ -5304,7 +5313,7 @@ mod time_window_exact {
     /// at `phase = 2`. The fraction is `3/(1 + 3)` on every run. Steps: `1 +
     /// k` retries, then 1 (`reply` first) or 2: `<= 2` only for `k = 0` and
     /// `reply` first, `1/2 · 1/2 = 1/4`.
-    #[trace("TC-709", "FR-204-AC-28")]
+    #[trace("TC-709", "FR-204-AC-36")]
     #[test]
     fn exact_leaky_zero_delay_cycle() {
         let leaky = |claim| retried("0 ms: 1, 1 ms: 1", 0, claim);
@@ -5338,6 +5347,129 @@ mod time_window_exact {
             )),
             ("unsupported/not-yet-implemented".to_owned(), None)
         );
+    }
+
+    /// AC-27's `Send` with `reply` taking `reply` (a `discrete` support, or
+    /// no `delay` line at all for a free delay), `extra` declarations and the
+    /// claim read under `scheduler`.
+    fn send_under(
+        reply: Option<&str>,
+        extra: &str,
+        scheduler: &str,
+        claim: &str,
+    ) -> crate::timed_world::World {
+        let reply_delay = reply
+            .map(|support| format!("delay M::Call::reply ~ discrete {{ {support} }};\n"))
+            .unwrap_or_default();
+        timed_world_with(
+            &[("send", &["phase"]), ("reply", &["phase"])],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 {reply_delay}{COSTS}{extra}\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; }}\n\
+                 probabilistic Probe using ev on M over (c: M::Call) under {scheduler} on origin\n\
+                 with alpha 0.4, beta 0.4, indifference 0.05\n\
+                 {{ {claim} }}\n"
+            ),
+        )
+    }
+
+    /// FR-204-AC-37: under every scheduler, with a free delay and on the
+    /// region route the window claim stops typed, with no value (pending
+    /// QSL-3683).
+    #[trace("TC-709", "FR-204-AC-37")]
+    #[test]
+    fn exact_pending_window_forms_stop_typed() {
+        let pending = ("unsupported/not-yet-implemented".to_owned(), None);
+        assert_eq!(
+            exact_settled(&send_under(Some("10 ms: 1"), "", "every scheduler", W1)),
+            pending,
+            "every scheduler"
+        );
+        assert_eq!(
+            exact_settled(&send_under(None, "", "Even", W1)),
+            pending,
+            "free delay"
+        );
+        assert_eq!(
+            exact_settled(&send_under(
+                Some("10 ms: 1"),
+                "time invariant Early when { self.phase = 0 } { self.x < 9 ms }\n",
+                "Even",
+                W1
+            )),
+            pending,
+            "region route"
+        );
+    }
+
+    /// FR-204-AC-37: with `retry` at cost 1 on the leaky cycle each retry
+    /// adds weight 1 at `phase = 1`, the sums grow without bound, and the
+    /// build stops `incomplete` at `max_states`.
+    #[trace("TC-709", "FR-204-AC-37")]
+    #[test]
+    fn exact_positive_reward_zero_delay_loop_stops_at_max_states() {
+        let world = retried("0 ms: 1, 1 ms: 1", 1, W1);
+        let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+        limits.model.limits.max_states = 64;
+        let record = analyze(fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            request_with(&world, limits),
+        ));
+        assert_eq!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(&TerminalValue::Incomplete(
+                fsl_replay::IncompleteCause::LimitReached {
+                    limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
+                    value: 64,
+                    required: None,
+                }
+            )),
+            "{record:#?}"
+        );
+    }
+
+    /// TC-709 step 9: each FR-204-AC-27 claim's sampled estimate (step 5's
+    /// method and seed) equals its exact value; every run is deterministic.
+    #[trace("TC-709", "FR-204-AC-27")]
+    #[test]
+    fn sampled_estimates_agree_with_the_exact_values() {
+        for (reply_ms, claim) in [
+            (10, W1),
+            (
+                10,
+                "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
+            ),
+            (3, W1),
+            (
+                10,
+                "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
+            ),
+            (
+                10,
+                "probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 4]",
+            ),
+            (
+                10,
+                "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 11 ms <= 5]",
+            ),
+            (
+                10,
+                "probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]",
+            ),
+            (
+                10,
+                "probability >= 0.5 [accumulate cost from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]",
+            ),
+        ] {
+            let world = send(reply_ms, COSTS, claim);
+            let (estimate, _) = measured(&world);
+            assert_eq!(estimate, exact_settled(&world).1, "{claim}");
+        }
     }
 
     // --- FR-921-AC-8 (TC-2490) ------------------------------------------------

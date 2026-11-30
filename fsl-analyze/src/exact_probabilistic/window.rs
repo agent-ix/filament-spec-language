@@ -602,7 +602,8 @@ mod tests {
     /// `P` at the first 5 give `1/3`; stamps 0, 0, 1 with `P` at the first
     /// give `1/2` over `[0, 0]`.
     #[test]
-    #[trace("FSpec-FR-407-AC-21")]
+    // No route reaches the unweighted fraction yet (QSL-3495): this pins the
+    // monitor's branch and verifies no criterion.
     fn an_unweighted_window_divides_by_its_positions() {
         let measure = mean(FractionWeight::Positions);
         let state = walk(
@@ -961,7 +962,7 @@ mod tests {
     /// position 0 only gives `1/1`. A reward-weighted fraction stays
     /// collecting until the step leaving position 0 weighs it.
     #[test]
-    #[trace("FSpec-FR-407-AC-21", "FSpec-FR-421-AC-15")]
+    #[trace("FSpec-FR-421-AC-15")]
     fn a_delay_past_the_window_completes_only_an_unweighted_fraction() {
         let unweighted = mean(FractionWeight::Positions);
         let state = walk(&unweighted, 5, p(true), &[Move::Delay(6)]);
