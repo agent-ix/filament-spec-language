@@ -57,7 +57,8 @@ pub(super) fn refute(
         };
         let selected = if let Some(enter) = action(&ProductAction::EnterIdleDelay) {
             SchedulerChoice::Deterministic(enter)
-        } else if let Some(delay) = action(&ProductAction::IdleDelay) {
+        } else {
+            let delay = action(&ProductAction::IdleDelay)?;
             let self_delay = edges.iter().any(|edge| {
                 matches!(edge.choice, ProductAction::IdleDelay)
                     && edge.to == state
@@ -80,8 +81,6 @@ pub(super) fn refute(
             } else {
                 SchedulerChoice::Deterministic(delay)
             }
-        } else {
-            return None;
         };
         policy.push(Some(selected));
     }

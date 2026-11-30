@@ -3625,8 +3625,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.chain_edges(
                     at,
                     &start,
-                    std::slice::from_ref(&winner),
-                    &order_factors,
+                    (std::slice::from_ref(&winner), &order_factors),
                     &probability,
                     (probability.clone(), least == 0, least, &representative),
                     Edges { planned, scope: 0 },
@@ -4377,8 +4376,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.chain_edges(
                     at,
                     &start,
-                    ordered,
-                    factors,
+                    (ordered, factors),
                     &race_probability,
                     (order, delay == 0, delay, representative),
                     Edges {
@@ -4398,13 +4396,13 @@ impl<'c> Builder<'_, '_, 'c> {
         &mut self,
         at: usize,
         start: &DState,
-        ordered: &[ScheduledIdentity],
-        order_factors: &[Rational],
+        ordering: (&[ScheduledIdentity], &[Rational]),
         race_probability: &Rational,
         outcome: (Rational, bool, u64, &ScheduledIdentity),
         out: Edges<'_>,
     ) -> Step<()> {
         let Edges { planned, scope } = out;
+        let (ordered, order_factors) = ordering;
         let (probability, zero_delay, elapsed_ticks, representative) = outcome;
         // (probability, states reached after each step, first draw, rewards
         // summed over the steps taken)
