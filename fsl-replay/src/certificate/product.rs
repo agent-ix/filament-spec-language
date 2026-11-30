@@ -736,12 +736,21 @@ fn check(
     .map_err(|_| ProductClosureRefusal::Input("letters"))?;
     let matcher = CheckedStepMatch::for_evaluator(request.evaluator, evaluator_clause);
     let copy = certificate.reduction.as_ref();
+    let evaluator_copy = fsl_eval::hyper::fairness_preserving_copy_group(evaluator_clause);
     if let Some(copy) = copy {
-        if copy != &fsl_eval::hyper::fairness_preserving_copy_group(evaluator_clause) {
+        let generators_match = copy.generators.len() == evaluator_copy.generators().len()
+            && copy.generators.iter().zip(evaluator_copy.generators()).all(
+                |(source, evaluator)| {
+                    source.first == evaluator.first()
+                        && source.second == evaluator.second()
+                        && source.atoms == evaluator.atoms()
+                },
+            );
+        if copy.classes != evaluator_copy.classes() || !generators_match {
             return Err(ProductClosureRefusal::Input("copy-group"));
         }
     }
-    let group = copy.map(fsl_eval::hyper::copy_symmetry);
+    let group = copy.map(|_| fsl_eval::hyper::copy_symmetry(&evaluator_copy));
     let variables: Vec<&str> = clause
         .quantifiers()
         .iter()
@@ -754,9 +763,9 @@ fn check(
         systems: variable_systems.clone(),
         letters: &letters,
         matcher: &matcher,
-        copy_swap: copy.map(|group| CopySwapInputs {
+        copy_swap: copy.map(|_| CopySwapInputs {
             variables: variables.clone(),
-            group,
+            group: &evaluator_copy,
         }),
         limits: *limits,
         meter: request.meter,
