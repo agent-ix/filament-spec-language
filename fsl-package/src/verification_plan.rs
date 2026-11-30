@@ -5,7 +5,9 @@ use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
 use filament_contract_model::CheckedOccurrence;
 use serde::{Deserialize, Serialize};
 
-use crate::CheckedPackage;
+use crate::{CheckedPackage, EmitRefusal};
+use fsl_semantics::check::CheckedProbabilisticClaim;
+use ix_trace_rs::implements;
 
 /// The wire format identifier for an emitted verification plan.
 pub const VERIFICATION_PLAN_FORMAT: &str = "filament.verification-plan/v1";
@@ -171,8 +173,30 @@ pub enum VerificationPlanRefusal {
 
 /// Emit each checked plan as its own `filament.verification-plan/v1`
 /// document, retaining all package and declaration bindings from S3.
-pub fn emit_verification_plans(package: &CheckedPackage) -> Vec<VerificationPlan> {
-    package
+///
+/// # Errors
+///
+/// [`clock_claim_unnamed`] when a step names a clock-reading probability
+/// claim: no plan is written.
+#[implements("FR-254-AC-17")]
+pub fn emit_verification_plans(
+    package: &CheckedPackage,
+) -> Result<Vec<VerificationPlan>, EmitRefusal> {
+    let graph = package.graph();
+    if graph
+        .verification_plans()
+        .iter()
+        .flat_map(|plan| &plan.steps)
+        .any(|step| {
+            graph
+                .probabilistic_model()
+                .claim(&step.claim.name)
+                .is_some_and(CheckedProbabilisticClaim::reads_clock)
+        })
+    {
+        return Err(clock_claim_unnamed());
+    }
+    Ok(package
         .graph()
         .verification_plans()
         .iter()
@@ -249,7 +273,19 @@ pub fn emit_verification_plans(package: &CheckedPackage) -> Vec<VerificationPlan
                     .collect(),
             }
         })
-        .collect()
+        .collect())
+}
+
+/// The refusal of an output that would name a clock-reading probability
+/// claim by the key its source was checked at. The package writer rekeys the
+/// claim's timed-model nodes and with them the claim, so the package holds no
+/// node of that key.
+#[implements("FR-254-AC-17")]
+pub fn clock_claim_unnamed() -> EmitRefusal {
+    EmitRefusal::RequirementNotEmitted {
+        kind: "probabilistic-satisfaction",
+        shape: "clock-reading claim named outside its package",
+    }
 }
 
 /// The checked node and claim occurrence of the claim S3 resolved by `name`

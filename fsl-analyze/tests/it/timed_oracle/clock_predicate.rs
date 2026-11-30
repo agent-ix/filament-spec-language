@@ -33,6 +33,7 @@ use ix_trace_rs::trace;
 
 use super::clock_readers::{after_go, settle, verdict};
 use super::models::{formula, sampled, PROFILES};
+use crate::analyze_cli_support::{analyze, request_over, Workspace};
 use crate::timed_world::{self, DENSE};
 
 /// The hand model of QSL-3678: `go` takes `phase` 0 to 1 after exactly
@@ -711,4 +712,59 @@ fn an_idle_tail_at_the_first_position_ends_by_the_same_rule() {
         (&SampleEnd::Complete, &None)
     );
     assert!(reproduced(&replayed, &SampleEnd::Complete));
+}
+
+/// FR-254-AC-17: the package of a unit holds no node of a clock-reading
+/// claim's source key, so neither a verification plan nor an `analyze` result
+/// that would name it is written; a run naming only another claim of the unit
+/// is unchanged.
+#[trace("TC-709", "FR-254-AC-17")]
+#[test]
+fn nothing_names_a_clock_reading_claim_outside_its_package() {
+    let claims = format!(
+        "{}{}verify Release using ev {{\n\
+           check measured claim N1 method probabilistic_statistical domain M::Call;\n\
+         }}\n",
+        named("N1", AC_11[1].1),
+        named(
+            "Plain",
+            "mean of (fraction holds(c.phase = 0) over [0, 4 ms]) <= 0.25"
+        ),
+    );
+    let world = timed_world::world(&document(), PROFILES, &body(&claims));
+
+    let refusal = fsl_package::emit_verification_plans(&world.package)
+        .expect_err("a plan naming a clock-reading claim is not written");
+    assert_eq!(
+        (refusal.code(), refusal.cause()),
+        (
+            fsl_foundation::diagnostic::Code::UnsupportedConstruct,
+            Some("not-yet-implemented")
+        ),
+        "{refusal:?}"
+    );
+
+    let workspace = Workspace::new("clock-claim-outside-package");
+    let unit = String::from_utf8(world.unit.clone()).expect("a UTF-8 unit");
+    let snapshots: Vec<Vec<u8>> = world.snapshots.values().cloned().collect();
+    let run = |claim: &str| {
+        let items = serde_json::json!({"items": [{"claim": claim}]});
+        let request = request_over(&workspace, &unit, &world.document, &snapshots, items);
+        analyze(&request).document()
+    };
+    let refused = run("N1");
+    assert_eq!(
+        (
+            &refused["diagnostics"][0]["code"],
+            &refused["diagnostics"][0]["cause"]
+        ),
+        (
+            &serde_json::json!("unsupported_construct"),
+            &serde_json::json!("not-yet-implemented")
+        ),
+        "{refused}"
+    );
+    assert_eq!(refused["items"], serde_json::json!([]), "{refused}");
+    let other = run("Plain");
+    assert_eq!(other["items"][0]["claim_name"], "Plain", "{other}");
 }
