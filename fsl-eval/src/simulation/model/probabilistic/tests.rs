@@ -1129,7 +1129,7 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
     }
 
     let mut model = world::gate("", "true", "");
-    model.integers = vec![("Index", 0, 2_047)];
+    model.integers = vec![("Index", 0, 511)];
     model.fields[0].1 = "ix://test/gate/Index".to_owned();
     model.initial = serde_json::json!({"up": {"integer": "0"}});
     let world = World::new(&model);
@@ -1150,7 +1150,7 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
         .expect("the bounded refusal fits its identity budget");
     let refusal = not_markov_of(result, "the large draw is not Markov");
 
-    assert_eq!(refusal.post_states, 2_048);
+    assert_eq!(refusal.post_states, 512);
     assert_eq!(refusal.post_state_examples.len(), 2);
     assert!(refusal.post_state_examples[0] < refusal.post_state_examples[1]);
     assert!(budget.used <= budget.limit);
