@@ -251,6 +251,12 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             file: "fsl-replay/src/spine/clause/temporal.rs".to_owned(),
             item: "decisive_over".to_owned(),
         },
+        // The package route's decisive-atom reader, mirroring the compiled
+        // route's `decisive_over` above.
+        SeamLocation {
+            file: "fsl-replay/src/spine/clause/temporal/package_selection.rs".to_owned(),
+            item: "decisive_over".to_owned(),
+        },
         // FR-337: the temporal letter reader's `match` over `FamilyOutcome`
         // (`ObservedLetters::reading`, shared by `atom` and `activation`), mirroring `execute::replay`'s above.
         SeamLocation {
