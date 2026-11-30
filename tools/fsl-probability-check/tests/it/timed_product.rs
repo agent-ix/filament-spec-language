@@ -115,6 +115,48 @@ fn timed_product_certificates_pass_the_separate_checker() {
     }
 }
 
+/// With one given 1 ms delay and a 1 ms horizon, exactly one send is
+/// observed. Its success probability is 9/10; the failed sibling draw must
+/// not inherit the successful draw's observation or trace-hop prefix.
+#[trace("FR-204-AC-20", "FR-204-AC-21", "FR-921-AC-4")]
+#[test]
+fn sibling_race_draws_keep_independent_observation_prefixes() {
+    let source = retx(
+        ">= 1 ms",
+        &format!(
+            "{NO_TOGGLE}delay M::Msg::send_a ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Msg::send_b ~ discrete {{ 1 ms: 1 }};\n"
+        ),
+        "probability >= rational(9, 10) [ eventually[0 ms, 1 ms] holds(m.delivered) ]",
+    );
+    let request = certified(&source);
+    let (code, output) = run(&request);
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(
+        output["value"],
+        json!({"numerator":"9", "denominator":"10"})
+    );
+    let mut changed = 0;
+    let inherited_success = mutate(&request, |doc| {
+        for row in doc["values"].as_array_mut().unwrap() {
+            if row["value"] == json!({"numerator":"9", "denominator":"10"}) {
+                row["value"] = json!({"numerator":"1", "denominator":"1"});
+                changed += 1;
+            }
+        }
+    });
+    assert!(
+        changed > 0,
+        "the one-send probability occurs in the proof rows"
+    );
+    let (code, output) = run(&inherited_success);
+    assert_eq!(
+        code, 1,
+        "copying success into the failed draw is rejected: {output}"
+    );
+    assert_eq!(output["rule"], "inequality-fails", "{output}");
+}
+
 /// FR-921-AC-4, the elapsed-quantile document (FR-877).
 #[trace("TC-2495", "FR-921-AC-4")]
 #[trace("FSpec-TC-1768", "FSpec-FR-751-AC-4")]
