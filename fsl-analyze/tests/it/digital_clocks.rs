@@ -1770,31 +1770,24 @@ fn a_timed_form_shape_cause_carries_the_claim_member_path() {
     assert!(member.formulas.is_empty());
 }
 
-/// Nested bounded forms outside the implemented dual-punctual shape retain a
-/// typed refusal at the selected claim and formula-member path.
+/// A bounded-window formula FR-196's window monitor does not read, a past
+/// operator under a future one, retains a typed refusal at the selected
+/// claim and the formula-member path of the node it refuses. Every nested
+/// future window (same kind, non-punctual, three levels, a temporal `until`
+/// operand) is a window form and builds.
 #[trace("FR-498-AC-3")]
 #[test]
 fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
     let cases = [
         (
-            "SameKind",
-            "eventually[0 ms, 4 ms] eventually[1 ms, 2 ms] holds(c.late)",
+            "OnceInner",
+            "eventually[0 ms, 4 ms] once[0 ms, 1 ms] holds(c.late)",
             2,
         ),
         (
-            "NonPunctualInner",
-            "eventually[0 ms, 4 ms] always[1 ms, 2 ms] holds(c.late)",
-            2,
-        ),
-        (
-            "ThreeLevels",
-            "eventually[0 ms, 4 ms] always[1 ms, 2 ms] eventually[2 ms, 2 ms] holds(c.late)",
+            "HistoricallyInner",
+            "always[0 ms, 4 ms] eventually[1 ms, 2 ms] historically[0 ms, 1 ms] holds(c.late)",
             3,
-        ),
-        (
-            "TemporalUntilOperand",
-            "eventually[0 ms, 1 ms] holds(c.late) until[0 ms, 4 ms] holds(c.late)",
-            2,
         ),
     ];
     let claims = cases
@@ -1863,7 +1856,7 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
 /// asserted before is the minimum when the state is read at every instant.
 #[trace("TC-1288", "FR-498-AC-8", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
+#[ignore = "QSL-3324 B7: the product values pass; the verdicts wait on the checker's window reader and the window refutation witness"]
 fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     let claim = |name: &str, bound: &str| {
         format!(
@@ -2724,31 +2717,33 @@ fn verdict(record: &fsl_analyze::analyze::AnalyzeRecord) -> String {
 ///   every whole millisecond up to 6).
 #[trace("TC-639", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
+#[ignore = "QSL-3324 B7: the product values pass; the verdicts wait on the checker's window reader and the window refutation witness"]
 fn nested_retx_windows_take_their_pointwise_extrema() {
     let eventually_always = "eventually[0 ms, 4 ms] always[1 ms, 1 ms] holds(c.late)";
     let always_eventually = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
     let claims = [
         every_window("EaLow", ">= 0.99", eventually_always),
+        every_window("EaHigh", "<= 0.99", eventually_always),
         every_window("AeLow", ">= 0.99", always_eventually),
         every_window("AeHigh", "<= 0.99", always_eventually),
     ]
     .concat();
     let world = retx(GUARD, true, "", &claims);
-    for (claim, min, max) in [
-        ("EaLow", ratio(99_999, 100_000), ratio(1, 1)),
-        ("AeLow", ratio(0, 1), ratio(99, 100)),
+    // A window product values its tail-entry states for the claim's own
+    // optimization (FR-196 item 2), so each extremum reads its own claim.
+    for (low, high, min, max) in [
+        ("EaLow", "EaHigh", ratio(99_999, 100_000), ratio(1, 1)),
+        ("AeLow", "AeHigh", ratio(0, 1), ratio(99, 100)),
     ] {
-        let built = product(&world, claim);
         assert_eq!(
-            exact_initial(&built, Bound::AtLeast(ratio(1, 2))),
+            exact_initial(&product(&world, low), Bound::AtLeast(ratio(1, 2))),
             Some(min),
-            "{claim} minimum"
+            "{low} minimum"
         );
         assert_eq!(
-            exact_initial(&built, Bound::AtMost(ratio(1, 2))),
+            exact_initial(&product(&world, high), Bound::AtMost(ratio(1, 2))),
             Some(max),
-            "{claim} maximum"
+            "{high} maximum"
         );
     }
     let observed = ["EaLow", "AeLow", "AeHigh"]
@@ -2793,35 +2788,42 @@ fn gap(claims: &str) -> World {
 ///   strictly inside `(0, 1)`). `<= 0.5` and `>= 0.5` are both refuted.
 #[trace("TC-639", "FR-204-AC-26")]
 #[test]
-#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); these windows settle incomplete until then"]
+#[ignore = "QSL-3324 B7: the product values pass; the verdicts wait on the checker's window reader and the window refutation witness"]
 fn gapped_windows_take_their_dense_extrema_over_regions() {
     let offsets = "always[0 ms, 4 ms] always[2 ms, 2 ms] holds(false)";
     let retx_world = retx(
         GUARD,
         true,
         "",
-        &every_window("Offsets", "<= 0.95", offsets),
+        &(every_window("Offsets", "<= 0.95", offsets)
+            + &every_window("OffsetsMin", ">= 0.5", offsets)),
     );
     let window = "always[1 ms, 2 ms] holds(false)";
     let gap_world = gap(
         &(every_window("GapMax", "<= 0.5", window) + &every_window("GapMin", ">= 0.5", window))
     );
+    // Each product values its tail entries for its claim's own optimization
+    // (FR-196 item 2): the minimum from a `>=` claim, the maximum from `<=`.
+    for (world, low, high) in [
+        (&retx_world, "OffsetsMin", "Offsets"),
+        (&gap_world, "GapMin", "GapMax"),
+    ] {
+        assert_eq!(
+            exact_initial(&product(world, low), Bound::AtLeast(ratio(1, 2))),
+            Some(ratio(0, 1)),
+            "{low} minimum"
+        );
+        assert_eq!(
+            exact_initial(&product(world, high), Bound::AtMost(ratio(1, 2))),
+            Some(ratio(1, 1)),
+            "{high} maximum"
+        );
+    }
     for (world, claim) in [
         (&retx_world, "Offsets"),
         (&gap_world, "GapMax"),
         (&gap_world, "GapMin"),
     ] {
-        let built = product(world, claim);
-        assert_eq!(
-            exact_initial(&built, Bound::AtLeast(ratio(1, 2))),
-            Some(ratio(0, 1)),
-            "{claim} minimum"
-        );
-        assert_eq!(
-            exact_initial(&built, Bound::AtMost(ratio(1, 2))),
-            Some(ratio(1, 1)),
-            "{claim} maximum"
-        );
         assert_eq!(
             verdict(&settle_trio(world, claim, None)),
             "refuted",
@@ -2839,17 +2841,20 @@ fn gapped_windows_take_their_dense_extrema_over_regions() {
 /// with the default bound it builds and gives item 5's extrema.
 #[trace("TC-639", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: the per-state clock count of the FR-196 window monitor is not wired (B7)"]
 fn a_window_monitor_counts_its_obligation_clocks() {
     let world = retx(
         GUARD,
         true,
         "",
-        &every_window(
+        &(every_window(
             "Counted",
             ">= 0.99",
             "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)",
-        ),
+        ) + &every_window(
+            "CountedMax",
+            "<= 0.99",
+            "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)",
+        )),
     );
     let limits = ExactProbLimits {
         max_clocks: 2,
@@ -2860,13 +2865,60 @@ fn a_window_monitor_counts_its_obligation_clocks() {
         "exact_prob.max_clocks",
         2,
     );
-    let built = product(&world, "Counted");
     assert_eq!(
-        exact_initial(&built, Bound::AtLeast(ratio(1, 2))),
+        exact_initial(&product(&world, "Counted"), Bound::AtLeast(ratio(1, 2))),
         Some(ratio(0, 1))
     );
     assert_eq!(
-        exact_initial(&built, Bound::AtMost(ratio(1, 2))),
+        exact_initial(&product(&world, "CountedMax"), Bound::AtMost(ratio(1, 2))),
         Some(ratio(99, 100))
     );
+}
+
+/// FR-196-AC-19, the key half (hand vector from the criterion, not product
+/// output): over `Retx`, `always[0, 4] eventually[2, 2] late` on the region
+/// route. After a first attempt at 1 ms that delivers, the state `q` owes
+/// the `always` started at 0 (elapsed 1 ms), the `eventually` started at 0
+/// (elapsed 1 ms) and the `eventually` started at the delivery (elapsed 0),
+/// so its residual is `["and",["always","0","1","0"],["eventually","1","0","0"],
+/// ["eventually","1","1","0"]]`. The product holds `q` running and its
+/// tail-entry twin with the same residual, and no `idle-ready` or
+/// `idle-delayed` state. Both optimizations' products hold them.
+#[trace("FR-196-AC-19")]
+#[test]
+fn a_window_product_keys_the_residual_and_enters_its_tail_in_one_move() {
+    let formula = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
+    let claims = every_window("Low", ">= 0.99", formula) + &every_window("High", "<= 0.99", formula);
+    let world = retx(GUARD, true, "", &claims);
+    let residual = r#"["window",["and",["always","0","1","0"],["eventually","1","0","0"],["eventually","1","1","0"]]]"#;
+    for claim in ["Low", "High"] {
+        let built = product(&world, claim);
+        let keys: Vec<String> = built
+            .states
+            .iter()
+            .map(|state| {
+                let key = state
+                    .certificate_state
+                    .as_ref()
+                    .expect("a timed state has a certificate key");
+                String::from_utf8(key.as_bytes().to_vec()).expect("a JSON key")
+            })
+            .collect();
+        let with = |tail: &str| {
+            keys.iter()
+                .filter(|key| key.contains(residual) && key.contains(&format!("\"{tail}\"")))
+                .count()
+        };
+        assert!(with("running") >= 1, "{claim}: no running q");
+        assert!(with("idle-entry") >= 1, "{claim}: no tail-entry twin of q");
+        assert!(
+            keys.iter()
+                .all(|key| !key.contains("\"idle-ready\"") && !key.contains("\"idle-delayed\"")),
+            "{claim}: a window product has no idle-ready or idle-delayed state"
+        );
+        assert!(
+            keys.iter().all(|key| !key.contains("\"deadline\"")),
+            "{claim}: no deadline monitor or deadline clock"
+        );
+    }
 }
