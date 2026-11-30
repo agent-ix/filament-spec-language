@@ -478,6 +478,7 @@ fn reduced_en6_native_outcome(third: u32, claim: &str) {
         "incomplete" => {
             assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
             assert_eq!(item["record"]["cause"]["limit"], "max_check_work", "{item}");
+            assert_eq!(item["record"]["cause"]["value"], 100_000, "{item}");
             assert_eq!(
                 item["record"]["cause"]["setting"], "zone_check.max_check_work",
                 "{item}"
@@ -1365,4 +1366,76 @@ fn a_caller_work_bound_stops_the_task_product() {
     let run = analyze_under(&request, &[(Setting::ZoneCheckMaxCheckWork, 2)]);
     assert_symbolic_stop(&run.item(0), "max_check_work", 2);
     assert_eq!(run.exit, 22);
+}
+
+/// Omitted, equal and raised work bounds preserve the independent proof.
+#[trace("TC-371", "FR-418-AC-20", "FR-461-AC-15")]
+#[test]
+fn equal_and_raised_check_work_still_prove_the_single_task_set() {
+    let declarations = format!(
+        "taskset Calm {{ task t periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+         schedulable CalmFp on Calm under fixed_priority;\n{}",
+        sources("Calm", &["t"])
+    );
+    let run = run(
+        "task-product-calm-explicit-work",
+        &["t"],
+        &declarations,
+        json!([
+            {"claim": "CalmFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 100000}}},
+            {"claim": "CalmFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 100000000}}}
+        ]),
+    );
+    assert_eq!(run.exit, 0, "{}", run.document());
+    for index in 0..2 {
+        let item = run.item(index);
+        assert_eq!(label(&item), "proved", "{item}");
+        assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    }
+}
+
+/// The exact proof quota is used as supplied by the member and caller routes.
+#[trace("FR-239-AC-9", "FR-461-AC-15")]
+#[test]
+fn raised_task_proof_work_is_used_without_clamping() {
+    let declarations = task_set_b_reduced(3);
+    let item_request = request_for(
+        "task-product-raised-item-work",
+        &["t1", "t2", "t3"],
+        &declarations,
+        json!([{"claim": "BFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 200000}}}]),
+    );
+    let item_run = analyze(&item_request);
+    assert_eq!(item_run.exit, 22, "{}", item_run.document());
+    assert_symbolic_stop(&item_run.item(0), "max_check_work", 200_000);
+    let caller_request = request_for(
+        "task-product-raised-caller-work",
+        &["t1", "t2", "t3"],
+        &declarations,
+        json!([{"claim": "BFp", "backend": "en-6"}]),
+    );
+    let caller_run = analyze_under(
+        &caller_request,
+        &[(Setting::ZoneCheckMaxCheckWork, 200_000)],
+    );
+    assert_eq!(caller_run.exit, 22, "{}", caller_run.document());
+    assert_symbolic_stop(&caller_run.item(0), "max_check_work", 200_000);
+}
+
+#[trace("FR-239-AC-9", "FR-461-AC-15")]
+#[test]
+fn zero_and_duplicate_task_proof_work_are_refused_before_running() {
+    let zero = one_task(
+        "task-product-zero-proof-work",
+        json!([{"claim": "OneFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 0}}}]),
+    );
+    assert_eq!(analyze(&zero).exit, 20);
+    let duplicate = one_task(
+        "task-product-duplicate-proof-work",
+        json!([{"claim": "OneFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 100000}}}]),
+    );
+    assert_eq!(
+        analyze_under(&duplicate, &[(Setting::ZoneCheckMaxCheckWork, 200_000)]).exit,
+        20
+    );
 }

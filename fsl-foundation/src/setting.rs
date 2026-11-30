@@ -16,6 +16,9 @@ use crate::diagnostic::LimitKind;
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use ix_trace_rs::implements;
 
+/// The shared proof-pass and certificate-check work default (FR-239, FR-255).
+pub const DEFAULT_ZONE_CHECK_MAX_CHECK_WORK: u64 = 100_000;
+
 /// How a setting's counter accumulates: what a denied charge's count is.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CountKind {
@@ -190,7 +193,7 @@ settings! {
     ZoneCheckMaxSymbolicTransitions => "zone_check.max_symbolic_transitions", "EN-6 zone search", EdgeCount, Some(16_777_216);
     ZoneCheckMaxAutomatonStates => "zone_check.max_automaton_states", "EN-6 zone search", NodeCount, Some(1_048_576);
     ZoneCheckMaxZoneBytes => "zone_check.max_zone_bytes", "EN-6 zone search", InputBytes, Some(1_073_741_824);
-    ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass and certificate checker", WorkBudget, Some(100_000_000);
+    ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass and certificate checker", WorkBudget, Some(DEFAULT_ZONE_CHECK_MAX_CHECK_WORK);
     AnalysisRetainedBytes => "analysis.retained_bytes", "analysis item retained exploration state", LogicalStorage, Some(4_294_967_296);
     CertificateCheckMaxCertificateEdges => "certificate_check.max_certificate_edges", "certificate checkers", EdgeCount, Some(16_777_216);
     CertificateCheckMaxCertificateBytes => "certificate_check.max_certificate_bytes", "certificate checkers", InputBytes, Some(1_073_741_824);
@@ -736,7 +739,7 @@ mod tests {
             ("zone_check.max_symbolic_transitions", Some(16777216)),
             ("zone_check.max_automaton_states", Some(1048576)),
             ("zone_check.max_zone_bytes", Some(1073741824)),
-            ("zone_check.max_check_work", Some(100000000)),
+            ("zone_check.max_check_work", Some(100000)),
             ("analysis.retained_bytes", Some(4294967296)),
             ("certificate_check.max_certificate_edges", Some(16777216)),
             ("certificate_check.max_certificate_bytes", Some(1073741824)),
