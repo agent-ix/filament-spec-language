@@ -1801,6 +1801,7 @@ fn check_exact_reachability(
         cycles,
         ValueRelation::Exact,
         cancel,
+        &mut GraphWork::default(),
     )
 }
 
@@ -1877,6 +1878,44 @@ fn misplaced_kind() -> ExactProbabilityCertificateCheck {
     })
 }
 
+/// The checker's work meter for the graph passes of a cyclic check. The
+/// default charges nothing, for a caller that holds no meter.
+#[derive(Default)]
+struct GraphWork<'a> {
+    meter: Option<&'a mut filament_exact::Meter>,
+    /// The meter's refusal, once a charge stopped a pass: the caller reports
+    /// it in place of the pass's `LimitReached`.
+    spent: Option<Box<filament_exact::Incomplete>>,
+}
+
+impl<'a> GraphWork<'a> {
+    fn metered(meter: &'a mut filament_exact::Meter) -> Self {
+        Self {
+            meter: Some(meter),
+            spent: None,
+        }
+    }
+
+    /// Charge the `edges` a pass reads.
+    fn charge(&mut self, cancel: &Cancel, edges: usize) -> Result<(), ExactProbabilityGraphError> {
+        let Some(meter) = self.meter.as_deref_mut() else {
+            return Ok(());
+        };
+        let units = u64::try_from(edges).unwrap_or(u64::MAX);
+        let charge = filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
+            .work(filament_exact::Integer::from(units));
+        meter
+            .charge(charge)
+            .map_err(|error| match cancel.tripped() {
+                Some(cause) => ExactProbabilityGraphError::Cancelled(cause),
+                None => {
+                    self.spent = Some(Box::new(error));
+                    ExactProbabilityGraphError::LimitReached
+                }
+            })
+    }
+}
+
 /// FR-204 "Zero-delay cycles": the value of the end component `members`
 /// with an exit, its best exit for `objective` over the certified `values`.
 /// Each member choice leaving the component is one exit, valued
@@ -1884,12 +1923,14 @@ fn misplaced_kind() -> ExactProbabilityCertificateCheck {
 /// re-drawn until it leaves. A component with no exit values 0. `Err(key)` is
 /// the member at which a choice is not a distribution over valued states, an
 /// `InequalityFails` locus. This is the one checker function for the rule.
+#[implements("FR-921-AC-10", "FR-921-AC-15", "FR-921-AC-23")]
 fn component_exit_value(
     graph: &CheckerGraph,
     members: &[ProbabilityProductKey],
     values: &BTreeMap<ProbabilityProductKey, Rational>,
     objective: ProbabilityObjective,
     cancel: &Cancel,
+    work: &mut GraphWork<'_>,
 ) -> Result<Result<Rational, ProbabilityProductKey>, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
     let zero = rational(0);
@@ -1902,6 +1943,7 @@ fn component_exit_value(
         };
         for choice in &state.choices {
             poll_cancel(cancel)?;
+            work.charge(cancel, choice.len())?;
             let mut mass = zero.clone();
             let mut internal = zero.clone();
             let mut outside = zero.clone();
@@ -1959,17 +2001,12 @@ fn component_exit_value(
 /// whose positive edges all stay in its component is no exit and is dropped;
 /// a component without an exit, and a non-terminal state without a choice,
 /// stays outside `F`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "its caller, the every-scheduler window check, is not built yet"
-    )
-)]
+#[implements("FR-921-AC-14", "FR-921-AC-23")]
 fn stops_for_every_scheduler(
     graph: &CheckerGraph,
     components: &[Vec<ProbabilityProductKey>],
     cancel: &Cancel,
+    work: &mut GraphWork<'_>,
 ) -> Result<Option<ProbabilityProductKey>, ExactProbabilityGraphError> {
     let zero = rational(0);
     let keys: Vec<&ProbabilityProductKey> = graph.states.keys().collect();
@@ -2008,6 +2045,7 @@ fn stops_for_every_scheduler(
     for (at, key) in keys.iter().enumerate() {
         poll_cancel(cancel)?;
         let state = &graph.states[*key];
+        work.charge(cancel, state.choices.iter().map(Vec::len).sum())?;
         let from = node[at];
         if state.terminal.is_some() {
             if !in_f[from] {
@@ -2044,6 +2082,7 @@ fn stops_for_every_scheduler(
     let mut hit = vec![false; choice_node.len()];
     while let Some(reached) = ready.pop() {
         poll_cancel(cancel)?;
+        work.charge(cancel, entering[reached].len())?;
         for &id in &entering[reached] {
             if hit[id] {
                 continue;
@@ -2073,6 +2112,7 @@ fn check_reachability_values(
     cycles: GraphCycles,
     relation: ValueRelation,
     cancel: &Cancel,
+    work: &mut GraphWork<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
     if relation.misplaced(bound) {
@@ -2094,7 +2134,9 @@ fn check_reachability_values(
             topological_order(graph, cancel)?;
             Vec::new()
         }
-        GraphCycles::CollapseNonprogressive => nonprogressive_end_components(graph, cancel, None)?,
+        GraphCycles::CollapseNonprogressive => {
+            nonprogressive_end_components(graph, cancel, None, work)?
+        }
     };
     let mut component_of = BTreeMap::new();
     for (component, members) in components.iter().enumerate() {
@@ -2103,7 +2145,7 @@ fn check_reachability_values(
         }
     }
     for members in &components {
-        let actual = match component_exit_value(graph, members, &values, objective, cancel)? {
+        let actual = match component_exit_value(graph, members, &values, objective, cancel, work)? {
             Ok(actual) => actual,
             Err(key) => {
                 return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
@@ -2254,6 +2296,12 @@ enum TerminalOrder {
     /// with positive probability under every choice (an absorbing chain), so
     /// Bellman equality at every state pins the values on a cyclic graph too.
     Absorbing,
+    /// FR-921 item 5, over the choices a scheduler has: every end component
+    /// is valued at its best exit and every scheduler must then reach a
+    /// terminal state ([`stops_for_every_scheduler`]). Each value that is not
+    /// a terminal's stands in `ValueRelation` to the recomputed one (FSpec
+    /// FR-412's `exact`, `lower` and `upper` kinds).
+    Stopping(ValueRelation),
 }
 
 /// Check the values of an expected terminal reward on an acyclic
@@ -2264,6 +2312,7 @@ enum TerminalOrder {
 /// sends the checker through the tight actions from the initial state, and it
 /// rejects `InequalityFails` at the first state of `activated` they reach.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-921-AC-11")]
 fn check_exact_terminal_rewards(
     graph: &CheckerGraph,
     rewards: &BTreeMap<ProbabilityProductKey, Rational>,
@@ -2275,6 +2324,7 @@ fn check_exact_terminal_rewards(
     activated: &BTreeSet<ProbabilityProductKey>,
     order: TerminalOrder,
     cancel: &Cancel,
+    work: &mut GraphWork<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
     let values = match certificate_values(graph, certificate, cancel, false)? {
@@ -2286,13 +2336,49 @@ fn check_exact_terminal_rewards(
             return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
         }
     };
-    if order == TerminalOrder::Topological {
-        topological_order(graph, cancel)?;
+    let mut components = Vec::new();
+    let relation = match order {
+        TerminalOrder::Topological => {
+            topological_order(graph, cancel)?;
+            ValueRelation::Exact
+        }
+        TerminalOrder::Absorbing => ValueRelation::Exact,
+        TerminalOrder::Stopping(relation) => {
+            components = nonprogressive_end_components(graph, cancel, None, work)?;
+            if stops_for_every_scheduler(graph, &components, cancel, work)?.is_some() {
+                return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
+            }
+            relation
+        }
+    };
+    let mut collapsed = BTreeSet::new();
+    for members in &components {
+        let actual = match component_exit_value(graph, members, &values, objective, cancel, work)? {
+            Ok(actual) => actual,
+            Err(key) => {
+                return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key));
+            }
+        };
+        for key in members {
+            if !values
+                .get(key)
+                .is_some_and(|certified| relation.holds(certified, &actual))
+            {
+                return Ok(rejected(
+                    ProbabilityCertificateRule::InequalityFails,
+                    key.clone(),
+                ));
+            }
+            collapsed.insert(key);
+        }
     }
     let zero = rational(0);
     let one = rational(1);
     for (key, state) in &graph.states {
         poll_cancel(cancel)?;
+        if collapsed.contains(key) {
+            continue;
+        }
         let actual = if state.terminal.is_some() {
             rewards.get(key).cloned().unwrap_or_else(|| zero.clone())
         } else {
@@ -2306,8 +2392,14 @@ fn check_exact_terminal_rewards(
             best
         };
         let certified = values.get(key);
+        // A terminal keeps its reward under every relation.
+        let relation = if state.terminal.is_some() {
+            ValueRelation::Exact
+        } else {
+            relation
+        };
         let sound = match reading {
-            RewardValues::Exact => certified == Some(&actual),
+            RewardValues::Exact => certified.is_some_and(|value| relation.holds(value, &actual)),
             RewardValues::StrictUpper => certified.is_some_and(|value| *value >= actual),
         };
         if !sound {
@@ -2345,7 +2437,7 @@ fn check_exact_terminal_rewards(
             },
         ))
     };
-    if meets_bound {
+    if meets_bound || !relation.tests_threshold() {
         return accepted(initial);
     }
     let at_threshold = matches!(bound, Bound::AtLeast(t) | Bound::AtMost(t) if t == initial);
@@ -2542,12 +2634,13 @@ fn nonprogressive_end_components_by_kind(
     graph: &CheckerGraph,
     cancel: &Cancel,
     costs: Option<&BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>>,
+    work: &mut GraphWork<'_>,
 ) -> Result<Vec<(ComponentKind, Vec<ProbabilityProductKey>)>, ExactProbabilityGraphError> {
     let mut found: Vec<(ComponentKind, Vec<ProbabilityProductKey>)> = Vec::new();
-    for members in end_components(graph, cancel, costs, ComponentKind::ZeroTime)? {
+    for members in end_components(graph, cancel, costs, ComponentKind::ZeroTime, work)? {
         found.push((ComponentKind::ZeroTime, members));
     }
-    for members in end_components(graph, cancel, costs, ComponentKind::Closed)? {
+    for members in end_components(graph, cancel, costs, ComponentKind::Closed, work)? {
         poll_cancel(cancel)?;
         let set = members.iter().collect::<BTreeSet<_>>();
         let index = members
@@ -2606,15 +2699,19 @@ fn nonprogressive_end_components_by_kind(
     Ok(kept)
 }
 
+#[implements("FR-921-AC-23")]
 fn nonprogressive_end_components(
     graph: &CheckerGraph,
     cancel: &Cancel,
     costs: Option<&BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>>,
+    work: &mut GraphWork<'_>,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ExactProbabilityGraphError> {
-    Ok(nonprogressive_end_components_by_kind(graph, cancel, costs)?
-        .into_iter()
-        .map(|(_, members)| members)
-        .collect())
+    Ok(
+        nonprogressive_end_components_by_kind(graph, cancel, costs, work)?
+            .into_iter()
+            .map(|(_, members)| members)
+            .collect(),
+    )
 }
 
 /// Independently enumerate the maximal checker-side end components whose
@@ -2624,6 +2721,7 @@ fn end_components(
     cancel: &Cancel,
     costs: Option<&BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>>,
     kind: ComponentKind,
+    work: &mut GraphWork<'_>,
 ) -> Result<Vec<Vec<ProbabilityProductKey>>, ExactProbabilityGraphError> {
     let keys = graph.states.keys().cloned().collect::<Vec<_>>();
     let indices = keys
@@ -2645,6 +2743,7 @@ fn end_components(
                 let Some(state) = graph.states.get(key) else {
                     return Err(ExactProbabilityGraphError::MissingSuccessor);
                 };
+                work.charge(cancel, state.choices.iter().map(Vec::len).sum())?;
                 let mut has_internal_action = false;
                 for (choice_index, choice) in state.choices.iter().enumerate() {
                     let choice_costs = costs
@@ -3234,14 +3333,20 @@ mod tests {
             &graph(no_clock),
             &Cancel::new(),
             Some(&positive_cost),
+            &mut GraphWork::default(),
         )
         .expect("clockless time progress is understood")
         .is_empty());
         let reset_cost = BTreeMap::from([(one_clock.clone(), vec![vec![rational(1)]])]);
         assert_eq!(
-            nonprogressive_end_components(&graph(one_clock), &Cancel::new(), Some(&reset_cost),)
-                .expect("a positive-cost reset loop remains nonprogressive")
-                .len(),
+            nonprogressive_end_components(
+                &graph(one_clock),
+                &Cancel::new(),
+                Some(&reset_cost),
+                &mut GraphWork::default(),
+            )
+            .expect("a positive-cost reset loop remains nonprogressive")
+            .len(),
             1
         );
     }
@@ -3716,6 +3821,7 @@ mod tests {
                 &activated.iter().copied().map(key).collect(),
                 TerminalOrder::Topological,
                 &Cancel::new(),
+                &mut GraphWork::default(),
             )
             .expect("the check settles")
         };
@@ -3842,12 +3948,12 @@ mod tests {
     fn a_chain_and_a_leaky_loop_stop_for_every_scheduler() {
         let chain = hand_graph(&[(0, vec![vec![edge(1, 1, 1)]])], &[1]);
         assert_eq!(
-            stops_for_every_scheduler(&chain, &[], &Cancel::new()),
+            stops_for_every_scheduler(&chain, &[], &Cancel::new(), &mut GraphWork::default()),
             Ok(None)
         );
         let leaky = hand_graph(&[(0, vec![vec![edge(0, 1, 2), edge(1, 1, 2)]])], &[1]);
         assert_eq!(
-            stops_for_every_scheduler(&leaky, &[], &Cancel::new()),
+            stops_for_every_scheduler(&leaky, &[], &Cancel::new(), &mut GraphWork::default()),
             Ok(None)
         );
     }
@@ -3861,7 +3967,7 @@ mod tests {
     fn a_positive_time_self_loop_does_not_stop() {
         let choosing = hand_graph(&[(0, vec![vec![edge(1, 1, 1)], vec![edge(0, 1, 1)]])], &[1]);
         assert_eq!(
-            stops_for_every_scheduler(&choosing, &[], &Cancel::new()),
+            stops_for_every_scheduler(&choosing, &[], &Cancel::new(), &mut GraphWork::default()),
             Ok(Some(key(0)))
         );
         let only = hand_graph(
@@ -3872,7 +3978,7 @@ mod tests {
             &[1],
         );
         assert_eq!(
-            stops_for_every_scheduler(&only, &[], &Cancel::new()),
+            stops_for_every_scheduler(&only, &[], &Cancel::new(), &mut GraphWork::default()),
             Ok(Some(key(0)))
         );
     }
@@ -3898,11 +4004,16 @@ mod tests {
         );
         let component = vec![vec![key(0), key(2)]];
         assert_eq!(
-            stops_for_every_scheduler(&graph, &component, &Cancel::new()),
+            stops_for_every_scheduler(
+                &graph,
+                &component,
+                &Cancel::new(),
+                &mut GraphWork::default()
+            ),
             Ok(None)
         );
         assert_eq!(
-            stops_for_every_scheduler(&graph, &[], &Cancel::new()),
+            stops_for_every_scheduler(&graph, &[], &Cancel::new(), &mut GraphWork::default()),
             Ok(Some(key(0)))
         );
         let closed = hand_graph(
@@ -3913,9 +4024,50 @@ mod tests {
             &[1],
         );
         assert_eq!(
-            stops_for_every_scheduler(&closed, &component, &Cancel::new()),
+            stops_for_every_scheduler(
+                &closed,
+                &component,
+                &Cancel::new(),
+                &mut GraphWork::default()
+            ),
             Ok(Some(key(0)))
         );
+    }
+
+    /// FR-921-AC-23: with a work budget of 0 units each graph pass stops at
+    /// the first edge it reads, with the meter's own work-unit refusal.
+    #[trace("TC-2490", "FR-921-AC-23")]
+    #[test]
+    fn a_spent_work_budget_stops_each_graph_pass() {
+        let graph = hand_graph(&[(0, vec![vec![edge(0, 1, 2), edge(1, 1, 2)]])], &[1]);
+        let values: BTreeMap<_, _> = [(key(0), rational(1)), (key(1), rational(1))]
+            .into_iter()
+            .collect();
+        let stopped = |pass: &dyn Fn(&mut GraphWork<'_>) -> Option<ExactProbabilityGraphError>| {
+            let mut limits = crate::AccountingLimits::default().0;
+            limits.work_units = 0;
+            let mut meter = filament_exact::Meter::new(limits);
+            let mut work = GraphWork::metered(&mut meter);
+            assert_eq!(
+                pass(&mut work),
+                Some(ExactProbabilityGraphError::LimitReached)
+            );
+            let spent = work.spent.expect("the meter refused");
+            assert_eq!(spent.limit_kind, filament_exact::LimitKind::WorkUnits);
+        };
+        stopped(&|work| nonprogressive_end_components(&graph, &Cancel::new(), None, work).err());
+        stopped(&|work| stops_for_every_scheduler(&graph, &[], &Cancel::new(), work).err());
+        stopped(&|work| {
+            component_exit_value(
+                &graph,
+                &[key(0)],
+                &values,
+                ProbabilityObjective::Maximum,
+                &Cancel::new(),
+                work,
+            )
+            .err()
+        });
     }
 
     /// FR-204 "Zero-delay cycles" by hand: the component `{0}` with the
@@ -3953,7 +4105,8 @@ mod tests {
                 &members,
                 &values,
                 ProbabilityObjective::Maximum,
-                &Cancel::new()
+                &Cancel::new(),
+                &mut GraphWork::default()
             ),
             Ok(Ok(rational(1)))
         );
@@ -3963,7 +4116,8 @@ mod tests {
                 &members,
                 &values,
                 ProbabilityObjective::Minimum,
-                &Cancel::new()
+                &Cancel::new(),
+                &mut GraphWork::default()
             ),
             Ok(Ok(rational(0)))
         );
@@ -3974,7 +4128,8 @@ mod tests {
                 &members,
                 &values,
                 ProbabilityObjective::Maximum,
-                &Cancel::new()
+                &Cancel::new(),
+                &mut GraphWork::default()
             ),
             Ok(Err(key(0)))
         );
