@@ -1,0 +1,8 @@
+language "ix:native" edition "1-draft";
+domain "catalog/reference-upcast";
+object Widget {
+  operation accept(x: Reference<Widget>): Boolean;
+  operation acceptChild(x: Reference<Gadget>): Boolean;
+}
+object Gadget extends Widget {}
+object Rock {}

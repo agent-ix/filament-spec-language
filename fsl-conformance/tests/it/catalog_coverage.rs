@@ -140,10 +140,11 @@ macro_rules! original {
 }
 
 macro_rules! source_cases {
-    ($($test:ident => $case:expr),+ $(,)?) => {
+    ($($(#[$attribute:meta])* $test:ident => $case:expr),+ $(,)?) => {
         const CASES: &[Case] = &[$($case),+];
         $(
             #[test]
+            $(#[$attribute])*
             #[trace("FR-350", "FSpec-FR-322")]
             fn $test() {
                 let case = $case;
@@ -318,6 +319,8 @@ source_cases! {
     timed_clauses => sourced!("timed-clauses", &[], &[("timed_model", "clock_constraint"), ("timed_model", "clock_guard"), ("timed_model", "clock_reset"), ("timed_model", "time_invariant"), ("expression", "reference")]),
     clock_reference => sourced!("clock-reference", &["filament.op.clock_reference.ref", "filament.op.clock_reference.eq", "filament.op.clock_reference.ne"], &[("scalar_type", "clock_reference"), ("expression", "place_reference")]),
     reference_literal_inequality => selecting!("reference-literal-inequality", "tests/corpus/models/shop.semantic-ir.json", &["filament.op.reference.ne"], &[]),
+    #[trace("FR-350-AC-24", "FR-093-AC-79")]
+    reference_upcast => selecting!("reference-upcast", "fsl-conformance/cases/catalog-source/reference-upcast-domain.native", &["filament.op.reference.upcast"], &[]),
     delay_distribution => sourced!("delay-distribution", &[], &[("probabilistic", "delay_distribution")]),
     refinement_rows => sourced!("refinement-rows", &["filament.op.collection.seq", "filament.op.refinement.history"], &[]),
     relationship_navigation => sourced!("relationship-navigation", &["filament.op.model.navigate", "filament.op.model.reaches"], &[]),
@@ -683,6 +686,83 @@ fn compile_and_read(case: &Case) -> Value {
     try_compile_case(case).unwrap_or_else(|refusal| panic!("{} is refused: {refusal:?}", case.name))
 }
 
+#[test]
+#[trace("FR-093-AC-79", "FR-350-AC-24", "FSpec-FR-322-AC-94")]
+fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_reader() {
+    let case = CASES
+        .iter()
+        .find(|case| case.name == "reference-upcast")
+        .unwrap();
+    let package = compile_and_read(case);
+    let upcasts: Vec<_> = graph_nodes(&package)
+        .iter()
+        .filter(|node| node["body"]["operation"]["identity"] == "filament.op.reference.upcast")
+        .collect();
+    assert_eq!(
+        upcasts.len(),
+        1,
+        "one implicitly admitted reference argument"
+    );
+    let body = &upcasts[0]["body"];
+    assert_eq!(body["operator"], "convert");
+    assert_eq!(body["operation"]["member"]["kind"], "type_argument");
+    assert_eq!(
+        body["operation"]["member"]["declaration"],
+        body["result_type"]
+    );
+    assert_eq!(body["arguments"].as_array().unwrap().len(), 1);
+    let function = graph_nodes(&package)
+        .iter()
+        .find(|node| node["declaration"]["qualified_name"] == serde_json::json!(["invoke"]))
+        .expect("the source function is declared");
+    let parameters = function["body"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["name"] == "parameters")
+        .expect("function parameter bindings")["value"]["members"]
+        .as_array()
+        .unwrap();
+    assert_eq!(parameters.len(), 2);
+    assert_eq!(body["arguments"][0], parameters[1]);
+    let supertype_parameter = graph_nodes(&package)
+        .iter()
+        .find(|node| node["node_id"] == parameters[0]["target"])
+        .unwrap();
+    assert_eq!(body["result_type"], supertype_parameter["semantic_type"]);
+    let dispatch = graph_nodes(&package)
+        .iter()
+        .find(|node| node["body"]["operation"]["identity"] == "filament.op.model.dispatch_call")
+        .expect("the source dispatch is emitted");
+    assert_eq!(dispatch["body"]["arguments"][0], parameters[0]);
+    assert_eq!(
+        dispatch["body"]["arguments"][1]["target"],
+        upcasts[0]["node_id"]
+    );
+
+    let identity_source = case
+        .source
+        .replace("Reference<M::Gadget>", "Reference<M::Widget>");
+    let inputs = pool_with(case.documents);
+    let identity = try_compile_and_read("identity-upcast", &identity_source, &inputs).unwrap();
+    assert!(!emitted_operations(&identity).contains("filament.op.reference.upcast"));
+
+    for (name, source) in [
+        (
+            "downcast",
+            identity_source.replace("r.accept(a)", "r.acceptChild(a)"),
+        ),
+        (
+            "unrelated",
+            case.source
+                .replace("Reference<M::Gadget>", "Reference<M::Rock>"),
+        ),
+    ] {
+        let refusal = try_compile_and_read(name, &source, &inputs).unwrap_err();
+        assert_eq!(refusal.stage, "check", "{name}: {refusal:?}");
+    }
+}
+
 fn operation_identities(value: &Value, found: &mut BTreeSet<String>) {
     match value {
         Value::Object(fields) => {
@@ -969,15 +1049,6 @@ const UNPRODUCED: &[Unproduced] = &[
         "type F = Float64[nearest-even];",
         "Sequence<F>[0,3]"
     ),
-    Unproduced {
-        id: "filament.op.reference.upcast",
-        keys: &["QSL-3047"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Operation("filament.op.reference.upcast"),
-            expect: Expect::Unprobed,
-        },
-    },
     Unproduced {
         id: "relation/causal_relation",
         keys: &["QSL-3047"],
