@@ -245,12 +245,11 @@ This slice covers the later-position hand vector below. LC removes its
 acyclic, free-delay and every-scheduler restrictions using the existing
 workload and given-race kernels; unestablished source premises retain typed
 `Incomplete`.
-This is a first proof/implementation step only. It does not discharge the
-whole elapsed-quantile route obligation or [FR-877](../functional/FR-877-certify-elapsed-quantile-verdicts.md)
-AC-1–6. In particular cyclic `Retx`'s required verdicts are unchanged, and
-the symbolic cyclic mechanism and its independent checker must be delivered
-in the same coherent change before the elapsed work is complete. Existing
-interim-grid answers are not evidence for that remaining obligation.
+This acyclic argument alone does not establish the cyclic case; LC below
+supplies its component, progress and value argument. The whole
+[FR-877](../functional/FR-877-certify-elapsed-quantile-verdicts.md) contract
+and AC-1–6 apply, including cyclic `Retx`'s required verdicts. Existing
+digital or interim-grid answers do not substitute for those arguments.
 
 **Construction.** Scale the model constants, resets, `W` and `c` by their
 plain LCD to integers. A state is the discrete state, the monitor phase

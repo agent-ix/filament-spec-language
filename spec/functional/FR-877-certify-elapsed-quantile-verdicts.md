@@ -77,19 +77,23 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
   `W + 1`.
 - A censored measure SHALL exceed every finite threshold, so its terminal
   reward SHALL be `−q` for both `[M <= c]` and `[M < c]`.
-- `<= c` SHALL be decided as `min E[[activated] · ([M <= c] − q)] >= 0`,
-  certified by an `exact` or `lower` document of that minimum. `>= c` SHALL
-  be decided as `max E[[activated] · ([M < c] − q)] < 0`, certified by an
-  `upper` document (or the single-choice workload's `exact` document below)
-  whose initial value is below 0; at exactly 0 the checker
-  SHALL search the tight actions from the initial state (FR-201) and reject
-  `InequalityFails` at the first activated state reached, and SHALL accept
-  when the tight actions reach no activated state, since no scheduler then
-  meets equality while activating (ADR-028 CE-4, FR-201).
+- EN-5 SHALL decide `<= c` as `min E[[activated] · ([M <= c] − q)] >= 0`
+  and certify that minimum with an `exact` or `lower` document.
+- EN-5 SHALL decide `>= c` as `max E[[activated] · ([M < c] − q)] < 0`
+  and certify it with an `upper` document (or the single-choice workload's
+  `exact` document below) whose initial value is below 0.
+- When the reported maximum is 0, the checker SHALL search the tight actions
+  from the initial state (FR-201). When that search first reaches an
+  activated state, the checker SHALL reject `InequalityFails` at that state.
+  When that search reaches no activated state, the checker SHALL accept,
+  since no scheduler then meets equality while activating (ADR-028 CE-4,
+  FR-201).
 - For a workload, EN-5 and the checker SHALL derive the remaining choices
   from their complete objective products before reading certificate values.
   A product with at most one choice at every nonterminal state SHALL retain
-  `optimization: "workload"` and exact signed transform values (FR-920).
+  `optimization: "workload"`; its numeric certificates SHALL retain exact
+  signed transform values (FR-920). AC-6's value-free rule still applies
+  when no activation is reachable.
   Otherwise the elapsed transform SHALL retain `workload-minimum` for
   `<= c` and `workload-maximum` for `>= c`: these spellings name the
   transformed objective, whose direction is opposite to the surface
@@ -104,8 +108,8 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
   (ADR-038).
 - For a strictly later activation, EN-5 and the checker SHALL each build the
   symbolic region product described by [ADR-038 argument L](../decisions/ADR-038-one-timed-run-layer-and-route-admission.md#later-activation-elapsed-quantiles)
-  and its cyclic extension before issuing numeric region evidence. Each side
-  SHALL establish the finite region-faithful kernels, unit-rate clock/reset
+  and its cyclic extension before issuing numeric region evidence.
+  EN-5 and the checker SHALL each establish the finite region-faithful kernels, unit-rate clock/reset
   premises, observations, and progress facts independently. A cycle SHALL
   NOT be a refusal condition: cyclic products SHALL use the independently
   derived component/normalized-exit mechanism of ADR-038 LC. A construction
@@ -133,10 +137,10 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
   before using cyclic signed Bellman equations. Each document SHALL retain
   the original reachable keys with equal values within a component; a
   self-loop equation alone SHALL NOT establish a component's value.
-- At a strict-transform maximum of 0 with tight reachable activation,
-  EN-5 SHALL extract a proper activating tight strategy and the checker SHALL
-  independently verify its positive activation mass and nonnegative exact
-  transform. A finite tree whose truncation changes equality SHALL NOT
+- When a strict-transform maximum is 0 with tight reachable activation,
+  EN-5 SHALL extract a proper activating tight strategy.
+  The checker SHALL independently verify its positive activation mass and
+  nonnegative exact transform. A finite tree whose truncation changes equality SHALL NOT
   substitute for a cyclic strategy.
 - A cyclic refutation SHALL use the existing counterexample's empty `paths`,
   typed elapsed timed-product `subsystem`, and scheduler rows under ADR-038
@@ -147,14 +151,13 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
 
 These later-activation clauses do not resolve the existing wording difference
 between this requirement's same-observation completion and the bound
-FSpec FR-753's first-later-observation completion. The cases below activate
-strictly before completion and preserve the existing same-observation rule.
-The bounded construction is an implementation step, not completion of this
-requirement. The Description and AC-1–6 still apply in full, including cyclic
-`Retx` and its strict upper-quantile cases. The remaining symbolic cyclic
-construction and its independently checked progress/value argument stay in
-the same coherent change; leaving those forms `Incomplete` does not satisfy
-their required verdicts or close the elapsed-quantile work.
+FSpec FR-753's first-later-observation completion. The later-start hand
+vector activates strictly before completion; the same-time regressions
+preserve the existing same-observation rule. The Description and AC-1–6
+apply in full, including cyclic `Retx` and its strict upper-quantile cases.
+ADR-038's bounded argument L and cyclic extension LC jointly establish the
+required construction; leaving supported cyclic forms `Incomplete` does
+not satisfy their required verdicts.
 
 ## Acceptance Criteria
 
@@ -178,7 +181,7 @@ their required verdicts or close the elapsed-quantile work.
 | FR-877-AC-16 | An inactive source can `pulse` once per millisecond, resetting its clock under an invariant forcing the next pulse, forever without reaching a quiescent idle tail; an optional `go` activates and completes exactly 2 ms later. For `quantile 1/2 of M >= 3/2 ms`, MAX is 0 and the claim is proved because a divergent inactive pulse strategy attains 0 while every activating strategy is negative. A private tick controller establishes that zero stay without adding tick observations or tick-clock certificate rows. | Test |
 | FR-877-AC-17 | After later activation, a forced one-millisecond retry resets its clock and with probability `1/2` continues or with probability `1/2` reaches a finite locked state where `B` holds. With `W=4 ms`, `quantile 2/5 of M <= 1 ms` has dense MIN=MAX `1/10` and settles proved. The infinite all-continue path diverges but has probability 0, so the initial retry state is not a global source lock; every actual eventual lock retains its probability. A test for an almost-sure tick end component cannot substitute for existential source-lock classification. | Test |
 | FR-877-AC-18 | AC-14's cyclic subsystem is rejected if its selected retry action is replaced by fallback while keeping value 0, a reachable value row is omitted, an exit row chooses a fully internal action (`p_inside=1`), an active component's required exit recipe is omitted, or an inactive zero-stay omission lacks an independently established divergent controller. The checker derives all draw probabilities/support; replacing a full draw kernel by only its rewarding branches cannot be accepted. The same bytes offered in claim role cannot turn the equality refutation into a proof. | Test |
-| FR-877-AC-19 | For an all-given workload whose complete objective product has one choice at every nonterminal state, both elapsed comparisons retain `optimization: "workload"` with accepted exact signed values, including cyclic equality subsystem evidence. Changing that spelling to either residual spelling refuses `OptimizationMismatch`. With actual remaining free-delay choices, the `<=` transform retains `workload-minimum` and the `>=` transform retains `workload-maximum`; changing either to `workload` or the other extremum refuses `OptimizationMismatch`. The producer and checker derive the choice fact independently on the complete product before using values or the selected counterexample closure. | Test |
+| FR-877-AC-19 | For a nonvacuous all-given workload whose complete objective product has one choice at every nonterminal state, both elapsed comparisons retain `optimization: "workload"` with accepted exact signed values, including cyclic equality subsystem evidence. Changing that spelling to either residual spelling refuses `OptimizationMismatch`. With actual remaining free-delay choices, the `<=` transform retains `workload-minimum` and the `>=` transform retains `workload-maximum`; changing either to `workload` or the other extremum refuses `OptimizationMismatch`. The producer and checker derive the choice fact independently on the complete product before using values or the selected counterexample closure. | Test |
 
 ## Dependencies
 
