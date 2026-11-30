@@ -328,6 +328,12 @@ fn a_nested_window_over_free_delays_needs_regions() {
          (holds(c.inflight and not c.late) and eventually[0 ms, 1 ms] holds(c.late)) ]",
     ));
     assert_region_not_built(&world, "Nested", RegionCause::OtherFormula);
+    // The dual punctual shape the product parser accepts reads the same row.
+    let dual = models::skew(&every(
+        "Dual",
+        "probability >= 0.4 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ]",
+    ));
+    assert_region_not_built(&dual, "Dual", RegionCause::OtherFormula);
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]

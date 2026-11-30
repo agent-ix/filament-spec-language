@@ -974,8 +974,26 @@ fn scale_of(
     Ok((scale, 1))
 }
 
-/// Whether FR-922 requires a region graph for this subject and claim.
+/// Whether a product built with no route already read takes the region
+/// successor: a strict reading, or a formula that is not a deadline event.
 pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabilisticClaim) -> bool {
+    strict_reading(timed, claim)
+        || matches!(
+            &claim.form,
+            ProbForm::Probability {
+                event: Event::Formula { formula, .. },
+                ..
+            } if super::route::requires_region(formula)
+        )
+}
+
+/// Whether a clock constraint or timed interval of the claim is strict, `M < c`
+/// included: the route admission table's `closed`, which no claim form changes.
+#[implements("FR-921-AC-5")]
+pub(super) fn strict_reading(
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
     model_constraints(timed)
         .into_iter()
         .any(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
@@ -1004,13 +1022,6 @@ pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabili
                 } => !interval.upper_closed() || !interval.lower_closed(),
                 _ => false,
             })
-        )
-        || matches!(
-            &claim.form,
-            ProbForm::Probability {
-                event: Event::Formula { formula, .. },
-                ..
-            } if super::route::requires_region(formula)
         )
 }
 
