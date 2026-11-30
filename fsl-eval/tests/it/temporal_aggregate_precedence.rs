@@ -14,8 +14,8 @@
 //! evaluate. The window, `min_count` and threshold comparison, the
 //! insufficient-data report and its precedence are the evaluator's.
 
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Integer, Meter, Rational, Undefined};
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::catalog::Category;
 use fsl_eval::temporal::{
     evaluate, AggregateAtom, AggregateSample, AtomReading, InsufficientData, LetterStop,
@@ -200,8 +200,11 @@ fn assert_insufficient(
     };
     assert_eq!(short.at, TemporalPosition::new(at));
     assert_eq!(short.data, InsufficientData { count, min_count });
-    let Some(FormulaNode::Aggregate { span }) =
-        fx.source_clause.formula().nodes().get(short.atom.index())
+    let Some(FormulaNode::Aggregate { span }) = fx
+        .source_clause
+        .formula()
+        .nodes()
+        .get(short.atom.index())
     else {
         panic!("the short atom is the aggregate node");
     };

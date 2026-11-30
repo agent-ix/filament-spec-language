@@ -12,8 +12,8 @@
 //! trace, the terminal false extension) and the infinite-trace profile,
 //! whose terminal state stutters the last real letter for ever.
 
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Meter, Origin, Role};
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{BoundedState, BoundedTranslation, StateContext};
 use fsl_eval::temporal::{

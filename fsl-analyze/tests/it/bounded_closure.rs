@@ -199,8 +199,7 @@ impl Bounded {
             "c",
         )];
         let evaluator_clause = fixture.clauses[0].evaluator_view();
-        let context =
-            StateContext::clause(&evaluator_clause, identity.occurrence().clone(), binding);
+        let context = StateContext::clause(&evaluator_clause, identity.occurrence().clone(), binding);
         BoundedTranslation::clause(&evaluator_clause, &context).expect("translates")
     }
 

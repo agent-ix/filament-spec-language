@@ -938,8 +938,8 @@ pub fn native_atom_operands(view: &TemporalSubjectView<'_>) -> Vec<Option<Checke
 mod tests {
     use super::{finite_window_profile, operation_of};
     use filament_checked::model::temporal::{FormulaNode, TemporalProfile};
-    use fsl_foundation::source::Span;
     use fsl_semantics::check::FormulaNode as SourceFormulaNode;
+    use fsl_foundation::source::Span;
 
     /// FR-516 "Window aggregate atoms": the package cross-check reads no
     /// aggregate node, so `same_formula` never takes it for a `holds` atom.

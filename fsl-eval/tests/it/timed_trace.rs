@@ -13,9 +13,9 @@
 use ix_trace_rs::trace;
 use std::collections::HashMap;
 
+use filament_exact::{ChargePoint, Integer, Meter, Rational, ScalarLimits, Undefined};
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{ChargePoint, Integer, Meter, Rational, ScalarLimits, Undefined};
 use fsl_eval::automaton::{translate_position_negation, Atom, Letter, TimedClaim};
 use fsl_eval::temporal::{
     evaluate, evaluate_timed_at, AtomReading, LetterStop, PositionRefusal, TemporalLetters,
@@ -137,12 +137,12 @@ impl TemporalLetters for Levels<'_> {
         position: TemporalPosition,
         _meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
-        let Some(FormulaNode::Holds { span }) = self
-            .fixture
-            .source_clause
-            .formula()
-            .nodes()
-            .get(atom.index())
+        let Some(FormulaNode::Holds { span }) =
+            self.fixture
+                .source_clause
+                .formula()
+                .nodes()
+                .get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };
@@ -645,7 +645,11 @@ fn the_position_negation_answers_to_the_timed_evaluator() {
             .iter()
             .map(|node| {
                 let Some(FormulaNode::Holds { span }) =
-                    fixture.source_clause.formula().nodes().get(node.index())
+                    fixture
+                        .source_clause
+                        .formula()
+                        .nodes()
+                        .get(node.index())
                 else {
                     panic!("{body}: an atom is a holds atom");
                 };
@@ -1320,7 +1324,11 @@ fn levels_of(fixture: &Fixture, atoms: &[FormulaNodeId]) -> Vec<i64> {
         .iter()
         .map(|node| {
             let Some(FormulaNode::Holds { span }) =
-                fixture.source_clause.formula().nodes().get(node.index())
+                fixture
+                    .source_clause
+                    .formula()
+                    .nodes()
+                    .get(node.index())
             else {
                 panic!("an atom is a holds atom");
             };

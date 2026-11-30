@@ -8,8 +8,8 @@
 
 use std::collections::BTreeMap;
 
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Meter, Undefined};
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_eval::temporal::{
     evaluate, AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome,
     TemporalPosition, UndefinedCause,

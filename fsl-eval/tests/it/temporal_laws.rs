@@ -232,7 +232,6 @@ mod operator_laws {
     //! the full outcome (pending and undefined included) at every represented position.
     //! The laws run under event-position, timestamped finite-window, and infinite-trace
     //! profiles, including closed traces, finite prefixes and lassos where admitted.
-    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::Meter;
     use fsl_eval::temporal::{
         evaluate, evaluate_at, evaluate_finite_window_at, AtomReading, CaptureReading, ClockCover,
@@ -242,6 +241,7 @@ mod operator_laws {
         WindowVerdict,
     };
     use fsl_proptest_policy as prop;
+    use filament_checked::model::temporal::FormulaNodeId;
     use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
     use ix_trace_rs::trace;
     use proptest::prelude::*;
@@ -501,12 +501,12 @@ mod operator_laws {
             _meter: &mut Meter,
         ) -> Result<AtomReading, LetterStop> {
             self.atom_reads += 1;
-            let Some(FormulaNode::Holds { span }) = self
-                .fixture
-                .source_clause
-                .formula()
-                .nodes()
-                .get(atom.index())
+            let Some(FormulaNode::Holds { span }) =
+                self.fixture
+                    .source_clause
+                    .formula()
+                    .nodes()
+                    .get(atom.index())
             else {
                 panic!("the letter reads only holds atoms");
             };

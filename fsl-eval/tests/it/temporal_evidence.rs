@@ -7,8 +7,8 @@
 //! profile selection and the declaration's `temporal_bindings` row) are the
 //! rows a recipe package carries, built from their wire form.
 
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits};
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_eval::temporal::evidence::{
     CallMeter, ClauseSelection, ClauseStop, ClauseWork, EvidenceCounter, EvidenceStop,
     EvidenceUsage, IdentityBuilder, IdentityMember, MemberEncoder, MismatchedDimension, NodeReach,

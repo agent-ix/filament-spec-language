@@ -573,7 +573,9 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
         .expect("reply window");
     assert!(matches!(
         reply.distribution,
-        Some(filament_checked::model::probabilistic::DelayDistribution::Discrete(_))
+        Some(filament_checked::model::probabilistic::DelayDistribution::Discrete(
+            _
+        ))
     ));
     assert_eq!(reply.intervals.len(), 1);
     assert_eq!(reply.intervals[0].lower(), (&exact(1, 1), true));
@@ -1829,7 +1831,10 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     assert_eq!(
         behaviour
-            .clause_reading(&timed, fsl_semantics::check::TemporalProfile::InfiniteTrace,)
+            .clause_reading(
+                &timed,
+                fsl_semantics::check::TemporalProfile::InfiniteTrace,
+            )
             .expect("an idle tail"),
         BehaviourReading::Untimed(TemporalTrace::Lasso {
             prefix: 2,

@@ -19,8 +19,8 @@ use fsl_eval::temporal::{
     TemporalRefusal, TemporalTrace, TimestampedObservation, TimestampedTrace, UndefinedCause,
     Valuation, Watermark, WindowClock, WindowProgress, WindowVerdict,
 };
-use fsl_semantics::check::FormulaNode;
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+use fsl_semantics::check::FormulaNode;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
@@ -191,12 +191,12 @@ impl<'a> Letters<'a> {
     }
 
     fn name(&self, atom: FormulaNodeId) -> &str {
-        let Some(FormulaNode::Holds { span }) = self
-            .fixture
-            .source_clause
-            .formula()
-            .nodes()
-            .get(atom.index())
+        let Some(FormulaNode::Holds { span }) =
+            self.fixture
+                .source_clause
+                .formula()
+                .nodes()
+                .get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };
@@ -326,12 +326,12 @@ struct GuardProvenanceLetters<'a> {
 
 impl GuardProvenanceLetters<'_> {
     fn reading(&self, atom: FormulaNodeId, position: TemporalPosition) -> AtomReading {
-        let Some(FormulaNode::Holds { span }) = self
-            .fixture
-            .source_clause
-            .formula()
-            .nodes()
-            .get(atom.index())
+        let Some(FormulaNode::Holds { span }) =
+            self.fixture
+                .source_clause
+                .formula()
+                .nodes()
+                .get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };

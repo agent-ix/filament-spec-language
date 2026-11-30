@@ -9,11 +9,11 @@
 //! that reads each atom from its source text, the seam the one clause
 //! evaluator (FR-107) fills.
 
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_checked::model::temporal::FormulaNodeId;
 use fsl_eval::temporal::{
     evaluate, evaluate_at, unrolling, AtomReading, CaptureReading, InsufficientData, LetterStop,
     PositionRefusal, TemporalLetters, TemporalOutcome, TemporalPosition, TemporalRefusal,
@@ -22,7 +22,8 @@ use fsl_eval::temporal::{
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, CheckedTemporalClause, FormulaNode, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
+    check_clauses, CheckedTemporalClause, FormulaNode, PackageDeclarations,
+    SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input, SelectedModels};
@@ -295,12 +296,12 @@ impl TemporalLetters for Letters<'_> {
         if self.refused.contains(&position.index()) {
             return Err(LetterStop::Refused);
         }
-        let Some(FormulaNode::Holds { span }) = self
-            .fixture
-            .source_clause
-            .formula()
-            .nodes()
-            .get(atom.index())
+        let Some(FormulaNode::Holds { span }) =
+            self.fixture
+                .source_clause
+                .formula()
+                .nodes()
+                .get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };
