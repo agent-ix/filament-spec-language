@@ -633,9 +633,12 @@ fn d01_equal_literals_retain_both_source_pairs() {
     literal("(10,1)", 10, 1);
     literal("(100,2)", 100, 2);
 
-    let package =
-        compile("function f using v(): Boolean pure { decimal(10, 1) = decimal(100, 2) }\n")
-            .expect("the equivalent source literals are admitted");
+    let package = compile(
+        "function left using v(): Decimal[0, 1000; 0, 2; exact] pure { decimal(10, 1) }\n\
+         function right using v(): Decimal[0, 1000; 0, 2; exact] pure { decimal(100, 2) }\n\
+         function f using v(): Boolean pure { left() = right() }\n",
+    )
+    .expect("the equivalent source literals have an expected decimal type");
     assert!(matches!(
         call(&package, Vec::new(), UNLIMITED).outcome,
         Outcome::Completed(Value::Boolean(true))
