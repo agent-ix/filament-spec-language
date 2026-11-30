@@ -405,9 +405,22 @@ fn result_for_failure(
                     .ok()
                     .zip(usize::try_from(*end).ok())
                     .and_then(|(start, end)| {
+                        let body = map.body();
                         let start = start.checked_sub(body_offset)?;
                         let end = end.checked_sub(body_offset)?;
-                        map.map_regions(map.body(), Span { start, end })
+                        let body_len = body.text().len();
+                        let (start, end) = if end > body_len {
+                            // A refusal at the generated closing brace is the
+                            // authored body's end, not a location in the
+                            // synthetic invariant unit. Point it after the
+                            // final non-whitespace body byte so the diagnostic
+                            // remains on the fence's last authored line.
+                            let body_end = body.text().trim_end().len();
+                            (body_end, body_end)
+                        } else {
+                            (start, end)
+                        };
+                        map.map_regions(body, Span { start, end })
                     })
                     .unwrap_or_default()
                     .into_iter()
