@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "agent-ix-extraction-frontend"
 version = "0.2.1"
-source = "git+https://github.com/agent-ix/filament-core-data?rev=a92d60e650c37fec5800ed5952f579cd3cc8d064#a92d60e650c37fec5800ed5952f579cd3cc8d064"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=5c7bf5038b0f5f95d92e6c403dca68cd8fffdc37#5c7bf5038b0f5f95d92e6c403dca68cd8fffdc37"
 dependencies = [
  "agent-ix-semantic-ir",
  "clap",
@@ -17,7 +17,7 @@ dependencies = [
 [[package]]
 name = "agent-ix-semantic-ir"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-core-data?rev=a92d60e650c37fec5800ed5952f579cd3cc8d064#a92d60e650c37fec5800ed5952f579cd3cc8d064"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=5c7bf5038b0f5f95d92e6c403dca68cd8fffdc37#5c7bf5038b0f5f95d92e6c403dca68cd8fffdc37"
 
 [[package]]
 name = "agent-ix-semantic-schema"

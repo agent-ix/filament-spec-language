@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! TC-901: the Check operation over an FCD-authored spec artifact inventory.
+
+use std::path::PathBuf;
+
+use filament_exact::{Cancel, CancelCause};
+use filament_semantic_value::catalog::Category;
+use fsl_foundation::SourceIdentity;
+use ix_trace_rs::trace;
+
+use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, QuireFenceCheckCause};
+
+const ROOT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/quire-fences"
+);
+const SPEC: &[u8] =
+    b"---\norg: fixture\nname: domain\ntitle: Account test bundle\n---\n# Account test bundle\n";
+const ACCOUNT_PREFIX: &str = "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n| verified | Boolean | 1 | |\n| suspended | Boolean | 1 | |\n| first_order | Integer | 0..1 | |\n| suspended_at | Integer | 0..1 | |\n\n## Invariants\n\n";
+const MODULE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/quire-fences/modules/fixture-domain"
+);
+
+struct Entry {
+    path: String,
+    bytes: Vec<u8>,
+}
+
+fn account(clauses: &[(&str, &str)], crlf: bool) -> Entry {
+    let mut text = ACCOUNT_PREFIX.to_owned();
+    for (id, expression) in clauses {
+        text.push_str(&format!("### {id}\n\n```quire\n{expression}\n```\n\n"));
+    }
+    if crlf {
+        text = text.replace('\n', "\r\n");
+    }
+    Entry {
+        path: "spec/functional/account.md".to_owned(),
+        bytes: text.into_bytes(),
+    }
+}
+
+fn inventory(account: Entry, tier: Option<Entry>) -> Vec<Entry> {
+    let mut entries = vec![Entry {
+        path: "spec/spec.md".to_owned(),
+        bytes: SPEC.to_vec(),
+    }];
+    entries.push(account);
+    if let Some(tier) = tier {
+        entries.push(tier);
+    }
+    entries
+}
+
+fn tier() -> Entry {
+    Entry {
+        path: "spec/functional/tier.md".to_owned(),
+        bytes: b"---\nid: tier\ntitle: Tier\nobject: enumeration\ntype: enumeration\nname: Tier\n---\n# Tier\n\n## Values\n\n| Value | Description |\n|-------|-------------|\n| Standard | Standard tier |\n| Gold | Gold tier |\n".to_vec(),
+    }
+}
+
+fn run(
+    entries: &[Entry],
+    limits: CheckLimits,
+    cancel: &Cancel,
+) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<QuireFenceCheckCause>> {
+    let artifacts: Vec<_> = entries
+        .iter()
+        .map(|entry| FenceArtifact {
+            input: fsl_semantics::model::intake::ArtifactInput {
+                path: &entry.path,
+                bytes: &entry.bytes,
+            },
+            identity: SourceIdentity::new("test", format!("ix://test/{}", entry.path)),
+        })
+        .collect();
+    let module_roots = [PathBuf::from(MODULE)];
+    let request = FenceCheckRequest {
+        root: std::path::Path::new(ROOT),
+        inventory: &artifacts,
+        module_roots: &module_roots,
+        alias: "Accounts",
+    };
+    check_fences(&request, limits, cancel).map(|staged| staged.into_value())
+}
+
+fn clauses() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "first_order_requires_verification",
+            "present(self.first_order) implies self.verified",
+        ),
+        (
+            "suspension_has_timestamp",
+            "self.suspended = present(self.suspended_at)",
+        ),
+    ]
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-1", "FR-355-AC-2", "FR-355-AC-6")]
+fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
+    let mut valid_clauses = clauses();
+    let valid = inventory(account(&valid_clauses, false), None);
+    let first = run(&valid, CheckLimits::default(), &Cancel::new()).expect("valid inventory");
+    assert_eq!(first.fences.len(), 2);
+    assert!(first
+        .fences
+        .iter()
+        .all(|fence| fence.category == Category::Success && fence.diagnostics.is_empty()));
+
+    valid_clauses.extend([
+        ("verified_is_not_optional", "present(self.verified)"),
+        ("account_id_is_not_boolean", "self.account_id"),
+        ("unknown_nickname", "self.nickname"),
+        ("truncated_expression", "self.suspended and"),
+    ]);
+    let invalid = inventory(account(&valid_clauses, false), None);
+    let report = run(&invalid, CheckLimits::default(), &Cancel::new()).expect("fence results");
+    let repeated = run(&invalid, CheckLimits::default(), &Cancel::new()).expect("same report");
+    assert_eq!(report, repeated);
+    assert_eq!(report.fences.len(), 6);
+    assert!(report.fences[..2]
+        .iter()
+        .all(|fence| fence.diagnostics.is_empty()));
+    let errors = report.fences[2..]
+        .iter()
+        .map(|fence| {
+            let diagnostic = &fence.diagnostics[0].diagnostic;
+            (diagnostic.code(), diagnostic.cause())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        errors,
+        [
+            ("ill_typed", Some("type-mismatch")),
+            ("ill_typed", Some("non-boolean-root")),
+            ("missing_declaration", Some("missing-name")),
+            ("invalid_syntax", Some("unexpected-end")),
+        ]
+    );
+    assert!(report.fences[2..]
+        .iter()
+        .all(|fence| fence.diagnostics[0].diagnostic.locus().is_some_and(|locus| {
+            matches!(locus, crate::OutcomeLocus::Located { file, .. } if file == "spec/functional/account.md")
+        })));
+
+    let cancelled = Cancel::new();
+    cancelled.cancel(CancelCause::Requested);
+    assert!(matches!(
+        run(&invalid, CheckLimits::default(), &cancelled),
+        Err(fsl_foundation::diagnostic::StageFailure::Cancelled(_))
+    ));
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-3")]
+fn enumeration_references_are_checked_against_the_bundle() {
+    let mut source_clauses = clauses();
+    source_clauses.push((
+        "enumeration_reference",
+        "self.verified implies Accounts::tier::Gold = Accounts::tier::Gold",
+    ));
+    let entries = inventory(account(&source_clauses, false), Some(tier()));
+    let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
+    assert_eq!(report.fences.len(), 3);
+    assert!(report.fences[..2]
+        .iter()
+        .all(|fence| fence.diagnostics.is_empty()));
+    let diagnostic = &report.fences[2].diagnostics[0].diagnostic;
+    assert_eq!(diagnostic.code(), "unsupported_construct");
+    assert_eq!(diagnostic.cause(), Some("declaration-form"));
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-4")]
+fn multiline_refusal_maps_through_lf_and_crlf_source_maps() {
+    for crlf in [false, true] {
+        let source = account(&[("broken", "true and\n  present(self.verified)")], crlf);
+        let original = String::from_utf8(source.bytes.clone()).expect("fixture utf-8");
+        let report = run(
+            &inventory(source, None),
+            CheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("source map check");
+        let diagnostic = &report.fences[0].diagnostics[0].diagnostic;
+        let Some(crate::OutcomeLocus::Located { file, span }) = diagnostic.locus() else {
+            panic!("expected original artifact coordinates");
+        };
+        assert_eq!(file, "spec/functional/account.md");
+        assert_eq!(
+            span.start.line.get(),
+            original[..original.find("present(").unwrap()]
+                .matches('\n')
+                .count() as u64
+                + 1
+        );
+    }
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-5")]
+fn text_fences_are_ignored_and_unavailable_object_types_are_local_refusals() {
+    let mut text = ACCOUNT_PREFIX.to_owned();
+    text.push_str("### notes\n\n```text\nplain prose\n```\n");
+    let text_only = Entry {
+        path: "spec/functional/account.md".to_owned(),
+        bytes: text.into_bytes(),
+    };
+    assert!(run(
+        &inventory(text_only, None),
+        CheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("text-only artifact")
+    .fences
+    .is_empty());
+
+    let unknown = Entry {
+        path: "spec/functional/account.md".to_owned(),
+        bytes: ACCOUNT_PREFIX
+            .replace("object: entity", "object: gadget")
+            .replace(
+                "## Invariants\n\n",
+                "## Invariants\n\n### unknown_type\n\n```quire\ntrue\n```\n\n",
+            )
+            .into_bytes(),
+    };
+    let report = run(
+        &inventory(unknown, None),
+        CheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("unknown object type is local to its fence");
+    assert_eq!(report.fences.len(), 1);
+    let diagnostic = &report.fences[0].diagnostics[0].diagnostic;
+    assert_eq!(diagnostic.code(), "missing_declaration");
+    assert_eq!(diagnostic.cause(), Some("missing-name"));
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-7")]
+fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
+    let repeated = account(&[("duplicate", "true"), ("duplicate", "false")], false);
+    let extraction = run(
+        &inventory(repeated, None),
+        CheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(matches!(
+        extraction,
+        Err(fsl_foundation::diagnostic::StageFailure::Refused(
+            QuireFenceCheckCause::Extraction(_)
+        ))
+    ));
+
+    let mut duplicate = account(&clauses(), false);
+    duplicate.path = "spec/functional/duplicate.md".to_owned();
+    assert!(matches!(
+        run(
+            &inventory(account(&clauses(), false), None)
+                .into_iter()
+                .chain([duplicate])
+                .collect::<Vec<_>>(),
+            CheckLimits::default(),
+            &Cancel::new(),
+        ),
+        Err(fsl_foundation::diagnostic::StageFailure::Refused(
+            QuireFenceCheckCause::Intake(_)
+        ))
+    ));
+
+    let mut limits = CheckLimits::default();
+    limits.spine.source.tokens = 1;
+    assert!(matches!(
+        run(
+            &inventory(account(&clauses(), false), None),
+            limits,
+            &Cancel::new(),
+        ),
+        Err(fsl_foundation::diagnostic::StageFailure::Limit(_))
+    ));
+}

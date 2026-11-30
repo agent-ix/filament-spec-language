@@ -44,7 +44,11 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
-use agent_ix_extraction_frontend::{Diagnostic, Refusal};
+pub use agent_ix_extraction_frontend::ArtifactInput;
+use agent_ix_extraction_frontend::{
+    assemble, extract, is_blocked, lower_bundle, resolve, validate, Bundle, Diagnostic, Envelope,
+    ModuleManifest, Refusal,
+};
 use serde_json::Value;
 
 use crate::model::domain_package::{
@@ -368,6 +372,111 @@ pub enum LiftFailure {
     /// failure); no document was written.
     #[error("{} blocking diagnostic(s)", .0.len())]
     Blocked(Vec<Diagnostic>),
+}
+
+/// A supplied inventory could not be lowered to one admitted Semantic IR package.
+#[derive(Debug, thiserror::Error)]
+pub enum InventoryPackageFailure {
+    /// FCD refused the inventory or one of its explicit module roots.
+    #[error("inventory refused: {0}")]
+    Bundle(Refusal),
+    /// FCD's embedded lowering-limit file could not be read.
+    #[error("FCD limits are invalid: {0}")]
+    Limits(#[source] agent_ix_extraction_frontend::limits::LimitsError),
+    /// FCD's lowering emitted blocking diagnostics.
+    #[error("{} blocking lowering diagnostic(s)", .0.len())]
+    Lowering(Vec<Diagnostic>),
+    /// FCD could not assemble its lowered package document.
+    #[error("could not assemble inventory package: {0}")]
+    Assemble(#[source] serde_json::Error),
+    /// The assembled package failed FCD's Semantic IR validation.
+    #[error("{} package validation diagnostic(s)", .0.len())]
+    Validation(Vec<Diagnostic>),
+    /// FSL intake refused the validated Semantic IR document.
+    #[error("package intake refused: {0:?}")]
+    Intake(ModelRefusal),
+}
+
+/// The FR-056 package produced from one exact FCD inventory, with its
+/// authored bundle identity and artifact declarations retained for checking.
+#[derive(Clone, Debug)]
+pub struct InventoryPackage {
+    /// Domain package documents admitted by FSL model intake.
+    pub input: PackageInput,
+    /// Identity of the FCD bundle's declared package.
+    pub identity: String,
+    /// Authored document id and object declaration, keyed by inventory path.
+    pub artifacts: BTreeMap<String, InventoryArtifact>,
+}
+
+/// One artifact's FR-056 document identity and optional object type.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InventoryArtifact {
+    /// Frontmatter `id`.
+    pub id: String,
+    /// Frontmatter `object`, absent for composed or non-object documents.
+    pub object: Option<String>,
+    /// Whether one of the supplied module manifests declares this object type.
+    pub object_type_available: bool,
+}
+
+/// Build and admit a domain package from the exact supplied artifact bytes.
+///
+/// Artifact paths are labels only. FCD reads only `module_roots`, which are
+/// explicit caller inputs; no bundle directory or ambient module search is
+/// consulted. The resulting package is admitted through FR-056's existing
+/// `package_input` path.
+#[implements("FR-355-AC-1")]
+pub fn package_input_from_inventory(
+    root: &Path,
+    inventory: &[ArtifactInput<'_>],
+    module_roots: &[PathBuf],
+) -> Result<InventoryPackage, InventoryPackageFailure> {
+    let module_roots: Vec<_> = module_roots.iter().map(PathBuf::as_path).collect();
+    let bundle = Bundle::from_inventory(root, inventory, &module_roots)
+        .map_err(InventoryPackageFailure::Bundle)?;
+    let package_identity = bundle.package().identity();
+    let artifacts = bundle
+        .documents()
+        .iter()
+        .map(|document| {
+            (
+                document.path().to_owned(),
+                InventoryArtifact {
+                    id: document.id().to_owned(),
+                    object: document.object().map(str::to_owned),
+                    object_type_available: document
+                        .object()
+                        .is_some_and(|object| bundle.object_type(object).is_some()),
+                },
+            )
+        })
+        .collect();
+    let extractions = extract(&bundle);
+    let resolutions = resolve(&bundle, &extractions);
+    let limits = agent_ix_extraction_frontend::Limits::declared()
+        .map_err(InventoryPackageFailure::Limits)?;
+    let lowered = lower_bundle(&bundle, &extractions, &resolutions, &limits);
+    let mut diagnostics = extractions.diagnostics;
+    diagnostics.extend(lowered.diagnostics);
+    if is_blocked(&diagnostics) {
+        return Err(InventoryPackageFailure::Lowering(diagnostics));
+    }
+    let manifests: Vec<_> = bundle
+        .semantic_modules()
+        .keys()
+        .filter_map(|name| ModuleManifest::from_bundle(&bundle, name))
+        .collect();
+    let envelope = Envelope::new(&bundle, &manifests);
+    let document = assemble(&envelope, &lowered.types, &lowered.constructs)
+        .map_err(InventoryPackageFailure::Assemble)?;
+    let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
+    let input = package_input([document.bytes()]).map_err(InventoryPackageFailure::Intake)?;
+    Ok(InventoryPackage {
+        input,
+        identity: package_identity,
+        artifacts,
+    })
 }
 
 /// Lift one spec bundle to Semantic IR 2.0.0 document bytes.

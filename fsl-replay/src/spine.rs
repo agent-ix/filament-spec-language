@@ -55,6 +55,8 @@ mod clocks;
 mod lifecycle;
 #[cfg(feature = "quire-extraction")]
 mod native_fences;
+#[cfg(feature = "quire-extraction")]
+mod quire_fences;
 mod relationships;
 /// FR-527's TL mapping table and the native valuation a TL cross-evaluation
 /// reads (FR-757, FR-931), for the command adapter's correspondence stage.
@@ -76,6 +78,11 @@ pub use fsl_package::TemporalClockSelection;
 pub use native_fences::{
     check_native_fences, CheckLimits, FenceCheckCause, NativeFenceDiagnostic, NativeFenceReport,
     NativeFenceRequest, NativeFenceResult, NativeFenceUnit,
+};
+#[cfg(feature = "quire-extraction")]
+pub use quire_fences::{
+    check_fences, FenceArtifact, FenceCheckRequest, FenceDiagnostic, FenceReport, FenceResult,
+    QuireFenceCheckCause,
 };
 pub use relationships::package_selection as relationship_package_selection;
 pub use relationships::{
