@@ -380,7 +380,6 @@ fn linked_document() -> Vec<u8> {
 }
 
 /// FR-254-AC-18: foreign clocks and authored `self` have no predicate part.
-/// The refusal mapping preserves an own clock's invalid scalar use.
 #[trace("TC-709", "FR-254-AC-18")]
 #[test]
 fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
@@ -407,6 +406,19 @@ fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
     ] {
         refused_at(&linked_document(), &body(&mean(predicate)), read);
     }
+}
+
+/// The foreign-read refusal must not mask an invalid scalar use of an own
+/// clock, alone or beside a supported atomic clock constraint.
+#[trace("TC-709", "FR-254-AC-18")]
+#[test]
+fn an_own_clock_scalar_read_retains_its_invalid_timed_model_cause() {
+    let mean = |predicate: &str| {
+        claim_on(
+            "on origin",
+            &format!("mean of (fraction holds({predicate}) over [0, 4 ms]) <= 0.25"),
+        )
+    };
 
     for predicate in ["c.x + 1 ms >= 2 ms", "c.x >= 1 ms and c.x + 1 ms >= 2 ms"] {
         let own_scalar = body(&mean(predicate));
