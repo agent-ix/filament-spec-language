@@ -2133,6 +2133,7 @@ fn window_claim(claim: &CheckedProbabilisticClaim) -> bool {
 /// (FR-196 "Timed window monitor key"), with each `holds` atom's predicate
 /// pushed to `predicates`. Every interval is a timed one with an upper end,
 /// in `base` units per unit.
+#[implements("FR-204-AC-21")]
 fn window_written<'a>(
     formula: &'a fsl_semantics::check::CheckedTemporalFormula,
     index: usize,

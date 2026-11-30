@@ -258,6 +258,7 @@ impl WindowShape {
 
     /// The window monitor's source formula, each interval end in units of
     /// `scale` (FR-196 "Timed window monitor key": scaled units).
+    #[implements("FR-204-AC-21")]
     fn source(&self, scale: u64) -> Option<residual::Source> {
         let window = |bounds: &Bounds| {
             Some(residual::Window {
@@ -1211,6 +1212,7 @@ pub(super) fn certificate_scale(
 /// The window monitor's formula of a window-form claim, its interval ends in
 /// units of the plain LCD scale its keys state (FR-920 "Keys"); `None` for any
 /// other claim.
+#[implements("FR-204-AC-21")]
 pub(super) fn residual_formula(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

@@ -18,6 +18,7 @@
 //! included (0 for a zero fraction). An obligation never saturates: past its
 //! upper end it becomes a constant.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, Rational};
@@ -176,6 +177,7 @@ impl Formula {
     /// Negation normal form of `source` (FR-196 "Formula"): `not` pushed to
     /// the atoms, `implies` as `(not p) or q`, each operator keeping the
     /// pre-order index it has in `source`.
+    #[implements("FR-204-AC-21")]
     pub(super) fn of(source: &Source) -> Self {
         let mut operators = Vec::new();
         let root = nnf(source, false, &mut operators);
@@ -424,6 +426,7 @@ impl<T> Residual<T> {
 
 /// `S(node)` at a position whose atoms are `letter`; a new obligation starts
 /// at elapsed 0 with `fresh` and is read at once.
+#[implements("FR-204-AC-21")]
 fn start<T: Clone>(
     formula: &Formula,
     node: &Nnf,
@@ -455,6 +458,7 @@ fn start<T: Clone>(
 }
 
 /// `R` of one obligation at a position.
+#[implements("FR-204-AC-21")]
 fn read_obligation<T: Clone>(
     formula: &Formula,
     obligation: Obligation<T>,
@@ -491,6 +495,7 @@ fn read_obligation<T: Clone>(
 
 /// The residual at position zero of an `on origin` claim: `S` of the whole
 /// formula, normalized with the model clocks' places.
+#[implements("FR-204-AC-21")]
 pub(super) fn initial<T: Clone>(
     formula: &Formula,
     model: &mut [ClockPlace],
@@ -503,6 +508,7 @@ pub(super) fn initial<T: Clone>(
 
 /// Read one position: `R` once on every obligation present before the read,
 /// then normalize.
+#[implements("FR-204-AC-21")]
 pub(super) fn read<T: Clone>(
     formula: &Formula,
     model: &mut [ClockPlace],
@@ -519,6 +525,7 @@ pub(super) fn read<T: Clone>(
 
 /// Move every obligation clock to the place `moved` gives it, turn each
 /// obligation past its upper end into its constant, and normalize.
+#[implements("FR-204-AC-21")]
 pub(super) fn advance<T: Clone>(
     formula: &Formula,
     model: &mut [ClockPlace],
@@ -572,6 +579,7 @@ fn region_clocks<T>(
 
 /// The key a positive delay first reaches: the region time successor of the
 /// model and obligation clocks together (FR-922), then expiry.
+#[implements("FR-204-AC-21")]
 pub(super) fn successor<T: Clone>(
     formula: &Formula,
     model_caps: &[u64],
@@ -635,6 +643,7 @@ fn region_is_open<T>(model: &[ClockPlace], residual: &Residual<T>) -> bool {
 /// The run ends at a time-lock with time frozen (FSpec FR-416 "How claims
 /// read a time-lock"): a pending `eventually` or `until` is never met, a
 /// pending `always` or `release` holds.
+#[implements("FR-204-AC-21")]
 pub(super) fn time_lock_value<T>(residual: &Residual<T>) -> bool {
     match residual {
         Residual::Accept => true,
@@ -756,6 +765,7 @@ fn compact<T>(model: &mut [ClockPlace], residual: Residual<T>) -> Residual<T> {
 /// The FR-196 normal form, with the model clocks' classes compacted together
 /// with the obligations'. The classes are compacted before the final sort,
 /// since byte order is not numeric order (`"10"` sorts before `"9"`).
+#[implements("FR-196-AC-19")]
 pub(super) fn normalize<T>(model: &mut [ClockPlace], residual: Residual<T>) -> Residual<T> {
     let survivors = shape(residual);
     shape(compact(model, survivors))
@@ -1088,6 +1098,7 @@ fn completeness_bound(formula: &Formula, obligations: u64) -> u64 {
 /// residual, and `letter(atom, model)` an atom's truth at `q`'s discrete state
 /// with the model clocks at `model`; an atom without a clock atom ignores
 /// `model`.
+#[implements("FR-196-AC-19")]
 pub(super) fn tail_value(
     formula: &Formula,
     model_caps: &[u64],
@@ -1672,6 +1683,7 @@ mod tests {
         String::from_utf8(bytes.to_vec()).expect("JCS is UTF-8")
     }
 
+    #[trace("FR-204-AC-21")]
     #[test]
     fn negation_normal_form_keeps_the_pre_order_occurrence() {
         // not ((eventually[0,1] a) until[1,3] (always[2,2] b)), occurrences
@@ -1752,6 +1764,7 @@ mod tests {
         }
     }
 
+    #[trace("FR-196-AC-19")]
     #[test]
     fn the_producer_reader_refuses_every_non_normal_member() {
         let Some(fixture) = fixture("window_residual_bytes.json") else {
@@ -2020,6 +2033,7 @@ mod tests {
     }
 
     /// FR-922: the clock count holds one clock per distinct obligation.
+    #[trace("FR-204-AC-21")]
     #[test]
     fn the_clock_count_holds_the_obligation_clocks() {
         let formula = Formula::of(&Source::Always(

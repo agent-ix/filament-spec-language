@@ -18,6 +18,7 @@
 //! of the key (0 for none). It is never saturated: once past its upper end
 //! the obligation is a constant.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -171,6 +172,7 @@ pub(super) struct Clause {
 impl Clause {
     /// Build the normal form: walk `written` in pre-order, numbering each
     /// interval operator as it is entered, and carry the polarity down.
+    #[implements("FR-204-AC-21")]
     pub(super) fn new(written: &Written) -> Self {
         let mut clause = Self {
             nodes: Vec::new(),
@@ -493,6 +495,7 @@ fn renumber<M: Clone>(model: &mut [ClockPlace], owed: &Owed<M>) -> Owed<M> {
 
 /// The FR-196 normal form, the model clocks' ranks compacted together with
 /// the obligations' before the operands are put in byte order.
+#[implements("FR-196-AC-19")]
 pub(super) fn settle_form<M: Clone>(model: &mut [ClockPlace], owed: &Owed<M>) -> Owed<M> {
     let tidied = tidy(owed);
     tidy(&renumber(model, &tidied))
@@ -502,6 +505,7 @@ pub(super) fn settle_form<M: Clone>(model: &mut [ClockPlace], owed: &Owed<M>) ->
 
 /// `S` of a node at a position with predicate values `truth`; obligations it
 /// creates start at elapsed 0 with `mark` and are read at once.
+#[implements("FR-204-AC-21")]
 fn enter<M: Clone>(
     clause: &Clause,
     node: usize,
@@ -535,6 +539,7 @@ fn enter<M: Clone>(
 }
 
 /// `R` of one obligation at a position.
+#[implements("FR-204-AC-21")]
 fn observe<M: Clone>(
     clause: &Clause,
     due: &Due<M>,
@@ -567,6 +572,7 @@ fn observe<M: Clone>(
 }
 
 /// The residual at position zero: `S` of the whole formula.
+#[implements("FR-204-AC-21")]
 pub(super) fn at_origin<M: Clone>(
     clause: &Clause,
     model: &mut [ClockPlace],
@@ -577,6 +583,7 @@ pub(super) fn at_origin<M: Clone>(
 }
 
 /// One later position: every obligation present is read once.
+#[implements("FR-204-AC-21")]
 pub(super) fn at_position<M: Clone>(
     clause: &Clause,
     model: &mut [ClockPlace],
@@ -590,6 +597,7 @@ pub(super) fn at_position<M: Clone>(
 
 /// Move each obligation clock to `(whole, rank)` as `place` gives it; an
 /// obligation now behind its span becomes its constant.
+#[implements("FR-204-AC-21")]
 pub(super) fn elapse<M: Clone>(
     clause: &Clause,
     model: &mut [ClockPlace],
@@ -614,6 +622,7 @@ pub(super) fn elapse<M: Clone>(
 
 /// One step of positive delay on the checker's region of the model clocks
 /// and the obligation clocks together, then expiry.
+#[implements("FR-204-AC-21")]
 pub(super) fn after_delay<M: Clone>(
     clause: &Clause,
     model_caps: &[u64],
@@ -679,6 +688,7 @@ pub(super) fn after_delay<M: Clone>(
 /// The residual's value where the run ends at a time-lock: a pending
 /// `eventually` or `until` is never met, a pending `always` or `release`
 /// holds (FSpec FR-416 "How claims read a time-lock").
+#[implements("FR-204-AC-21")]
 pub(super) fn at_time_lock<M: Clone>(owed: &Owed<M>) -> bool {
     match owed {
         Owed::Met => true,
@@ -929,6 +939,7 @@ fn joint_places(
 }
 
 /// The residual at position zero of the grid walk.
+#[implements("FR-204-AC-21")]
 pub(super) fn grid_origin(
     clause: &Clause,
     subdivisions: u64,
@@ -939,6 +950,7 @@ pub(super) fn grid_origin(
 }
 
 /// The residual after a position with predicate values `truth`.
+#[implements("FR-204-AC-21")]
 pub(super) fn grid_read(
     clause: &Clause,
     subdivisions: u64,
@@ -951,6 +963,7 @@ pub(super) fn grid_read(
 
 /// The residual one tick later: every obligation clock advances, none is
 /// read (a delay is not a position), and each past its window expires.
+#[implements("FR-204-AC-21")]
 pub(super) fn grid_tick(clause: &Clause, subdivisions: u64, owed: &Owed<u64>) -> Owed<u64> {
     let later = remark(owed, &|mark| mark.saturating_add(1));
     grid_place(clause, subdivisions, &[], &later).1
@@ -1119,6 +1132,7 @@ fn layer_bound(clause: &Clause, obligations: u64) -> u64 {
 ///
 /// `truth(index, model)` is a predicate's value at `q`'s discrete state with
 /// the model clocks at `model`.
+#[implements("FR-196-AC-19")]
 pub(super) fn idle_tail_value(
     clause: &Clause,
     model_caps: &[u64],
@@ -1397,6 +1411,7 @@ mod tests {
         }
     }
 
+    #[trace("FR-196-AC-19")]
     #[test]
     fn the_checker_refuses_every_hand_non_normal_member() {
         let Some(vectors) = load("window_residual_bytes.json") else {
