@@ -135,6 +135,15 @@ fn conditions(
     })
 }
 
+/// Whether every operation of `claim`'s subject has a `discrete` delay, so
+/// that no delay is the scheduler's (FR-204 "Admission").
+pub(crate) fn every_delay_given(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    matches!(delay_class(system, claim), Some(DelayClass::Given))
+}
+
 /// `given` when every operation of the subject has a `discrete` delay,
 /// `free` when none has a delay, `mixed` otherwise; `None` for a continuous
 /// delay.
@@ -232,9 +241,10 @@ fn fraction_form(fraction: &FractionMeasure) -> ClaimForm {
     }
 }
 
-/// A reachability or until event over state predicates, or a deadline event
-/// `[0, D]`, and whether it is an `always`; `None` for any other formula.
-fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
+/// A reachability or until event over state predicates, or a bounded
+/// deadline event, and whether it is an `always`; `None` for any other formula.
+#[implements("FR-921-AC-5")]
+pub(super) fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
     let formula = formula.formula();
     let nodes = formula.nodes();
     let holds = |id: fsl_semantics::check::FormulaNodeId| {
@@ -271,6 +281,25 @@ fn event_shape(formula: &CheckedTemporalFormula) -> Option<(ClaimForm, bool)> {
         } if holds(*left) && holds(*right) => Some((shape(interval)?, false)),
         _ => None,
     }
+}
+
+/// Whether a timed formula is not one of EN-5's origin deadline-event forms.
+/// FR-204 sends every other bounded-window formula through the region route.
+#[implements("FR-921-AC-5")]
+pub(super) fn requires_region(formula: &CheckedTemporalFormula) -> bool {
+    let has_timed_interval = formula.formula().nodes().iter().any(|node| {
+        matches!(
+            node,
+            FormulaNode::Unary {
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            } | FormulaNode::Binary {
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            }
+        )
+    });
+    has_timed_interval && event_shape(formula).is_none()
 }
 
 /// Whether the root is a timed `eventually` or `always` whose operand is its

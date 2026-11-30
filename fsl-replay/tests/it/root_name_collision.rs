@@ -22,8 +22,9 @@ use fsl_replay::{
     compile_package, replay_model_graph_from_package, CompileRefusal, CompileUnit, DependencyInput,
     GraphEvidence, GraphEvidenceEnvelope, HandoffSupply, ModelTraceSubject, PackageReadRefusal,
     ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource, RequestTargetWire,
-    StageLimits, StateEnvironment, SuppliedLibrary,
+    StageLimits, StateEnvironment, SubjectIdentity, SuppliedLibrary,
 };
+use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
@@ -228,6 +229,11 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
     };
     let envelope = GraphEvidenceEnvelope::new(
         obligation.clone(),
+        ItemObligation {
+            subject: SubjectIdentity::default(),
+            kind: ObligationKind::StateGraphAuthored(OccurrenceKey::declaration(node.clone())),
+            reductions: Default::default(),
+        },
         OccurrenceKey::declaration(node.clone()),
         node,
         Vec::new(),

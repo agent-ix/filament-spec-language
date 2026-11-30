@@ -9,21 +9,13 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as BigInteger;
 
-const UNLIMITED_REFINEMENT_LIMITS: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-};
-
-pub(crate) fn unlimited_refinement_meter(cancel: &Cancel) -> Meter {
-    Meter::new(UNLIMITED_REFINEMENT_LIMITS).with_cancel(cancel.clone())
+/// The refinement meter of a caller that supplies none: FR-100's published
+/// default `work_units` allowance (FR-255), polling `cancel`.
+pub(crate) fn default_refinement_meter(cancel: &Cancel) -> Meter {
+    Meter::new(fsl_replay::spine::default_accounting(
+        fsl_replay::spine::DEFAULT_WORK_UNITS,
+    ))
+    .with_cancel(cancel.clone())
 }
 
 type PolicySolution = (Vec<Rational>, Vec<Option<usize>>, u64);
@@ -3122,11 +3114,8 @@ mod tests {
         let product = graph(ProductKind::Mdp, vec![edge(0, 0, ratio(1, 1))]);
         let graph = Graph::new(&product).expect("valid one-state graph");
         let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
-            work_units: 0,
-            ..UNLIMITED_REFINEMENT_LIMITS
-        })
-        .with_cancel(cancel.clone());
+        let mut meter = filament_exact::Meter::new(fsl_replay::spine::default_accounting(0))
+            .with_cancel(cancel.clone());
 
         assert!(matches!(
             maximal_end_components_from_with_meter(
@@ -3161,11 +3150,8 @@ mod tests {
             }
         });
         slot.set(cancel.clone()).expect("initialize once");
-        let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits {
-            work_units: u64::MAX,
-            ..UNLIMITED_REFINEMENT_LIMITS
-        })
-        .with_cancel(cancel.clone());
+        let mut meter = filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX))
+            .with_cancel(cancel.clone());
 
         assert_eq!(
             maximal_end_components_from_with_meter(

@@ -215,9 +215,9 @@ pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
     ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimMemberPath,
-    ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault, Delay,
-    DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
+    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
+    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
+    Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
     OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
     ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
     ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
@@ -5408,7 +5408,7 @@ impl PackageDeclarations {
         let probabilistic_model = checked_probabilistic.model;
         // FR-354: each declaration form of a selected extension, checked
         // against the typed-node schema entry of its production.
-        let parser_context = fsl_cst::ParserContext::new();
+        let parser_context = fsl_forms::cst::ParserContext::new();
         let extension_input = extension::ExtensionInput {
             parser: &parser_context,
             scope: &scope,

@@ -142,11 +142,22 @@ accepts both, so the reported interval is certified at both ends.
   SHALL reject `InequalityFails` at that state, even if another action
   would satisfy the bound. Duplicate, extraneous or structurally malformed
   rows SHALL retain FR-201's `Malformed` rejection and member locus.
-- Targets and accepting decided states SHALL carry 1, non-target terminals
-  and rejecting decided states 0, the states of FR-1041's `U` 0, and a
-  measure base's decided states their payoff (FR-1043), and a reward base's
-  target states 0. Every value of a probability base SHALL lie in [0,1];
-  a reward base's values are nonnegative rationals in its comparison unit.
+- At a decided state, the exact value SHALL equal its payoff: 1 for targets
+  and accepting decided states, 0 for non-target terminals, rejecting decided
+  states and states of FR-1041's `U`, the payoff computed from the key for a
+  measure base (FR-1043), and 0 for a reward base's target states. A bound
+  document SHALL contain that payoff directionally: a `lower` value SHALL be
+  at most the decided payoff and an `upper` value SHALL be at least the
+  decided payoff. In particular, a measure bound document need not equal the
+  decided payoff when outward rounding extends beyond it.
+- Exact values of a probability base SHALL lie in [0,1]; exact values of a
+  measure base with payoff `shifted` SHALL lie in `[−level, 1 − level]`.
+  These exact-value ranges do not constrain entries in `lower` or `upper`
+  documents: an outward-rounded entry MAY extend beyond the exact range only
+  when it satisfies the applicable Bellman inequalities and other certificate
+  conditions, the decided-state containment above, and, for the claim-side
+  document, the threshold condition below. A reward base's values are
+  nonnegative rationals in its comparison unit.
 
 ### Conditions
 
@@ -216,7 +227,10 @@ successor of strictly smaller rank whose value is positive (FSpec FR-412
 
 ### Pairing, side and results
 
-- The document on the claim's side SHALL meet the threshold inclusively at
+- For a `finite-horizon-measure/v1` base, a `lower` or `upper` document is a
+  bound on the exact values, not an exact-value document; its entries MAY be
+  outside the payoff's exact range only under the conditions above. The
+  document on the claim's side SHALL meet the threshold inclusively at
   the initial key: `lower` for `AtLeast` (and for the `<= c` quantile's
   shifted payoff, at least 0), `upper` for `AtMost` (and for the `>= c`
   quantile's shifted payoff, below 0, or 0 with FR-201's tight-action

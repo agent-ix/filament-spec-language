@@ -316,6 +316,10 @@ fn check_with(
         // FSL FR-630: building the abstract initial states from the mapping
         // stopped on a budget, which settles the run V-7 naming it.
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop))) => {
+            #[allow(
+                clippy::needless_update,
+                reason = "fsl-replay may be built with its test-support counts while this crate is not"
+            )]
             let stats = RunStats {
                 #[cfg(feature = "test-support")]
                 generated_model_initial_states: 0,
@@ -329,6 +333,7 @@ fn check_with(
                 bound_limited: 0,
                 message_bound_limited: 0,
                 instance_limited: 0,
+                ..RunStats::default()
             };
             let simulation = &request.concrete.simulation;
             let safety =
@@ -2080,6 +2085,10 @@ impl Run<'_, '_> {
     }
 
     #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats(&self) -> RunStats {
         RunStats {
             #[cfg(feature = "test-support")]
@@ -2094,6 +2103,7 @@ impl Run<'_, '_> {
             bound_limited: 0,
             message_bound_limited: 0,
             instance_limited: 0,
+            ..RunStats::default()
         }
     }
 

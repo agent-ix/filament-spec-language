@@ -14,10 +14,11 @@ use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_foundation::RequestIndex;
+use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    check_timed_chain_refutation, write_probability_certificate, ChainRefusal,
-    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityObjective, TimedChain,
-    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
+    write_probability_certificate, ChainRefusal, ProbabilityCertificateDocument,
+    ProbabilityDocumentError, ProbabilityObjective, TimedChain, TimedChainBranch, TimedChainState,
+    TimedProbabilityForm, TimedProbabilityObjective,
 };
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use ix_trace_rs::trace;
@@ -102,6 +103,25 @@ fn verdict_edited(
     chain: TimedChain,
     edit: impl FnOnce(&mut ProbabilityCertificateDocument),
 ) -> Result<Rational, ProbabilityDocumentError> {
+    let (identity, bytes) = chain_document(world, optimization, chain, edit);
+    world.checker().check_timed_chain_refutation(
+        world.package.graph().probabilistic_model().claims(),
+        &identity,
+        &bytes,
+        limits(),
+        &Cancel::new(),
+        None,
+    )
+}
+
+/// The identity of `Late` and the written refutation document stating
+/// `chain`, altered by `edit`.
+fn chain_document(
+    world: &World,
+    optimization: ProbabilityObjective,
+    chain: TimedChain,
+    edit: impl FnOnce(&mut ProbabilityCertificateDocument),
+) -> (ObligationIdentity, Vec<u8>) {
     let system = world.system();
     let claim = world
         .package
@@ -109,15 +129,12 @@ fn verdict_edited(
         .probabilistic_model()
         .claim("Late")
         .expect("the claim checks");
-    let identity = fsl_replay::probabilistic_claim_identity(claim).expect("an identity");
+    let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let route = fsl_replay::probability_certificate::timed_certificate_route(
-        &system,
-        claim,
-        limits(),
-        &Cancel::new(),
-    )
-    .expect("the table admits the claim");
+    let route = world
+        .checker()
+        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .expect("the table admits the claim");
     let mut document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
@@ -142,15 +159,7 @@ fn verdict_edited(
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new())
         .map_err(|error| panic!("the document writes: {error:?}"))
         .expect("written");
-    check_timed_chain_refutation(
-        &system,
-        world.package.graph().probabilistic_model().claims(),
-        &identity,
-        &bytes,
-        limits(),
-        &Cancel::new(),
-        None,
-    )
+    (identity, bytes)
 }
 
 fn refused(result: Result<Rational, ProbabilityDocumentError>) -> ChainRefusal {
@@ -368,6 +377,46 @@ fn a_chain_over_the_state_limit_settles_limit_reached() {
     assert_eq!(cause, ChainRefusal::LimitReached);
 }
 
+/// Both chain entries take only the claim list the subject's system was
+/// built from: an equal list checked separately is another list, refused
+/// before the chain is read.
+#[trace("FR-1051-AC-24")]
+#[test]
+fn a_foreign_claim_list_is_refused_by_both_chain_entries() {
+    let world = models::retry_loop(&claim("<= 3.9 ms"));
+    let foreign = models::retry_loop(&claim("<= 3.9 ms"));
+    let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
+    let (identity, bytes) = chain_document(&world, ProbabilityObjective::Maximum, chain, |_| {});
+    let claims = foreign.package.graph().probabilistic_model().claims();
+    let checker = world.checker();
+    assert_eq!(
+        checker.check_timed_chain_refutation(
+            claims,
+            &identity,
+            &bytes,
+            limits(),
+            &Cancel::new(),
+            None,
+        ),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    );
+    assert!(matches!(
+        checker.reproduce_timed_chain_refutation(
+            claims,
+            &identity,
+            &bytes,
+            limits(),
+            &Cancel::new(),
+            None,
+        ),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    ));
+    let own = world.package.graph().probabilistic_model().claims();
+    checker
+        .reproduce_timed_chain_refutation(own, &identity, &bytes, limits(), &Cancel::new(), None)
+        .expect("the subject's own claim list reproduces the chain");
+}
+
 #[trace("FR-922-AC-7")]
 #[test]
 fn a_chain_document_is_not_a_value_certificate() {
@@ -379,15 +428,12 @@ fn a_chain_document_is_not_a_value_certificate() {
         .probabilistic_model()
         .claim("Late")
         .expect("the claim checks");
-    let identity = fsl_replay::probabilistic_claim_identity(claim).expect("an identity");
+    let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let route = fsl_replay::probability_certificate::timed_certificate_route(
-        &system,
-        claim,
-        limits(),
-        &Cancel::new(),
-    )
-    .expect("admitted");
+    let route = world
+        .checker()
+        .timed_certificate_route(claim, limits(), &Cancel::new())
+        .expect("admitted");
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: identity.clone(),
@@ -408,8 +454,7 @@ fn a_chain_document_is_not_a_value_certificate() {
         policy: None,
     };
     let bytes = write_probability_certificate(&document, limits(), &Cancel::new()).expect("writes");
-    let result = fsl_replay::check_probability_certificate_document(
-        &system,
+    let result = world.checker().check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &bytes,
@@ -630,7 +675,7 @@ fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
 /// run is above 3.999 ms and `<= 3.999 ms` does not hold.
 #[trace("FR-922-AC-5", "FR-922-AC-6")]
 #[test]
-#[ignore = "region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
+#[ignore = "QSL-3495: region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
 fn row_h4_retry_loop_at_most_3_999_is_not_proved() {
     let world = models::retry_loop(&claim("<= 3.999 ms"));
     let answer = routes::exact(&world, "Late");
@@ -641,7 +686,7 @@ fn row_h4_retry_loop_at_most_3_999_is_not_proved() {
 /// `<= 3.9 ms` undecided: the record is `incomplete` naming that setting.
 #[trace("FR-922-AC-6")]
 #[test]
-#[ignore = "region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
+#[ignore = "QSL-3495: region mean value route certifies unsound holds; replaced in QSL-3495 PR 3 (BRG minimum / 6.5c maximum)"]
 fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     let limits = ExactProbLimits {

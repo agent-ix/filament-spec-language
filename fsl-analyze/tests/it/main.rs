@@ -21,6 +21,7 @@ mod analyze_source_universe;
 mod analyze_state_graph_cli;
 mod analyze_tp3_package;
 mod analyze_wire;
+mod caller_engine_limits;
 mod clause_item;
 mod closure_certificate;
 #[allow(

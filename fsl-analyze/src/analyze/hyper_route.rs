@@ -328,13 +328,10 @@ fn single(
         let named = if proved || clause.parameters().len() != 1 {
             None
         } else {
-            clause
-                .parameters()
-                .first()
-                .zip(instance.instance.first())
-                .map(|(parameter, (_, key))| {
-                    fsl_replay::StateGraphInstance::new(parameter.name.as_str(), key.as_str())
-                })
+            match item_binding(clause, system, instance) {
+                Some(named) => named,
+                None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            }
         };
         let report = super::GraphReport {
             record: settled.record,
@@ -361,6 +358,35 @@ fn single(
         return undecided(cause, &method, budgets.witness_samples);
     }
     single_existential_item(reports)
+}
+
+/// The item-level binding of `instance`: the clause's object parameter bound
+/// to the reference its evidence writes. `Some(None)` for a clause with no
+/// object parameter, `None` when the key names no instance of `system`.
+#[implements("FR-621-AC-24", "FR-628-AC-4")]
+fn item_binding(
+    clause: &fsl_semantics::check::CheckedHyperClause,
+    system: &ModelSystem<'_>,
+    instance: &fsl_replay::ExistentialInstanceOutcome,
+) -> Option<Option<fsl_replay::StateGraphInstance>> {
+    let (Some(parameter), Some(declared), Some((_, key))) = (
+        clause.parameters().first(),
+        clause.parameter_object_type(0),
+        instance.instance.first(),
+    ) else {
+        return Some(None);
+    };
+    let instances = system
+        .claim_instances(&filament_exact::ValueType::Reference(declared.clone()))
+        .ok()?;
+    let bound = instances
+        .as_slice()
+        .iter()
+        .find(|found| &found.key == key)?;
+    let reference = system.written_reference(declared.clone(), bound).ok()?;
+    fsl_replay::StateGraphInstance::new(Some(parameter.name.as_str()), Some(&reference))
+        .ok()
+        .map(Some)
 }
 
 /// The item that runs the checked step relation `key` names (FR-179): the
@@ -626,7 +652,7 @@ impl<'a> PackageRelationSubject<'a> {
 }
 
 /// The instance a counterexample names: the tuple of FR-125 "Instancing" over
-/// the clause's parameters (the one derivation of `claim_instance_tuples`)
+/// the clause's parameters (the producer's one derivation, `claim_instance_tuples`)
 /// whose keys are the counterexample's. `None` when no tuple matches or the
 /// clause has no instance.
 pub(super) fn counterexample_instance(
@@ -637,14 +663,14 @@ pub(super) fn counterexample_instance(
 ) -> Option<Vec<fsl_eval::hyper::ParameterBinding>> {
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
-        requests.push(fsl_eval::hyper::ParameterRequest {
+        requests.push(crate::model_check::ParameterRequest {
             name: parameter.name.as_str(),
             object: &parameter.object,
             system: owned.get(slot_of(parameter.alias.as_str())?)?,
         });
     }
     let subjects: Vec<_> = owned.iter().collect();
-    fsl_eval::hyper::claim_instance_tuples(&subjects, &requests)
+    crate::model_check::claim_instance_tuples(&subjects, &requests)
         .ok()?
         .into_iter()
         .find(|tuple| {

@@ -936,6 +936,15 @@ fn settle_package_run_inner(
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
     let model_input = input.as_ref().map(PackageModelInput::input);
+    // As the source route, before any item runs; the package route's one
+    // model input says whether its claims read a timed model.
+    let timed = model_input
+        .as_ref()
+        .is_some_and(|model| !model.time_sources.is_empty());
+    limits
+        .engines
+        .admit_items(items, &resolved, |_| timed)
+        .map_err(AnalyzeDocumentError::Refused)?;
     let admit = |item: &mut ClaimItem| match &model_input {
         Some(model) => super::admit_reductions(model, &binding, &limits, item),
         None => Ok(()),
@@ -985,6 +994,7 @@ fn settle_package_run_inner(
             admit: &admit,
             owner: &owner,
             family: &family,
+            engines: limits.engines,
         },
     )?;
     // QSL-2934: the contract check reads no package yet, so a clause held
@@ -1629,11 +1639,9 @@ fn resolve_names<'s>(
                 selection,
                 ..
             } if selection.kind.as_deref() == Some(Capability::OperationContract.to_wire()) => {
-                let occurrences = fsl_replay::package_operation_contract_simulation_occurrences(
-                    view,
-                    &declaration,
-                )
-                .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+                let occurrences =
+                    super::package_operation_contract_simulation_occurrences(view, &declaration)
+                        .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
                 for occurrence in occurrences {
                     let index = RequestIndex::new(named.len());
                     named.push(Named::RefinementOperationContract {
@@ -1728,6 +1736,7 @@ fn protocol_literal_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<S
 /// protocol subject. `None` distinguishes a model subject; malformed
 /// capacities or role bindings name the member for the request's ordinary
 /// invalid-value disposition.
+#[implements("FR-1050-AC-8")]
 fn protocol_binding(
     subject: &SubjectSelection,
     input: &PackageModelInput<'_>,
@@ -1735,6 +1744,9 @@ fn protocol_binding(
     let Some(selection) = subject.protocol.as_ref() else {
         return Ok(None);
     };
+    selection
+        .validate_quire_assignments()
+        .map_err(|_| "subject.protocol.roles")?;
     let capacities = selection
         .capacities
         .iter()
@@ -1779,9 +1791,30 @@ fn protocol_binding(
         roles: selection
             .roles
             .iter()
+            .filter(|(_, selection)| {
+                selection
+                    .quire_assignment
+                    .as_ref()
+                    .is_none_or(|assignment| {
+                        assignment.classification
+                            == super::super::document::AssignmentClassification::Effective
+                    })
+            })
             .map(|(role, binding)| RoleBinding {
                 role: role.clone(),
                 model: binding.selection.clone(),
+            })
+            .collect(),
+        quire_assignments: selection
+            .roles
+            .iter()
+            .filter_map(|(role, selection)| {
+                Some(super::super::request::QuireRoleAssignmentBinding {
+                    role: role.clone(),
+                    expected_role_spec: selection.expected_role_spec.clone()?,
+                    selected_scope: selection.selected_scope.clone()?,
+                    assignment: selection.quire_assignment.clone()?,
+                })
             })
             .collect(),
         capacities,
@@ -4166,7 +4199,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         | ItemForm::Hybrid(_)
                         | ItemForm::Composition(_),
                     )
-                    | None => super::super::TemporalItem::default(),
+                    | None => self.limits.engines.temporal_item(),
                 };
                 PackageInvariantSubject::new(
                     PackageItemInputs {

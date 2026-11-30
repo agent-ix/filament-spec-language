@@ -3,8 +3,8 @@
 //! through the checked-package/v2 correspondence node.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedSemanticNodeV2,
-    CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm, LiteralKind,
+    CheckedModelCorrespondenceMember, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm,
 };
 use filament_exact::{EffectiveId, PathSegment};
 use fsl_foundation::source::provenance::SourceRegion;
@@ -14,23 +14,31 @@ use fsl_semantics::model::key::EffectiveDeclarationPreimage;
 use ix_trace_rs::implements;
 
 use super::{
-    claim_literal, node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter, GRAPH_V2,
+    checked_literal_json, node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter,
+    GRAPH_V2,
 };
+
+/// The positions of the two types in a body's literal-type table. `integer`
+/// precedes `text` in encoded-NodeRef byte order, the order FSpec
+/// FR-322-AC-553 requires.
+const INTEGER_TYPE_REF: u32 = 0;
+const TEXT_TYPE_REF: u32 = 1;
 
 /// Append one model-correspondence node per `model_root` that has an admitted
 /// effective view, in `model_roots` order. Aliases that select one package
 /// share its root, so they share its node. The view of the unit's own `object`
 /// declarations (FR-569 "The source model") is no model selection: it has no
 /// root and no node. Any other view without a root is refused.
-/// The body is a flat, ordered sequence of typed scalar terms. Its closed
-/// grammar is documented by `append_preimage`; the strict reader rebuilds
-/// the original model preimage types without encoding identities as strings.
+/// The body is a flat, ordered sequence of scalar values indexed into a
+/// literal-type table. Its closed grammar is documented by `append_preimage`;
+/// the strict reader rebuilds the original model preimage types without
+/// encoding identities as strings.
 ///
 /// A body holds one preimage per effective declaration, so it can be far larger
-/// than the model it comes from: each preimage's terms are charged to `meter` as
-/// they are built (FR-264 Behavior 5), and an over-limit body is refused before
+/// than the model it comes from: each preimage's members are charged to `meter`
+/// as they are built (FR-264 Behavior 5), and an over-limit body is refused before
 /// the rest of it exists.
-#[implements("FR-264-AC-9", "FR-400-AC-14")]
+#[implements("FR-264-AC-9", "FR-400-AC-14", "FSpec-FR-322-AC-553")]
 pub(super) fn append(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -80,21 +88,22 @@ pub(super) fn append(
 
     for (identity, view, region) in selected {
         let mut members = Vec::new();
-        push_integer(
-            &mut members,
-            &integer_type,
-            view.declarations().len().to_string(),
-        )?;
+        push_integer(&mut members, view.declarations().len().to_string())?;
         meter.section(|section| {
             for entry in view.declarations() {
                 let built = members.len();
-                append_preimage(&mut members, &entry.preimage, &text_type, &integer_type)?;
-                for term in &members[built..] {
-                    section.push(term)?;
+                append_preimage(&mut members, &entry.preimage)?;
+                for member in &members[built..] {
+                    section.push(&MemberRow(member))?;
                 }
             }
             Ok(())
         })?;
+        // Every table entry must be used: only a declaration preimage holds text.
+        let mut literal_types = vec![integer_type.clone()];
+        if !view.declarations().is_empty() {
+            literal_types.push(text_type.clone());
+        }
         let key = fsl_semantics::check::structural_node_key(
             graph.package_name(),
             vec![
@@ -131,7 +140,10 @@ pub(super) fn append(
             recursion_group: None,
             declaration: None,
             owner: None,
-            body: aggregate(members),
+            body: CheckedTerm::ModelCorrespondence {
+                literal_types,
+                members,
+            },
         });
     }
     Ok(())
@@ -151,31 +163,28 @@ fn source_region(region: &SourceRegion) -> CheckedSourceRegion {
 /// effective ID is owner-presence (`none`/`some`), recursively encoded owner,
 /// then its original declaration key. Counts delimit every variable list.
 fn append_preimage(
-    members: &mut Vec<CheckedTerm>,
+    members: &mut Vec<CheckedModelCorrespondenceMember>,
     preimage: &EffectiveDeclarationPreimage,
-    text_type: &CheckedNodeId,
-    integer_type: &CheckedNodeId,
 ) -> Result<(), EmitRefusal> {
-    append_optional_effective_id(members, preimage.owner_effective_type.as_ref(), text_type);
-    append_declaration(members, &preimage.original, text_type);
-    push_integer(members, integer_type, preimage.derivation.len().to_string())?;
+    append_optional_effective_id(members, preimage.owner_effective_type.as_ref())?;
+    append_declaration(members, &preimage.original)?;
+    push_integer(members, preimage.derivation.len().to_string())?;
     for fact in &preimage.derivation {
-        push_integer(members, integer_type, fact.ordinal.to_string())?;
-        push_text(members, text_type, fact.rule.identity);
-        push_integer(members, integer_type, fact.inputs.len().to_string())?;
+        push_integer(members, fact.ordinal.to_string())?;
+        push_text(members, fact.rule.identity)?;
+        push_integer(members, fact.inputs.len().to_string())?;
         for input in &fact.inputs {
-            append_declaration(members, input, text_type);
+            append_declaration(members, input)?;
         }
-        append_optional_effective_id(members, fact.parent.as_ref(), text_type);
+        append_optional_effective_id(members, fact.parent.as_ref())?;
     }
     Ok(())
 }
 
 fn append_optional_effective_id(
-    members: &mut Vec<CheckedTerm>,
+    members: &mut Vec<CheckedModelCorrespondenceMember>,
     identity: Option<&EffectiveId>,
-    text_type: &CheckedNodeId,
-) {
+) -> Result<(), EmitRefusal> {
     let mut chain = Vec::new();
     let mut current = identity.cloned();
     while let Some(value) = current {
@@ -183,70 +192,81 @@ fn append_optional_effective_id(
         chain.push(value);
     }
     if chain.is_empty() {
-        push_text(members, text_type, "none");
+        push_text(members, "none")?;
     } else {
         for _ in &chain {
-            push_text(members, text_type, "some");
+            push_text(members, "some")?;
         }
-        push_text(members, text_type, "none");
+        push_text(members, "none")?;
         for value in chain.iter().rev() {
-            append_original_pair(
-                members,
-                value.original().package(),
-                value.original().node(),
-                text_type,
-            );
+            append_original_pair(members, value.original().package(), value.original().node())?;
         }
     }
+    Ok(())
 }
 
 fn append_declaration(
-    members: &mut Vec<CheckedTerm>,
+    members: &mut Vec<CheckedModelCorrespondenceMember>,
     declaration: &filament_checked::key::DeclarationKey,
-    text_type: &CheckedNodeId,
-) {
+) -> Result<(), EmitRefusal> {
     append_original_pair(
         members,
         declaration.package.as_str(),
         declaration.node.as_str(),
-        text_type,
-    );
+    )
 }
 
 fn append_original_pair(
-    members: &mut Vec<CheckedTerm>,
+    members: &mut Vec<CheckedModelCorrespondenceMember>,
     package: &str,
     node: &str,
-    text_type: &CheckedNodeId,
-) {
-    push_text(members, text_type, package);
-    push_text(members, text_type, node);
+) -> Result<(), EmitRefusal> {
+    push_text(members, package)?;
+    push_text(members, node)
 }
 
-fn push_text(members: &mut Vec<CheckedTerm>, type_id: &CheckedNodeId, value: &str) {
-    members.push(text(type_id, value));
+fn push_text(
+    members: &mut Vec<CheckedModelCorrespondenceMember>,
+    value: &str,
+) -> Result<(), EmitRefusal> {
+    push_member(members, TEXT_TYPE_REF, value)
 }
 
 fn push_integer(
-    members: &mut Vec<CheckedTerm>,
-    type_id: &CheckedNodeId,
+    members: &mut Vec<CheckedModelCorrespondenceMember>,
     value: String,
 ) -> Result<(), EmitRefusal> {
-    members.push(claim_literal(type_id, LiteralKind::Integer, value)?);
+    push_member(members, INTEGER_TYPE_REF, &value)
+}
+
+fn push_member(
+    members: &mut Vec<CheckedModelCorrespondenceMember>,
+    type_ref: u32,
+    value: &str,
+) -> Result<(), EmitRefusal> {
+    members.push(CheckedModelCorrespondenceMember {
+        type_ref,
+        value: checked_literal_json(&value)?,
+    });
     Ok(())
 }
 
-fn text(type_id: &CheckedNodeId, value: &str) -> CheckedTerm {
-    // All strings in the model's structural keys are valid checked Text
-    // literals; encoding failures are impossible for JSON strings.
-    claim_literal(type_id, LiteralKind::Text, value.to_owned())
-        .expect("structural identity text serializes as checked JSON")
-}
+/// One member's canonical bytes, as the body's encoder writes them, for the
+/// output meter: IR declares no `Encode` for a member alone.
+struct MemberRow<'a>(&'a CheckedModelCorrespondenceMember);
 
-fn aggregate(members: Vec<CheckedTerm>) -> CheckedTerm {
-    CheckedTerm::Aggregate {
-        members,
-        temporal_profile: None,
+impl quire_canonical::Encode for MemberRow<'_> {
+    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+        &self,
+        writer: &mut quire_canonical::Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        writer.begin_object()?;
+        writer.name("type_ref")?;
+        writer.integer(i128::from(self.0.type_ref))?;
+        writer.name("value")?;
+        self.0.value.encode_into(writer)?;
+        writer.end_object()?;
+        Ok(())
     }
 }
 

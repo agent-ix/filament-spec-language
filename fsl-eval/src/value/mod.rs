@@ -76,6 +76,9 @@ pub(crate) fn ordered_map_entries(
 // over the foreign-to-`value` `CheckedPackage` typestate, since an inherent
 // impl here is E0116: `CheckedPackage` is `fsl-package`'s own type (X-7).
 pub use expression::collection_write::{Provenance, WrittenCollection};
+pub(crate) use expression::evaluate_activation_guard_at_absent_key_with_reference_bindings;
+pub(crate) use expression::evaluate_activation_guard_with_reference_bindings;
+pub(crate) use expression::evaluate_capture_with_reference_bindings;
 pub(crate) use expression::evaluate_over_admitted_environment;
 pub(crate) use expression::evaluate_state_clause_with_types as evaluate_bare_state_clause_with_types;
 pub(crate) use expression::evaluate_state_predicate_at_absent_key_with_reference_bindings;
@@ -89,18 +92,18 @@ pub use expression::{
     evaluate_operation_contract, evaluate_plan_body, evaluate_plan_node, evaluate_protocol_slot,
     evaluate_refinement_row, evaluate_reward, evaluate_source_operation_clause,
     evaluate_state_predicate, evaluate_state_predicate_at_absent_key,
-    evaluate_state_predicate_with, evaluate_terminal_predicate, input_refusal_code, refusal_record,
-    supplied_stop_cause, supplied_stop_code, undefined_contract_code,
-    AdmittedEvaluationViewEvaluation, ApplicationObservation, ApplicationObservationOptions,
-    BareSourceOperationEvaluationFailure, BinderCharges, ChargeAmounts, CheckedPackageEvaluation,
-    ClauseEvaluation, ClauseRead, ClauseSetEntry, ClauseSetEvaluation, ClauseSetOutcome,
-    ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders, InvalidQualifiedName,
-    InvocationBinding, ObservationIdentity, OperationCharge, OperationLedger, PackageClosure,
-    PackageTask, ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation,
-    ProtocolSuppliedValue, ProtocolSupply, QualifiedName, RuntimeValuePath, Separation,
-    SeparationStep, StopReport, SuppliedValue, TruncatedOperationLedger, ValueInvariantEvaluation,
-    ValueInvariantOutcome, ValueInvariantResult, ValuePathStep, ValuePathSubject, WitnessClaim,
-    BINDER_ACCOUNTING_VERSION,
+    evaluate_state_predicate_with, evaluate_terminal_predicate, expression_locus,
+    input_refusal_code, refusal_record, supplied_stop_cause, supplied_stop_code,
+    undefined_contract_code, AdmittedEvaluationViewEvaluation, ApplicationObservation,
+    ApplicationObservationOptions, BareSourceOperationEvaluationFailure, BinderCharges,
+    ChargeAmounts, CheckedPackageEvaluation, ClauseEvaluation, ClauseRead, ClauseSetEntry,
+    ClauseSetEvaluation, ClauseSetOutcome, ComparisonReport, FrameEvaluation, HoldsAtom,
+    HoldsBinders, InvalidQualifiedName, InvocationBinding, ObservationIdentity, OperationCharge,
+    OperationLedger, PackageClosure, PackageTask, ProtocolReferenceOccurrence, ProtocolSlot,
+    ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, QualifiedName, RuntimeValuePath,
+    Separation, SeparationStep, StopReport, SuppliedValue, TruncatedOperationLedger,
+    ValueInvariantEvaluation, ValueInvariantOutcome, ValueInvariantResult, ValuePathStep,
+    ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{

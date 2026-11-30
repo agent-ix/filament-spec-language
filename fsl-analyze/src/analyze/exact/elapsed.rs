@@ -211,6 +211,7 @@ fn tight_policy(product: &ProbProduct, values: &[Rational]) -> Option<Vec<Option
 /// What `refute` reads: the claim over the built product and its transform values.
 struct Refutation<'a> {
     system: &'a ModelSystem<'a>,
+    checker: &'a ProbabilityCheckSubject<'a>,
     claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
     product: &'a ProbProduct,
     values: &'a [Rational],
@@ -229,6 +230,7 @@ fn refute(request: Refutation<'_>) -> EngineReport {
     use crate::exact_probabilistic::{produce_quantile_witness, WitnessError, WitnessScope};
     let Refutation {
         system,
+        checker,
         claim,
         product,
         values,
@@ -307,6 +309,7 @@ fn refute(request: Refutation<'_>) -> EngineReport {
     };
     replay_timed_paths(
         system,
+        checker,
         claim,
         product,
         produced,
@@ -321,12 +324,11 @@ fn refute(request: Refutation<'_>) -> EngineReport {
 }
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
-#[implements("FR-940-AC-39")]
+#[implements("FR-877-AC-6", "FR-940-AC-39")]
 #[implements("FSpec-FR-421-AC-8")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
-    region: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
@@ -366,12 +368,18 @@ pub(super) fn run(
         accounting: meter,
     };
     let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
+    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
         Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
+    };
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        None => return broken(),
     };
     let timed = match fsl_eval::simulation::model::TimedSystem::new(
         &system,
@@ -380,31 +388,42 @@ pub(super) fn run(
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
     };
-    let strict =
-        region.unwrap_or_else(|| crate::exact_probabilistic::timed_region_route(&timed, claim));
-    if strict != at_least {
-        return not_yet();
+    let route = timed_route(&system, &timed, claim, &limits, cancel);
+    match route {
+        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Limit {
+            limit,
+            value,
+        })) => return settled(&ExactProbBuildIssue::Limit { limit, value }, subject),
+        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
+            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        }
+        _ => {}
     }
-    let certificate_scale =
-        match crate::exact_probabilistic::timed_certificate_scale(&system, &timed, claim, strict) {
-            Ok(scale) => scale,
-            Err(refusal) => return build_refusal(refusal, subject),
-        };
+    let route_unavailable = matches!(
+        route,
+        Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(_))
+    );
+    let strict = crate::exact_probabilistic::timed_region_route(&timed, claim);
+    let region_route = strict || route_unavailable;
+    let certificate_scale = match crate::exact_probabilistic::timed_certificate_scale(
+        &system,
+        &timed,
+        claim,
+        region_route,
+    ) {
+        Ok(scale) => scale,
+        Err(refusal) => return build_refusal(refusal, subject),
+    };
     let product_request = ProductRequest {
         subject: request.subject,
         claim,
         limits,
     };
-    let built = match region {
-        Some(region) => {
-            build_retaining_monitor_routed(product_request, work.clone(), region, cancel)
-        }
-        None => build_retaining_monitor_in_scope(product_request, work.clone(), cancel),
-    };
-    let (built, _) = match built {
-        Ok(built) => built,
-        Err(refusal) => return build_refusal(refusal, subject),
-    };
+    let (built, _) =
+        match build_retaining_monitor_routed(product_request, work.clone(), region_route, cancel) {
+            Ok(built) => built,
+            Err(refusal) => return build_refusal(refusal, subject),
+        };
     let product = match timed_product(built, &limits, subject) {
         Ok(product) => product,
         Err(report) => return *report,
@@ -412,6 +431,65 @@ pub(super) fn run(
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();
     };
+    let activated = product.states.iter().any(|state| {
+        matches!(
+            state.monitor,
+            Some(MonitorState::Measure {
+                phase: MeasurePhase::Active | MeasurePhase::Complete | MeasurePhase::Censored,
+                ..
+            })
+        )
+    });
+    if !activated {
+        let identity = match claim_subject::claim_identity(claim) {
+            Ok(identity) => identity,
+            Err(error) => return graph_failure(error, &limits, subject),
+        };
+        let binding = match claim_binding(&system, claim) {
+            Ok(binding) => binding,
+            Err(error) => return graph_failure(error, &limits, subject),
+        };
+        let certificate = ExactProbabilityCertificate { values: Vec::new() };
+        let document = ProbabilityCertificateDocument {
+            cyclic_dtmc: false,
+            identity: identity.clone(),
+            targets: Vec::new(),
+            event: None,
+            failures: Vec::new(),
+            reward: None,
+            optimization,
+            timed: Some(TimedProbabilityObjective {
+                route: if region_route || at_least {
+                    TimedProbabilityRoute::Region
+                } else {
+                    TimedProbabilityRoute::Digital
+                },
+                unit: timed.source().unit_node.clone(),
+                scale: certificate_scale,
+                form: TimedProbabilityForm::ElapsedQuantile,
+                chain: None,
+            }),
+            values: Vec::new(),
+            ranking: Vec::new(),
+            policy: None,
+        };
+        let checked = (|| {
+            let bytes = write_probability_certificate(&document, document_limits, cancel)?;
+            checker.check_document_as_with_work_scope(
+                claims,
+                &identity,
+                &bytes,
+                fsl_replay::CertificateRole::Claim,
+                document_limits,
+                cancel,
+                &work,
+            )
+        })();
+        return checked_report(checked, certificate, binding, None, subject);
+    }
+    if let Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) = route {
+        return settled(&ExactProbBuildIssue::RegionNotBuilt(cause), subject);
+    }
     let mut tripped = None;
     let zero = Rational::from_integer(0_i64.into());
     let reward_offset = if workload { &zero } else { q };
@@ -455,6 +533,7 @@ pub(super) fn run(
         };
         return refute(Refutation {
             system: &system,
+            checker: &checker,
             claim,
             product: &product,
             values: &values,
@@ -473,7 +552,7 @@ pub(super) fn run(
         .into_iter()
         .map(ExtRational::Finite)
         .collect::<Vec<_>>();
-    let identity = match fsl_replay::probabilistic_claim_identity(claim) {
+    let identity = match claim_subject::claim_identity(claim) {
         Ok(identity) => identity,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -530,8 +609,7 @@ pub(super) fn run(
     };
     let checked = (|| {
         let bytes = write_probability_certificate(&document, document_limits, cancel)?;
-        fsl_replay::check_probability_certificate_document_as_with_work_scope(
-            &system,
+        checker.check_document_as_with_work_scope(
             claims,
             &identity,
             &bytes,

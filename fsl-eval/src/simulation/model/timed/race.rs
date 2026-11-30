@@ -7,6 +7,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::check::{DelayDistribution, Workload};
 use ix_trace_rs::implements;
 
+use super::window_start::{AtOrigin, WindowStart};
 use super::{GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint};
 use crate::simulation::model::TransitionId;
@@ -185,19 +186,19 @@ pub fn sample_timed(
         at,
         q,
         horizon,
-        &mut |_| true,
+        &mut AtOrigin,
         max_sample_steps,
     )
 }
 
 /// Sample one timed run, repeating FR-253's race, through the window of
-/// length `within` that starts at the first position for whose state `starts`
-/// answers true. `starts` is asked at each position until then, and no
-/// horizon ends the run before it.
+/// length `within` that starts at the first position `opens` starts it at.
+/// `opens` is asked at each position until then, and no horizon ends the
+/// run before it.
 ///
 /// The first position is at time zero. The run ends when the next position
 /// would pass the window's end, keeping that step as the crossing step; at an
-/// idle tail; or at a time-lock, where delay is bounded and no identity
+/// idle tail ([`quiescent_end`]); or at a time-lock, where delay is bounded and no identity
 /// races. Tied transitions are retained in their race order; only the first
 /// has a positive delay and every later tied transition has delay zero. A
 /// tick subject runs no race: each step is FR-408's untimed step, stamps move
@@ -220,7 +221,7 @@ pub fn sample_timed_from(
     at: ChoicePoint,
     q: u32,
     within: &Rational,
-    starts: &mut dyn FnMut(&TimedState) -> bool,
+    opens: &mut dyn WindowStart,
     max_sample_steps: u64,
 ) -> Result<TimedSample, TimedSampleStop> {
     let start = system
@@ -230,7 +231,7 @@ pub fn sample_timed_from(
     let mut stamp = zero();
     let mut steps = Vec::new();
     let mut run = TimedBehaviour::new(state.clone());
-    let mut window_end = starts(&state).then(|| within.clone());
+    let mut window_end = opens.starts(&state).then(|| within.clone());
     let ticking = system.tick_period();
     let positions = |steps: &Vec<SampledStep>| u64::try_from(steps.len()).unwrap_or(u64::MAX);
     let end = 'run: loop {
@@ -271,7 +272,7 @@ pub fn sample_timed_from(
             state = next;
             stamp = next_stamp;
             run.push(state.clone(), stamp.clone(), Some(guarded));
-            if window_end.is_none() && starts(&state) {
+            if window_end.is_none() && opens.starts(&state) {
                 window_end = Some(stamp.add(within));
             }
             continue;
@@ -312,30 +313,13 @@ pub fn sample_timed_from(
             state = race_step.state;
             stamp = next_stamp;
             run.push(state.clone(), stamp.clone(), Some(race_step.guarded));
-            if window_end.is_none() && starts(&state) {
+            if window_end.is_none() && opens.starts(&state) {
                 window_end = Some(stamp.add(within));
             }
             advanced = true;
         }
         if !advanced {
-            let remaining = window_end.as_ref().map(|end| end.sub(&stamp));
-            if let Some((locked, delay)) = time_locked(system, &state, remaining.as_ref())? {
-                break SampleEnd::TimeLock {
-                    state: system
-                        .state_key(&locked)
-                        .map_err(|_| TimedRaceStop::StateKey)?,
-                    stamp: stamp.add(&delay),
-                };
-            }
-            let open = window_end.as_ref().is_some_and(|end| stamp < *end);
-            if open
-                && system
-                    .is_quiescent(state.discrete())
-                    .map_err(TimedRaceStop::Timed)?
-            {
-                break SampleEnd::DenseIdleTail;
-            }
-            break SampleEnd::Complete;
+            break quiescent_end(system, &state, &stamp, window_end.as_ref(), opens)?;
         }
     };
     Ok(TimedSample {
@@ -346,6 +330,49 @@ pub fn sample_timed_from(
         window_end,
         end,
     })
+}
+
+/// The end of a dense-time run whose last race at `state`, stamped `stamp`,
+/// took no step (FSpec FR-410 "Sampled witness" `end`), which the sampler
+/// and the record checker share: a time-lock before the window's end, or
+/// before it started; an idle tail, when `state` is quiescent and either the
+/// window has started and ends strictly after `stamp`, or it has not
+/// started and `opens` can still start it at a stutter position; and the
+/// window read in full otherwise, which includes a window that can never
+/// start.
+///
+/// # Errors
+///
+/// [`TimedRaceStop`] when the time-lock or quiescence of `state` cannot be
+/// read.
+pub(crate) fn quiescent_end(
+    system: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    stamp: &Rational,
+    window_end: Option<&Rational>,
+    opens: &mut dyn WindowStart,
+) -> Result<SampleEnd, TimedRaceStop> {
+    let remaining = window_end.map(|end| end.sub(stamp));
+    if let Some((locked, delay)) = time_locked(system, state, remaining.as_ref())? {
+        return Ok(SampleEnd::TimeLock {
+            state: system
+                .state_key(&locked)
+                .map_err(|_| TimedRaceStop::StateKey)?,
+            stamp: stamp.add(&delay),
+        });
+    }
+    let tail = match window_end {
+        Some(end) => stamp < end,
+        None => opens.can_start_on_idle_tail(state),
+    };
+    if tail
+        && system
+            .is_quiescent(state.discrete())
+            .map_err(TimedRaceStop::Timed)?
+    {
+        return Ok(SampleEnd::DenseIdleTail);
+    }
+    Ok(SampleEnd::Complete)
 }
 
 /// The refusal of a race with a scheduler-owned free delay.

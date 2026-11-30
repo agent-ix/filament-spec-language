@@ -7,10 +7,9 @@ use crate::{ExactProbLimits, ModelCheckLimit};
 use filament_exact::Value as SemanticValue;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    same_values, PackageModelInput, PredicateReading, ScheduledIdentity, TimedSubjectRefusal,
-    TimedSystem, TransitionId,
+    same_values, PredicateReading, ScheduledIdentity, TimedSubjectRefusal, TimedSystem,
+    TransitionId,
 };
-use fsl_package::CheckedPackage;
 use ix_trace_rs::implements;
 
 mod bounded;
@@ -18,10 +17,8 @@ mod measure;
 mod step;
 mod subsystem;
 mod undefined;
-pub use undefined::{
-    replay_probabilistic_undefined, replay_probabilistic_undefined_with_work_scope,
-    ProbabilityUndefinedWitness,
-};
+pub(in crate::probability_certificate) use undefined::replay_undefined_owned;
+pub use undefined::ProbabilityUndefinedWitness;
 
 /// A semantic operation, draw and resulting state in a finite witness.
 #[derive(Clone, Debug)]
@@ -111,66 +108,20 @@ impl ProbabilitySubsystemCertificate {
                 .into_boxed_slice(),
         })
     }
-    /// Encode a `lower` or `upper` certificate for an unwindowed `eventually`
-    /// or expected-reward claim. The base objective is derived from the
-    /// checked subject; the values and ranks are unchecked evidence.
+    /// Assemble a `lower` or `upper` certificate for an unwindowed
+    /// `eventually`, `until`, `always` or expected-reward claim from the base
+    /// objective `base` its caller derived (its identity, targets, event,
+    /// failures, reward and optimization) and unchecked values and ranks,
+    /// charging the item's shared work allowance when one is given. The base
+    /// is not derived here; the checker compares it with its own.
     ///
     /// # Errors
-    /// Subject admission, caller limits or cancellation.
-    #[allow(clippy::too_many_arguments)]
-    pub fn value_bound(
-        system: &ModelSystem<'_>,
-        claims: &[CheckedProbabilisticClaim],
-        item: &ObligationIdentity,
-        kind: SubsystemBoundKind,
-        values: &[ExactProbabilityValue],
-        ranking: Option<&[(ProbabilityProductKey, u64)]>,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        Self::value_bound_in_scope(
-            system, claims, item, kind, values, ranking, limits, cancel, None,
-        )
-    }
-
-    /// Encode a `lower` or `upper` certificate under the item's shared work
-    /// allowance. The base objective is derived from the checked subject; the
-    /// values and ranks are unchecked evidence.
-    ///
-    /// # Errors
-    /// Subject admission, caller limits, cancellation or the shared allowance.
+    /// Strict certificate admission, caller limits, cancellation or the
+    /// shared allowance.
     #[implements("FR-203-AC-29")]
     #[allow(clippy::too_many_arguments)]
-    pub fn value_bound_with_work_scope(
-        system: &ModelSystem<'_>,
-        claims: &[CheckedProbabilisticClaim],
-        item: &ObligationIdentity,
-        kind: SubsystemBoundKind,
-        values: &[ExactProbabilityValue],
-        ranking: Option<&[(ProbabilityProductKey, u64)]>,
-        limits: ProbabilityDocumentLimits,
-        cancel: &Cancel,
-        work: &filament_exact::WorkScope,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        Self::value_bound_in_scope(
-            system,
-            claims,
-            item,
-            kind,
-            values,
-            ranking,
-            limits,
-            cancel,
-            Some(work),
-        )
-    }
-
-    #[implements("FR-203-AC-29")]
-    #[allow(clippy::too_many_arguments)]
-    fn value_bound_in_scope(
-        system: &ModelSystem<'_>,
-        claims: &[CheckedProbabilisticClaim],
-        item: &ObligationIdentity,
+    pub fn from_value_bound(
+        base: &ProbabilityCertificateDocument,
         kind: SubsystemBoundKind,
         values: &[ExactProbabilityValue],
         ranking: Option<&[(ProbabilityProductKey, u64)]>,
@@ -180,7 +131,7 @@ impl ProbabilitySubsystemCertificate {
     ) -> Result<Self, ProbabilityDocumentError> {
         Ok(Self {
             bytes: super::document::refutation::write(
-                system, claims, item, kind, values, ranking, limits, cancel, work,
+                base, kind, values, ranking, limits, cancel, work,
             )?
             .into_boxed_slice(),
         })
@@ -510,135 +461,21 @@ pub enum ProbabilityWitnessSemanticPhase {
     StepReturned,
 }
 
-/// Replay a typed path set against the exact package and admitted system.
-/// The claim, binding, predicates, probabilities and terminal leaves are all
-/// independently derived. This entry accepts no analyzer graph or wire data.
-/// It admits acyclic unbounded reachability, direct infinite-trace `until`
-/// and `always` state events, and origin event-position
-/// `eventually[0,h] holds(P)`. The latter uses qualified monitor keys and
-/// terminal false extension and permits raw model cycles within its horizon.
-#[allow(clippy::too_many_arguments)]
-pub fn replay_probabilistic_witness(
-    package: &CheckedPackage,
-    system: &ModelSystem<'_>,
-    item: &ObligationIdentity,
-    witness: &ProbabilisticCounterexample,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    replay_probabilistic_witness_with_work_scope(
-        package, system, item, witness, limits, cancel, None,
-    )
-}
-
-/// Replay a witness under the item's shared work allowance.
+/// The witness replay of a system the checker itself built (a subject): the
+/// package-identity guards of the free entries are redundant there because the
+/// subject owns the one package its system was built from.
 #[implements("FR-203-AC-32")]
 #[allow(clippy::too_many_arguments)]
-pub fn replay_probabilistic_witness_with_work_scope(
-    package: &CheckedPackage,
+pub(in crate::probability_certificate) fn replay_witness_owned(
     system: &ModelSystem<'_>,
     item: &ObligationIdentity,
     witness: &ProbabilisticCounterexample,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
-) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    authenticate_source(package, system, cancel)?;
-    replay_probabilistic_witness_impl(
-        package.graph().probabilistic_model(),
-        system,
-        item,
-        witness,
-        limits,
-        cancel,
-        work,
-        #[cfg(feature = "test-support")]
-        &mut |_| {},
-    )
-}
-
-/// Replay through the ordinary semantic path with a test-only phase observer.
-#[cfg(feature = "test-support")]
-#[allow(clippy::too_many_arguments)]
-pub fn replay_probabilistic_witness_observing(
-    package: &CheckedPackage,
-    system: &ModelSystem<'_>,
-    item: &ObligationIdentity,
-    witness: &ProbabilisticCounterexample,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-    observe: &mut impl FnMut(ProbabilityWitnessSemanticPhase),
-) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    authenticate_source(package, system, cancel)?;
-    replay_probabilistic_witness_impl(
-        package.graph().probabilistic_model(),
-        system,
-        item,
-        witness,
-        limits,
-        cancel,
-        None,
-        observe,
-    )
-}
-
-fn authenticate_source(
-    package: &CheckedPackage,
-    system: &ModelSystem<'_>,
-    cancel: &Cancel,
-) -> Result<(), ProbabilityWitnessError> {
-    poll_cancel(cancel)?;
-    if !system
-        .source_package()
-        .is_some_and(|own| std::ptr::eq(package, own))
-    {
-        return Err(ProbabilityWitnessError::Refused);
-    }
-    Ok(())
-}
-
-/// Replay a negative witness through the exact bare owner of the admitted
-/// system. All execution tables and the evaluator must still belong to this
-/// owner. Claims bind by their complete package occurrence and ordinal;
-/// predicates and workloads are read through that same owner's tables.
-///
-/// # Errors
-/// Refuses a foreign or mixed owner and otherwise preserves the source
-/// entry's semantic, cancellation, resource and parity results.
-#[allow(clippy::too_many_arguments)]
-pub fn replay_probabilistic_witness_from_package(
-    owner: &PackageModelInput<'_>,
-    system: &ModelSystem<'_>,
-    item: &ObligationIdentity,
-    witness: &ProbabilisticCounterexample,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
-    replay_probabilistic_witness_from_package_with_work_scope(
-        owner, system, item, witness, limits, cancel, None,
-    )
-}
-
-/// Package-owned witness replay under the item's shared work allowance.
-#[implements("FR-203-AC-32")]
-#[allow(clippy::too_many_arguments)]
-pub fn replay_probabilistic_witness_from_package_with_work_scope(
-    owner: &PackageModelInput<'_>,
-    system: &ModelSystem<'_>,
-    item: &ObligationIdentity,
-    witness: &ProbabilisticCounterexample,
-    limits: &ExactProbLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
+    #[cfg(feature = "test-support")] observe: &mut dyn FnMut(ProbabilityWitnessSemanticPhase),
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     poll_cancel(cancel)?;
-    if !system
-        .input()
-        .package_owner()
-        .is_some_and(|actual| std::ptr::eq(owner, actual))
-    {
-        return Err(ProbabilityWitnessError::Refused);
-    }
     replay_probabilistic_witness_impl(
         system.input().probabilistic,
         system,
@@ -648,7 +485,7 @@ pub fn replay_probabilistic_witness_from_package_with_work_scope(
         cancel,
         work,
         #[cfg(feature = "test-support")]
-        &mut |_| {},
+        observe,
     )
 }
 
@@ -677,6 +514,14 @@ fn replay_probabilistic_witness_impl(
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
+        // A time-window measure's subsystem is its timed-product document.
+        if super::document::is_window_claim(claim)
+            && super::document::is_timed_witness_claim(system, claim)
+        {
+            return super::document::replay_window_subsystem(
+                system, claim, witness, limits, cancel, work,
+            );
+        }
         return if matches!(claim.form, ProbForm::MeanOfFraction { .. }) {
             measure::replay_subsystem(system, claim, witness, limits, cancel, work)
         } else {

@@ -97,6 +97,8 @@
 //! `fsl_replay::replay_hyper_trace_tuple`.
 
 mod closed;
+mod closed_read;
+mod instance_tuples;
 mod lift;
 mod reductions;
 
@@ -115,8 +117,8 @@ use fsl_eval::fairness::{
 };
 use fsl_eval::hyper::{
     copy_symmetry, BodySense, ComponentStep, CopySwapInputs, Halt, HyperFinding, HyperInputs,
-    HyperLetters, HyperProduct, HyperState, HyperTransition, ParameterBinding, Partner,
-    PartnerStep, ProjectedInputs, ProjectedProduct, Property, StepMatch, WitnessInputs,
+    HyperLetters, HyperProduct, HyperReconstruction, HyperState, HyperTransition, ParameterBinding,
+    Partner, PartnerStep, ProjectedInputs, ProjectedProduct, Property, StepMatch, WitnessInputs,
     WitnessProduct,
 };
 use fsl_eval::model_subject::ModelSubject;
@@ -150,7 +152,7 @@ use super::check::{
 use super::fair_walk::{tree_path, FairModel};
 use super::graph::{
     retain, retain_reduced_admitting, GraphExploration, ProductStateId, RetainConfig, RetainedEdge,
-    RetainedGraph,
+    RetainedGraph, RetainedTransitionSystem, StateRebuildError,
 };
 use super::reduce;
 use crate::analyze::EngineBounds;
@@ -163,6 +165,9 @@ mod projected;
 mod single;
 
 pub use alias::{alias_provisions, alias_system};
+#[cfg(feature = "test-support")]
+pub use closed_read::{read_closed_undefined, ClosedRead};
+pub(crate) use instance_tuples::{claim_instance_tuples, ParameterRequest};
 
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 
@@ -177,7 +182,34 @@ pub(super) fn atom_halt(stop: fsl_eval::model_subject::AtomStop) -> ModelCheckRe
 /// engine; the run's [`Ending`] names the limit.
 const RETAINED_STOP: CatalogCode = CatalogCode::new("resource_exhausted", "limit-reached");
 
-type HyperGraph = RetainedGraph<HyperState, HyperTransition, HyperFinding>;
+type HyperGraph = RetainedGraph<HyperState, HyperTransition, HyperFinding, HyperReconstruction>;
+
+macro_rules! retained_hyper_product {
+    ($product:ty) => {
+        impl RetainedTransitionSystem for $product {
+            type Reconstruction = HyperReconstruction;
+
+            fn reconstruction(
+                &self,
+                state: &Self::State,
+            ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+                self.reconstruction_data(state)
+            }
+
+            fn restore(
+                &self,
+                reconstruction: &Self::Reconstruction,
+            ) -> Result<Self::State, StateRebuildError> {
+                self.restore_reconstruction(reconstruction)
+                    .map_err(|error| StateRebuildError::Restore(error.to_string()))
+            }
+        }
+    };
+}
+
+retained_hyper_product!(HyperProduct<'_, '_>);
+retained_hyper_product!(WitnessProduct<'_, '_>);
+retained_hyper_product!(ProjectedProduct<'_, '_>);
 
 /// One EN-1 run over an HP-2, HP-3 or HP-6 item (FR-176, FR-177, FR-178
 /// Inputs).
@@ -506,14 +538,14 @@ fn instances(
         let system = systems
             .get(slot_of(parameter.alias.as_str())?)
             .ok_or_else(|| fault("a-parameter-names-an-alias-of-the-clause"))?;
-        requests.push(fsl_eval::hyper::ParameterRequest {
+        requests.push(ParameterRequest {
             name: parameter.name.as_str(),
             object: &parameter.object,
             system,
         });
     }
     let subjects: Vec<&ModelSystem<'_>> = systems.iter().collect();
-    match fsl_eval::hyper::claim_instance_tuples(&subjects, &requests) {
+    match claim_instance_tuples(&subjects, &requests) {
         Ok(tuples) => Ok(Ok(tuples)),
         Err(NoClaimInstances::NotSimulated(refusal)) => Err(not_simulated(refusal)),
         Err(NoClaimInstances::NoInitialState) => Ok(Err(EmptyClaim::NoInitialState)),
@@ -545,6 +577,10 @@ impl Totals {
     }
 
     #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats(&self) -> RunStats {
         RunStats {
             #[cfg(feature = "test-support")]
@@ -559,6 +595,7 @@ impl Totals {
             bound_limited: 0,
             message_bound_limited: 0,
             instance_limited: 0,
+            ..RunStats::default()
         }
     }
 
@@ -629,6 +666,29 @@ impl TransitionSystem for Watched<'_, '_> {
     }
 }
 
+impl RetainedTransitionSystem for Watched<'_, '_> {
+    type Reconstruction = Vec<u8>;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        quire_canonical::to_vec(
+            &self.system.key(state),
+            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        )
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.system
+            .restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+    }
+}
+
 /// How a product's exploration ended.
 enum Ending {
     /// The frontier emptied.
@@ -648,6 +708,18 @@ enum Built<'r, 's> {
 }
 
 impl Built<'_, '_> {
+    fn state_at(
+        &self,
+        graph: &HyperGraph,
+        id: ProductStateId,
+    ) -> Result<HyperState, ModelCheckRefusal> {
+        let rebuilt = match self {
+            Self::Universal(product) => graph.state_at(product, id),
+            Self::Witness(product) => graph.state_at(product, id),
+            Self::Projected(product) => graph.state_at(product, id),
+        };
+        rebuilt.map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
+    }
     fn key(&self, state: &HyperState) -> fsl_eval::hyper::HyperKey {
         match self {
             Self::Universal(product) => product.key(state),
@@ -710,6 +782,12 @@ struct Explored<'r, 's> {
     reduced: bool,
     /// Whether the search horizon cut the exploration short.
     bounded: bool,
+}
+
+impl Explored<'_, '_> {
+    fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
+        self.product.state_at(&self.graph, id)
+    }
 }
 
 /// What the first phase found at a state.
@@ -972,10 +1050,12 @@ impl<'a> Run<'_, 'a> {
                     .graph
                     .states()
                     .iter()
-                    .map(|member| {
-                        let key = fsl_replay::product_state_key(&run.product.key(&member.state))
+                    .enumerate()
+                    .map(|(index, member)| {
+                        let state = run.state_at(ProductStateId(index))?;
+                        let key = fsl_replay::product_state_key(&run.product.key(&state))
                             .map_err(|_| fault("hyper-product-certificate-key"))?;
-                        Ok((key, member.state.clone(), member.findings.clone()))
+                        Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
                 let edges = run
@@ -1287,15 +1367,13 @@ impl<'a> Run<'_, 'a> {
         totals: &Totals,
     ) -> Result<Exhausted, ModelCheckRefusal> {
         let graph = &run.graph;
-        let is_empty = |id: ProductStateId| {
-            graph.state(id).is_some_and(
-                |state| matches!(&state.state.property, Property::Witnesses(set) if set.is_empty()),
-            )
-        };
-        let empty: BTreeSet<ProductStateId> = (0..graph.states().len())
-            .map(ProductStateId)
-            .filter(|id| is_empty(*id))
-            .collect();
+        let mut empty = BTreeSet::new();
+        for index in 0..graph.states().len() {
+            let id = ProductStateId(index);
+            if matches!(&run.state_at(id)?.property, Property::Witnesses(set) if set.is_empty()) {
+                empty.insert(id);
+            }
+        }
         if empty.is_empty() {
             return Ok(Exhausted::NoneFair);
         }
@@ -1391,7 +1469,7 @@ impl<'a> Run<'_, 'a> {
         positions.extend(path.iter().map(|edge| edge.target));
         let position = positions
             .iter()
-            .position(|id| is_empty(*id))
+            .position(|id| empty.contains(id))
             .ok_or_else(|| fault("a-lasso-through-an-empty-set-has-one"))?;
         let mut entry_at = stem.len();
         let mut length = path.len();
@@ -1401,14 +1479,10 @@ impl<'a> Run<'_, 'a> {
             let (Some(last), Some(left)) = (path.get(length - 1), path.get(entry_at - 1)) else {
                 return Err(fault("a-lasso-step-is-a-path-edge"));
             };
-            let (from_last, from_left) = (graph.state(last.source), graph.state(left.source));
+            let from_last = run.state_at(last.source)?;
+            let from_left = run.state_at(left.source)?;
             let same = last.transition == left.transition
-                && match (from_last, from_left) {
-                    (Some(a), Some(b)) => {
-                        self.state_keys(&a.state)? == self.state_keys(&b.state)?
-                    }
-                    _ => return Err(fault("a-lasso-step-leaves-a-retained-state")),
-                };
+                && self.state_keys(&from_last)? == self.state_keys(&from_left)?;
             if !same {
                 break;
             }
@@ -1734,12 +1808,16 @@ impl<'a> Run<'_, 'a> {
         cap: Option<usize>,
         totals: &Totals,
         take_halt: impl FnOnce() -> Option<Halt>,
-    ) -> Result<GraphExploration<HyperState, HyperTransition, HyperFinding>, ModelCheckRefusal>
+    ) -> Result<
+        GraphExploration<HyperState, HyperTransition, HyperFinding, HyperReconstruction>,
+        ModelCheckRefusal,
+    >
     where
-        P: TransitionSystem<
+        P: RetainedTransitionSystem<
             State = HyperState,
             TransitionId = HyperTransition,
             Finding = HyperFinding,
+            Reconstruction = HyperReconstruction,
         >,
     {
         let identity = IdentityLimits::default();
@@ -1969,7 +2047,8 @@ impl<'a> Run<'_, 'a> {
         };
         for (index, state) in run.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            match &state.state.property {
+            let rebuilt = run.state_at(id)?;
+            match &rebuilt.property {
                 Property::Undefined {
                     atom,
                     cause,
@@ -2640,37 +2719,51 @@ impl<'a> Run<'_, 'a> {
     /// none (a co-safety body, `eventually p`) accepts every run that has no
     /// bad prefix: the states the automaton still has a run in, so the
     /// `Dead` states the product keeps for UE-1 accept nothing.
+    #[implements("FR-126-AC-27")]
     fn accepting(&self, run: &Explored<'_, '_>, base: &Graph) -> Result<Graph, ModelCheckRefusal> {
         let mut graph = base.clone();
-        let automaton = run.product.automaton();
+        let acceptance_set_count = run.product.automaton().acceptance_set_count();
         let vertices: Vec<Vertex> = graph.vertices().collect();
-        if automaton.acceptance_set_count() == 0 {
-            let live = run
-                .graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| matches!(state.state.property, Property::After(_)))
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))?;
+        if acceptance_set_count == 0 {
+            let mut live = Vec::new();
+            for (index, _) in run.graph.states().iter().enumerate() {
+                if matches!(
+                    run.state_at(ProductStateId(index))?.property,
+                    Property::After(_)
+                ) {
+                    live.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
             graph
                 .add_acceptance_set(live)
                 .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
         }
-        for set in 0..automaton.acceptance_set_count() {
-            let members: Vec<Vertex> = run
-                .graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| {
-                    matches!(&state.state.property,
-                        Property::After(at) if automaton.is_accepting_in(set, *at))
-                })
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<_>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))?;
+        for set in 0..acceptance_set_count {
+            let mut members = Vec::new();
+            for (index, _) in run.graph.states().iter().enumerate() {
+                let state = run.state_at(ProductStateId(index))?;
+                let is_accepting = match &state.property {
+                    Property::After(at) => run.product.automaton().is_accepting_in(set, *at),
+                    Property::Dead
+                    | Property::Undefined { .. }
+                    | Property::Witnesses(_)
+                    | Property::Rejected
+                    | Property::MatchUndefined { .. } => false,
+                };
+                if is_accepting {
+                    members.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
             graph
                 .add_acceptance_set(members)
                 .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
@@ -2721,10 +2814,7 @@ impl<'a> Run<'_, 'a> {
         let (root, stem) = tree_path(&run.graph, ProductStateId(entry.index()));
         // Under the copy group the loop may close on a permuted state, and is
         // then traversed until the concrete tuple closes (FR-174).
-        let components = run
-            .graph
-            .state(root)
-            .map_or(0, |state| state.state.components.len());
+        let components = run.state_at(root)?.components.len();
         let repeats = self.repeats(&loop_path, components)?;
         let loop_len = loop_path.len().saturating_mul(repeats);
         let mut path = stem.clone();

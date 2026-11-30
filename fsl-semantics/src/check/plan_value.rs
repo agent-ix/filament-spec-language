@@ -45,7 +45,7 @@ pub struct PlanOperation {
     /// The operation's name.
     pub name: String,
     /// Every declared parameter, in declaration order; those whose type a
-    /// step record's `arguments` can carry are [`Self::argument_fields`].
+    /// step record's `arguments` can carry are `argument_fields`.
     pub parameters: Vec<(String, ValueType)>,
 }
 

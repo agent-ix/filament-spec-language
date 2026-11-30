@@ -117,6 +117,7 @@ reused; prose may change without changing classification.
 | ill_typed | Native contextual types, nominal identities, units or operator eligibility disagree, or a scalar context is ambiguous. |
 | undefined_expression | The actual IR prover could not establish a potentially evaluated operation's definedness under its preceding guards. |
 | resource_exhausted | A source, syntax, formatter, map, linking, checking/proof or run ceiling prevented completion. |
+| run-token-exhausted | The replay facade could not allocate a never-reused run token. |
 | conflicting_declaration | Two declarations that must be unique resolve to one identity: two unit `operation-body` declarations resolving to one operation (FR-302), cause `duplicate-declaration`. |
 | ambiguous_dispatch | FR-151 dispatch linking found no, or several undominated, applicable candidates for a closed subtype. |
 | foreign_reference | FR-153: a population document, lookup key or population member names an identity outside the bound closed environment. |

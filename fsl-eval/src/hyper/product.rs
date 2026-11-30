@@ -50,8 +50,10 @@ use crate::automaton::{
 use crate::hyper::copy_swap::{CopySwap, CopySwapInputs};
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepLabel, StepMatch};
-use crate::hyper::witness::{Partner, WitnessSet};
-use crate::simulation::model::{ModelFinding, ModelKey, ModelSimState, ModelSystem};
+use crate::hyper::witness::{Partner, WitnessMember, WitnessSet};
+use crate::simulation::model::{
+    ModelFinding, ModelKey, ModelRestoreError, ModelSimState, ModelSystem,
+};
 use crate::simulation::{
     ConstraintValue, EncodingRefusal, Expansion, ExpansionStop, OfferedReductions, Permutation,
     StateKey, SymmetryGroup, TransitionSystem,
@@ -105,6 +107,135 @@ pub struct HyperState {
     property_key: Option<Rc<PropertyKey>>,
     /// See [`Self::has_unknown_successors`].
     unknown_successors: bool,
+}
+
+/// Compact data retained by EN-1 after releasing a product state's live model
+/// components. The witness/property payload remains exact, including partner
+/// provenance needed for counterexample reconstruction. The property key is
+/// not retained: [`Self::restore`] derives it again from the product's
+/// automaton.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HyperReconstruction {
+    components: Vec<Vec<u8>>,
+    property: PropertyReconstruction,
+    unknown_successors: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum PropertyReconstruction {
+    State(Property),
+    Witnesses(Vec<WitnessMemberReconstruction>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct WitnessMemberReconstruction {
+    components: Vec<Vec<u8>>,
+    automaton: StateId,
+    partner: Rc<Partner>,
+}
+
+impl HyperReconstruction {
+    pub(super) fn capture(
+        systems: &[&ModelSystem<'_>],
+        state: &HyperState,
+    ) -> Result<Self, quire_canonical::Error> {
+        let components = systems
+            .iter()
+            .zip(&state.components)
+            .map(|(system, component)| {
+                quire_canonical::to_vec(
+                    &system.key(component),
+                    quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let property = match &state.property {
+            Property::Witnesses(witnesses) => {
+                let existential = systems.iter().skip(state.components.len());
+                let members = witnesses
+                    .members()
+                    .iter()
+                    .map(|member| {
+                        let components = existential
+                            .clone()
+                            .zip(member.states())
+                            .map(|(system, component)| {
+                                quire_canonical::to_vec(
+                                    &system.key(component),
+                                    quire_canonical::Limits::new(
+                                        IdentityLimits::default().input_bytes,
+                                    ),
+                                )
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        Ok(WitnessMemberReconstruction {
+                            components,
+                            automaton: member.automaton(),
+                            partner: Rc::clone(member.partner()),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, quire_canonical::Error>>()?;
+                PropertyReconstruction::Witnesses(members)
+            }
+            property => PropertyReconstruction::State(property.clone()),
+        };
+        Ok(Self {
+            components,
+            property,
+            unknown_successors: state.unknown_successors,
+        })
+    }
+
+    /// The state [`Self::capture`] read, keyed as it was admitted: its
+    /// certificate member key (FR-163) is the same before and after.
+    pub(super) fn restore(
+        &self,
+        systems: &[&ModelSystem<'_>],
+        automaton: &PropertyAutomaton,
+    ) -> Result<HyperState, ModelRestoreError> {
+        let components = systems
+            .iter()
+            .zip(&self.components)
+            .map(|(system, key)| {
+                system.restore_state_key_for_reconstruction(key, IdentityLimits::default())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let property = match &self.property {
+            PropertyReconstruction::State(property) => property.clone(),
+            PropertyReconstruction::Witnesses(records) => {
+                let existential = systems.iter().skip(self.components.len());
+                let members = records
+                    .iter()
+                    .map(|record| {
+                        let states = existential
+                            .clone()
+                            .zip(&record.components)
+                            .map(|(system, key)| {
+                                system.restore_state_key_for_reconstruction(
+                                    key,
+                                    IdentityLimits::default(),
+                                )
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        Ok(WitnessMember::restored(
+                            states,
+                            record.automaton,
+                            Rc::clone(&record.partner),
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, ModelRestoreError>>()?;
+                Property::Witnesses(WitnessSet::restored(members))
+            }
+        };
+        let state = HyperState {
+            components,
+            property,
+            property_key: None,
+            unknown_successors: self.unknown_successors,
+        };
+        let key = HyperKey::property_key(systems, &state, automaton);
+        Ok(state.with_property_key(key))
+    }
 }
 
 impl HyperState {
@@ -589,6 +720,23 @@ pub struct HyperProduct<'r, 's> {
 }
 
 impl<'r, 's> HyperProduct<'r, 's> {
+    /// Compact reconstruction metadata for an admitted product state.
+    pub fn reconstruction_data(
+        &self,
+        state: &HyperState,
+    ) -> Result<HyperReconstruction, quire_canonical::Error> {
+        HyperReconstruction::capture(&self.joint.systems, state)
+    }
+
+    /// Restore an admitted product state without evaluating model successors
+    /// or matching seams again.
+    pub fn restore_reconstruction(
+        &self,
+        reconstruction: &HyperReconstruction,
+    ) -> Result<HyperState, ModelRestoreError> {
+        reconstruction.restore(&self.joint.systems, &self.automaton())
+    }
+
     pub(super) fn property_key(&self, property: &Property) -> PropertyKey {
         let state = HyperState::new(Vec::new(), property.clone());
         HyperKey::property_key(&self.joint.systems, &state, &self.automaton.borrow())

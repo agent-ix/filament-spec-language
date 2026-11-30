@@ -960,7 +960,9 @@ replayed with.
 - Both library routes, `HandoffSupply` and
   `BarePackage::with_dependency_artifacts`, SHALL refuse a supplied artifact
   named as the root, whether its content equals the root's or differs from it,
-  and whether or not any lock selects that name.
+  and whether or not any lock selects that name. A `HandoffSupply` reads the
+  root with the strict reader before it applies this rule, so a root whose own
+  closure holds its name takes the reader's refusal instead (below).
 - Both routes SHALL refuse two supplied artifacts of one name, whether their
   packages are identical or differ. A library that two dependency paths reach is
   one artifact (FR-517), so a diamond supplies its name once.
@@ -999,8 +1001,11 @@ no package supplied under that name refuses `missing_import`/`missing-selection`
 at that entry. The FR-850 directory loader finds the cycle before admission and
 refuses `invalid_package`/`definition-cycle` at the location FR-850 states, for
 an entry naming the root too, which the manifest's closure excludes; a source
-compile refuses the same code and cause (FR-099). Each of these answers is a
-refusal.
+compile refuses the same code and cause (FR-099). A replay entry given a
+`HandoffSupply` reads the root with `read_checked_package`, bound to the
+supply's definition catalog (FR-110-AC-16), and returns that reader's refusal
+with its code, cause and pointer, even when the supply holds an artifact named
+as the root. Each of these answers is a refusal.
 
 ### The native join budget
 
@@ -1275,7 +1280,7 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-60 | A replay given a `HandoffSupply` holding two artifacts whose admitted bytes name one package, identical in one case and differing in another, in either order, returns `ReplayRefusal::PackageRead(PackageReadRefusal::Malformed)`, code `invalid_package` with no cause, and no result; the same supply with that package name held once, and no artifact whose package name is the root's, is not refused for its names. | Test (TC-1331) |
 | FR-531-AC-61 | `BarePackage::with_dependency_artifacts` given an artifact whose package name is the root's, equal in content to the root or differing from it, or two artifacts of one package name, identical or differing, returns `DependencyJoinRefusal::Name` carrying that package name, whose `code()` is `invalid_package` and which has no cause, and returns no `BarePackage`. A caller keeps this refusal out of the stage-limit path: it carries no `LimitExceeded` and is never reported as `stage_limit_exceeded`. Given artifacts of distinct package names, none of them the root's, it returns the `BarePackage`. | Test (TC-1331) |
 | FR-531-AC-62 | A `BarePackage` whose root and library views hold unequal unit definitions, or unequal dimension definitions, under one node key refuses `world()` and `world_with_source_objects()` with the internal fault whose invariant is `authenticated-unit-definitions-agree` and yields no unit table; views whose definitions under one key are equal give one world holding that definition once. A crate-internal `fsl-package` test that sets the view unit tables verifies this: no public route builds unequal definitions under one key once the artifact names are checked. | Test (TC-1331) |
-| FR-531-AC-63 | For a package whose dependency closure holds its own name, directly and through a library, the FR-850 directory loader refuses `invalid_package`/`definition-cycle`, with or without an artifact supplied under that name. `read_checked_package`, supplied every package the closure selects, refuses the same code and cause, whatever the content of the package supplied under that name, and refuses a direct selection of the name with no package supplied under it as `missing_import`/`missing-selection`. Each refusal precedes any item evaluation, and no `BarePackage` is built. | Test (TC-1331) |
+| FR-531-AC-63 | For a package whose dependency closure holds its own name, directly and through a library, the FR-850 directory loader refuses `invalid_package`/`definition-cycle`, with or without an artifact supplied under that name. `read_checked_package`, supplied every package the closure selects, refuses the same code and cause, whatever the content of the package supplied under that name, and refuses a direct selection of the name with no package supplied under it as `missing_import`/`missing-selection`. A replay given a `HandoffSupply` holding every package the closure selects returns `ReplayRefusal::CatalogPackage` with code `invalid_package` and cause `definition-cycle`, at `/lock/dependency_selections/0` for a direct selection of the root's name and `/lock/dependency_selections/0/lock/dependency_selections/0` through one library (FSpec FR-322-AC-551). Each refusal precedes any item evaluation, and no `BarePackage` is built. | Test (TC-1331) |
 | FR-531-AC-64 | For a checked source unit declaring `object ConfigVersion { versionNumber: Integer; operation probe(): Integer; operation size(): Integer; }`, `body sizeA using P on ConfigVersion::size() { 1 }`, `pre rootCall using P on ConfigVersion::probe { self.size() > 0 }` and `pre versioned using P on ConfigVersion::size { self.versionNumber > 0 }`, source-route evaluation of `versioned` and evaluation of the `BarePackage` read from the unit's emitted checked bytes, given the same `ConfigVersion` object with `versionNumber = 1` and the same remaining budget, both return `Completed(true)` with equal charge logs. The strict reader admits the package; the bytes route does not refuse `missing-type-representation` while reading `versionNumber`. | Test (TC-1331) |
 
 ## Dependencies

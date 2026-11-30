@@ -462,6 +462,67 @@ pub(crate) fn complete_scope(
     )
 }
 
+/// One object parameter of a hyper clause: its name, its object type and the
+/// model system of its alias.
+type ParameterSubject<'r, 'm> = (
+    &'r str,
+    &'r filament_exact::EffectiveId,
+    &'r ModelSystem<'m>,
+);
+
+/// FR-125 "Instancing" over a clause's object parameters (ADR-023 HS-3),
+/// re-derived by the checker (FR-1051: `fsl-analyze` derives the producer's
+/// tuples with its own code): the product of the parameters' admitted
+/// instances, the first parameter varying slowest. The refusals come in
+/// FR-125's order across all parameters: a required bound of any parameter,
+/// then a subject with no initial state, then a conflicting identity, then no
+/// instance when any parameter has none.
+#[implements("FR-125-AC-13", "FR-125-AC-21", "FR-125-AC-22")]
+fn instance_tuples(
+    subjects: &[&ModelSystem<'_>],
+    parameters: &[ParameterSubject<'_, '_>],
+) -> Result<Vec<Vec<ParameterBinding>>, fsl_eval::simulation::model::NoClaimInstances> {
+    use fsl_eval::simulation::model::NoClaimInstances;
+    for (_, object, system) in parameters {
+        system
+            .check_parameter_bound(object)
+            .map_err(NoClaimInstances::NotSimulated)?;
+    }
+    if subjects.iter().any(|subject| !subject.has_initial_state()) {
+        return Err(NoClaimInstances::NoInitialState);
+    }
+    if let Some(conflict) = parameters
+        .iter()
+        .find_map(|(_, object, system)| system.identity_conflict(object))
+    {
+        return Err(NoClaimInstances::NotSimulated(
+            fsl_eval::simulation::NotSimulated::ConflictingIdentity(Box::new(conflict)),
+        ));
+    }
+    let mut tuples = vec![Vec::new()];
+    for (name, object, system) in parameters {
+        let instances = system
+            .instances(&filament_exact::ValueType::Reference((*object).clone()))
+            .map_err(NoClaimInstances::NotSimulated)?;
+        if instances.is_empty() {
+            return Err(NoClaimInstances::NoInstance);
+        }
+        let mut next = Vec::with_capacity(tuples.len() * instances.len());
+        for tuple in &tuples {
+            for instance in &instances {
+                let mut extended = tuple.clone();
+                extended.push(ParameterBinding {
+                    parameter: (*name).to_owned(),
+                    instance: instance.clone(),
+                });
+                next.push(extended);
+            }
+        }
+        tuples = next;
+    }
+    Ok(tuples)
+}
+
 fn complete_hyper_scope(
     request: &HyperOriginals<'_, '_>,
     certificates: &[ProductClosureCertificate],
@@ -478,14 +539,10 @@ fn complete_hyper_scope(
         let system = systems
             .get(slot)
             .ok_or(ProductClosureRefusal::Input("parameter-subject"))?;
-        requests.push(fsl_eval::hyper::ParameterRequest {
-            name: parameter.name.as_str(),
-            object: &parameter.object,
-            system,
-        });
+        requests.push((parameter.name.as_str(), &parameter.object, system));
     }
     let subjects: Vec<_> = systems.iter().collect();
-    let tuples = fsl_eval::hyper::claim_instance_tuples(&subjects, &requests)
+    let tuples = instance_tuples(&subjects, &requests)
         .map_err(|_| ProductClosureRefusal::Input("parameter-universe"))?;
     if tuples.len() != certificates.len() {
         return Err(ProductClosureRefusal::Input("certificate-scope"));
@@ -629,29 +686,26 @@ fn check(
     // item reaches `no-initial-state` instead of refusing the key.
     let mut requests = Vec::with_capacity(clause.parameters().len());
     for parameter in clause.parameters() {
-        requests.push(fsl_eval::hyper::ParameterRequest {
-            name: parameter.name.as_str(),
-            object: &parameter.object,
-            system: systems
+        requests.push((
+            parameter.name.as_str(),
+            &parameter.object,
+            systems
                 .get(slot(parameter.alias.as_str())?)
                 .ok_or(ProductClosureRefusal::Input("parameter-alias"))?,
-        });
+        ));
     }
     let subjects: Vec<&ModelSystem<'_>> = systems.iter().collect();
-    let tuples =
-        fsl_eval::hyper::claim_instance_tuples(&subjects, &requests).map_err(|refusal| {
-            match refusal {
-                fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
-                    ProductClosureRefusal::Input("no-initial-state")
-                }
-                fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
-                    ProductClosureRefusal::Input("instance-key")
-                }
-                fsl_eval::simulation::model::NoClaimInstances::NotSimulated(_) => {
-                    ProductClosureRefusal::Input("parameter-universe")
-                }
-            }
-        })?;
+    let tuples = instance_tuples(&subjects, &requests).map_err(|refusal| match refusal {
+        fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+            ProductClosureRefusal::Input("no-initial-state")
+        }
+        fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+            ProductClosureRefusal::Input("instance-key")
+        }
+        fsl_eval::simulation::model::NoClaimInstances::NotSimulated(_) => {
+            ProductClosureRefusal::Input("parameter-universe")
+        }
+    })?;
     for (parameter, (name, key)) in clause.parameters().iter().zip(&certificate.instance) {
         if name != &parameter.name {
             return Err(ProductClosureRefusal::Input("parameter"));
@@ -778,7 +832,7 @@ fn check(
             };
             edges.push((source, target, transition));
         }
-        retained.push((key, state, expansion.findings));
+        retained.push((key, state.property, expansion.findings));
     }
     // FR-163 checks the complete closure before letters, then the component
     // partition and witnesses before the form-specific violation rule.
@@ -1095,8 +1149,8 @@ impl TransitionSystem for Product<'_, '_> {
     }
 }
 
-/// One retained product member, its canonical key and recorded findings.
-pub type HyperProductMember = (ProductStateKey, HyperState, Vec<HyperFinding>);
+/// One retained product member, its canonical key, property summary and findings.
+pub type HyperProductMember = (ProductStateKey, Property, Vec<HyperFinding>);
 
 /// The retained graph and checked inputs from which the engine writes evidence.
 pub struct ProductEvidence<'a, 's> {
@@ -1393,8 +1447,8 @@ fn fairness_graph(
             members
                 .iter()
                 .enumerate()
-                .filter(|(_, (_, state, _))| {
-                    matches!(&state.property, Property::Witnesses(witnesses) if witnesses.members().is_empty())
+                .filter(|(_, (_, property, _))| {
+                    matches!(property, Property::Witnesses(witnesses) if witnesses.members().is_empty())
                 })
                 .map(|(index, _)| vertices[index]),
         )
@@ -1406,7 +1460,7 @@ fn fairness_graph(
                     members
                         .iter()
                         .enumerate()
-                        .filter(|(_, (_, state, _))| matches!(state.property, Property::After(_)))
+                        .filter(|(_, (_, property, _))| matches!(property, Property::After(_)))
                         .map(|(index, _)| vertices[index]),
                 )
                 .map_err(|_| ProductClosureRefusal::Recompute("live-acceptance"))?;
@@ -1416,8 +1470,8 @@ fn fairness_graph(
                 members
                     .iter()
                     .enumerate()
-                    .filter(|(_, (_, state, _))| {
-                        matches!(&state.property, Property::After(at) if automaton.is_accepting_in(set, *at))
+                    .filter(|(_, (_, property, _))| {
+                        matches!(property, Property::After(at) if automaton.is_accepting_in(set, *at))
                     })
                     .map(|(index, _)| vertices[index]),
             )

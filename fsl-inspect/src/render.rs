@@ -1960,9 +1960,24 @@ mod tests {
         }
     }
 
+    impl fsl_analyze::model_check::RetainedTransitionSystem for Chain {
+        type Reconstruction = usize;
+
+        fn reconstruction(&self, state: &usize) -> Result<usize, quire_canonical::Error> {
+            Ok(*state)
+        }
+
+        fn restore(
+            &self,
+            reconstruction: &usize,
+        ) -> Result<usize, fsl_analyze::model_check::StateRebuildError> {
+            Ok(*reconstruction)
+        }
+    }
+
     fn explore_chain(
         states: usize,
-    ) -> fsl_analyze::model_check::GraphExploration<usize, String, usize> {
+    ) -> fsl_analyze::model_check::GraphExploration<usize, String, usize, usize> {
         fsl_analyze::model_check::retain(
             &Chain(states),
             fsl_eval::simulation::Limits::default(),
@@ -1980,7 +1995,7 @@ mod tests {
     }
 
     fn graph_view(
-        exploration: &fsl_analyze::model_check::GraphExploration<usize, String, usize>,
+        exploration: &fsl_analyze::model_check::GraphExploration<usize, String, usize, usize>,
     ) -> V<'_> {
         inspect_state_graph(Some(exploration), all_entries(), &Cancel::new())
             .expect("the retained graph is inspectable")

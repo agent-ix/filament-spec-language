@@ -24,20 +24,21 @@ mod bounded;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
 mod cyclic;
-pub use cyclic::admit_acyclic_probabilistic_refutation_subject;
-#[cfg(feature = "test-support")]
-pub use cyclic::admit_acyclic_probabilistic_refutation_subject_with_identity;
 mod document;
 mod reward;
 #[cfg(feature = "test-support")]
 pub use reward::RewardProbabilityPhase;
 mod cyclic_state;
 mod state_predicate;
-pub use bounded::probabilistic_formula_monitor_context;
+pub(crate) use bounded::probabilistic_formula_monitor_context;
 mod source;
+mod subject;
 pub use document::*;
 pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
+#[cfg(feature = "test-support")]
+pub use subject::PhaseProbe;
+pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
 mod region_key;
@@ -267,6 +268,10 @@ pub struct DigitalProductKeyInput {
     /// An elapsed-time measure clock: its window and its value, `None` before
     /// activation (FR-920). Exclusive with `deadline`.
     pub elapsed: Option<(u64, Option<u64>)>,
+    /// A time-window measure's window clock: the scaled horizon `H` and the
+    /// clock `w`, at most `H + 1` (FR-920). Exclusive with `deadline` and
+    /// `elapsed`.
+    pub window: Option<(u64, u64)>,
 }
 
 /// Encode the FR-196 canonical ProductKey for one admitted digital state.
@@ -297,8 +302,12 @@ pub fn digital_probability_product_key(
         accumulator,
         pending,
         elapsed,
+        window,
     } = input;
-    if scale == 0 || (deadline.is_some() && elapsed.is_some()) {
+    let claim_clocks = usize::from(deadline.is_some())
+        + usize::from(elapsed.is_some())
+        + usize::from(window.is_some());
+    if scale == 0 || claim_clocks > 1 {
         return Err(ExactProbabilityGraphError::InvalidDigitalKey);
     }
 
@@ -347,7 +356,16 @@ pub fn digital_probability_product_key(
                 ])
             }
             Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
-            None => Value::Null,
+            None => match window {
+                // FR-920: the window clock, capped at the horizon plus one.
+                Some((horizon, clock))
+                    if horizon.checked_add(1).is_some_and(|cap| clock <= cap) =>
+                {
+                    json!(["window", horizon.to_string(), clock.to_string()])
+                }
+                Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
+                None => Value::Null,
+            },
         },
     };
     let model = json!([
@@ -1298,10 +1316,11 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
 ///
 /// The claim is the one whose `occurrence().node()` equals the obligation's
 /// node; name, span and source order never select it. A claim without a
-/// package identity is never bound.
+/// package identity is never bound, and neither is a claim of a list other
+/// than the one `system` was built from.
 /// Cancellation is polled while binding, enumerating and validating the
 /// certificate; a stop retains the caller's cause and yields no acceptance.
-pub fn check_claim_exact_reachability(
+pub(crate) fn check_claim_exact_reachability(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -1310,6 +1329,9 @@ pub fn check_claim_exact_reachability(
     max_edges: usize,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ExactProbabilityGraphError::ClaimNotBound);
+    }
     let claim = bind_claim(claims, item, cancel)?;
     let ProbForm::Reach {
         bound,
@@ -1348,8 +1370,20 @@ pub fn probabilistic_claim_identity(
     let occurrence = claim
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    ObligationIdentity::from_claim_occurrence(occurrence)
-        .map_err(ExactProbabilityGraphError::ClaimIdentity)
+    // The checker derives the identity with its own code (FR-282): the
+    // claim's node and ordinal, no owning model, and a typed refusal for an
+    // ordinal that does not fit.
+    let ordinal = occurrence.origin().ordinal();
+    let ordinal = u32::try_from(ordinal).map_err(|_| {
+        ExactProbabilityGraphError::ClaimIdentity(
+            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+        )
+    })?;
+    Ok(ObligationIdentity::new(
+        occurrence.node().clone(),
+        None,
+        ordinal,
+    ))
 }
 
 fn bind_claim<'a>(
@@ -2150,6 +2184,18 @@ enum RewardValues {
     StrictUpper,
 }
 
+/// How [`check_exact_terminal_rewards`] establishes that its equations have
+/// one solution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TerminalOrder {
+    /// The graph must be acyclic; a cycle is an error.
+    Topological,
+    /// The caller has established that every state reaches a terminal state
+    /// with positive probability under every choice (an absorbing chain), so
+    /// Bellman equality at every state pins the values on a cyclic graph too.
+    Absorbing,
+}
+
 /// Check the values of an expected terminal reward on an acyclic
 /// checker-owned graph: a terminal state's value is its reward (zero when it
 /// has none), every other state's value is the best choice's expectation.
@@ -2167,6 +2213,7 @@ fn check_exact_terminal_rewards(
     reading: RewardValues,
     side: ProbabilityBoundSide,
     activated: &BTreeSet<ProbabilityProductKey>,
+    order: TerminalOrder,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
@@ -2179,7 +2226,9 @@ fn check_exact_terminal_rewards(
             return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
         }
     };
-    topological_order(graph, cancel)?;
+    if order == TerminalOrder::Topological {
+        topological_order(graph, cancel)?;
+    }
     let zero = rational(0);
     let one = rational(1);
     for (key, state) in &graph.states {
@@ -3035,6 +3084,7 @@ mod tests {
             accumulator: None,
             pending: None,
             elapsed: None,
+            window: None,
         })
         .expect("a valid digital key");
         assert_eq!(
@@ -3063,6 +3113,7 @@ mod tests {
                 accumulator: None,
                 pending: None,
                 elapsed: None,
+                window: None,
             })
             .expect("digital timed keys are valid")
         };
@@ -3081,6 +3132,7 @@ mod tests {
             accumulator: None,
             pending: None,
             elapsed: None,
+            window: None,
         })
         .expect("clockless timed key is valid");
         let one_clock = digital_probability_product_key(DigitalProductKeyInput {
@@ -3099,6 +3151,7 @@ mod tests {
             accumulator: None,
             pending: None,
             elapsed: None,
+            window: None,
         })
         .expect("clocked timed key is valid");
         let graph = |state: ProbabilityProductKey| CheckerGraph {
@@ -3429,6 +3482,7 @@ mod tests {
             accumulator: None,
             pending: None,
             elapsed: None,
+            window: None,
         })
         .expect("the complete timed key is representable");
         assert_eq!(
@@ -3453,6 +3507,7 @@ mod tests {
                 accumulator: None,
                 pending: None,
                 elapsed,
+                window: None,
             })
         };
         let inactive = key(None, Some((4, None))).expect("an inactive measure encodes");
@@ -3475,6 +3530,54 @@ mod tests {
                 }),
                 Some((4, None))
             ),
+            Err(ExactProbabilityGraphError::InvalidDigitalKey)
+        );
+    }
+
+    /// A time-window measure's key carries `["window", H, w]` in the deadline
+    /// slot, `w` at most `H + 1`, and no second claim clock.
+    #[trace("FSpec-FR-725-AC-4")]
+    #[test]
+    fn digital_window_key_encodes_the_window_clock_and_rejects_a_second_clock() {
+        let key = |deadline, elapsed, window| {
+            digital_probability_product_key(DigitalProductKeyInput {
+                binding: None,
+                discrete: json!([]),
+                unit: json!(["unit", "second"]),
+                scale: 1,
+                clocks: Vec::new(),
+                deadline,
+                tail: DigitalTail::Running,
+                monitor: Some(json!(["fraction", null, "collecting"])),
+                accumulator: None,
+                pending: None,
+                elapsed,
+                window,
+            })
+        };
+        let capped = key(None, None, Some((5, 6))).expect("the clock is capped at H + 1");
+        assert!(String::from_utf8_lossy(capped.as_bytes()).contains(r#"["window","5","6"]"#));
+        assert_ne!(
+            key(None, None, Some((5, 5))).expect("an open window encodes"),
+            capped
+        );
+        assert_eq!(
+            key(None, None, Some((5, 7))),
+            Err(ExactProbabilityGraphError::InvalidDigitalKey)
+        );
+        assert_eq!(
+            key(
+                Some(DigitalDeadlineKey {
+                    limit: 5,
+                    elapsed: 0
+                }),
+                None,
+                Some((5, 0))
+            ),
+            Err(ExactProbabilityGraphError::InvalidDigitalKey)
+        );
+        assert_eq!(
+            key(None, Some((5, None)), Some((5, 0))),
             Err(ExactProbabilityGraphError::InvalidDigitalKey)
         );
     }
@@ -3551,6 +3654,7 @@ mod tests {
                 RewardValues::StrictUpper,
                 ProbabilityBoundSide::AtLeast,
                 &activated.iter().copied().map(key).collect(),
+                TerminalOrder::Topological,
                 &Cancel::new(),
             )
             .expect("the check settles")
@@ -3605,6 +3709,7 @@ mod tests {
                 accumulator: None,
                 pending: None,
                 elapsed: None,
+                window: None,
             })
         };
         assert_eq!(

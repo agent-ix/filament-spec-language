@@ -210,11 +210,14 @@ impl GateCommand {
 #[derive(Deserialize)]
 pub(super) struct Metadata {
     pub(super) packages: Vec<Package>,
+    /// Absent only in hand-written metadata that no path is resolved against.
+    #[serde(default)]
+    pub(super) workspace_root: Option<PathBuf>,
 }
 #[derive(Deserialize)]
 pub(super) struct Package {
     pub(super) name: String,
-    manifest_path: PathBuf,
+    pub(super) manifest_path: PathBuf,
     dependencies: Vec<Dependency>,
     pub(super) targets: Vec<Target>,
 }
@@ -226,7 +229,7 @@ struct Dependency {
 pub(super) struct Target {
     pub(super) name: String,
     pub(super) kind: Vec<TargetKind>,
-    src_path: PathBuf,
+    pub(super) src_path: PathBuf,
     /// Cargo omits the key when the target requires no feature.
     #[serde(rename = "required-features", default)]
     pub(super) required_features: Vec<String>,

@@ -1262,6 +1262,7 @@ impl Run<'_, '_, '_> {
                                 self.walk.system.record_value_bound_cut(
                                     &self.application.text,
                                     &format!("{:?}", self.walk.state.state()),
+                                    self.transition,
                                 );
                             }
                         }

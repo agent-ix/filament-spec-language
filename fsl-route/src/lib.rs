@@ -1051,6 +1051,12 @@ impl BackendDescriptor {
                     matches!(b, Capability::ProbabilisticSatisfaction)
                 }
                 Capability::Schedulability => matches!(b, Capability::Schedulability),
+                // The arm exists only in the probe builds of the crates
+                // above this one, which depend on it.
+                #[cfg(seam_probe_route_downstream)]
+                Capability::__SeamProbe => {
+                    unreachable!("never constructed outside the probe build")
+                }
             }
         }
         self.advertises.iter().any(|(k, _)| same_kind(*k, kind))
