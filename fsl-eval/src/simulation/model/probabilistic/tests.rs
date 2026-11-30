@@ -1552,6 +1552,59 @@ fn an_identity_with_no_post_state_for_any_draw_is_not_markov() {
         .is_empty());
 }
 
+/// A zero-successor refusal needs no example-key storage from the caller.
+#[trace("FR-187-AC-3", "FSpec-FR-406-AC-2")]
+#[test]
+fn zero_successor_not_markov_does_not_reserve_example_storage() {
+    use super::super::ModelKeyBudget;
+    use filament_exact::{
+        Cancel, IntegerDecimalBudget, Reservation, ReservationDenied,
+    };
+
+    struct TightBudget;
+    impl Reservation for TightBudget {
+        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            if bytes == 2 * std::mem::size_of::<crate::simulation::StateKey>() {
+                Err(ReservationDenied)
+            } else {
+                Ok(())
+            }
+        }
+    }
+    impl IntegerDecimalBudget for TightBudget {
+        fn work(&mut self, _: u64) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+    impl ModelKeyBudget for TightBudget {
+        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+
+    let world = World::new(&world::gate(
+        "",
+        "self.up = x and self.up = (not x)",
+        "",
+    ));
+    let system = world.system();
+    let start = initial(&system);
+    let result = system.weighted_steps_with_budget(
+        &start,
+        world.workload("Unit"),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut TightBudget,
+        &Cancel::new(),
+    );
+    let not_markov = not_markov_of(
+        result.expect("the zero-successor refusal fits without example storage"),
+        "zero successors",
+    );
+
+    assert_eq!(not_markov.post_states, 0);
+    assert!(not_markov.post_state_examples.is_empty());
+}
+
 /// FR-187 Behavior: the stutter step of a terminal state carries every
 /// reward of the model at 0, here `cost` on a state where `step` is not
 /// enabled.

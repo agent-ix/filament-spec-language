@@ -1204,7 +1204,7 @@ impl ModelSystem<'_> {
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Vec<StateKey>, ExpansionStop> {
         let mut keys: Vec<StateKey> = Vec::new();
-        super::key_budget::reserve(key_policy, &mut keys, 2)?;
+        super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
         for (_, post) in &draw.successors {
             if cancel.is_some_and(filament_exact::Cancel::poll) {
                 return Err(exhausted(ExpansionLimit::EvaluationMeter(
