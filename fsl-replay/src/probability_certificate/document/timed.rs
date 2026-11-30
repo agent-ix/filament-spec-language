@@ -1925,6 +1925,7 @@ fn mean_region_corner_delays(
     if subdivisions == 0 || source_corner.len() != source_places.len() {
         return Vec::new();
     }
+    let target_places = next.places();
     next.closure_vertices()
         .into_iter()
         .filter_map(|vertex| {
@@ -1936,8 +1937,16 @@ fn mean_region_corner_delays(
                 return None;
             }
             let mut delta = None;
+            let mut lower = 0_u64;
             for (index, (from, to)) in source_corner.iter().zip(&corner).enumerate() {
                 if source_places.get(index) == Some(&crate::ClockPlace::Saturated) {
+                    continue;
+                }
+                if target_places.get(index) == Some(&crate::ClockPlace::Saturated) {
+                    // This corner forgets the excess of a newly saturated
+                    // clock. Reaching its lower boundary constrains delay
+                    // from below; the remaining live clocks fix the delay.
+                    lower = lower.max(to.saturating_sub(*from));
                     continue;
                 }
                 let elapsed = to.checked_sub(*from)?;
@@ -1946,7 +1955,8 @@ fn mean_region_corner_delays(
                 }
                 delta = Some(elapsed);
             }
-            delta.map(|elapsed| (corner, elapsed))
+            let elapsed = delta.unwrap_or(lower);
+            (elapsed >= lower).then_some((corner, elapsed))
         })
         .collect()
 }
@@ -1982,6 +1992,48 @@ mod mean_region_corner_delay_tests {
             mean_region_corner_delays(&next, &[0, 3], &places, 3),
             vec![(vec![0, 3], 0)],
             "the upper source corner retains its equal-delay boundary vertex",
+        );
+    }
+
+    #[trace("FR-922-AC-5")]
+    #[test]
+    fn a_newly_saturated_clock_preserves_both_delay_limits() {
+        let places = [crate::ClockPlace::Integer(1), crate::ClockPlace::Integer(1)];
+        let current = region::CheckerRegion::from_places(&[2, 3], &places)
+            .expect("x has largest comparison 1 and y has largest comparison 2");
+        let next = current.successor();
+        assert_eq!(
+            next.places(),
+            vec![
+                crate::ClockPlace::Saturated,
+                crate::ClockPlace::Open {
+                    integer: 1,
+                    class: 1
+                }
+            ]
+        );
+        assert_eq!(
+            mean_region_corner_delays(&next, &[3, 3], &places, 3),
+            vec![(vec![3, 6], 3), (vec![3, 3], 0)],
+            "after x=y=1, both the lower limit 1 and upper limit 2 remain available, even if y<2 prevents visiting its boundary region",
+        );
+        assert_eq!(
+            mean_region_corner_delays(&next.successor(), &[6, 3], &next.places(), 3),
+            vec![(vec![3, 6], 3)],
+            "an already saturated source coordinate does not constrain the next delay",
+        );
+    }
+
+    #[trace("FR-922-AC-5")]
+    #[test]
+    fn entering_an_all_saturated_region_keeps_its_lower_delay_limit() {
+        let places = [crate::ClockPlace::Integer(1), crate::ClockPlace::Integer(2)];
+        let current = region::CheckerRegion::from_places(&[2, 3], &places)
+            .expect("both clocks are at their last comparison integers");
+        assert_eq!(
+            mean_region_corner_delays(&current.successor(), &[3, 6], &places, 3),
+            vec![(vec![3, 6], 0)],
+            "when no coordinate remains live, the largest saturation lower bound determines entry",
         );
     }
 

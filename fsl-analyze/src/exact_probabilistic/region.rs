@@ -179,7 +179,8 @@ impl Region {
     /// The integer vertices of the closure of this region, in clock order.
     /// Open fraction classes form an ordered simplex: each closure vertex
     /// places a prefix of classes at its lower integer and the suffix at its
-    /// upper integer. Saturated clocks stay at their cap.
+    /// upper integer. A saturated clock records its closure's lower boundary;
+    /// its value above that boundary is forgotten by the region.
     #[implements("FR-922-AC-5")]
     pub(super) fn corners(&self) -> Vec<Vec<u64>> {
         (0..=self.open.len())
@@ -187,7 +188,7 @@ impl Region {
                 (0..self.caps.len())
                     .map(|clock| {
                         if self.saturated.contains(&clock) {
-                            self.caps[clock]
+                            self.caps[clock].saturating_sub(1)
                         } else if let Some(class) = self
                             .open
                             .iter()
@@ -315,7 +316,7 @@ mod tests {
 
         assert_eq!(
             region.corners(),
-            vec![vec![0, 1, 2, 3], vec![0, 0, 2, 3], vec![0, 0, 1, 3]],
+            vec![vec![0, 1, 2, 2], vec![0, 0, 2, 2], vec![0, 0, 1, 2]],
             "each vertex switches the ordered open classes from upper to lower",
         );
     }

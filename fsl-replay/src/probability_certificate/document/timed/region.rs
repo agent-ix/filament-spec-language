@@ -116,7 +116,9 @@ impl CheckerRegion {
                     .iter()
                     .map(|cell| {
                         if cell.saturated {
-                            cell.whole
+                            // The cap encodes saturation above the largest
+                            // comparison; its closure starts one unit below.
+                            cell.whole.saturating_sub(1)
                         } else if cell.rank > 0 && cell.rank > split {
                             cell.whole + 1
                         } else {
@@ -317,7 +319,7 @@ mod tests {
 
         assert_eq!(
             region.closure_vertices(),
-            vec![vec![0, 1, 2, 3], vec![0, 0, 2, 3], vec![0, 0, 1, 3]],
+            vec![vec![0, 1, 2, 2], vec![0, 0, 2, 2], vec![0, 0, 1, 2]],
             "the independent checker produces the same mathematical closure",
         );
     }

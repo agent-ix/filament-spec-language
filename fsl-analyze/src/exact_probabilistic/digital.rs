@@ -3450,6 +3450,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
 
         let places = region.places();
+        let next_places = next.places();
         for corner in next.corners() {
             self.poll()?;
             let corner: Vec<u64> = corner
@@ -3457,9 +3458,16 @@ impl<'c> Builder<'_, '_, 'c> {
                 .map(|value| value.saturating_mul(self.subdivisions))
                 .collect();
             let mut delta = None;
+            let mut least_delay = 0;
             let mut compatible = true;
             for (index, (from, to)) in source_corner.iter().zip(&corner).enumerate() {
                 if places.get(index) == Some(&ClockPlace::Saturated) {
+                    continue;
+                }
+                if next_places.get(index) == Some(&ClockPlace::Saturated) {
+                    // This coordinate is only the closure's lower boundary;
+                    // the actual clock keeps advancing beyond it.
+                    least_delay = least_delay.max(to.saturating_sub(*from));
                     continue;
                 }
                 let Some(elapsed) = to.checked_sub(*from) else {
@@ -3475,9 +3483,10 @@ impl<'c> Builder<'_, '_, 'c> {
             if !compatible {
                 continue;
             }
-            let Some(elapsed_ticks) = delta else {
+            let elapsed_ticks = delta.unwrap_or(least_delay);
+            if elapsed_ticks < least_delay {
                 continue;
-            };
+            }
             let moved = self.delay_move(DelayMove {
                 at,
                 state,

@@ -123,6 +123,16 @@ fn refutation(world: &World, claim: &str, mass: Rational) -> ProbabilisticCounte
     reproduced.evidence().clone()
 }
 
+fn fixed_workload_objective(world: &World, claim: &str, doc: &Value) {
+    assert_eq!(doc["objective"]["optimization"], "workload");
+    for forged in ["workload-minimum", "workload-maximum"] {
+        assert!(
+            super::objective_mismatch(world, claim, &super::relabelled(doc, forged)),
+            "{claim}: a single-kernel product must reject the residual spelling {forged}"
+        );
+    }
+}
+
 fn parity(record: &AnalyzeRecord) {
     assert!(
         matches!(
@@ -227,6 +237,27 @@ fn elapsed_region_skew_documents_bind_route_values_and_complete_keys() {
             rejected_rule(&world, claim, &value),
             ProbabilityCertificateRule::InequalityFails
         );
+        if kind == "upper" {
+            let mut loose = honest.clone();
+            for row in loose["values"].as_array_mut().expect("values") {
+                row["value"] = json!({"numerator": "1", "denominator": "2"});
+            }
+            assert_eq!(
+                rejected_rule(&world, claim, &loose),
+                ProbabilityCertificateRule::ThresholdMissed,
+                "loose upper inequalities hold, but the strict initial threshold fails"
+            );
+            loose["kind"] = json!("exact");
+            assert_eq!(
+                rejected_rule(&world, claim, &loose),
+                ProbabilityCertificateRule::InequalityFails,
+                "exact maximum documents require equalities at terminals and Bellman rows"
+            );
+            assert!(
+                super::objective_mismatch(&world, claim, &super::relabelled(&loose, "minimum")),
+                "declared optimization is checked before the inexact value equations"
+            );
+        }
         let mut missing = honest.clone();
         missing["values"]
             .as_array_mut()
@@ -1037,6 +1068,7 @@ fn weighted_completions(claims: &str) -> World {
 }
 
 #[trace("FR-877-AC-5", "FR-920-AC-4")]
+#[trace("FR-877-AC-19")]
 #[test]
 fn elapsed_region_workload_rebuilds_weighted_identities_and_signed_residual_objectives() {
     let claims = workload_quantile("Lower", "0.2", "<= 1 ms")
@@ -1130,28 +1162,44 @@ fn cyclic_kernel(given: bool, workload: bool, claims: &str) -> World {
 }
 
 #[trace("FR-877-AC-5", "FR-877-AC-14", "FR-877-AC-18")]
+#[trace("FR-877-AC-19")]
 #[test]
 fn elapsed_region_workload_geometric_equality_replays_the_full_weighted_cyclic_kernel() {
     let claims = workload_quantile("Equality", "0.5", ">= 1.5 ms")
         + &workload_quantile("Upper", "0.6", ">= 1.5 ms");
-    let world = cyclic_kernel(false, true, &claims);
-    let doc = proof(&world, "Upper", ratio(-1, 10), "upper");
-    assert_eq!(doc["objective"]["optimization"], "workload-maximum");
-    let witness = refutation(&world, "Equality", ratio(1, 2));
-    let doc = subsystem(&witness);
-    assert_eq!(doc["kind"], "exact");
-    assert_eq!(doc["objective"]["optimization"], "workload-maximum");
-    let changed = settle_witness_tampered(&world, "Equality", |witness| {
-        let mut doc = subsystem(witness);
-        let rows = doc["values"].as_array_mut().expect("values");
-        let index = rows
-            .iter()
-            .position(|row| row["value"] == json!({"numerator": "-1", "denominator": "2"}))
-            .expect("the weighted retry still has a negative terminal outcome");
-        rows.remove(index);
-        replace_subsystem(witness, &doc);
-    });
-    parity(&changed);
+    for (given, kind, optimization) in [
+        (false, "upper", "workload-maximum"),
+        (true, "exact", "workload"),
+    ] {
+        let world = cyclic_kernel(given, true, &claims);
+        // Free delays select one weighted identity at a time. Given delays
+        // instead resolve the entire weighted zero-delay tie. Both kernels
+        // eventually complete early/late with probability 1/2 each; the
+        // free per-attempt probabilities 1/16 do not describe the given race.
+        let doc = proof(&world, "Upper", ratio(-1, 10), kind);
+        assert_eq!(doc["objective"]["optimization"], optimization);
+        if given {
+            fixed_workload_objective(&world, "Upper", &doc);
+        }
+        let witness = refutation(&world, "Equality", ratio(1, 2));
+        let doc = subsystem(&witness);
+        assert_eq!(doc["kind"], "exact");
+        assert_eq!(
+            doc["objective"]["optimization"], optimization,
+            "counterexample metadata follows the full product, not only the selected chain"
+        );
+        let changed = settle_witness_tampered(&world, "Equality", |witness| {
+            let mut doc = subsystem(witness);
+            let rows = doc["values"].as_array_mut().expect("values");
+            let index = rows
+                .iter()
+                .position(|row| row["value"] == json!({"numerator": "-1", "denominator": "2"}))
+                .expect("the weighted retry still has a negative terminal outcome");
+            rows.remove(index);
+            replace_subsystem(witness, &doc);
+        });
+        parity(&changed);
+    }
 }
 
 #[trace("FR-877-AC-14", "FR-877-AC-15", "FR-877-AC-18")]
@@ -1234,25 +1282,54 @@ fn elapsed_region_given_delay_lock_uses_actual_support_instead_of_free_source_co
 }
 
 #[trace("FR-877-AC-5", "FR-877-AC-15")]
+#[trace("FR-877-AC-19")]
 #[test]
 fn elapsed_region_strict_retx_workload_keeps_cyclic_shifted_minimum() {
-    let claims =
-        super::quantile("Four", "0.5", "<= 4 ms").replace("under every scheduler", "under Weights");
-    let declarations = format!(
-        "{}workload Weights on M {{ weight Call::send = 1; weight Call::toggle = 3; }}\n",
-        super::TOGGLE
-    );
-    let world = super::retx_with(
-        &[("send", &["late", "x"]), ("toggle", &["retried"])],
-        super::STRICT,
-        true,
-        &declarations,
-        &claims,
-    );
-    // Even when send loses once at the latest permitted instant, a second
-    // send occurs by 4 ms. Zero-time toggles do not remove its 99/100 mass.
-    let doc = proof(&world, "Four", ratio(49, 100), "lower");
-    assert_eq!(doc["objective"]["optimization"], "workload-minimum");
+    for (guard, toggle, workload, route) in [
+        (super::GUARD, false, "One", "digital"),
+        (super::STRICT, true, "Weights", "region"),
+    ] {
+        let operations: Vec<(&str, &[&str])> = if toggle {
+            vec![("send", &["late", "x"]), ("toggle", &["retried"])]
+        } else {
+            vec![("send", &["late", "x"])]
+        };
+        let declarations = if toggle {
+            format!(
+                "{}workload Weights on M {{ weight Call::send = 1; weight Call::toggle = 3; }}\n",
+                super::TOGGLE
+            )
+        } else {
+            "workload One on M { weight Call::send = 1; }\n".to_owned()
+        };
+        let claims = super::quantile("Four", "0.5", "<= 4 ms")
+            .replace("under every scheduler", &format!("under {workload}"));
+        let world = super::retx_with(&operations, guard, true, &declarations, &claims);
+        // The original closed Retx and the strict toggle extension both have
+        // least P(M<=4)=99/100, so the shifted minimum is 49/100.
+        let record = settle(&world, "Four");
+        assert_eq!(
+            proved_value(&record),
+            ratio(49, 100),
+            "{route}: {record:#?}"
+        );
+        let doc = document(&record);
+        assert_eq!(doc["objective"]["timed"]["route"], route);
+        assert_eq!(doc["objective"]["timed"]["form"], "elapsed-quantile");
+        assert_eq!(doc["objective"]["optimization"], "workload-minimum");
+        if route == "digital" {
+            assert_eq!(
+                doc["kind"], "exact",
+                "the original closed AC5 subject retains its exact certificate"
+            );
+        } else {
+            assert!(doc["kind"] == "exact" || doc["kind"] == "lower");
+        }
+        assert!(
+            accepted(&world, "Four", &doc),
+            "{route}: the checker accepts the shifted workload value"
+        );
+    }
 }
 
 /// Pulse-first disables the other pending tie member by resetting x below its
@@ -1279,6 +1356,8 @@ fn given_pulses(claims: &str) -> World {
 }
 
 #[trace("FR-877-AC-16", "FR-877-AC-17")]
+#[trace("FR-920-AC-4")]
+#[trace("FR-877-AC-19")]
 #[test]
 fn elapsed_region_all_given_progress_distinguishes_divergent_stay_from_probability_zero_path() {
     let claims =
@@ -1288,10 +1367,13 @@ fn elapsed_region_all_given_progress_distinguishes_divergent_stay_from_probabili
     // Under the workload, eventual go has mass sum_n 2^(-n-1)=1.
     // The infinite pulse path exists but its probability is 0, so it does
     // not contribute an optional zero stay to this weighted kernel.
-    proof(&world, "Weighted", ratio(-1, 2), "upper");
+    let doc = proof(&world, "Weighted", ratio(-1, 2), "exact");
+    fixed_workload_objective(&world, "Weighted", &doc);
 }
 
 #[trace("FR-877-AC-10", "FR-877-AC-12")]
+#[trace("FR-920-AC-4")]
+#[trace("FR-877-AC-19")]
 #[test]
 fn elapsed_region_given_workload_freezes_first_complete_model_key_before_later_tied_reset() {
     let world = model(
@@ -1320,7 +1402,7 @@ fn elapsed_region_given_workload_freezes_first_complete_model_key_before_later_t
     );
     for (claim, value, route, kind) in [
         ("Frozen", ratio(1, 2), "digital", "exact"),
-        ("FrozenUpper", ratio(-1, 2), "region", "upper"),
+        ("FrozenUpper", ratio(-1, 2), "region", "exact"),
     ] {
         let record = settle(&world, claim);
         assert_eq!(proved_value(&record), value, "{claim}: {record:#?}");
@@ -1328,6 +1410,7 @@ fn elapsed_region_given_workload_freezes_first_complete_model_key_before_later_t
         assert_eq!(doc["objective"]["timed"]["route"], route);
         assert_eq!(doc["kind"], kind);
         assert!(accepted(&world, claim, &doc));
+        fixed_workload_objective(&world, claim, &doc);
         let mut completed_y = std::collections::BTreeSet::new();
         for row in doc["values"].as_array().expect("values") {
             let product = key(row);
@@ -1374,6 +1457,8 @@ fn elapsed_region_given_workload_freezes_first_complete_model_key_before_later_t
 }
 
 #[trace("FR-877-AC-10")]
+#[trace("FR-920-AC-4")]
+#[trace("FR-877-AC-19")]
 #[test]
 fn elapsed_region_given_workload_threads_zero_elapsed_activation_between_tied_operations() {
     let world = model(
@@ -1400,7 +1485,7 @@ fn elapsed_region_given_workload_threads_zero_elapsed_activation_between_tied_op
     // observation rule, also M=0. The earlier preparation is not activation.
     for (claim, value, route, kind) in [
         ("Zero", ratio(1, 2), "digital", "exact"),
-        ("ZeroUpper", ratio(-1, 2), "region", "upper"),
+        ("ZeroUpper", ratio(-1, 2), "region", "exact"),
     ] {
         let record = settle(&world, claim);
         assert_eq!(proved_value(&record), value, "{claim}: {record:#?}");
@@ -1408,6 +1493,7 @@ fn elapsed_region_given_workload_threads_zero_elapsed_activation_between_tied_op
         assert_eq!(doc["objective"]["timed"]["route"], route);
         assert_eq!(doc["kind"], kind);
         assert!(accepted(&world, claim, &doc));
+        fixed_workload_objective(&world, claim, &doc);
         let mut completed = 0;
         for row in doc["values"].as_array().expect("values") {
             let product = key(row);
@@ -1570,4 +1656,63 @@ fn elapsed_region_all_given_long_delay_freezes_at_first_censor_before_the_actual
     // The source takes the legal full 9 ms race and then idles forever.
     // It has no global lock before activation, so an inactive stop cannot
     // raise the strict-transform maximum from -1/2 to 0.
+}
+#[trace("FR-922-AC-3", "FR-922-AC-5")]
+#[test]
+fn elapsed_region_shared_successor_preserves_last_constant_mean_infimum() {
+    for invariant in ["self.y <= 2 ms", "self.y < 2 ms"] {
+        let body = format!(
+            "pre Done using v on M::Call::done {{ self.phase = 0 and self.x > 1 ms }}\n\
+             post Finished using v on M::Call::done {{ self.phase = 1 and self.late = true }}\n\
+             time invariant Before when {{ self.phase = 0 }} {{ {invariant} }}\n"
+        );
+        let world = model(
+            &timed_world::document(&["x", "y"], &[("done", &["phase", "late"])]),
+            &body,
+            "probabilistic MeanLow using inf on M over (c: M::Call) under every scheduler on origin \
+                 { expected elapsed until holds(c.late) >= 1 ms }\n\
+             probabilistic MeanHigh using inf on M over (c: M::Call) under every scheduler on origin \
+                 { expected elapsed until holds(c.late) <= 2 ms }\n\
+             probabilistic MeanCut using inf on M over (c: M::Call) under every scheduler on origin \
+                 { expected elapsed until holds(c.late) >= 1.5 ms }\n",
+        );
+        // No reset separates x and y. Completions occur in (1, 2] for
+        // the closed invariant and (1, 2) for the strict one. Both have
+        // infimum 1 and supremum 2; the strict upper limit is unattained.
+        // Bounding y keeps pre-target states nonquiescent without raising x's cap.
+        for (claim, value) in [("MeanLow", ratio(1, 1)), ("MeanHigh", ratio(2, 1))] {
+            let record = settle(&world, claim);
+            assert_eq!(
+                proved_value(&record),
+                value,
+                "{invariant}, {claim}: {record:#?}"
+            );
+            let doc = document(&record);
+            assert_eq!(doc["objective"]["timed"]["route"], "region");
+            assert_eq!(doc["objective"]["timed"]["form"], "expected-elapsed");
+            assert_eq!(doc["objective"]["timed"]["scale"], "1");
+            for row in doc["values"].as_array().expect("values") {
+                let product = key(row);
+                assert_eq!(product[4][1][0], "boundary-region");
+                let clocks = product[4][1][4].as_array().expect("model clocks");
+                assert_eq!(
+                    clocks.iter().find(|clock| clock[0][1] == "x").expect("x")[2],
+                    "2"
+                );
+                assert_eq!(
+                    clocks.iter().find(|clock| clock[0][1] == "y").expect("y")[2],
+                    "3"
+                );
+            }
+            assert!(
+                accepted(&world, claim, &doc),
+                "{invariant}, {claim}: independent mean-corner check"
+            );
+        }
+        let cut = settle(&world, "MeanCut");
+        assert!(
+            is_refuted(&cut),
+            "{invariant}: a legal completion at 1.25 ms refutes the 1.5 ms lower bound: {cut:#?}"
+        );
+    }
 }

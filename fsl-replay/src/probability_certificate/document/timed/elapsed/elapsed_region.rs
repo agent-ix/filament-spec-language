@@ -13,10 +13,19 @@ type Distribution = Vec<(usize, Rational)>;
 type Identity = fsl_eval::simulation::model::ScheduledIdentity;
 
 #[implements("FR-877-AC-5", "FR-877-AC-8", "FR-877-AC-16")]
-fn objective(claim: &CheckedProbabilisticClaim, maximum: bool) -> ProbabilityObjective {
+fn objective(
+    claim: &CheckedProbabilisticClaim,
+    maximum: bool,
+    graph: &Network,
+) -> ProbabilityObjective {
     match (&claim.scheduler, maximum) {
         (fsl_semantics::check::ProbScheduler::Every, false) => ProbabilityObjective::Minimum,
         (fsl_semantics::check::ProbScheduler::Every, true) => ProbabilityObjective::Maximum,
+        (fsl_semantics::check::ProbScheduler::Workload(_), _)
+            if graph.actions.iter().all(|actions| actions.len() <= 1) =>
+        {
+            ProbabilityObjective::Workload
+        }
         (fsl_semantics::check::ProbScheduler::Workload(_), false) => {
             ProbabilityObjective::WorkloadMinimum
         }
@@ -2015,16 +2024,22 @@ pub(super) fn check(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<ExactProbabilityCertificateCheck, Error> {
-    let maximum = matches!(
-        super::query(claim).ok_or(Error::Unsupported)?.bound,
-        Bound::AtLeast(_)
-    );
-    if document.optimization != objective(claim, maximum) {
-        return Err(Error::OptimizationMismatch);
-    }
     let (mut ctx, graph, q) = build(
         system, timed, claim, scale, route, limits, cancel, meter, storage,
     )?;
+    let maximum = matches!(ctx.query.bound, Bound::AtLeast(_));
+    if document.optimization != objective(claim, maximum, &graph) {
+        return Err(Error::OptimizationMismatch);
+    }
+    ctx.retain(bytes.len())?;
+    let upper_kind = {
+        // The typed value document omits its already admitted wire kind.
+        // Reuse the closed wire reader, as counterpart replay does, so an
+        // exact maximum is never treated as an upper-bound certificate.
+        let wire: super::super::super::WireDocument =
+            serde_json::from_slice(bytes).map_err(|_| Error::Malformed)?;
+        wire.kind == "upper"
+    };
     let activated = graph.positions.iter().any(|p| p.phase != Measure::Inactive);
     if !activated {
         if document.values.is_empty() && document.targets.is_empty() && document.ranking.is_empty()
@@ -2104,7 +2119,7 @@ pub(super) fn check(
                 .into_iter();
             if maximum { each.max() } else { each.min() }.ok_or(Error::Unsupported)?
         };
-        let sound = if maximum && node.reward.is_none() {
+        let sound = if maximum && upper_kind {
             reduced[at] >= expected
         } else {
             reduced[at] == expected
@@ -2245,7 +2260,6 @@ pub(in super::super) fn replay_subsystem(
         || document.identity != witness.item
         || !document.ranking.is_empty()
         || document.policy.is_some()
-        || document.optimization != self::objective(claim, maximum)
     {
         return Err(WitnessError::Refused);
     }
@@ -2260,6 +2274,9 @@ pub(in super::super) fn replay_subsystem(
         &mut meter,
         &mut storage,
     )?;
+    if document.optimization != self::objective(claim, maximum, &graph) {
+        return Err(WitnessError::Refused);
+    }
     if witness.binding != ctx.binding
         || witness.initial_key != graph.keys[0]
         || ctx.discrete(&witness.initial)? != ctx.discrete(&graph.positions[0].state)?

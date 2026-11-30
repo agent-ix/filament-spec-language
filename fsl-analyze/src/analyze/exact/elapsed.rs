@@ -27,6 +27,26 @@ struct Refutation<'a> {
     work: &'a filament_exact::WorkScope,
 }
 
+fn objective(
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
+    product: &ProbProduct,
+    at_least: bool,
+) -> ProbabilityObjective {
+    let residual = product.ids().any(|state| {
+        let edges = product.outgoing(state);
+        edges
+            .first()
+            .is_some_and(|first| edges.iter().any(|edge| edge.choice != first.choice))
+    });
+    match (&claim.scheduler, residual, at_least) {
+        (ProbScheduler::Workload(_), false, _) => ProbabilityObjective::Workload,
+        (ProbScheduler::Workload(_), true, true) => ProbabilityObjective::WorkloadMaximum,
+        (ProbScheduler::Workload(_), true, false) => ProbabilityObjective::WorkloadMinimum,
+        (_, _, true) => ProbabilityObjective::Maximum,
+        (_, _, false) => ProbabilityObjective::Minimum,
+    }
+}
+
 #[implements("FR-877-AC-9", "FR-877-AC-13", "FR-877-AC-14", "FR-877-AC-18")]
 fn refute_symbolic(
     request: Refutation<'_>,
@@ -116,12 +136,7 @@ fn refute_symbolic(
         event: None,
         failures: Vec::new(),
         reward: None,
-        optimization: match (&request.claim.scheduler, request.at_least) {
-            (ProbScheduler::Workload(_), true) => ProbabilityObjective::WorkloadMaximum,
-            (ProbScheduler::Workload(_), false) => ProbabilityObjective::WorkloadMinimum,
-            (_, true) => ProbabilityObjective::Maximum,
-            (_, false) => ProbabilityObjective::Minimum,
-        },
+        optimization: objective(request.claim, request.product, request.at_least),
         timed: Some(TimedProbabilityObjective {
             route: if region {
                 TimedProbabilityRoute::Region
@@ -243,16 +258,6 @@ pub(super) fn run(
     // `<= c` is decided by the transform's minimum over the digital product;
     // `>= c` by its maximum over the region product, whose `M < c` is strict.
     let at_least = matches!(threshold, Bound::AtLeast(_));
-    let workload = matches!(claim.scheduler, ProbScheduler::Workload(_));
-    let optimization = if workload && at_least {
-        ProbabilityObjective::WorkloadMaximum
-    } else if workload {
-        ProbabilityObjective::WorkloadMinimum
-    } else if at_least {
-        ProbabilityObjective::Maximum
-    } else {
-        ProbabilityObjective::Minimum
-    };
     if !claim.fairness.is_empty() {
         return not_yet();
     }
@@ -388,6 +393,7 @@ pub(super) fn run(
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();
     };
+    let optimization = objective(claim, &product, at_least);
     let activated = product.states.iter().any(|state| {
         matches!(
             state.monitor,
