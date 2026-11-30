@@ -580,7 +580,19 @@ pub(super) fn successor<T: Clone>(
 ) -> Option<(Vec<ClockPlace>, Residual<T>)> {
     let (region, clocks) = region_clocks(formula, model_caps, model, &residual)?;
     let after = region.successor().places();
-    let mut next_model = after[..model.len()].to_vec();
+    // A model clock past its largest constant `cap - 1` is saturated whatever
+    // its fraction (FR-920 "Keys"); the region's successor passes through the
+    // open interval below the cap first.
+    let mut next_model: Vec<ClockPlace> = after[..model.len()]
+        .iter()
+        .zip(model_caps)
+        .map(|(place, cap)| match place {
+            ClockPlace::Open { integer, .. } if integer.saturating_add(1) >= *cap => {
+                ClockPlace::Saturated
+            }
+            other => *other,
+        })
+        .collect();
     let moved: BTreeMap<(u64, u32, u64), Place> = clocks
         .iter()
         .zip(&after[model.len()..])
