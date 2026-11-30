@@ -11,8 +11,9 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
 use super::{
-    configured, fault, one, zero, Builder, DState, DelayMove, ExactProbLimits, Form, Halt,
-    MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction, ProductRefusal, Tail,
+    configured, fault, lattice_undefined, one, zero, Builder, DState, DelayMove, ExactProbLimits,
+    Form, Halt, MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction,
+    ProductRefusal, Tail,
 };
 
 type SourceKey = Vec<u8>;
@@ -53,7 +54,14 @@ pub(crate) fn build<'s, 'a>(
     cancel: &'s Cancel,
     region: bool,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-    configured(system, timed, claim, limits, cancel, Some(region))?.run_symbolic()
+    match configured(system, timed, claim, limits, cancel, Some(region))?.run_symbolic() {
+        Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
+            lattice_undefined(system, claim, limits, cancel, Some(region))
+                .map(|built| (built, None))
+                .ok_or(shape)
+        }
+        other => other,
+    }
 }
 
 #[implements("FR-877-AC-9", "FR-877-AC-12", "FR-877-AC-17")]

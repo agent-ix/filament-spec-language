@@ -87,7 +87,15 @@ pub(super) fn build<'s, 'a>(
 ) -> Result<ProbBuild, ProductRefusal> {
     let builder = configured(system, timed, claim, limits, cancel, decided)?;
     if builder.symbolic_elapsed {
-        return builder.run_symbolic().map(|(built, _)| built);
+        // The symbolic walk refuses a clock-carrying subject as a form shape,
+        // but an undefined read the lattice walk reaches settles first
+        // (FR-202-AC-24, FR-196-AC-13).
+        return match builder.run_symbolic().map(|(built, _)| built) {
+            Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
+                lattice_undefined(system, claim, limits, cancel, decided).ok_or(shape)
+            }
+            other => other,
+        };
     }
     let built = builder.run()?;
     // EN-5 does not yet decide a long-run fraction over a timed subject. Its
@@ -104,6 +112,24 @@ pub(super) fn build<'s, 'a>(
         });
     }
     Ok(built)
+}
+
+/// The undefined read the lattice walk of an elapsed claim reaches, if any.
+fn lattice_undefined(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    decided: Option<bool>,
+) -> Option<ProbBuild> {
+    let timed = TimedSystem::new(system, claim.subject.alias.as_str()).ok()?;
+    let mut builder = configured(system, timed, claim, limits, cancel, decided).ok()?;
+    builder.symbolic_elapsed = false;
+    builder.lattice_elapsed = false;
+    match builder.run() {
+        Ok(undefined @ ProbBuild::Undefined(_)) => Some(undefined),
+        _ => None,
+    }
 }
 
 #[implements(
@@ -1914,7 +1940,7 @@ impl<'c> Builder<'_, '_, 'c> {
         monitor: Option<MonitorState>,
         pending: Option<Pending>,
     ) -> Step<ProbKey> {
-        if symbolic_elapsed_claim(self.system, self.claim)
+        if self.symbolic_elapsed
             && (self.timed.live_clocks(&state.model)
                 != u64::try_from(self.caps.len()).unwrap_or(u64::MAX)
                 || self
