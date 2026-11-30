@@ -130,8 +130,14 @@ pub(super) fn hold(
             .map_err(HeldIdentityError::NotInGraph)?,
         Some(scope) => hold_composition(value, graph, scope)?,
     };
+    complete_identity_models(&mut held, model);
+    Ok(held)
+}
+
+/// Fill certificate owner names independently of document-held operand ids.
+pub(super) fn complete_identity_models(value: &mut Value, model: Option<&str>) {
     if let Some(model) = model {
-        let mut pending = vec![&mut held];
+        let mut pending = vec![value];
         while let Some(current) = pending.pop() {
             if is_certificate_identity(current) && current["model"].is_null() {
                 current["model"] = Value::String(model.to_owned());
@@ -143,7 +149,6 @@ pub(super) fn hold(
             }
         }
     }
-    Ok(held)
 }
 
 /// The RFC 6901 pointers, in `value`, of the ids a composition item writes

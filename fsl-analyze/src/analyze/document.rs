@@ -5522,7 +5522,12 @@ fn write_run(
             item = unavailable_graph_item(record, item["claim_name"].clone())?;
             unavailable.insert(index);
         }
-        if required && !matches!(record.value(), TerminalValue::Proved { .. } | TerminalValue::Measured(_)) {
+        if required
+            && !matches!(
+                record.value(),
+                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
+            )
+        {
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
         }
@@ -5534,10 +5539,16 @@ fn write_run(
         items.push(item);
     }
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
-    let counterexamples: Vec<_> = outcome.counterexamples.into_iter()
-        .filter(|found| !unavailable.contains(&found.request_index)).collect();
-    let routes = routes.iter().filter(|(index, _)| !unavailable.contains(index))
-        .map(|(index, route)| (*index, *route)).collect();
+    let counterexamples: Vec<_> = outcome
+        .counterexamples
+        .into_iter()
+        .filter(|found| !unavailable.contains(&found.request_index))
+        .collect();
+    let routes = routes
+        .iter()
+        .filter(|(index, _)| !unavailable.contains(index))
+        .map(|(index, route)| (*index, *route))
+        .collect();
     let base = super::analyze_document_routed(&records, &counterexamples, &routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
     let mut document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -5577,32 +5588,44 @@ fn write_run(
 }
 
 /// Keep the emitter's typed stop on the item whose ids need its graph.
-fn unavailable_graph_record(index: RequestIndex, cause: &super::GraphUnavailable) -> TerminalRecord {
+fn unavailable_graph_record(
+    index: RequestIndex,
+    cause: &super::GraphUnavailable,
+) -> TerminalRecord {
     TerminalRecord::disposition_unavailable_graph(
         index,
         cause.code(),
-        CatalogCode::new(cause.code().as_str(), cause.cause().unwrap_or("invalid-value")),
+        CatalogCode::new(
+            cause.code().as_str(),
+            cause.cause().unwrap_or("invalid-value"),
+        ),
         Map::from_iter([("reason".to_owned(), json!(format!("{cause:?}")))]),
     )
 }
 
 /// A graph stop carries no request locus or evidence requiring that graph.
-fn unavailable_graph_item(record: &TerminalRecord, claim_name: Value) -> Result<Value, AnalyzeDocumentError> {
+fn unavailable_graph_item(
+    record: &TerminalRecord,
+    claim_name: Value,
+) -> Result<Value, AnalyzeDocumentError> {
     let base = super::analyze_document_routed(std::slice::from_ref(record), &[], &BTreeMap::new())
         .map_err(|_| AnalyzeDocumentError::Fault)?;
     let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
-    Ok(item_document(document["items"][0].clone(), ItemMembers {
-        claim_name: claim_name.as_str().map(str::to_owned),
-        request: None,
-        identity: None,
-        target: None,
-        detail: None,
-        scoped: false,
-        axes: OutcomeAxes::of_record(record.value(), true),
-        producer: None,
-        disposed: true,
-        smt_cross_check_disagreement: None,
-    }))
+    Ok(item_document(
+        document["items"][0].clone(),
+        ItemMembers {
+            claim_name: claim_name.as_str().map(str::to_owned),
+            request: None,
+            identity: None,
+            target: None,
+            detail: None,
+            scoped: false,
+            axes: OutcomeAxes::of_record(record.value(), true),
+            producer: None,
+            disposed: true,
+            smt_cross_check_disagreement: None,
+        },
+    ))
 }
 
 /// Whether an item of `kind` has an activation scope, so it carries
@@ -5662,6 +5685,10 @@ fn hold_item(
     if let (Some(identity), Value::Object(members)) = (dependency, &mut *item) {
         members.insert("package".to_owned(), identity.into());
     }
+    let model = echo
+        .and_then(|echo| echo.identity.as_ref())
+        .and_then(|identity| identity["model"].as_str());
+    held_identity::complete_identity_models(item, model);
     if !held_identity::needs_hold(item) {
         return Ok(());
     }
@@ -5683,11 +5710,7 @@ fn hold_item(
             components: &echo.components,
             graphs: &graphs.dependencies,
         });
-    let model = echo
-        .and_then(|echo| echo.identity.as_ref())
-        .and_then(|identity| identity["model"].as_str())
-        .map(str::to_owned);
-    *item = held_identity::hold(item, graph, scope.as_ref(), model.as_deref())?;
+    *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())
 }
 
