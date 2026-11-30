@@ -2542,7 +2542,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The target reached from node `at` by `reached` after the letters of
     /// the discrete steps listed in `landed` (model states, in order).
-    #[implements("FR-204-AC-21")]
+    #[implements("FR-204-AC-21", "FR-204-AC-28")]
     fn arrive(
         &mut self,
         at: usize,
@@ -2556,6 +2556,10 @@ impl<'c> Builder<'_, '_, 'c> {
         if let Some(taken) = taken.filter(|taken| !taken.chain.is_empty()) {
             let mut taken = taken.clone();
             let mut source = self.nodes[at].key.monitor;
+            // A window measure's control lives in the state, and each step of
+            // the chain is weighed by its own reward (FR-204).
+            let weights = self.step_weights.take();
+            let mut previous = self.nodes[at].state.clone();
             let mut letters = Vec::with_capacity(taken.chain.len());
             for hop_index in 0..taken.chain.len() {
                 let truths = match self.truths(&taken.chain[hop_index].reached.model, binding)? {
@@ -2581,7 +2585,23 @@ impl<'c> Builder<'_, '_, 'c> {
                     }
                 };
                 let mut state = taken.chain[hop_index].reached.clone();
-                source = self.control_after(source, &mut state, std::slice::from_ref(&truths))?;
+                let letter = std::slice::from_ref(&truths);
+                source = if matches!(self.form, Form::Window(_)) {
+                    let weight = weights
+                        .as_deref()
+                        .and_then(|weights| weights.get(hop_index))
+                        .ok_or_else(|| fault("each-window-step-has-its-reward"))?;
+                    let monitor = self.window_after(
+                        &previous,
+                        &mut state,
+                        letter,
+                        Some(std::slice::from_ref(weight)),
+                    )?;
+                    previous = state.clone();
+                    monitor
+                } else {
+                    self.control_after(source, &mut state, letter)?
+                };
                 taken.chain[hop_index].target = Some(self.key_of(&state, binding, source, None)?);
                 taken.chain[hop_index].reached = state;
                 letters.push(truths);
