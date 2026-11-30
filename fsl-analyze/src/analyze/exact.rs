@@ -1610,7 +1610,7 @@ fn run_timed_mean(
                 return build_refusal(refusal, subject);
             }
         };
-    let built = match build_retaining_monitor_routed(
+    let (built, monitor) = match build_retaining_monitor_routed(
         ProductRequest {
             subject: request.subject,
             claim,
@@ -1620,12 +1620,11 @@ fn run_timed_mean(
         region,
         cancel,
     ) {
-        Ok((built, _)) => built,
+        Ok(built) => built,
         Err(refusal) => {
             return build_refusal(refusal, subject);
         }
     };
-    let (built, monitor) = built;
     let product = match built {
         ProbBuild::Built(product) => product,
         ProbBuild::Partial { .. } => return not_yet(),

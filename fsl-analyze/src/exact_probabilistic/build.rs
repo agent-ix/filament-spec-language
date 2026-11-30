@@ -1486,6 +1486,7 @@ impl Builder<'_, '_, '_, '_> {
                 action: taken.action,
                 draw: taken.draw,
                 probability: taken.probability,
+                elapsed: Rational::from_integer(Integer::zero()),
                 target: Box::new(target),
                 resolved: None,
             });

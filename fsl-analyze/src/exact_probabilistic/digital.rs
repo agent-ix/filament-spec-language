@@ -3040,6 +3040,8 @@ impl<'c> Builder<'_, '_, 'c> {
             action: None,
             draw: None,
             probability: one(),
+            elapsed_ticks: 0,
+            chain: Vec::new(),
         };
         let target = self.arrive(at, reached, &[], Some(&taken), planned, |_| false)?;
         super::observe_edge_construction();
