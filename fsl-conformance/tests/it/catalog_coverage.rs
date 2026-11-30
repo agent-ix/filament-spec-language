@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use filament_contract_model::{ClockConfiguration, ClockExactNumber};
+use filament_contract_model::{CheckedPackageV2, ClockConfiguration, ClockExactNumber};
 use filament_exact::Cancel;
 use filament_verification_contracts::operation_catalog::CHECKED_OPERATION_CATALOG_V1;
 use fsl_foundation::SourceIdentity;
@@ -598,6 +598,20 @@ fn try_compile_supplied(
     inputs: &PackageInput,
     supplies: Supplies,
 ) -> Result<Value, Refusal> {
+    try_compile_supplied_inspecting(name, source, inputs, supplies, |_, bytes| {
+        serde_json::from_slice(bytes).map_err(|error| Refusal::new("admit", error))
+    })
+}
+
+/// Inspect the owner-admitted graph and its exact wire bytes after the same
+/// source compilation and strict read used by catalog cases.
+fn try_compile_supplied_inspecting(
+    name: &str,
+    source: &str,
+    inputs: &PackageInput,
+    supplies: Supplies,
+    inspect: impl FnOnce(&CheckedPackageV2, &[u8]) -> Result<Value, Refusal>,
+) -> Result<Value, Refusal> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("catalog-source", name);
@@ -671,8 +685,7 @@ fn try_compile_supplied(
     if !read.emission().omitted().is_empty() {
         return Err(Refusal::new("admit", "omitted source rows"));
     }
-    serde_json::from_slice(read.emission().package().bytes())
-        .map_err(|error| Refusal::new("admit", error))
+    inspect(read.admitted(), read.canonical_bytes())
 }
 
 /// Compiles and reads a case's source over the domain packages it selects,
@@ -693,7 +706,21 @@ fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_re
         .iter()
         .find(|case| case.name == "reference-upcast")
         .unwrap();
-    let package = compile_and_read(case);
+    let inputs = pool_with(case.documents);
+    // Operand slots belong to each wire node; the reader resolves them before
+    // identities from different nodes can be compared.
+    let package = try_compile_supplied_inspecting(
+        case.name,
+        case.source,
+        &inputs,
+        case.supplies,
+        |admitted, _| {
+            serde_json::to_value(admitted.resolved_graph())
+                .map(|graph| serde_json::json!({"semantic_graph": graph}))
+                .map_err(|error| Refusal::new("admit", error))
+        },
+    )
+    .expect("the source is admitted and its operand slots are resolved by the reader");
     let upcasts: Vec<_> = graph_nodes(&package)
         .iter()
         .filter(|node| node["body"]["operation"]["identity"] == "filament.op.reference.upcast")
@@ -728,19 +755,7 @@ fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_re
     let argument = parameter("a");
     let receiver = parameter("self");
     assert_eq!(body["arguments"][0]["target"], argument["node_id"]);
-    assert_ne!(
-        argument["semantic_type"],
-        body["result_type"],
-        "reference graph: {:#?}",
-        graph_nodes(&package)
-            .iter()
-            .filter(|node| {
-                node["node_tag"] == "model"
-                    || node["semantic_form"] == "reference"
-                    || node["semantic_form"] == "parameter"
-            })
-            .collect::<Vec<_>>()
-    );
+    assert_ne!(argument["semantic_type"], body["result_type"]);
     assert_eq!(body["result_type"], receiver["semantic_type"]);
     let dispatch = graph_nodes(&package)
         .iter()
@@ -756,7 +771,6 @@ fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_re
     );
 
     let identity_source = case.source.replace("self.child", "self.same");
-    let inputs = pool_with(case.documents);
     let identity = try_compile_and_read("identity-upcast", &identity_source, &inputs).unwrap();
     assert!(!emitted_operations(&identity).contains("filament.op.reference.upcast"));
 

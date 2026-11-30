@@ -91,7 +91,8 @@ payload independently of its normalized terms. In particular, lowering
 with no terms; the corresponding base `L` payload remains `base=true`.
 
 `check` SHALL lower each checked node to one FR-322 node, except a read of a
-local slot (`NodeKind::Local`) at its binder's declared type. An argument of an application is a
+local slot (`NodeKind::Local`) at its binder's declared type. An argument of
+an application is a
 `reference` to its operand's node, or a `binding` where the operation's
 operand is a binder. A `Local` read is a `reference` to the parameter node of
 the binder that bound the slot (FR-092), and has no node of its own unless
