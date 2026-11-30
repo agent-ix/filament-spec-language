@@ -483,7 +483,14 @@ mod tests {
                 hash: Some(|_| 0),
                 ..SeenSetProbe::default()
             },
-            || search(initial(), successors, workers(4), STATES as usize),
+            || {
+                search(
+                    initial(),
+                    |state: &u64| successors(*state),
+                    workers(4),
+                    STATES as usize,
+                )
+            },
         )
         .expect("all protocol states fit under the collision probe");
         assert_eq!(nodes.len(), STATES as usize);
