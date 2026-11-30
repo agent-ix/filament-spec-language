@@ -4696,7 +4696,7 @@ pub(crate) fn not_emitted(name: String, span: Span) -> SemanticCheckRefusal {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{
         CollectionKind, CollectionType, Identifier, NodeKey, OriginalDeclarationKey, PathSegment,

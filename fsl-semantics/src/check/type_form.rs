@@ -982,7 +982,7 @@ pub(crate) fn resolve_type_form(
     resolve_form(names, form).map_err(|error| error.into_refusal(location))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use crate::check::check::Scope;

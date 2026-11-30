@@ -16,6 +16,7 @@ use fsl_forms::{
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
+use super::test_support::{fixture_key, view};
 use super::*;
 use crate::check::depth_forms::{binary, boolean, function, int_form, integer_expr, name_expr};
 use crate::check::family::fixtures::{admitted_source, empty_scope, fixture_source, scope_with};
@@ -38,21 +39,9 @@ mod leaves;
 mod member_operands;
 mod node_keys;
 mod rows;
-pub(crate) mod view;
 mod wide_integers;
 
 use view::preimage;
-
-/// A structural fixture key for a declaration handle: package `fixture`, one
-/// text segment, ordinal 0.
-pub(crate) fn fixture_key(label: &str) -> NodeKey {
-    NodeKey::new(
-        "fixture".to_owned(),
-        vec![filament_exact::PathSegment::Text(label.to_owned())],
-        0,
-    )
-    .expect("a fixture key is a valid structural identity")
-}
 
 const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 

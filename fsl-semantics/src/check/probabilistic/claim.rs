@@ -3406,7 +3406,7 @@ fn conversion_limit(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod conversion_budget_tests {
     use super::*;
     use filament_exact::{Cancel, CancelCause, ScalarLimits};

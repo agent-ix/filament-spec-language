@@ -1664,7 +1664,7 @@ pub(crate) fn clause_records(
     Ok(keyed)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::Role;
     use ix_trace_rs::trace;

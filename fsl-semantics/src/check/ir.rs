@@ -1456,7 +1456,7 @@ fn try_for_each_node_child<E>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
     use filament_checked::node::NodeKind as EvaluatorNodeKind;

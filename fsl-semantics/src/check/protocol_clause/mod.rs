@@ -35,7 +35,7 @@ mod coverage;
 mod graph;
 mod types;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests;
 
 pub use awaits::Selections;

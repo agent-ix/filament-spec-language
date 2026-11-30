@@ -1443,7 +1443,7 @@ fn composition_components_core(
     Ok(components)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod bounded_components_tests {
     use super::*;
 

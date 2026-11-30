@@ -830,7 +830,7 @@ impl SemanticGraph {
     /// checked narrow is changed to reference `operand`, so the fixture can
     /// distinguish it from the direct conversion without supplying a
     /// test-authored operation predicate.
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "test-heavy")))]
     pub(crate) fn with_test_narrow_over(&self, key: NodeKey, operand: NodeKey) -> Self {
         let mut graph = self.clone();
         let mut enclosing = self
@@ -9014,4 +9014,7 @@ fn takes_inline_integer_literals(identity: &str) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support;
+
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests;

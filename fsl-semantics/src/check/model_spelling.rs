@@ -393,7 +393,7 @@ impl ModelSpellings {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;

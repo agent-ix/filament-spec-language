@@ -2105,5 +2105,5 @@ pub use guarantee::{
     EnvironmentEntry, ImplementationGuaranteeTerm, MeasureEntry, ProgressEntry, SuppliesEntry,
 };
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod ref_tests;

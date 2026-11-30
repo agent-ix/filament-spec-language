@@ -15,7 +15,7 @@ use fsl_forms::{
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
-use super::super::tests::view::{node_ref, preimage};
+use super::super::test_support::view::{node_ref, preimage};
 use super::super::{generated_location, type_declaration, Lowering, SemanticGraph, SemanticNode};
 use super::*;
 use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
@@ -2100,7 +2100,7 @@ mod quantities {
     #[test]
     fn an_unheld_compound_unit_is_an_internal_fault() {
         let unheld = UnitId::compound(vec![(
-            super::super::super::tests::fixture_key("unheld"),
+            super::super::super::test_support::fixture_key("unheld"),
             Integer::from(2_i64),
         )]);
         let (result, graph) = lower(&[], units(), |lowering| {
