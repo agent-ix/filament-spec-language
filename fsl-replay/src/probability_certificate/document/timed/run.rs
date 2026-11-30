@@ -60,6 +60,34 @@ impl StepsWatch<'_> {
             _ => None,
         }
     }
+
+    fn outcome_key(&self, key: &Keyed) -> Option<bool> {
+        let monitor = key.monitor.as_ref()?.as_array()?;
+        if monitor.first()?.as_str()? != "measure" {
+            return None;
+        }
+        match monitor.get(2)?.as_str()? {
+            "censored" | "unactivated" => Some(false),
+            "complete" => {
+                let [kind, _, amount] = key.accumulator.as_ref()?.as_array()?.as_slice() else {
+                    return None;
+                };
+                if kind.as_str()? != "steps" {
+                    return None;
+                }
+                if amount == &json!(["above-bound"]) {
+                    return Some(self.at_least);
+                }
+                let value = Rational::from_integer(Integer::from(amount.as_str()?.parse::<u64>().ok()?));
+                Some(if self.at_least {
+                    value >= self.threshold
+                } else {
+                    value <= self.threshold
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
@@ -126,6 +154,7 @@ struct Keyed {
     /// obligation clocks rank their fractions together with the model clocks.
     window: bool,
     monitor: Option<JsonValue>,
+    accumulator: Option<JsonValue>,
 }
 
 impl Keyed {
@@ -144,6 +173,7 @@ impl Keyed {
             members,
             window,
             monitor: root.get(5).cloned(),
+            accumulator: root.get(6).cloned(),
         })
     }
 
@@ -581,7 +611,7 @@ fn holds(
     let Some(reached_key) = key.as_ref().and_then(Keyed::read) else {
         return Ok(false);
     };
-    if let Some(horizon) = subject.window_horizon {
+    if let (Some(horizon), true) = (subject.window_horizon, post.window) {
         let Some(elapsed) = reached
             .claim
             .as_ref()
@@ -595,7 +625,10 @@ fn holds(
         let window = json!(["window", horizon.to_string(), elapsed.min(cap).to_string()]);
         return Ok(reached_key.members[..5] == post.members[..5]
             && post.members.get(5) == Some(&window)
-            && reached_key.members[6] == post.members[6]);
+            && reached_key.members[6] == post.members[6]
+            && (subject.steps.is_none()
+                || (reached_key.monitor == post.monitor
+                    && reached_key.accumulator == post.accumulator)));
     }
     // A window key's model clocks are compared on their own ranks: the
     // obligation clocks are the checker graph's, whose key the step reaches.
@@ -604,7 +637,10 @@ fn holds(
     } else {
         reached_key.members[..STATE_MEMBERS] == post.members[..STATE_MEMBERS]
     };
-    Ok(members_match && (subject.steps.is_none() || reached_key.monitor == post.monitor))
+    Ok(members_match
+        && (subject.steps.is_none()
+            || (reached_key.monitor == post.monitor
+                && reached_key.accumulator == post.accumulator)))
 }
 
 /// One state part way through a step's instant.
@@ -943,10 +979,7 @@ pub(super) fn paths_run(
                 Some(step) => Keyed::read(&step.post_key),
                 None => Keyed::read(&witness.initial_key),
             };
-            let Some(expected) = terminal
-                .as_ref()
-                .and_then(Keyed::steps_phase)
-                .and_then(|phase| watch.outcome(&phase))
+            let Some(expected) = terminal.as_ref().and_then(|key| watch.outcome_key(key))
             else {
                 return Ok(false);
             };

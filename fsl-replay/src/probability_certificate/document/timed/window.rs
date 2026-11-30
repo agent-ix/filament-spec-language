@@ -1429,12 +1429,12 @@ pub(in crate::probability_certificate) fn replay(
         timed: &timed,
         claim,
         binding: binding.as_ref(),
+        activation_binding: activation.as_ref(),
         route,
         grid: scale,
         bound: measure.watch.query.horizon,
         window_horizon: Some(measure.watch.query.horizon),
-        // The window monitor is already checked as part of each priced key.
-        steps: None,
+        steps: super::run::steps_watch(claim),
     };
     if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
         .map_err(from_document)?
