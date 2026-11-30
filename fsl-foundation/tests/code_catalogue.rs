@@ -41,6 +41,7 @@ fn every_code_round_trips_through_the_catalogue() {
 /// FR-301/FR-285: exit class is a function of the stable code. This table
 /// covers the complete diagnostic refusal corpus, including unsupported,
 /// incomplete and internal-failure codes.
+#[ix_trace_rs::trace("TC-769", "FR-285-AC-1")]
 #[test]
 fn every_code_maps_to_its_exit_class() {
     let cases = [
@@ -93,6 +94,7 @@ fn every_code_maps_to_its_exit_class() {
         (Code::UnimplementedCapability, 21),
         (Code::InvalidProbabilisticModel, 20),
         (Code::InvalidTimedModel, 20),
+        (Code::RunTokenExhausted, 20),
     ];
 
     assert_eq!(cases.len(), Code::all().len(), "table covers every code");

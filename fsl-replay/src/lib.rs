@@ -156,7 +156,7 @@ pub use build_inventory::{
     build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
 };
 pub use call_replay_context::{
-    run_with_replay_context, CallReplayContext, PackageId, RunWithReplayContext,
+    run_with_replay_context, CallReplayContext, PackageId, ReplayRunToken, RunWithReplayContext,
 };
 pub use call_requirements::{
     call_requirements_for, run_with_requirements, run_with_requirements_reading,

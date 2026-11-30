@@ -377,13 +377,13 @@ pub enum PluginReplayRefusal {
         /// The request index.
         request_index: RequestIndex,
     },
-    /// The pairing key belongs to a different compiled package.
-    #[error("invalid-request: package id {received} does not match run package id {run}")]
+    /// The replay pairing key belongs to a different run.
+    #[error("invalid-request: run token {received:?} does not match run token {run:?}")]
     ForeignRun {
-        /// The package id received with the item.
-        received: crate::call_replay_context::PackageId,
-        /// The package id that produced this context.
-        run: crate::call_replay_context::PackageId,
+        /// The run token received with the item.
+        received: crate::call_replay_context::ReplayRunToken,
+        /// The run token that produced this context.
+        run: crate::call_replay_context::ReplayRunToken,
     },
     /// An invariant of the checked package failed: consistent inputs never
     /// reach it. The item settles `failed`.

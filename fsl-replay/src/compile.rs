@@ -46,9 +46,10 @@ impl CompiledPackage {
         self.emitted.package().bytes()
     }
 
-    /// The content identity of the emitted checked-package bytes.
+    /// The checked package's identity and document-type contract version.
+    #[ix_trace_rs::implements("FR-404-AC-1")]
     pub fn package_id(&self) -> crate::PackageId {
-        crate::PackageId::of(self.bytes())
+        crate::PackageId::from_identity(self.emitted.package().name())
     }
 }
 
