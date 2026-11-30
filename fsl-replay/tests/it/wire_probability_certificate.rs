@@ -2,15 +2,16 @@
 //! FR-201's public replay-wire certificate facade.
 
 use filament_exact::{Cancel, ScalarLimits};
-use fsl_eval::simulation::model::ExpansionLimits;
+use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::SourceIdentity;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::{
-    check_probability_certificate, CertificateCheck, Identifier, ModelTraceSubject,
-    ProbabilityCertificateDocument, ProbabilityDocumentLimits, ProbabilityObjective, QualifiedName,
-    ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire,
-    StateEnvironment,
+    check_probability_certificate, CertificateCheck, ExactProbabilityGraphError, Identifier,
+    ModelTraceSubject, ProbabilityCertificateDocument, ProbabilityCertificateWireError,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityObjective,
+    ProbabilitySourceError, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequestWire,
+    ReplaySource, RequestTargetWire, StateEnvironment,
 };
 use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -18,10 +19,12 @@ use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 
 const CLAIM: &str = "probabilistic EmptyInitial using inf on M under every scheduler on origin { probability >= 0.5 [ eventually holds(true) ] }\n";
+const BOUND_CLAIM: &str = "probabilistic BoundFirst using inf on M over (c: M::Coin) under every scheduler on origin { probability >= 0.5 [ eventually holds(c.heads) ] }\n";
 const SOURCE: &str =
     include_str!("../../../tools/fsl-probability-check/tests/fixtures/coin.native");
 const MODEL: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/coin.semantic-ir.json");
+const EMPTY_COIN_SNAPSHOT: &[u8] = br#"{"anchor":{"kind":"initialization","name":"start"},"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"empty"},"model":{"identity":"test/coin-atom"},"observation":"current","populations":[{"complete":true,"objects":[],"population":"ix://test/coin-atom/coins"}]}"#;
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,
@@ -36,10 +39,13 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     result_units: u64::MAX,
 };
 
-fn subject() -> ModelTraceSubject {
+fn subject(
+    initial: Vec<fsl_semantics::model::observation::DocumentRef>,
+    universes: Vec<PopulationUniverse>,
+) -> ModelTraceSubject {
     ModelTraceSubject {
-        initial: Vec::new(),
-        universes: Vec::new(),
+        initial,
+        universes,
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
@@ -48,9 +54,14 @@ fn subject() -> ModelTraceSubject {
     }
 }
 
-fn wire_and_item(cancel: &Cancel) -> (ReplayRequestWire, ObligationIdentity) {
-    let source =
-        format!("{SOURCE}\nfunction probeFunction using v(): Boolean pure {{ true }}\n{CLAIM}");
+fn wire_and_item(
+    cancel: &Cancel,
+    claim_index: usize,
+    extra_document: Option<&[u8]>,
+) -> (ReplayRequestWire, ObligationIdentity) {
+    let source = format!(
+        "{SOURCE}\nfunction probeFunction using v(): Boolean pure {{ true }}\n{CLAIM}{BOUND_CLAIM}"
+    );
     let identity = SourceIdentity::new("test", "coin.native");
     let limits = SpineLimits::default();
     let parsed = spine::parse(
@@ -84,7 +95,7 @@ fn wire_and_item(cancel: &Cancel) -> (ReplayRequestWire, ObligationIdentity) {
         .graph()
         .probabilistic_model()
         .claims()
-        .first()
+        .get(claim_index)
         .and_then(|claim| claim.occurrence())
         .expect("the fixture has a checked probabilistic claim")
         .node()
@@ -127,7 +138,9 @@ fn wire_and_item(cancel: &Cancel) -> (ReplayRequestWire, ObligationIdentity) {
             "coin.native".to_owned(),
             source.into_bytes(),
         )],
-        documents: vec![MODEL.to_vec()],
+        documents: std::iter::once(MODEL.to_vec())
+            .chain(extra_document.map(<[u8]>::to_vec))
+            .collect(),
     };
     (request, item)
 }
@@ -155,7 +168,7 @@ fn limits() -> fsl_replay::ProbabilitySourceLimits {
 #[test]
 fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
     let cancel = Cancel::new();
-    let (wire, item) = wire_and_item(&cancel);
+    let (wire, item) = wire_and_item(&cancel, 0, None);
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: item,
@@ -175,7 +188,7 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
 
     let result = check_probability_certificate(
         wire,
-        &subject(),
+        &subject(Vec::new(), Vec::new()),
         &certificate,
         ReplayLimits::default(),
         limits(),
@@ -185,4 +198,90 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
         result.expect("the wire request checks"),
         CertificateCheck::NoInitialState
     );
+}
+
+#[trace("TC-3241", "FR-201-AC-85")]
+#[test]
+fn wire_facade_returns_no_instance_for_an_empty_bounded_population() {
+    let cancel = Cancel::new();
+    let (wire, item) = wire_and_item(&cancel, 1, Some(EMPTY_COIN_SNAPSHOT));
+    let document = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: item,
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: ProbabilityObjective::Minimum,
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    let certificate =
+        fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
+            .expect("the certificate document is well formed");
+    let result = check_probability_certificate(
+        wire,
+        &subject(
+            vec![fsl_semantics::model::observation::DocumentRef {
+                authority: "test".to_owned(),
+                identity: "empty".to_owned(),
+            }],
+            vec![PopulationUniverse {
+                population: filament_checked::key::DeclarationKey {
+                    package: "test/coin-atom".to_owned(),
+                    node: "ix://test/coin-atom/coins".to_owned(),
+                },
+                keys: Vec::new(),
+            }],
+        ),
+        &certificate,
+        ReplayLimits::default(),
+        limits(),
+        &cancel,
+    );
+    assert_eq!(
+        result.expect("the wire request checks"),
+        CertificateCheck::NoInstance
+    );
+}
+
+#[trace("TC-3241", "FR-201-AC-86")]
+#[test]
+fn wire_facade_preserves_requires_bound_before_no_initial_state() {
+    let cancel = Cancel::new();
+    let (wire, item) = wire_and_item(&cancel, 1, None);
+    let document = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: item,
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: ProbabilityObjective::Minimum,
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    let certificate =
+        fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
+            .expect("the certificate document is well formed");
+    let result = check_probability_certificate(
+        wire,
+        &subject(Vec::new(), Vec::new()),
+        &certificate,
+        ReplayLimits::default(),
+        limits(),
+        &cancel,
+    );
+    assert!(matches!(
+        result,
+        Err(ProbabilityCertificateWireError::Check(
+            ProbabilitySourceError::Document(ProbabilityDocumentError::Graph(
+                ExactProbabilityGraphError::RequiresBound
+            ))
+        ))
+    ));
 }
