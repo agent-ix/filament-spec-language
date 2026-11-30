@@ -270,6 +270,7 @@ struct Run<'r, 'a> {
 }
 
 impl<'a> Run<'_, 'a> {
+    #[implements("FR-181-AC-1")]
     fn decide(
         &self,
         bindings: &[Vec<ParameterBinding>],

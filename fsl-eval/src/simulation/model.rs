@@ -4542,6 +4542,7 @@ impl WalkMemo {
         self.cached_ordered_expansion(system, state, key, cancel)
     }
 
+    #[implements("FR-166-AC-1")]
     fn cached_ordered_expansion(
         &self,
         system: &ModelSystem<'_>,

@@ -1517,7 +1517,7 @@ fn a_full_transition_memo_recomputes_the_same_identity_without_refusing() {
 }
 
 #[cfg(feature = "test-support")]
-#[trace("FR-101-AC-2", "FR-259-AC-3")]
+#[trace("FR-101-AC-2")]
 #[test]
 fn each_generated_successor_is_encoded_once_across_key_consumers() {
     let world = World::new(&world::link());
