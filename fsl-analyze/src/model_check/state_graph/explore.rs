@@ -471,14 +471,14 @@ impl Exploration<'_, '_, '_> {
             self.workers,
             |(transition, state)| {
                 let result = (|| {
-                    let order = self.system.transition_key(&transition)?;
-                    let (state, permutation) = match self.system.canonicalise(&state, self.symmetry)
+                    let order = self.system.transition_key(transition)?;
+                    let (state, permutation) = match self.system.canonicalise(state, self.symmetry)
                     {
                         Ok(canonical) => canonical,
                         Err(stop) => return Ok(Err(stop)),
                     };
                     let key = self.system.canonical_state_key(&state)?;
-                    Ok(Ok((order, key, transition, state, permutation)))
+                    Ok(Ok((order, key, (*transition).clone(), state, permutation)))
                 })();
                 result
             },
@@ -495,13 +495,13 @@ impl Exploration<'_, '_, '_> {
         let selected = if let Some(por) = self.por {
             let mut enabled: Vec<_> = successors
                 .iter()
-                .map(|(_, _, transition, _, _)| transition.clone())
+                .map(|(_, _, transition, _, _)| (*transition).clone())
                 .collect();
             enabled.sort();
             let fresh = |transition: &ModelTransition| {
                 successors
                     .iter()
-                    .find(|(_, _, candidate, _, _)| candidate == transition)
+                    .find(|(_, _, candidate, _, _)| *candidate == transition)
                     .is_some_and(|(_, key, _, _, _)| !known.contains_key(key))
             };
             match por.ample(&state, &enabled, &fresh) {
