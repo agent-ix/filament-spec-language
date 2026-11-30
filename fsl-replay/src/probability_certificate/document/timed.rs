@@ -46,7 +46,7 @@ pub(super) fn check(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
@@ -330,7 +330,7 @@ pub(super) fn check_chain_refutation(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
@@ -4888,7 +4888,7 @@ fn admit_workload(
     for action in actions {
         let weighted = workload.weights().iter().any(|(weighted, weight)| {
             !weight.is_zero()
-                && system.operation_text(weighted.declaring(), weighted.name())
+                && system.operation_text(weighted.declaring().clone(), weighted.name())
                     == Some(action.identity.operation.as_str())
         });
         if !weighted {
@@ -4906,10 +4906,12 @@ fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rati
         .iter()
         .find(|delay| {
             let named = delay.operation();
-            system.operation_text(named.declaring(), named.name()) == Some(operation)
+            system.operation_text(named.declaring().clone(), named.name()) == Some(operation)
         })
         .and_then(|delay| match delay.distribution() {
-            fsl_semantics::check::DelayDistribution::Discrete(values) => Some(values.clone()),
+            filament_checked::model::probabilistic::DelayDistribution::Discrete(values) => {
+                Some(values.clone())
+            }
             _ => None,
         })
 }
@@ -6777,7 +6779,9 @@ fn certificate_scale(
         denominators.push(value.denominator().as_big().clone());
     }
     for delay in system.input().probabilistic.delays() {
-        if let fsl_semantics::check::DelayDistribution::Discrete(values) = delay.distribution() {
+        if let filament_checked::model::probabilistic::DelayDistribution::Discrete(values) =
+            delay.distribution()
+        {
             denominators.extend(
                 values
                     .iter()
@@ -6853,7 +6857,14 @@ pub(in crate::probability_certificate) fn replay_window_subsystem(
 /// [`ProbabilityWitnessError`] when the claim is not a timed deadline claim,
 /// the product cannot be enumerated within the limits, or the witness names a
 /// state, step or choice the checker's product does not have.
-#[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
+#[implements(
+    "FR-202-AC-47",
+    "FR-203-AC-32",
+    "FR-204-AC-1",
+    "FR-204-AC-5",
+    "FR-204-AC-30",
+    "FR-204-AC-38"
+)]
 pub(in crate::probability_certificate) fn replay_timed_witness(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -7011,6 +7022,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
         route,
         grid,
         bound: clock_bound,
+        steps: run::steps_watch(claim),
     };
     if !run::paths_run(&subject, witness, &kept, cancel, &mut meter).map_err(from_document)? {
         return Ok(Replay::Parity);

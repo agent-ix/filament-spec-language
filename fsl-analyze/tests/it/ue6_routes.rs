@@ -404,10 +404,9 @@ fn undecided_at_two(contract: &str) -> fsl_eval::simulation::model::UndecidedSuc
         .actions(state)
         .expect("expands")
         .expect_err("a stopped state");
-    let workload = world
-        .package
-        .graph()
-        .probabilistic_model()
+    let workload = system
+        .input()
+        .probabilistic
         .workload("Steady")
         .expect("declared");
     let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) = system.weighted_steps(state, workload)

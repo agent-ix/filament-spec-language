@@ -12,6 +12,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
@@ -38,7 +39,6 @@ use fsl_replay::{
     ProofCertificate, ProtocolCertificateRequest, ProtocolTraceSubject, ReductionCause,
     ReplayLimits, ReplayRefusal, TemporalCertificateCheck, TemporalCounterexample,
 };
-use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::litmus::{

@@ -1013,19 +1013,19 @@ fn view_of(document: &Value) -> EffectiveView {
 }
 
 /// The effective declaration whose original is `original`.
-fn entry_of<'a>(
-    view: &'a EffectiveView,
+fn entry_of(
+    view: &EffectiveView,
     original: &DeclarationKey,
-) -> &'a fsl_semantics::model::normalize::ViewEntry {
+) -> fsl_semantics::model::normalize::ViewEntry {
     let mut found = view
         .declarations()
         .iter()
-        .filter(|entry| &entry.preimage.original == original);
+        .filter(|entry| entry.original() == original);
     let entry = found
         .next()
         .unwrap_or_else(|| panic!("no effective declaration for {original:?}"));
     assert!(found.next().is_none(), "one effective entry per original");
-    entry
+    entry.to_entry()
 }
 
 /// The single phase-2 qualify fact `[original]` and nothing else.
@@ -1110,7 +1110,7 @@ fn cases_differing_in_letter_case_have_distinct_effective_identities() {
     let ids: std::collections::BTreeSet<EffectiveId> = view
         .declarations()
         .iter()
-        .map(|entry| entry.effective_id.clone())
+        .map(|entry| entry.effective_id().clone())
         .collect();
     assert_eq!(ids.len(), view.declarations().len());
 }

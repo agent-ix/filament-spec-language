@@ -66,7 +66,7 @@ pub(super) fn replay(
     }
     let context = probabilistic_formula_monitor_context(claim, reference)?;
     let mut monitor = QualifiedBoundedMonitor::new(
-        formula.formula(),
+        &formula.formula().evaluator_view(),
         &context,
         limits.model.max_automaton_states,
     )
@@ -248,7 +248,11 @@ pub(super) fn replay(
         let rows = super::deterministic_scheduler_rows(&witness.scheduler)?;
         if !super::super::document::fair_scheduler_is_fair(
             system,
-            system.input().probabilistic.claims(),
+            system
+                .input()
+                .source_probabilistic
+                .ok_or(ProbabilityWitnessError::Refused)?
+                .claims(),
             &witness.item,
             &rows,
             ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),

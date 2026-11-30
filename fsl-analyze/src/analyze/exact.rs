@@ -1660,7 +1660,10 @@ fn run_timed_mean(
         return not_yet();
     }
     let simulation = request.subject.simulation.clone();
-    let claims = simulation.input.probabilistic.claims();
+    let Some(source_probabilistic) = simulation.input.source_probabilistic else {
+        return broken();
+    };
+    let claims = source_probabilistic.claims();
     let limits = request.limits;
     let meter = simulation.meter;
     let subject = SubjectLimits {
@@ -2058,6 +2061,8 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 }
 
 #[implements(
+    "FR-1042-AC-11",
+    "FSpec-FR-411-AC-8",
     "FR-203-AC-29",
     "FR-203-AC-30",
     "FR-203-AC-31",
@@ -2154,7 +2159,9 @@ fn run(
     let work = WorkScope::new(request.subject.simulation.meter);
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
-    let probabilistic = simulation.input.probabilistic;
+    let Some(source_probabilistic) = simulation.input.source_probabilistic else {
+        return broken();
+    };
     let limits = request.limits;
     let meter = simulation.meter;
     // The item's cumulative work allowance (FR-120, FR-203), which the product
@@ -2274,8 +2281,8 @@ fn run(
             return broken();
         };
         if !fsl_eval::automaton::QualifiedBoundedMonitor::supports_observations(
-            formula.formula(),
-            profile,
+            &formula.formula().evaluator_view(),
+            fsl_semantics::evaluator::temporal_profile(profile),
         ) {
             return not_yet();
         }
@@ -2370,8 +2377,7 @@ fn run(
             },
             monitor,
         ) => {
-            if fair_eventual
-                || bounded_formula.is_some()
+            if bounded_formula.is_some()
                 || matches!(
                     claim.form,
                     ProbForm::Reach {
@@ -2410,7 +2416,10 @@ fn run(
             // fsl-semantics probabilistic/claim.rs), so a checked claim has one.
             return broken();
         };
-        if !fsl_eval::automaton::QualifiedBoundedMonitor::supports(formula.formula(), profile) {
+        if !fsl_eval::automaton::QualifiedBoundedMonitor::supports(
+            &formula.formula().evaluator_view(),
+            fsl_semantics::evaluator::temporal_profile(profile),
+        ) {
             return not_yet();
         }
     }
@@ -2451,7 +2460,7 @@ fn run(
         }
         let mut refinement_meter = work.meter().with_cancel(cancel.clone());
         let fair = match crate::exact_probabilistic::decide_fair_reachability_with_meter(
-            &product,
+            solve_product,
             None,
             &target,
             objective,
@@ -2835,7 +2844,7 @@ fn run(
         Err(error) => return graph_failure(error, &limits, subject),
     };
     let reference = binding.as_ref().map(|bound| &bound.reference);
-    if fair_eventual && holds {
+    if fair_eventual && holds && lower_product.is_none() {
         if let Some(interval) = interval.as_ref() {
             let Some(candidate_budget) = candidate_budget.as_mut() else {
                 return broken();
@@ -2865,7 +2874,7 @@ fn run(
                     Some(&work),
                 )?;
                 let check = checker.check_document_as_with_work_scope(
-                    probabilistic.claims(),
+                    source_probabilistic.claims(),
                     &item,
                     &bytes,
                     interval_role(side, bound),
@@ -2894,7 +2903,7 @@ fn run(
             };
         }
     }
-    if fair_eventual && holds {
+    if fair_eventual && holds && lower_product.is_none() {
         let Some(candidate_budget) = candidate_budget.as_mut() else {
             return broken();
         };
@@ -2926,7 +2935,7 @@ fn run(
         })
         .and_then(|bytes| {
             checker.check_document_as_with_work_scope(
-                probabilistic.claims(),
+                source_probabilistic.claims(),
                 &item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
@@ -2969,7 +2978,7 @@ fn run(
                 Some(&work),
             )?;
             let check = checker.check_document_as_with_work_scope(
-                probabilistic.claims(),
+                source_probabilistic.claims(),
                 &item,
                 &bytes,
                 fsl_replay::CertificateRole::Claim,
@@ -3033,7 +3042,7 @@ fn run(
                         Err(error) => return graph_failure(error, &limits, subject),
                     };
                     match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
-                        formula.formula(),
+                        &formula.formula().evaluator_view(),
                         &context,
                         monitor,
                         limits.model.max_automaton_states,
@@ -3108,7 +3117,7 @@ fn run(
                     Err(error) => return graph_failure(error, &limits, subject),
                 };
                 match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
-                    formula.formula(),
+                    &formula.formula().evaluator_view(),
                     &context,
                     monitor,
                     limits.model.max_automaton_states,
@@ -3145,7 +3154,7 @@ fn run(
                     Err(error) => return graph_failure(error, &limits, subject),
                 };
                 match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
-                    formula.formula(),
+                    &formula.formula().evaluator_view(),
                     &context,
                     monitor,
                     limits.model.max_automaton_states,
@@ -3160,7 +3169,7 @@ fn run(
         let subject_of = IntervalSubject {
             system: &system,
             checker: &checker,
-            claims: probabilistic.claims(),
+            claims: source_probabilistic.claims(),
             claim,
             item: &item,
             product: &product,
@@ -3205,7 +3214,7 @@ fn run(
                 Err(error) => return graph_failure(error, &limits, subject),
             };
             match fsl_eval::automaton::QualifiedBoundedMonitor::from_monitor(
-                formula.formula(),
+                &formula.formula().evaluator_view(),
                 &context,
                 monitor,
                 limits.model.max_automaton_states,
@@ -3261,7 +3270,7 @@ fn run(
         tamper(&mut certificate);
     }
     let checked = (|| {
-        let claims = probabilistic.claims();
+        let claims = source_probabilistic.claims();
         let document = match qualified.as_ref() {
             Some(monitor) => proof_document::bounded_proof_document(
                 &system,

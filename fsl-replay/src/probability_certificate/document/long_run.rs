@@ -888,7 +888,7 @@ fn subject(
     cx: &mut Context<'_>,
 ) -> Result<Subject, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cx.cancel)?;
@@ -2255,6 +2255,7 @@ fn check_mdp(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut cx.meter,
             &mut cx.storage,
+            None,
         )?;
         fair.into_iter()
             .map(|component| {

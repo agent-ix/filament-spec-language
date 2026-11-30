@@ -186,6 +186,7 @@ const CLASSES: Classes = Classes {
         "spine/protocol_proof.rs",
         "spine/protocol_structure.rs",
         "spine/query_proof.rs",
+        "spine/quire_fences.rs",
         "spine/refinement.rs",
         "spine/relationships.rs",
         "spine/request.rs",

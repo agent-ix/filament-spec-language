@@ -199,8 +199,8 @@ fn member_entry(view: &EffectiveView, owner: &str, original: &str) -> EffectiveI
         .declarations()
         .iter()
         .filter(|entry| {
-            entry.preimage.owner_effective_type == Some(owner.clone())
-                && entry.preimage.original == key(original)
+            entry.owner_effective_type() == Some(owner.clone())
+                && *entry.original() == key(original)
         })
         .collect();
     assert_eq!(
@@ -208,7 +208,7 @@ fn member_entry(view: &EffectiveView, owner: &str, original: &str) -> EffectiveI
         1,
         "{original} has one entry owned by {owner:?}"
     );
-    entries[0].effective_id.clone()
+    entries[0].effective_id().clone()
 }
 
 /// TC-197 Y01: each supported kind resolves with its exact declaration key
@@ -635,6 +635,6 @@ fn viewed_owner_ids(package: &DomainPackage) -> usize {
     };
     view.declarations()
         .iter()
-        .filter(|entry| entry.preimage.original == key("pump_alloc"))
+        .filter(|entry| *entry.original() == key("pump_alloc"))
         .count()
 }

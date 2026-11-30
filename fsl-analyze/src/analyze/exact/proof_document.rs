@@ -626,6 +626,7 @@ pub(super) fn violated_values(
 
 /// The subject graph of `claim`'s acyclic (`chain` false) or cyclic chain
 /// profile, over the named states alone where `expand` is given.
+#[implements("FR-1042-AC-11", "FR-1042-AC-25")]
 pub(super) fn subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -650,7 +651,10 @@ pub(super) fn subject(
     if !claim.fairness.is_empty() || !untimed(system, claim) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if expand.is_some() && super::partial_document::chain_of(claim) != Some(chain) {
+    if expand.is_some()
+        && !matches!(claim.form, ProbForm::ExpectedReward { .. })
+        && super::partial_document::chain_of(claim) != Some(chain)
+    {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let binding = super::claim_subject::claim_binding(system, claim)?;

@@ -166,7 +166,7 @@ impl World {
         };
         evaluate_refinement_row(
             &self.package,
-            &queue.fields[index].expression,
+            &queue.fields[index].expression.evaluator_view(),
             &self.observe(state),
             vec![Value::Reference(self.reference("Ring", "r"))],
             meter,
@@ -293,7 +293,7 @@ fn a_form_charges_one_work_unit_per_object_visited() {
     };
     evaluate_refinement_row(
         &world.package,
-        &queue.fields[USED].expression,
+        &queue.fields[USED].expression.evaluator_view(),
         &environment,
         vec![Value::Reference(world.reference("Ring", "r"))],
         &mut Meter::new(UNLIMITED),

@@ -511,6 +511,57 @@ fn first_inherit_parent_key(members: &[Value], kinds: &[String]) -> (usize, usiz
     panic!("N01 has an inherited parent link")
 }
 
+/// The member range of each preimage row of a correspondence body, after its
+/// leading row count.
+fn preimage_rows(members: &[Value], kinds: &[String]) -> Vec<std::ops::Range<usize>> {
+    let row_count = literal_usize(members, kinds, 0);
+    let mut at = 1;
+    let mut rows = Vec::with_capacity(row_count);
+    for _ in 0..row_count {
+        let start = at;
+        skip_effective_id(members, kinds, &mut at);
+        skip_declaration(&mut at);
+        let fact_count = literal_usize(members, kinds, at);
+        at += 1;
+        for _ in 0..fact_count {
+            at += 2;
+            let input_count = literal_usize(members, kinds, at);
+            at += 1 + input_count * 2;
+            skip_effective_id(members, kinds, &mut at);
+        }
+        rows.push(start..at);
+    }
+    assert_eq!(at, members.len(), "the rows cover the body");
+    rows
+}
+
+/// The reader's link check does not depend on row order: a body whose rows are
+/// in the reverse of the emitted order, so that every child precedes its
+/// parent, is admitted and reads as the same preimages.
+#[trace("FR-400-AC-14", "FR-081-AC-9", "FSpec-TC-195")]
+#[test]
+fn tc195_reader_admits_correspondence_rows_in_any_order() {
+    let (emission, document) = correspondence_fixture(true);
+    let expected = read_correspondence(&emission, &document);
+    let mut edited = wire(&emission);
+    let kinds = correspondence_literal_kinds(&edited);
+    let members = correspondence_members_mut(&mut edited);
+    let rows = preimage_rows(members, &kinds);
+    assert!(rows.len() > 1, "there is an order to change");
+    let mut permuted = vec![members[0].clone()];
+    for row in rows.iter().rev() {
+        permuted.extend_from_slice(&members[row.clone()]);
+    }
+    assert_ne!(permuted, *members);
+    *members = permuted;
+
+    let Read::Verified { package, .. } = read_mutated_correspondence(&edited, &document, &emission)
+    else {
+        panic!("a correspondence with its rows reordered is admitted");
+    };
+    assert_eq!(package.model_correspondence(), expected);
+}
+
 fn effective_id_json(identity: &filament_exact::EffectiveId) -> Value {
     let owner = identity
         .owner_effective_type()

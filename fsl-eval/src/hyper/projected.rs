@@ -38,10 +38,11 @@
 use std::cell::{Ref, RefCell};
 use std::collections::BTreeSet;
 
+use filament_checked::model::operation::OperationKey;
+use filament_checked::model::temporal::{CheckedFormula, TemporalProfile};
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{CheckedFormula, OperationKey, TemporalProfile};
 
 use crate::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
 use crate::hyper::joint::{cartesian, Joint, Matched, Options, Reading, Seams};

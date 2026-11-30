@@ -3,12 +3,14 @@
 
 use std::cell::RefCell;
 
+use filament_checked::model::temporal::{
+    Activation, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
+};
 use filament_exact::{
     CancelCause, Charge, ChargePoint, Incomplete, Meter, NodeKey, NodePathIter, Origin,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
-use fsl_semantics::check::{Activation, CheckedTemporalClause, FormulaNodeId, TemporalProfile};
 use quire_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 
 use crate::policy_budget::{Budget, Output, Provision};
@@ -319,7 +321,7 @@ impl StepPolicy {
     pub fn new(clause: &CheckedTemporalClause) -> Option<Self> {
         if clause.profile() != TemporalProfile::InfiniteTrace
             || clause.activation() != Activation::Origin
-            || clause.captures().next().is_some()
+            || !clause.captures().is_empty()
             || !clause.fairness().is_empty()
         {
             return None;

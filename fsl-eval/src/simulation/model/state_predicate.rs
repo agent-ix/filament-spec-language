@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole, StatePredicate};
 use fsl_semantics::model::object_environment::PlacePresences;
+use fsl_semantics::source::{CheckedStateGraphClaim, PredicateRole, StatePredicate};
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};
