@@ -19,9 +19,9 @@ mod chain;
 mod chain_replay;
 mod elapsed;
 mod region;
+mod residual;
 mod run;
 mod tail;
-mod residual;
 mod window;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
@@ -2150,7 +2150,7 @@ fn window_written<'a>(
         })
     };
     let sub = |at: fsl_semantics::check::FormulaNodeId,
-                   predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>| {
+               predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>| {
         window_written(formula, at.index(), base, predicates).map(Box::new)
     };
     Some(match formula.formula().nodes().get(index)? {
@@ -2260,10 +2260,7 @@ fn window_event(
         &mut predicates,
     )?;
     let clause = residual::Clause::new(&written);
-    let horizon = clause
-        .horizon()
-        .checked_add(1)?
-        .checked_mul(subdivisions)?;
+    let horizon = clause.horizon().checked_add(1)?.checked_mul(subdivisions)?;
     Some((
         bound.clone(),
         Watch::Residual {
@@ -3772,9 +3769,7 @@ fn enumerate_region_deadline(
                     return Err(ProbabilityDocumentError::Limit {
                         limit: ProbabilityDocumentLimit::States,
                         bound,
-                        actual: product
-                            .saturating_add(tail_states)
-                            .saturating_add(states),
+                        actual: product.saturating_add(tail_states).saturating_add(states),
                     });
                 }
             };
@@ -3794,13 +3789,8 @@ fn enumerate_region_deadline(
         // obligation can still take a fraction of its own (FR-922 interim):
         // a pending state with as many fraction classes as the grid has
         // ticks a unit, less one, is refused rather than walked inexactly.
-        if let (
-            Watch::Residual {
-                subdivisions,
-                ..
-            },
-            Phase::Residual(owed),
-        ) = (watch, &current.phase)
+        if let (Watch::Residual { subdivisions, .. }, Phase::Residual(owed)) =
+            (watch, &current.phase)
         {
             if owed.settled().is_none() {
                 let model = clock_ticks(&current.timed, &caps, key_scale)?;
@@ -4430,7 +4420,7 @@ fn region_scale_parts(
         Some(window_subdivisions())
     } else {
         u64::try_from(timed.places().len())
-        .ok()
+            .ok()
             .and_then(|clocks| clocks.checked_add(if deadline { 1 } else { 0 }))
             .and_then(|clocks| clocks.checked_add(1))
     }
@@ -4626,7 +4616,10 @@ fn region_key(
     // FR-920 "Keys": a window key ranks the model clocks' fractions together
     // with its obligations' and carries no claim clock.
     if let Phase::Residual(owed) = &state.phase {
-        let ticks: Vec<(u64, u64)> = clocks.iter().map(|(_, value, cap)| (*value, *cap)).collect();
+        let ticks: Vec<(u64, u64)> = clocks
+            .iter()
+            .map(|(_, value, cap)| (*value, *cap))
+            .collect();
         let (places, placed) = residual::grid_key(subdivisions, &ticks, owed);
         let (member, _) = residual::write_member(&placed);
         return crate::RegionKey {
@@ -6655,9 +6648,7 @@ fn lower_fractions(
     live.extend(marks.iter().map(|_| true));
     units.push(current.elapsed);
     live.push(
-        !window
-            && current.phase != Phase::Inactive
-            && current.elapsed < deadline + subdivisions,
+        !window && current.phase != Phase::Inactive && current.elapsed < deadline + subdivisions,
     );
 
     // Visit the fractions upwards, giving each one in use the next free slot.

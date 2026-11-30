@@ -541,9 +541,13 @@ fn nested_inside_a_delay() -> Row {
         name: "3324-nested-in-delay",
         world: models::send_at(2, &text),
         space: Space::new(3, Lock::Frozen),
-        claims: vec![
-            claim("Nested", Payoff::Holds("F"), AtMost(half()), zero(), zero()),
-        ],
+        claims: vec![claim(
+            "Nested",
+            Payoff::Holds("F"),
+            AtMost(half()),
+            zero(),
+            zero(),
+        )],
     }
 }
 

@@ -519,8 +519,8 @@ pub(super) fn admit_parts(
         Node::Array(mut monitor) if monitor.len() == 2 => {
             let tag = monitor.next().map(|part| part.node());
             let member = monitor.next();
-            let formula = matches!(tag, Some(Node::String("formula")))
-                && member.is_some_and(automaton_key);
+            let formula =
+                matches!(tag, Some(Node::String("formula"))) && member.is_some_and(automaton_key);
             // FR-196's `["window",residual]`: its normal form and fraction
             // ranks are read by the timed checker's own window reader, which
             // knows the claim.

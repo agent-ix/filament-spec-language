@@ -33,13 +33,13 @@ mod finite_horizon;
 pub mod manifest;
 pub(crate) mod plan;
 mod region;
+mod residual;
 mod reward_interval;
 mod route;
 mod rows;
 mod settle;
 mod tail;
 mod unbounded;
-mod residual;
 mod window;
 mod witness;
 
@@ -201,7 +201,11 @@ pub(crate) fn window_run(
     member: &serde_json::Value,
     model_classes: &[u32],
 ) -> Option<WindowRun> {
-    WindowRun::start(digital::residual_formula(system, timed, claim)?, member, model_classes)
+    WindowRun::start(
+        digital::residual_formula(system, timed, claim)?,
+        member,
+        model_classes,
+    )
 }
 
 use filament_exact::{CancelCause, Rational, Value};

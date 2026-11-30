@@ -1372,23 +1372,24 @@ impl ConcreteRun {
             obligation.tag.add(delay)
         });
         let mut missing = false;
-        let residual = advance(
-            &self.formula,
-            &mut model_places,
-            moved,
-            &mut |obligation| match placed.get(&encode_bytes(&Residual::Pending(Obligation {
-                kind: obligation.kind,
-                occurrence: obligation.occurrence,
-                place: obligation.place,
-                tag: (),
-            }))) {
-                Some(place) => *place,
-                None => {
-                    missing = true;
-                    obligation.place
-                }
-            },
-        );
+        let residual =
+            advance(
+                &self.formula,
+                &mut model_places,
+                moved,
+                &mut |obligation| match placed.get(&encode_bytes(&Residual::Pending(Obligation {
+                    kind: obligation.kind,
+                    occurrence: obligation.occurrence,
+                    place: obligation.place,
+                    tag: (),
+                }))) {
+                    Some(place) => *place,
+                    None => {
+                        missing = true;
+                        obligation.place
+                    }
+                },
+            );
         (!missing).then_some((model_places, residual))
     }
 
@@ -1406,7 +1407,8 @@ impl ConcreteRun {
     ) -> Option<Rational> {
         let mut found = Vec::new();
         self.residual.obligations(&mut found);
-        let mut clocks: Vec<(Rational, u64)> = model.iter().cloned().zip(caps.iter().copied()).collect();
+        let mut clocks: Vec<(Rational, u64)> =
+            model.iter().cloned().zip(caps.iter().copied()).collect();
         for obligation in &found {
             clocks.push((obligation.tag.clone(), self.cap_of(obligation)?));
         }
@@ -1436,7 +1438,9 @@ impl ConcreteRun {
         candidates.into_iter().find(|delay| {
             let moved: Vec<Rational> = model.iter().map(|value| value.add(delay)).collect();
             self.delayed(&moved, caps, delay)
-                .is_some_and(|(places, residual)| places == target_model && encode_bytes(&residual) == wanted)
+                .is_some_and(|(places, residual)| {
+                    places == target_model && encode_bytes(&residual) == wanted
+                })
         })
     }
 
@@ -1483,7 +1487,8 @@ impl ConcreteRun {
             values.retain(|value| {
                 let integer = floor(value);
                 u64::try_from(integer).ok() == Some(obligation.place.integer)
-                    && (obligation.place.class == 0) == (value.sub(&whole(obligation.place.integer)) == whole(0))
+                    && (obligation.place.class == 0)
+                        == (value.sub(&whole(obligation.place.integer)) == whole(0))
             });
             options.push(values);
             wanted_caps.push(cap);
@@ -1508,7 +1513,12 @@ impl ConcreteRun {
         }
         loop {
             let mut values = model.to_vec();
-            values.extend(choice.iter().zip(&options).map(|(at, values)| values[*at].clone()));
+            values.extend(
+                choice
+                    .iter()
+                    .zip(&options)
+                    .map(|(at, values)| values[*at].clone()),
+            );
             if exact_places(&values, &all_caps).is_some_and(|places| places == expected) {
                 let assigned = values[model.len()..].to_vec();
                 match &fits {
@@ -1522,7 +1532,8 @@ impl ConcreteRun {
                 if digit == choice.len() {
                     let assigned = fits?;
                     let mut next = assigned.into_iter();
-                    self.residual = retag(reached, &mut |_| next.next().unwrap_or_else(|| whole(0)));
+                    self.residual =
+                        retag(reached, &mut |_| next.next().unwrap_or_else(|| whole(0)));
                     return Some(());
                 }
                 choice[digit] += 1;

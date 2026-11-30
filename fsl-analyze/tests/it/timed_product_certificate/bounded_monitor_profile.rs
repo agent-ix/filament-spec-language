@@ -803,11 +803,7 @@ fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
         let Ok(FhResult::Exact { values, .. }) = decided else {
             panic!("{guard}: {decided:?}");
         };
-        assert_eq!(
-            values[product.initial[0].2.index()],
-            ratio(0, 1),
-            "{guard}"
-        );
+        assert_eq!(values[product.initial[0].2.index()], ratio(0, 1), "{guard}");
     }
 }
 

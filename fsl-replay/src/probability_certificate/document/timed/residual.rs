@@ -1769,7 +1769,11 @@ mod tests {
             )),
         ));
         let window = |member: Value| serde_json::json!(["window", member]);
-        let ok = window(serde_json::json!(["and", ["always", "0", "1", "1"], ["eventually", "1", "0", "1"]]));
+        let ok = window(serde_json::json!([
+            "and",
+            ["always", "0", "1", "1"],
+            ["eventually", "1", "0", "1"]
+        ]));
         assert!(read_window_key(&clause, &window_key(2, false, ok.clone())).is_ok());
         let refused = |model: u32, claim: bool, monitor: Value| {
             read_window_key(&clause, &window_key(model, claim, monitor.clone()))
@@ -1777,10 +1781,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("accepted {monitor}"))
         };
         // Joint classes {1, 3}: the model clock holds 3 over an obligation 1.
-        assert_eq!(
-            refused(3, false, ok.clone()),
-            WindowKeyError::RanksWithGap
-        );
+        assert_eq!(refused(3, false, ok.clone()), WindowKeyError::RanksWithGap);
         // Classes {2} alone: no class 1.
         assert_eq!(
             refused(
@@ -1794,7 +1795,11 @@ mod tests {
             refused(
                 2,
                 false,
-                window(serde_json::json!(["and", ["eventually", "1", "0", "1"], ["always", "0", "1", "1"]]))
+                window(serde_json::json!([
+                    "and",
+                    ["eventually", "1", "0", "1"],
+                    ["always", "0", "1", "1"]
+                ]))
             ),
             WindowKeyError::OutOfOrder
         );
@@ -1802,7 +1807,11 @@ mod tests {
             refused(
                 2,
                 false,
-                window(serde_json::json!(["and", ["always", "0", "1", "1"], ["always", "0", "1", "1"]]))
+                window(serde_json::json!([
+                    "and",
+                    ["always", "0", "1", "1"],
+                    ["always", "0", "1", "1"]
+                ]))
             ),
             WindowKeyError::OutOfOrder,
             "a repeated operand"
@@ -1811,7 +1820,11 @@ mod tests {
             refused(
                 2,
                 false,
-                window(serde_json::json!(["and", ["accept"], ["eventually", "1", "0", "1"]]))
+                window(serde_json::json!([
+                    "and",
+                    ["accept"],
+                    ["eventually", "1", "0", "1"]
+                ]))
             ),
             WindowKeyError::ConstantInsideConnective
         );
@@ -1819,7 +1832,11 @@ mod tests {
             refused(
                 2,
                 false,
-                window(serde_json::json!(["and", ["eventually", "0", "1", "1"], ["eventually", "1", "0", "1"]]))
+                window(serde_json::json!([
+                    "and",
+                    ["eventually", "0", "1", "1"],
+                    ["eventually", "1", "0", "1"]
+                ]))
             ),
             WindowKeyError::WrongKind,
             "occurrence 0 is an always"
@@ -1838,7 +1855,11 @@ mod tests {
             "a window key carries no claim clock"
         );
         assert_eq!(
-            refused(0, false, serde_json::json!(["deadline", "eventually", "pending"])),
+            refused(
+                0,
+                false,
+                serde_json::json!(["deadline", "eventually", "pending"])
+            ),
             WindowKeyError::NotAWindowKey
         );
     }

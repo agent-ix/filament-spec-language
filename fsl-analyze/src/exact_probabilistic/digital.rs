@@ -836,8 +836,8 @@ fn window_shape<'c>(
     let at = *chain.last().ok_or_else(Vec::new)?;
     let nodes = formula.formula().nodes();
     let operand = |id: super::FormulaNodeId,
-                       chain: &mut Vec<usize>,
-                       reads: &mut Vec<(UndefinedRead, &'c CheckedPredicate)>| {
+                   chain: &mut Vec<usize>,
+                   reads: &mut Vec<(UndefinedRead, &'c CheckedPredicate)>| {
         chain.push(id.index());
         let shape = window_shape(formula, chain, reads)?;
         chain.pop();
@@ -866,15 +866,18 @@ fn window_shape<'c>(
         }
         FormulaNode::Aggregate { .. } => return Err(refused()),
         FormulaNode::Not(inner) => WindowShape::Not(operand(*inner, chain, reads)?),
-        FormulaNode::And(left, right) => {
-            WindowShape::And(operand(*left, chain, reads)?, operand(*right, chain, reads)?)
-        }
-        FormulaNode::Or(left, right) => {
-            WindowShape::Or(operand(*left, chain, reads)?, operand(*right, chain, reads)?)
-        }
-        FormulaNode::Implies(left, right) => {
-            WindowShape::Implies(operand(*left, chain, reads)?, operand(*right, chain, reads)?)
-        }
+        FormulaNode::And(left, right) => WindowShape::And(
+            operand(*left, chain, reads)?,
+            operand(*right, chain, reads)?,
+        ),
+        FormulaNode::Or(left, right) => WindowShape::Or(
+            operand(*left, chain, reads)?,
+            operand(*right, chain, reads)?,
+        ),
+        FormulaNode::Implies(left, right) => WindowShape::Implies(
+            operand(*left, chain, reads)?,
+            operand(*right, chain, reads)?,
+        ),
         FormulaNode::Unary {
             operator,
             interval,
@@ -1744,18 +1747,19 @@ impl<'c> Builder<'_, '_, 'c> {
         let formula = self.formula()?;
         let parts = self.subdivisions;
         let mut places = self.tick_places(&reached.clocks);
-        let mut residual = residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
-            let ticks = obligation
-                .place
-                .integer
-                .saturating_mul(parts)
-                .saturating_add(u64::from(obligation.place.class))
-                .saturating_add(elapsed);
-            residual::Place {
-                integer: ticks / parts,
-                class: u32::try_from(ticks % parts).unwrap_or(u32::MAX),
-            }
-        });
+        let mut residual =
+            residual::advance(formula, &mut places, source.clone(), &mut |obligation| {
+                let ticks = obligation
+                    .place
+                    .integer
+                    .saturating_mul(parts)
+                    .saturating_add(u64::from(obligation.place.class))
+                    .saturating_add(elapsed);
+                residual::Place {
+                    integer: ticks / parts,
+                    class: u32::try_from(ticks % parts).unwrap_or(u32::MAX),
+                }
+            });
         for truths in letters {
             let letter = |atom: usize| truths.get(atom).copied().unwrap_or(false);
             residual = residual::read(formula, &mut places, residual, &letter, &());
@@ -3061,9 +3065,15 @@ impl<'c> Builder<'_, '_, 'c> {
             chain: Vec::new(),
         };
         let current = self.nodes[at].key.clone();
-        let target = self.arrive(at, reached, elapsed_ticks, &[], Some(&taken), planned, |key| {
-            omit_unchanged && *key == current
-        })?;
+        let target = self.arrive(
+            at,
+            reached,
+            elapsed_ticks,
+            &[],
+            Some(&taken),
+            planned,
+            |key| omit_unchanged && *key == current,
+        )?;
         if !omit_unchanged || target.key != current {
             super::observe_edge_construction();
         }
@@ -3410,7 +3420,9 @@ impl<'c> Builder<'_, '_, 'c> {
             }
             // A window form's obligation clocks still move: an undecided
             // residual holds one, so a later region follows within the grid.
-            if delayed.0 == cursor.clocks && delayed.1 == cursor.deadline && self.window_formula.is_none()
+            if delayed.0 == cursor.clocks
+                && delayed.1 == cursor.deadline
+                && self.window_formula.is_none()
             {
                 // No later region: waiting stays here, which is still a
                 // move for a state not yet under `tail`.
@@ -3755,8 +3767,15 @@ impl<'c> Builder<'_, '_, 'c> {
                 ),
             };
             if decided {
-                let terminal =
-                    self.arrive(at, start.clone(), least, &[], Some(&delayed), planned, |_| false)?;
+                let terminal = self.arrive(
+                    at,
+                    start.clone(),
+                    least,
+                    &[],
+                    Some(&delayed),
+                    planned,
+                    |_| false,
+                )?;
                 super::observe_edge_construction();
                 planned.push(Planned {
                     choice: ProductAction::Identity(representative.clone()),
@@ -3802,7 +3821,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 tied: tied.clone(),
                 ..start.clone()
             };
-            let target = self.arrive(at, decision, least, &[], Some(&delayed), planned, |_| false)?;
+            let target =
+                self.arrive(at, decision, least, &[], Some(&delayed), planned, |_| false)?;
             super::observe_edge_construction();
             planned.push(Planned {
                 choice: ProductAction::Identity(representative.clone()),
@@ -4717,13 +4737,21 @@ impl<'c> Builder<'_, '_, 'c> {
                     hops
                 },
             };
-            let target = self.arrive(at, reached, elapsed_ticks, &landed, Some(&taken), planned, |key| {
-                planned[scope..].iter().any(|edge| {
-                    edge.target.key == *key
-                        && edge.action.as_ref() == Some(&first)
-                        && same_rewards(&edge.rewards, &rewards)
-                })
-            })?;
+            let target = self.arrive(
+                at,
+                reached,
+                elapsed_ticks,
+                &landed,
+                Some(&taken),
+                planned,
+                |key| {
+                    planned[scope..].iter().any(|edge| {
+                        edge.target.key == *key
+                            && edge.action.as_ref() == Some(&first)
+                            && same_rewards(&edge.rewards, &rewards)
+                    })
+                },
+            )?;
             if let Some(merged) = planned[scope..].iter_mut().find(|edge| {
                 edge.target.key == target.key
                     && edge.action.as_ref() == Some(&first)
@@ -4818,7 +4846,11 @@ impl<'c> Builder<'_, '_, 'c> {
             .as_ref()
             .ok_or_else(|| fault("a-window-form-has-its-formula"))?;
         let parts = self.subdivisions;
-        let caps: Vec<u64> = self.caps.iter().map(|cap| u64::div_ceil(*cap, parts)).collect();
+        let caps: Vec<u64> = self
+            .caps
+            .iter()
+            .map(|cap| u64::div_ceil(*cap, parts))
+            .collect();
         let optimization = if self.maximise {
             residual::Optimization::Maximum
         } else {
@@ -4841,7 +4873,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 return Err(fault("a-window-tail-entry-has-a-residual"));
             };
             let model = self.tick_places(&node.state.clocks);
-            let letter = |atom: usize, _: &[ClockPlace]| node.truths.get(atom).copied().unwrap_or(false);
+            let letter =
+                |atom: usize, _: &[ClockPlace]| node.truths.get(atom).copied().unwrap_or(false);
             let remaining = limit.checked_sub(count).ok_or_else(stop)?;
             let outcome = residual::tail_value(
                 formula,

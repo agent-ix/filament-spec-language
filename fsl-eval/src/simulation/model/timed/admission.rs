@@ -658,11 +658,17 @@ mod tests {
         }
         let never = || -> Result<bool, ()> { Ok(false) };
         assert_eq!(
-            en5_route(strict(closed(DelayClass::Free, F::NestedWindow, Origin)), never),
+            en5_route(
+                strict(closed(DelayClass::Free, F::NestedWindow, Origin)),
+                never
+            ),
             Ok(RouteChoice::Region)
         );
         assert_eq!(
-            en5_route(strict(closed(DelayClass::Given, F::NestedWindow, Origin)), never),
+            en5_route(
+                strict(closed(DelayClass::Given, F::NestedWindow, Origin)),
+                never
+            ),
             Ok(RouteChoice::NotBuilt(RegionCause::NestedWindow))
         );
         assert_eq!(
