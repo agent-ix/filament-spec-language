@@ -1371,4 +1371,47 @@ mod tests {
         other.release = read;
         assert!(template.same_identity(&other));
     }
+
+    // FSpec FR-181 hex by hand: `c` is 63, the two characters `63` are 3633
+    // and U+00E9 is c3a9.
+    #[trace("TC-1160", "FR-267-AC-32")]
+    #[test]
+    fn a_source_transition_with_references_reads_back_as_written() {
+        let reference = |identity: &str| {
+            json!({"type": "reference",
+                "universe": {"package": "p", "path": ["model", "object_type", "n"], "ordinal": 0},
+                "object_type": {"owner_effective_type": null,
+                    "original": {"package": "p", "node": "n"}},
+                "identity": identity})
+        };
+        let wire = |receiver: &str, first: &str, second: &str| {
+            json!({"type": "transition", "operation": "inc", "receiver": reference(receiver),
+                "arguments": [reference(first), {"type": "set", "elements": [reference(second)]}]})
+        };
+        let text = |value: &Value| {
+            String::from_utf8(
+                quire_canonical::to_vec(value, IDENTITY_LIMITS).expect("canonical bytes"),
+            )
+            .expect("UTF-8")
+        };
+        let held = ModelTransition::new(
+            r#""inc""#.to_owned(),
+            Some(text(&reference("c"))),
+            vec![
+                text(&reference("63")),
+                text(&json!({"type": "set", "elements": [reference("\u{e9}")]})),
+            ],
+            IDENTITY_LIMITS,
+        )
+        .expect("canonical identity");
+        let written = source_transition_wire(&held).expect("writes");
+        assert_eq!(written, wire("63", "3633", "c3a9"));
+        assert_eq!(source_transition(&written, "").expect("reads"), held);
+        for identity in ["c", "C3", "ff", ""] {
+            assert!(
+                source_transition(&wire(identity, "3633", "c3a9"), "").is_err(),
+                "{identity:?}"
+            );
+        }
+    }
 }
