@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Complete-V1 value expressions and total pure functions (FR-145, FR-146).
 //!
-//! [`fsl_semantics::check::PackageDeclarations::check`] resolves names, types every
+//! [`fsl_semantics::PackageDeclarations::check`] resolves names, types every
 //! body and measure, checks every definedness obligation on a reachable
 //! path and the `decreases` obligations of every recursive component, all
 //! before any charge -- that checking-stage logic lives in the layer-3
@@ -224,7 +224,7 @@ pub fn evaluate_closed_with_frame(
 /// environment is empty.
 pub fn evaluate_reward(
     package: &CheckedPackage,
-    reward: &fsl_semantics::check::Reward,
+    reward: &fsl_semantics::source::Reward,
     arguments: Vec<Value>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
@@ -236,7 +236,7 @@ pub fn evaluate_reward(
 /// S6a interpreter before S4 has built a `CheckedPackage`.
 pub fn evaluate_reward_in_graph(
     graph: &fsl_semantics::CheckedGraph,
-    reward: &fsl_semantics::check::Reward,
+    reward: &fsl_semantics::source::Reward,
     arguments: Vec<Value>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
@@ -259,14 +259,14 @@ pub fn evaluate_reward_in_graph(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct S6aRewardEvaluator;
 
-impl fsl_semantics::check::RewardEvaluator for S6aRewardEvaluator {
+impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
     fn evaluate(
         &self,
         graph: &fsl_semantics::CheckedGraph,
-        reward: &fsl_semantics::check::Reward,
+        reward: &fsl_semantics::source::Reward,
         arguments: Vec<Value>,
         meter: &mut Meter,
-    ) -> Result<Value, fsl_semantics::check::RewardEvaluationFailure> {
+    ) -> Result<Value, fsl_semantics::RewardEvaluationFailure> {
         use filament_eval::{FamilyOutcome, FamilyResult};
         use filament_semantic_value::catalog::CatalogCode;
         use fsl_foundation::diagnostic::{kernel_refusal_record, refusal_record, Code};
@@ -275,8 +275,8 @@ impl fsl_semantics::check::RewardEvaluator for S6aRewardEvaluator {
             diagnostic_code: Code,
             catalog: CatalogCode,
             fields: impl IntoIterator<Item = (&'static str, String)>,
-        ) -> fsl_semantics::check::RewardEvaluationFailure {
-            fsl_semantics::check::RewardEvaluationFailure {
+        ) -> fsl_semantics::RewardEvaluationFailure {
+            fsl_semantics::RewardEvaluationFailure {
                 diagnostic_code,
                 catalog,
                 fields: fields.into_iter().collect(),
@@ -658,7 +658,7 @@ pub(crate) fn settle_model_relation_evaluation(
 /// is, so every read observes `current`.
 pub fn evaluate_state_predicate(
     package: &CheckedPackage,
-    predicate: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    predicate: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
     meter: &mut Meter,
@@ -671,7 +671,7 @@ pub fn evaluate_state_predicate(
 /// (FR-230 "Quantified reads").
 pub fn evaluate_state_predicate_with(
     package: &CheckedPackage,
-    predicate: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    predicate: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
     further: Vec<Value>,
@@ -687,7 +687,7 @@ pub fn evaluate_state_predicate_with(
 /// literal is resolved against `current` at this state.
 pub(crate) fn evaluate_state_predicate_with_reference_bindings(
     package: &CheckedPackage,
-    predicate: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    predicate: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
     further: Vec<Value>,
@@ -827,7 +827,7 @@ pub fn evaluate_operation_contract(
 /// activation at S3").
 pub fn evaluate_activation_guard(
     package: &CheckedPackage,
-    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    guard: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     bound: filament_exact::ObjectReference,
     meter: &mut Meter,
@@ -911,7 +911,7 @@ impl HoldsAtom {
     /// The atom `atom` of the source clause `clause`: its first use in the
     /// formula's pre-order. `None` for a node the formula does not use.
     pub fn of_source(
-        clause: &fsl_semantics::check::TemporalClauseNode,
+        clause: &fsl_semantics::source::TemporalClauseNode,
         atom: filament_checked::model::temporal::FormulaNodeId,
     ) -> Option<Self> {
         let evaluator_clause = clause.clause().evaluator_view();
@@ -924,7 +924,7 @@ impl HoldsAtom {
     /// The source formula node this atom's position names in `clause`.
     fn source_node(
         &self,
-        clause: &fsl_semantics::check::TemporalClauseNode,
+        clause: &fsl_semantics::source::TemporalClauseNode,
     ) -> Option<filament_checked::model::temporal::FormulaNodeId> {
         let evaluator_clause = clause.clause().evaluator_view();
         formula_uses(evaluator_clause.formula(), |position, _| {
@@ -940,7 +940,7 @@ impl HoldsAtom {
 fn source_clause<'g>(
     graph: &'g fsl_semantics::CheckedGraph,
     clause: &NodeKey,
-) -> Result<&'g fsl_semantics::check::TemporalClauseNode, CallFailure> {
+) -> Result<&'g fsl_semantics::source::TemporalClauseNode, CallFailure> {
     graph
         .temporal_clauses()
         .iter()
@@ -960,7 +960,7 @@ fn source_condition<'g>(
     atom: &HoldsAtom,
 ) -> Result<
     (
-        &'g fsl_semantics::check::TemporalClauseNode,
+        &'g fsl_semantics::source::TemporalClauseNode,
         CheckedNode<'g>,
         usize,
     ),
@@ -984,7 +984,7 @@ fn source_condition<'g>(
 /// bound to `over` as well (no condition reads it), then the activation's
 /// `captures` in source order (FR-860).
 fn holds_bindings(
-    clause: &fsl_semantics::check::TemporalClauseNode,
+    clause: &fsl_semantics::source::TemporalClauseNode,
     over: Value,
     captures: &[Value],
 ) -> Vec<Value> {
@@ -1006,7 +1006,7 @@ fn holds_bindings(
 /// [`evaluate_activation_guard_at_absent_key`]).
 pub fn evaluate_capture(
     package: &CheckedPackage,
-    capture: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    capture: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     bindings: Vec<Value>,
     absent: Option<(Vec<usize>, String)>,
@@ -1042,7 +1042,7 @@ pub fn evaluate_capture(
 /// `lookup`'s operand (see [`evaluate_state_predicate_at_absent_key`]).
 pub fn evaluate_activation_guard_at_absent_key(
     package: &CheckedPackage,
-    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    guard: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     key: filament_exact::ObjectReference,
     binding: String,
@@ -1079,7 +1079,7 @@ pub fn evaluate_activation_guard_at_absent_key(
 /// undefined value.
 pub fn evaluate_state_predicate_at_absent_key(
     package: &CheckedPackage,
-    predicate: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    predicate: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     key: filament_exact::ObjectReference,
     binding: String,
@@ -1094,7 +1094,7 @@ pub fn evaluate_state_predicate_at_absent_key(
 /// reference-literal decisions.
 pub(crate) fn evaluate_state_predicate_at_absent_key_with_reference_bindings(
     package: &CheckedPackage,
-    predicate: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    predicate: &(impl fsl_semantics::source::StatePredicate + ?Sized),
     current: &ObjectEnvironment,
     key: filament_exact::ObjectReference,
     binding: String,
@@ -1157,7 +1157,7 @@ pub fn evaluate_protocol_slot(
 /// FSpec FR-800: evaluate one checked `satisfies` or objective body of a
 /// plan synthesis over `package`. `scope` is the unit's scope with the plan
 /// value's records and operation enum declared
-/// ([`fsl_semantics::check::CheckedPlan::scope`]), which the body's record
+/// ([`fsl_semantics::source::CheckedPlan::scope`]), which the body's record
 /// reads resolve against; `frame[0]` is the plan value. A plan value reads
 /// no object, so the body observes no object environment.
 pub fn evaluate_plan_body(
@@ -1981,7 +1981,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         field: &str,
-        written: &fsl_semantics::check::Written,
+        written: &fsl_semantics::source::Written,
         meter: &mut Meter,
     ) -> Result<Option<collection_write::WrittenCollection>, CallFailure>;
 }
@@ -2095,7 +2095,7 @@ impl AdmittedEvaluationViewEvaluation for fsl_package::AdmittedEvaluationView<'_
 /// environments, the `self`/`result`/parameter bindings in slot order, and
 /// a fresh trail naming the observations (FR-265).
 struct ClauseSetup<'a> {
-    declaration: &'a fsl_semantics::check::CheckedStateClause,
+    declaration: &'a fsl_semantics::source::CheckedStateClause,
     current: &'a ObjectEnvironment,
     pre: Option<&'a ObjectEnvironment>,
     bindings: Vec<Value>,
@@ -2111,7 +2111,7 @@ fn resolve_clause<'a>(
     package: &'a CheckedPackage,
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-) -> Result<&'a fsl_semantics::check::CheckedStateClause, CallFailure> {
+) -> Result<&'a fsl_semantics::source::CheckedStateClause, CallFailure> {
     let name = clause
         .as_unqualified()
         .ok_or_else(|| InputRefusal::UnknownClause(clause.to_string()))?;
@@ -2338,11 +2338,11 @@ pub(super) fn bind_clause<'a>(
 /// another declaration, or a node not reached that way.
 fn resolve_quantifier<'g>(
     graph: &'g fsl_semantics::CheckedGraph,
-    clause: &'g fsl_semantics::check::CheckedStateClause,
+    clause: &'g fsl_semantics::source::CheckedStateClause,
     quantifier: &fsl_foundation::source::provenance::OccurrenceKey,
 ) -> Option<(
-    Vec<fsl_semantics::check::CheckedNode<'g>>,
-    fsl_semantics::check::CheckedNode<'g>,
+    Vec<fsl_semantics::source::CheckedNode<'g>>,
+    fsl_semantics::source::CheckedNode<'g>,
 )> {
     let key = quantifier.node();
     let location = graph.occurrence(key.clone(), quantifier.origin())?;
@@ -2351,9 +2351,9 @@ fn resolve_quantifier<'g>(
             .semantic_graph()
             .node(key.clone())
             .map(|node| node.body()),
-        Some(fsl_semantics::check::BodyTerm::Application(
-            fsl_semantics::check::ApplicationTerm {
-                operator: fsl_semantics::check::Operator::Quantify,
+        Some(fsl_semantics::source::BodyTerm::Application(
+            fsl_semantics::source::ApplicationTerm {
+                operator: fsl_semantics::source::Operator::Quantify,
                 ..
             }
         ))
@@ -3394,7 +3394,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         clause: &QualifiedName,
         observations: &fsl_semantics::model::observation::AdmittedObservations,
         field: &str,
-        written: &fsl_semantics::check::Written,
+        written: &fsl_semantics::source::Written,
         meter: &mut Meter,
     ) -> Result<Option<collection_write::WrittenCollection>, CallFailure> {
         let setup = ClauseSetup::of(self, clause, observations)?;

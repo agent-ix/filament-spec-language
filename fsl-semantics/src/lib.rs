@@ -25,6 +25,7 @@ pub use check::{clock_reference_target, PackageDeclarations};
 pub use check::{
     CheckedBody, CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph,
 };
+pub use check::{RewardEvaluationFailure, RewardEvaluator};
 pub mod evaluator;
 pub mod family;
 pub mod library;
