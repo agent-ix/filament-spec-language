@@ -906,9 +906,17 @@ mod tests {
     #[trace("FR-101-AC-2")]
     fn identity_probe_observes_the_actual_explorers_and_warm_key_reuse() {
         let parser = ParserContext::new();
-        for axis in ["state_graph", "state_graph_symmetric", "liveness"] {
-            let (work, counts) = run_identity_probe(axis, 2, 2, &parser).expect("axis completes");
-            assert!(work.states > 0, "{axis}: explorer stores states");
+        for (axis, n, k, expected) in [
+            ("state_graph", 2, 2, (4, 8)),
+            ("state_graph_symmetric", 3, 3, (18, 54)),
+            ("liveness", 2, 2, (12, 28)),
+        ] {
+            let (work, counts) = run_identity_probe(axis, n, k, &parser).expect("axis completes");
+            assert_eq!(
+                (work.states, work.edges),
+                expected,
+                "{axis}: canonical graph"
+            );
             assert!(
                 counts.model_expansions > 0,
                 "{axis}: model expansion observed"
