@@ -2,36 +2,17 @@
 //! FR-315's downstream replay facade and opaque hyper-product identity.
 
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use ix_trace_rs::trace;
 
-fn dependency(directory: &Path, prefix: &str) -> PathBuf {
-    fs::read_dir(directory)
-        .expect("the integration test dependency directory exists")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(prefix) && name.ends_with(".rlib"))
-        })
-        .max_by_key(|path| {
-            fs::metadata(path)
-                .and_then(|metadata| metadata.modified())
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-        })
-        .unwrap_or_else(|| panic!("the test build contains {prefix} rlib"))
-}
+#[path = "../../../tests/support/cargo_artifacts.rs"]
+mod cargo_artifacts;
+use cargo_artifacts::{dependency_dirs, newest_rlib, search_arguments};
 
 fn compile_consumer(source: &str, with_serde: bool) -> Output {
-    let deps = std::env::current_exe()
-        .expect("the integration test executable has a path")
-        .parent()
-        .expect("the test executable has a dependency directory")
-        .to_path_buf();
-    let replay = dependency(&deps, "libfsl_replay-");
+    let dependencies = dependency_dirs();
+    let replay = newest_rlib(&dependencies, "fsl_replay");
     let temp = tempfile::tempdir().expect("a private compile fixture directory");
     let source_path = temp.path().join("consumer.rs");
     fs::write(&source_path, source).expect("the consumer source writes");
@@ -41,12 +22,11 @@ fn compile_consumer(source: &str, with_serde: bool) -> Output {
         .arg("--crate-type=lib")
         .arg("--emit=metadata")
         .arg("--error-format=short")
-        .arg("-L")
-        .arg(format!("dependency={}", deps.display()))
+        .args(search_arguments(&dependencies))
         .arg("--extern")
         .arg(format!("fsl_replay={}", replay.display()));
     if with_serde {
-        let serde = dependency(&deps, "libserde-");
+        let serde = newest_rlib(&dependencies, "serde");
         command
             .arg("--extern")
             .arg(format!("serde={}", serde.display()));
