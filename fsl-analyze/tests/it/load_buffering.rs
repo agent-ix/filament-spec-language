@@ -351,3 +351,205 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         }
     }
 }
+
+fn rmw_unit(body: &str) -> String {
+    let rules = "pre RmwX using v on M::Cell::both { self.id = 0 }\n\
+        pre RmwY using v on M::Cell::both { self.id = 1 }\n\
+        pre RmwZ using v on M::Cell::both { self.id = 2 }\n\
+        post Keep using v on M::Cell::both { self.v = pre(self.v) and self.w = 1 }\n\
+        post Write using v on M::Cell::both { self.v != pre(self.v) and self.w = 1 }\n\
+        post Either using v on M::Cell::both { (self.v = 0 or self.v = 1) and self.w = 1 }\n";
+    let run = format!(
+        "parallel Both {{ branch t sequence T {{ {body} }} \
+         branch s sequence S {{ {} {} {} }} }} join all [t, s];",
+        store("Sx", "X"),
+        store("Sy", "Y"),
+        store("Sz", "Z"),
+    );
+    contracts() + rules + &protocol("SB", &run) + NO_BOTH_ZERO
+}
+
+fn rmw(node: &str, cell: &str, ordering: &str, post: &str) -> String {
+    attempt(
+        node,
+        "w",
+        "Cell::both",
+        ordering,
+        &format!("Rmw{cell}, {post}"),
+    )
+}
+
+fn assert_source_and_package_shapes(
+    case: &Case,
+    model_name: MemoryModelName,
+    expected: &[(&str, &str)],
+) {
+    use filament_exact::{Value, ValueType};
+    use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
+    use fsl_eval::simulation::protocol::{
+        load_buffering_shapes, package_load_buffering_shapes, Capacities, LoadBufferingShape,
+        PackageProtocolProgram,
+    };
+    use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    let selected = selection(model_name);
+    let subject = case.subject(&selected);
+    let model = ModelSystem::new(subject.model.simulation.clone()).expect("source model");
+    let protocol = case.checked().graph().protocol("SB").expect("SB");
+    let source = load_buffering_shapes(
+        &model,
+        protocol,
+        &subject.memory,
+        &subject.over,
+        &subject.capacities,
+    )
+    .expect("source warning pre-check");
+    let accesses = case.accesses(&selected);
+    let transition = |node: &str| {
+        accesses
+            .attempt(&format!("Both/t/T/{node}"))
+            .expect("named branch attempt")
+            .instances[0]
+            .transition
+            .clone()
+    };
+    let expected = expected
+        .iter()
+        .map(|(load, store)| LoadBufferingShape {
+            load: transition(load),
+            store: transition(store),
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        source
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        expected
+    );
+
+    let emission = fsl_package::emit_checked(case.checked(), EmitLimits::fixture())
+        .expect("fixture package emits");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &case.documents.packages,
+        V2ReadLimits::fixture(),
+    )
+    .expect("strict package admission");
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let identities = emission
+        .identity_rows(&admitted, &mut budget)
+        .expect("identity supply");
+    let equality = emission
+        .equality_witness(&admitted, &mut budget)
+        .expect("equality supply");
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .expect("bare package supply");
+    let input = PackageModelInput::of(
+        &bare,
+        &case.documents.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("package model input");
+    let mut package_subject = case.subject(&selected);
+    package_subject.model.simulation.input = input.input();
+    assert!(package_subject.model.simulation.source_package().is_none());
+    let program = PackageProtocolProgram::new(&input.input(), "SB", &selected)
+        .expect("package protocol program");
+    let model = ModelSystem::new(package_subject.model.simulation.clone()).expect("package model");
+    let ValueType::Reference(object_type) = &program.over_type else {
+        panic!("the fixture has a reference over input");
+    };
+    let over = Value::Reference(
+        model
+            .written_reference(object_type.clone(), &subject.over)
+            .expect("over reference"),
+    );
+    let capacities = Capacities::admit_input(&input.input(), "SB", &subject.capacities)
+        .expect("package capacities");
+    let package = package_load_buffering_shapes(&model, &program, Some(&over), &capacities)
+        .expect("package warning pre-check");
+    assert_eq!(
+        package
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>(),
+        expected
+    );
+}
+
+/// Effective no-write applications use read ordering, with local changes
+/// excluded from the shared-write decision, on both input routes.
+#[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
+#[test]
+fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
+    for ordering in ["relaxed", "release", "", "acquire", "acq_rel", "seq_cst"] {
+        let acquires = matches!(ordering, "acquire" | "acq_rel" | "seq_cst");
+        let body = format!("{} {}", rmw("F", "X", ordering, "Keep"), store("Sy", "Y"));
+        let case = Case::with_three_cells(&rmw_unit(&body));
+        let expected = if acquires {
+            &[][..]
+        } else {
+            &[("F", "Sy")][..]
+        };
+        assert_source_and_package_shapes(&case, Ra, expected);
+
+        let body = format!(
+            "{} {} {}",
+            load("Lx", "X", "relaxed"),
+            rmw("F", "Z", ordering, "Keep"),
+            store("Sy", "Y")
+        );
+        let case = Case::with_three_cells(&rmw_unit(&body));
+        let expected = if acquires {
+            &[][..]
+        } else {
+            &[("Lx", "Sy"), ("F", "Sy")][..]
+        };
+        assert_source_and_package_shapes(&case, Ra, expected);
+    }
+}
+
+/// Actual writing RMWs retain atomic execution; they are neither warning
+/// endpoints nor the warning's acquire-load barrier.
+#[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
+#[test]
+fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
+    let lx = load("Lx", "X", "relaxed");
+    let sy = store("Sy", "Y");
+    let cases: Vec<(String, &[(&str, &str)])> = vec![
+        (format!("{} {sy}", rmw("W", "X", "relaxed", "Write")), &[]),
+        (format!("{lx} {}", rmw("W", "Y", "relaxed", "Write")), &[]),
+        (
+            format!("{lx} {} {sy}", rmw("W", "Z", "acquire", "Write")),
+            &[("Lx", "Sy")],
+        ),
+        (
+            format!("{} {sy}", rmw("R", "X", "relaxed", "Either")),
+            &[("R", "Sy")],
+        ),
+        (
+            format!("{lx} {} {sy}", rmw("R", "Z", "acquire", "Either")),
+            &[("Lx", "Sy")],
+        ),
+        (
+            format!("{} {}", rmw("F", "X", "relaxed", "Keep"), store("Sx", "X")),
+            &[],
+        ),
+    ];
+    for (body, expected) in cases {
+        let case = Case::with_three_cells(&rmw_unit(&body));
+        assert_source_and_package_shapes(&case, Ra, expected);
+    }
+    let body = format!("{} {sy}", rmw("F", "X", "relaxed", "Keep"));
+    let case = Case::with_three_cells(&rmw_unit(&body));
+    for model in [Sc, Tso] {
+        assert_source_and_package_shapes(&case, model, &[]);
+    }
+}
