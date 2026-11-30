@@ -221,8 +221,10 @@ fn text_and_string_conversions_build_their_typed_operations() {
 fn carried_sum_rational_and_variable_scale_decimal_checks() {
     let graph = check(&format!(
         "{UNITS}\
-         function rational_sum using v(xs: Sequence<Quantity<ms, Rational[-1, 1; 3, 3]>>[1, 1]): Quantity<ms, Rational[-1, 1; 3, 3]> pure {{ sum<Quantity<ms, Rational[-1, 1; 3, 3]>>(q in xs: q) }}\n\
-         function decimal_sum using v(xs: Sequence<Quantity<ms, Decimal[-2, 2; 1, 3; exact]>>[1, 1]): Quantity<ms, Decimal[-2, 2; 1, 3; exact]> pure {{ sum<Quantity<ms, Decimal[-2, 2; 1, 3; exact]>>(q in xs: q) }}\n"
+         type RatCarrier = Quantity<ms, Rational[-1, 1; 3, 3]>;\n\
+         type DecCarrier = Quantity<ms, Decimal[-2, 2; 1, 3; exact]>;\n\
+         function rational_sum using v(xs: Sequence<RatCarrier>[1, 1]): RatCarrier pure {{ sum<RatCarrier>(q in xs: q) }}\n\
+         function decimal_sum using v(xs: Sequence<DecCarrier>[1, 1]): DecCarrier pure {{ sum<DecCarrier>(q in xs: q) }}\n"
     ))
     .unwrap_or_else(|refusals| panic!("carried sums check: {refusals:?}"));
     let sums: Vec<_> = applications(&graph)
@@ -243,8 +245,10 @@ fn carried_sum_rational_and_variable_scale_decimal_checks() {
 fn carried_sum_prefixes_outside_their_authored_carriers_refuse() {
     let refusals = check(&format!(
         "{UNITS}\
-         function rational_sum using v(xs: Sequence<Quantity<ms, Rational[1, 1; 3, 3]>>[2, 2]): Quantity<ms, Rational[1, 1; 3, 3]> pure {{ sum<Quantity<ms, Rational[1, 1; 3, 3]>>(q in xs: q) }}\n\
-         function decimal_sum using v(xs: Sequence<Quantity<ms, Decimal[-2, 2; 1, 3; exact]>>[2, 2]): Quantity<ms, Decimal[-2, 2; 1, 3; exact]> pure {{ sum<Quantity<ms, Decimal[-2, 2; 1, 3; exact]>>(q in xs: q) }}\n"
+         type RatCarrier = Quantity<ms, Rational[1, 1; 3, 3]>;\n\
+         type DecCarrier = Quantity<ms, Decimal[-2, 2; 1, 3; exact]>;\n\
+         function rational_sum using v(xs: Sequence<RatCarrier>[2, 2]): RatCarrier pure {{ sum<RatCarrier>(q in xs: q) }}\n\
+         function decimal_sum using v(xs: Sequence<DecCarrier>[2, 2]): DecCarrier pure {{ sum<DecCarrier>(q in xs: q) }}\n"
     ))
     .expect_err("the two-element prefixes leave their authored carrier domains");
     assert_eq!(refusals.len(), 2, "both carried sums require a proof");
