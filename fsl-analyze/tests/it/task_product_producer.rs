@@ -750,7 +750,7 @@ fn no_certificate_is_built_for_a_reachable_miss() {
 
 /// The engine's pass obeys its work limit and the cancel (the analyze-level
 /// FR-418-AC-20 test is `a_small_max_check_work_settles_limit_reached`).
-#[trace("TC-371")]
+#[trace("TC-371", "FR-239-AC-8", "FR-277-AC-1", "FR-281-AC-12")]
 #[test]
 fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     let world = preempting();

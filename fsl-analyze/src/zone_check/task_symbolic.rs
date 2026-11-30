@@ -266,6 +266,7 @@ fn bound_of(cut: &Cut) -> Bound {
 }
 
 /// Intersect sibling views without copying an unchanged parent matrix.
+#[implements("FR-238-AC-2", "FR-249-AC-8")]
 fn narrowed_views<'r, 'm>(
     region: &'r Dbm,
     meet: &'m Dbm,
@@ -471,6 +472,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
     /// The refined regions the zone meets: each clock's class up to its
     /// ceiling, the order of the fractional parts of the open clocks, then
     /// the truth of every declared diagonal.
+    #[implements("FR-249-AC-8")]
     fn regions(&self, zone: &Dbm) -> Done<Vec<Dbm>> {
         let mut out = Vec::new();
         if zone.is_empty() {
@@ -488,6 +490,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
 
     /// Narrows a region and its part of the zone by `cuts`; `None` when the
     /// part is empty. One unit of work per call.
+    #[implements("FR-239-AC-8", "FR-249-AC-8")]
     fn narrow<'r, 'm>(
         &self,
         region: &'r Dbm,
@@ -498,6 +501,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         narrowed_views(region, meet, cuts).map_err(Failure::from)
     }
 
+    #[implements("FR-249-AC-8")]
     fn walk_clock(
         &self,
         clock: usize,
@@ -556,6 +560,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         }
     }
 
+    #[implements("FR-249-AC-8")]
     fn walk_fractions(
         &self,
         places: &[Place],
@@ -580,6 +585,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         self.walk_pairs(&pairs, region, meet, out)
     }
 
+    #[implements("FR-249-AC-8")]
     fn walk_pairs(
         &self,
         pairs: &[(usize, usize, BigInt)],
@@ -604,6 +610,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         Ok(())
     }
 
+    #[implements("FR-249-AC-8")]
     fn walk_diagonals(
         &self,
         index: usize,

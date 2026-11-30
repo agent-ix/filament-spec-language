@@ -11,6 +11,7 @@
 
 use core::cmp::Ordering;
 
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_traits::Zero;
 
@@ -369,12 +370,14 @@ impl Dbm {
 
     /// Whether the zone is empty: some diagonal entry is tighter than
     /// `(0, <=)`, a negative cycle in the closed matrix.
+    #[implements("FR-238-AC-2", "FR-238-AC-3")]
     pub fn is_empty(&self) -> bool {
         let zero = Bound::zero_le();
         (0..self.dim).any(|k| *self.at(k, k) < zero)
     }
 
     /// Intersect with `x_i - x_j ≺ b`.
+    #[implements("FR-238-AC-2", "FR-238-AC-3")]
     pub fn constrain(&mut self, i: usize, j: usize, b: Bound) -> Result<(), DbmError> {
         match self.constraint_effect(i, j, &b)? {
             ConstraintEffect::Implied => return Ok(()),
@@ -399,6 +402,7 @@ impl Dbm {
 
     /// Classify a constraint before an optional matrix copy. An already
     /// empty matrix stays unchanged, as it does in `constrain`.
+    #[implements("FR-238-AC-2", "FR-238-AC-3")]
     pub(super) fn constraint_effect(
         &self,
         i: usize,
