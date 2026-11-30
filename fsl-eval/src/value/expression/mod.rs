@@ -545,7 +545,7 @@ pub fn evaluate_model_relation_transitions(
 
 #[ix_trace_rs::string_edge]
 pub(crate) fn bind_model_relation_transitions(
-    executions: &[(String, fsl_semantics::check::OperationKey)],
+    executions: &[(String, fsl_semantics::source::OperationKey)],
     parameters: &[(String, ValueType)],
     transitions: &[&ModelTransition],
     results: &[Option<&str>],
@@ -561,7 +561,7 @@ pub(crate) fn bind_model_relation_transitions(
     for (index, ((variable, operation), transition)) in
         executions.iter().zip(transitions).enumerate()
     {
-        if transition.operation() != fsl_semantics::check::operation_text(operation) {
+        if transition.operation() != fsl_semantics::source::operation_text(operation) {
             return Err(fault("relation-transition-matches-its-operation"));
         }
         let (self_name, _) = parameters

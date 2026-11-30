@@ -8,8 +8,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::OperationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::OperationKey;
 use fsl_semantics::source::{self, CheckedModelRelation};
 
 /// The admitted identity and ordered execution facts of an HP-1 model claim.

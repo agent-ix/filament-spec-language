@@ -6,6 +6,7 @@
 //! FSL.
 
 pub use crate::check::footprint;
+pub use crate::check::{operation_text, OperationKey};
 pub use crate::check::{
     AggregateWindow, ApplicationTerm, AssemblyRefusal, BodyTerm, CheckedAggregate,
     CheckedAggregateConditionsRef, CheckedBody, CheckedExpression, CheckedModelRelation,
