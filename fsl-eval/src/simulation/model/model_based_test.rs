@@ -3494,6 +3494,22 @@ fn has_false_invariant(
     system: &ModelSystem<'_>,
     state: &super::ModelSimState,
 ) -> Result<bool, ModelBasedTestError> {
+    if system.initial_domain {
+        let mut failed = false;
+        for (_, reading) in system
+            .invariant_values(state, None)
+            .map_err(ModelBasedTestError::Expansion)?
+        {
+            match reading {
+                super::contracts::Verdict::False => failed = true,
+                super::contracts::Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
+                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)))
+                }
+                _ => {}
+            }
+        }
+        return Ok(failed);
+    }
     let findings = system
         .invariant_findings_at(state)
         .map_err(ModelBasedTestError::Expansion)?;
@@ -4491,32 +4507,49 @@ fn invariant_result(
     let mut failed = false;
     let mut over = None;
     for state in &states {
-        let findings = system
-            .invariant_finding_alone(state, clause)
-            .map_err(ModelBasedTestError::Expansion)?;
-        for finding in findings {
-            match finding {
-                ModelFinding::InvariantViolated {
-                    clause: found,
-                    self_object,
-                    ..
-                } if found == clause => {
+        let values = if system.initial_domain {
+            system
+                .invariant_values(state, Some(clause))
+                .map_err(ModelBasedTestError::Expansion)?
+        } else {
+            system
+                .invariant_finding_alone(state, clause)
+                .map_err(ModelBasedTestError::Expansion)?
+                .into_iter()
+                .filter_map(|finding| match finding {
+                    ModelFinding::InvariantViolated {
+                        clause: found,
+                        self_object,
+                        ..
+                    } if found == clause => Some((self_object, super::contracts::Verdict::False)),
+                    ModelFinding::InvariantUndetermined {
+                        clause: found,
+                        self_object,
+                        evaluation,
+                        ..
+                    } if found == clause => Some((
+                        self_object,
+                        super::contracts::Verdict::Undecided(evaluation),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        for (reference, reading) in values {
+            match reading {
+                super::contracts::Verdict::True => {}
+                super::contracts::Verdict::False => {
                     failed = true;
-                    over.get_or_insert(self_object);
+                    over.get_or_insert(reference);
                 }
-                ModelFinding::InvariantUndetermined {
-                    clause: found,
-                    evaluation: ClauseOutcome::Incomplete(incomplete),
-                    ..
-                } if found == clause => {
-                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)));
+                super::contracts::Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
+                    return Err(ModelBasedTestError::Exhausted(Box::new(incomplete)))
                 }
-                ModelFinding::InvariantUndetermined { clause: found, .. } if found == clause => {
+                super::contracts::Verdict::Undecided(_) => {
                     return Err(ModelBasedTestError::InvariantUndetermined {
                         clause: clause.to_owned(),
-                    });
+                    })
                 }
-                _ => {}
             }
         }
     }
@@ -4607,7 +4640,7 @@ fn temporal_result(
         && !truncated
         && match states.last() {
             Some(last) => matches!(
-                crate::simulation::order::expand(system, last, super::identity_limits())?,
+                crate::simulation::order::expand(&super::ModelRunView::new(system, None), last, super::identity_limits())?,
                 Expanded::Successors { ref successors, .. } if successors.is_empty()
             ),
             None => false,
@@ -5096,7 +5129,7 @@ fn operation_reachability(
             break;
         }
         let successors = match crate::simulation::order::expand(
-            system,
+            &super::ModelRunView::new(system, None),
             &current.state,
             super::identity_limits(),
         )? {
@@ -5271,8 +5304,11 @@ fn first_value_bound_cut(
     let mut found = None;
     'search: while let Some(current) = queue.pop_front() {
         system.capture_cut_transitions(true);
-        let expanded =
-            crate::simulation::order::expand(system, &current.state, super::identity_limits());
+        let expanded = crate::simulation::order::expand(
+            &super::ModelRunView::new(system, None),
+            &current.state,
+            super::identity_limits(),
+        );
         let cut = system.capture_cut_transitions(false);
         let expanded = expanded?;
         if let Some(transition) = cut.into_iter().next() {

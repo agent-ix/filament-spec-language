@@ -3942,6 +3942,9 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         &self,
         state: &Self::State,
     ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+        if self.system.initial_domain {
+            return walk::expand_state_for_test(self.system, state, self.omitted_clause.as_ref());
+        }
         match &self.omitted_clause {
             Some(clause) => walk::expand_state_omitting_clause(self.system, state, clause),
             None => self.system.successors(state),
@@ -3952,11 +3955,19 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         &self,
         state: &Self::State,
     ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
-        self.system.state_findings(state)
+        if self.system.initial_domain {
+            None
+        } else {
+            self.system.state_findings(state)
+        }
     }
 
     fn stopped_findings(&self, state: &Self::State, stop: ExpansionStop) -> Vec<Self::Finding> {
-        self.system.stopped_findings(state, stop)
+        if self.system.initial_domain {
+            Vec::new()
+        } else {
+            self.system.stopped_findings(state, stop)
+        }
     }
 }
 
@@ -4483,7 +4494,7 @@ fn rebuild_model_trace(
                 if index < requested.len() {
                     return Ok(None);
                 }
-                let state_findings = system.findings_at_stop(&current);
+                let state_findings = view.findings_at_stop(&current);
                 if !state_findings.is_empty() {
                     let (_, state_key) = system
                         .state_key(

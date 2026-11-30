@@ -3446,7 +3446,7 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         assert_eq!(system.generated_initial_count(), budget as u64);
     }
     let failing = build_world_document(serde_json::to_vec(&document).unwrap(),
-        "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Unsafe using v on M::Counter at current { self.value < 0 }", false, false).unwrap();
+        "pre Disabled using v on M::Counter::inc { self.value < 0 }\ninvariant Holding using v on M::Counter at current { self.value >= 0 }\ninvariant Unsafe using v on M::Counter at current { self.value < 0 }", false, false).unwrap();
     let system = ModelSystem::new_for_initial_domain(request(
         &failing,
         Vec::new(),
@@ -3489,5 +3489,143 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
                     .stopped_by(1),
             },
         }
+    );
+    let holding = run_model_based_state_invariant(
+        &system,
+        "Holding",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 1,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        holding.result,
+        ModelBasedTestEvidence::Tested,
+        "an unrelated false invariant cannot replace the selected native oracle"
+    );
+    // The complete root closure supplies the real canonical ordinal; the
+    // verdict does not claim an authored observation for the generated value.
+    let refuted = run_model_based_state_invariant(
+        &system,
+        "Unsafe",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 4,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(refuted.result, ModelBasedTestEvidence::Refuted);
+    let evidence = refuted.trace_evidence.as_ref().unwrap();
+    let ModelBasedCounterexample::Trace(counterexample) = refuted.counterexample.as_ref().unwrap()
+    else {
+        panic!("a state invariant retains its replayed trace");
+    };
+    assert!(
+        counterexample.trace.findings.is_empty(),
+        "no authored anchor is invented"
+    );
+    let roots: Vec<_> = system.generated_initial().collect();
+    assert!(roots.iter().all(|state| state.anchor().is_none()));
+    let mut keys: Vec<_> = roots
+        .iter()
+        .map(|state| {
+            system
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .unwrap()
+                .1
+        })
+        .collect();
+    keys.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    assert_eq!(
+        evidence.initial_state,
+        keys.iter()
+            .position(|key| key == &counterexample.trace.initial)
+            .unwrap()
+    );
+    let shrunk =
+        fsl_eval::simulation::model::shrink_model_trace(&system, counterexample, |candidate| {
+            candidate.trace.initial == counterexample.trace.initial
+        })
+        .unwrap();
+    assert_eq!(shrunk.trace.initial, counterexample.trace.initial);
+    assert_eq!(shrunk.trace.provenance, counterexample.trace.provenance);
+    let required = system.invariant_findings_at(&roots[0]).unwrap_err();
+    assert_eq!(required.cause.code, "invalid_runtime_input");
+    assert_eq!(required.cause.cause, "missing-required-artifact");
+
+    let disabled = failing
+        .package
+        .graph()
+        .state_clause("Disabled")
+        .unwrap()
+        .identity();
+    let discarded = run_model_based_test(
+        &system,
+        &disabled,
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 4,
+            ..Limits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(discarded.result, ModelBasedTestEvidence::Inconclusive);
+    assert_eq!(discarded.counts.discarded, 1);
+    assert!(
+        discarded
+            .checks
+            .skipped
+            .get(&ModelBasedTestDiscardReason::InvariantFalse)
+            .copied()
+            .unwrap_or(0)
+            > 0
+    );
+
+    let uncertain = build_world_document_checked(serde_json::to_vec(&document).unwrap(),
+        &format!("{QUOTIENT}\npre Disabled using v on M::Counter::inc {{ self.value < 0 }}\ninvariant Uncertain using v on M::Counter at current {{ quotient(0) > 0 }}"),
+        "profile d = \"filament.value.integer-division.truncating/v1\";\n", false, false, CheckMode::Kernel).unwrap();
+    let system = ModelSystem::new_for_initial_domain(request(
+        &uncertain,
+        Vec::new(),
+        universe(&["c1", "c2"]),
+        UNLIMITED,
+        1_000_000,
+    ))
+    .unwrap();
+    let refusal = run_model_based_state_invariant(
+        &system,
+        "Uncertain",
+        &sampler(),
+        7,
+        1,
+        8,
+        10_000,
+        Limits {
+            max_states: 4,
+            ..Limits::default()
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(refusal, ModelBasedTestError::InvariantUndetermined { clause } if clause == "Uncertain"),
+        "an undefined predicate is not a false verdict or an anchor refusal"
     );
 }

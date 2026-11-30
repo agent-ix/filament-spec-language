@@ -219,6 +219,15 @@ impl<'a> ModelSystem<'a> {
         contracts::invariant_alone(&walk_of(self, state, None)?, name)
     }
 
+    /// The same native invariant evaluations without claiming an observation anchor.
+    pub(super) fn invariant_values(
+        &self,
+        state: &ModelSimState,
+        selected: Option<&str>,
+    ) -> Result<Vec<(ObjectReference, contracts::Verdict)>, ExpansionStop> {
+        contracts::invariant_values(&walk_of(self, state, None)?, selected)
+    }
+
     /// The application `operation` names at `row`, by its declaring type
     /// and name in the row's effective view.
     pub(super) fn application_at(
