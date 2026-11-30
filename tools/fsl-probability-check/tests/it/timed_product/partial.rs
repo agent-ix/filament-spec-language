@@ -37,10 +37,26 @@ fn no_operation_source() -> &'static str {
 #[test]
 fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
     let source = no_operation_source().replace("<= 3 ms", ">= 1 ms");
+    assert_partial_mean_time_lower(&source);
+}
+
+/// An ordinary data target on the same no-operation model never holds, so
+/// its expectation is infinite. The stopped prefix still proves the finite
+/// lower 1 without claiming a finite exact value or complete exploration.
+#[trace("TC-639", "FR-1042-AC-11")]
+#[test]
+fn an_ordinary_data_target_also_retains_its_partial_mean_time_lower() {
+    let source = no_operation_source()
+        .replace("c.x >= 1 ms", "c.delivered")
+        .replace("<= 3 ms", ">= 1 ms");
+    assert_partial_mean_time_lower(&source);
+}
+
+fn assert_partial_mean_time_lower(source: &str) {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 1;
     let (requests, settlement) =
-        requests_with_mode(&source, &snapshot(), limits, &no_operation_domain(), false);
+        requests_with_mode(source, &snapshot(), limits, &no_operation_domain(), false);
     let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
         panic!("the MeanTime lower settles terminal: {settlement:?}");
     };
