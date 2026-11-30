@@ -5275,8 +5275,8 @@ fn a_clock_guard_binder_in_the_reserved_slot_form_is_refused() {
     );
 }
 
-/// FR-254-AC-14/18: an own-clock predicate checks; clock reads below a record,
-/// through a whole clock-bearing value or through a reference retain their
+/// FR-254-AC-14/18: own-clock predicates, including record clock fields, check.
+/// Reads through a whole clock-bearing value or through a reference retain their
 /// typed `unsupported_construct`/`not-yet-implemented` refusal at the read.
 /// The same claim over data fields checks.
 #[trace("TC-709", "FR-254-AC-14", "FR-254-AC-18")]
@@ -5306,16 +5306,11 @@ fn a_clock_in_a_claim_predicate_refuses_typed_through_every_path() {
             .map_err(|refusals| (refusals, body))
     };
     let document = with_peers(&timer_document(|_| {}));
-    checked(
-        &document,
-        "elapsed from holds(c.x >= 1 ms) until holds(c.late) within 4 ms <= 1 ms",
-    )
-    .expect("the over object's own clock predicate checks");
-    for (read, text) in [
-        ("c.t.x >= 1 ms", "c.t.x"),
-        ("c.t = c.u", "c.t"),
-        ("c.peer.x >= 1 ms", "c.peer.x"),
-    ] {
+    for read in ["c.x >= 1 ms", "c.t.x >= 1 ms"] {
+        let event = format!("elapsed from holds({read}) until holds(c.late) within 4 ms <= 1 ms");
+        checked(&document, &event).expect("the over object's own clock predicate checks");
+    }
+    for (read, text) in [("c.t = c.u", "c.t"), ("c.peer.x >= 1 ms", "c.peer.x")] {
         let event = format!("elapsed from holds({read}) until holds(c.late) within 4 ms <= 1 ms");
         let (refusals, body) = checked(&document, &event).expect_err(read);
         let found = refusals
