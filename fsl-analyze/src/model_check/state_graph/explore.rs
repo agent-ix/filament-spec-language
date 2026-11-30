@@ -58,7 +58,7 @@ use super::{
     GraphStats, Halt, InstanceView, NodeIndex, ParentLink, PredicateLabel,
 };
 use crate::model_check::check::{fault, widen, EN1_STATE_OVERHEAD_BYTES};
-use crate::model_check::initial::{admit_initial, Refused};
+use crate::model_check::initial::{admit_initial_with_indices, Refused};
 use crate::model_check::ModelCheckRefusal;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
@@ -74,7 +74,7 @@ enum Keying {
 /// The admitted roots and the declaration-order mapping both phases use.
 pub(super) struct Initial {
     nodes: Vec<(StateKey, usize, ModelSimState)>,
-    keys: Vec<StateKey>,
+    source_to_first: Vec<usize>,
     pub(super) starts: Vec<ModelSimState>,
 }
 
@@ -89,9 +89,8 @@ impl Initial {
         retain_starts: bool,
         budgets: Budgets,
     ) -> Result<Result<Self, Halt>, ModelCheckRefusal> {
-        let mut keys = Vec::new();
         let mut starts = Vec::new();
-        let nodes = admit_initial(
+        let admitted = admit_initial_with_indices(
             system.initial_for_check_with_symmetry(max_states, symmetry),
             max_states,
             |_, start| {
@@ -109,17 +108,16 @@ impl Initial {
                 let key = system
                     .canonical_state_key(&state)
                     .map_err(|refused| Keying::Refused(refused.into()))?;
-                keys.push(key.clone());
                 Ok((key.as_bytes().to_vec(), state))
             },
         );
-        match nodes {
-            Ok(nodes) => Ok(Ok(Self {
+        match admitted {
+            Ok((nodes, source_to_first)) => Ok(Ok(Self {
                 nodes: nodes
                     .into_iter()
                     .map(|(key, index, state)| (StateKey::from_canonical_bytes(key), index, state))
                     .collect(),
-                keys,
+                source_to_first,
                 starts,
             })),
             Err(Refused::OverBudget) => {
@@ -315,21 +313,23 @@ impl Exploration<'_, '_, '_> {
         };
         let Initial {
             nodes,
-            keys,
+            source_to_first,
             starts: _,
         } = initial;
         let mut known = SeenIndex::default();
+        let mut first_to_node = vec![None; source_to_first.len()];
         for (key, index, state) in nodes {
-            let node = walk.insert(state, key.clone(), 0, None, index);
-            known.insert(key.as_bytes(), node);
+            let node = walk.insert(state, key, 0, None, index);
+            known.insert(walk.graph.nodes[node].key.as_bytes(), node);
+            first_to_node[index] = Some(node);
         }
-        let of_initial = keys
+        let of_initial = source_to_first
             .iter()
-            .map(|key| {
-                known
-                    .find(key.as_bytes(), |index, bytes| {
-                        walk.graph.nodes[index].key.as_bytes() == bytes
-                    })
+            .map(|first| {
+                first_to_node
+                    .get(*first)
+                    .copied()
+                    .flatten()
                     .map(NodeIndex)
                     .ok_or_else(|| fault("every-initial-state-has-a-node"))
             })

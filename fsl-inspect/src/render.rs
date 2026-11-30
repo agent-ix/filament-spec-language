@@ -1187,7 +1187,7 @@ where
             JsonViewBody::StateGraph(simulation_graph_json(graph, encode_limit)?)
         }
         View::ModelCheckStateGraph(graph) => {
-            JsonViewBody::ModelCheckStateGraph(model_check_graph_json(graph))
+            JsonViewBody::ModelCheckStateGraph(model_check_graph_json(graph)?)
         }
     };
     serde_json::to_string(&JsonView {
@@ -1426,7 +1426,9 @@ fn open_cause_label(cause: fsl_replay::OpenCause) -> &'static str {
     }
 }
 
-fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCheckGraphJson<'a> {
+fn model_check_graph_json<'a>(
+    view: &'a ModelCheckStateGraphView<'_>,
+) -> Result<ModelCheckGraphJson<'a>, Failure> {
     let end = match view.end {
         fsl_replay::RunEnd::Completed => RunEndJson {
             kind: "completed",
@@ -1442,7 +1444,7 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
             }),
         },
     };
-    ModelCheckGraphJson {
+    Ok(ModelCheckGraphJson {
         nodes: view
             .states
             .iter()
@@ -1457,16 +1459,16 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
             .transitions
             .iter()
             .map(|edge| {
-                let transition = &view.transition_identities[edge.transition];
-                ModelCheckEdgeJson {
+                let transition = model_check_transition(view, edge.transition)?;
+                Ok(ModelCheckEdgeJson {
                     source: edge.source.index(),
                     target: edge.target.index(),
                     operation: transition.operation(),
                     receiver: transition.receiver(),
                     arguments: transition.arguments(),
-                }
+                })
             })
-            .collect(),
+            .collect::<Result<_, Failure>>()?,
         end,
         open: view
             .open
@@ -1477,7 +1479,16 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
             })
             .collect(),
         partial: view.partial,
-    }
+    })
+}
+
+fn model_check_transition<'a>(
+    view: &ModelCheckStateGraphView<'a>,
+    index: usize,
+) -> Result<&'a filament_semantic_value::model_transition::ModelTransition, Failure> {
+    view.transition_identities
+        .get(index)
+        .ok_or_else(|| fault("a retained edge has an interned transition"))
 }
 
 // ---- text ---------------------------------------------------------------
@@ -1693,7 +1704,7 @@ fn model_check_graph_dot(writer: &mut Writer<'_>, view: &ModelCheckStateGraphVie
         })?;
     }
     for edge in &view.transitions {
-        let transition = &view.transition_identities[edge.transition];
+        let transition = model_check_transition(view, edge.transition)?;
         writer.unit(|| {
             format!(
                 "  n{} -> n{} [label=\"{}\"];\n",
@@ -2537,6 +2548,23 @@ mod tests {
         assert!(text.contains("  n0 [label=") && text.contains("  n1 [label="));
         assert!(!text.contains(" -> "));
         assert_eq!(dot, render_default(&view, RenderForm::Dot));
+    }
+
+    #[trace("TC-783", "FR-298-AC-10")]
+    #[test]
+    fn invalid_model_check_transition_id_returns_a_render_fault() {
+        let (nodes, open, end) = two_node_model_check_graph();
+        let view = ModelCheckStateGraphView {
+            states: nodes.iter().collect(),
+            transitions: Vec::new(),
+            transition_identities: &[],
+            open: &open,
+            end: &end,
+            partial: true,
+        };
+        let failure = model_check_transition(&view, 0)
+            .expect_err("an out-of-range public transition ID is a render fault");
+        assert!(matches!(failure, StageFailure::Fault(_)));
     }
 
     #[trace("TC-783", "FR-298-AC-1", "FR-298-AC-6")]
