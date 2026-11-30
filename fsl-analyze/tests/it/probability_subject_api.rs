@@ -110,6 +110,61 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
             Err(ProbabilityDocumentError::IdentityMismatch),
             "{route}: an equal claim list checked separately is another list"
         );
+        assert_eq!(
+            subject.check_document_as(
+                foreign,
+                item,
+                &bytes,
+                CertificateRole::Claim,
+                limits(),
+                &cancel
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: check_document_as refuses another list"
+        );
+        assert_eq!(
+            subject.check_document_as_with_work_scope(
+                foreign,
+                item,
+                &bytes,
+                CertificateRole::Claim,
+                limits(),
+                &cancel,
+                &work
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the work-scoped entry refuses another list"
+        );
+        assert!(
+            subject.instancing(claims, item, &cancel).is_ok(),
+            "{route}: the subject's own list binds for instancing"
+        );
+        assert!(
+            matches!(
+                subject.instancing(foreign, item, &cancel),
+                Err(ProbabilityDocumentError::IdentityMismatch)
+            ),
+            "{route}: instancing refuses another list"
+        );
+        assert_eq!(
+            subject.check_timed_chain_refutation(foreign, item, &bytes, limits(), &cancel, None),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the chain check refuses another list"
+        );
+        assert!(
+            matches!(
+                subject.reproduce_timed_chain_refutation(
+                    foreign,
+                    item,
+                    &bytes,
+                    limits(),
+                    &cancel,
+                    None
+                ),
+                Err(ProbabilityDocumentError::IdentityMismatch)
+            ),
+            "{route}: the chain reproduction refuses another list"
+        );
     });
 }
 
@@ -117,14 +172,40 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
 #[test]
 fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     let world = availability();
+    let twin = availability();
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Lower");
     let name = "Lower";
     world.on_both_routes(|route, subject, claims| {
+        let item = route_item(world.claim(name));
+        let item = &item;
+        assert_eq!(
+            subject.check_long_run_observing(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                &mut PhaseProbe::watching(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the long-run entry refuses another list"
+        );
+        assert_eq!(
+            subject.check_long_run_with_identity(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                IdentityLimits::default(),
+                &Cancel::new(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the identity-limited long-run entry refuses another list"
+        );
         if package_route_lacks(route, claims, name) {
             return;
         }
-        let item = route_item(world.claim(name));
-        let item = &item;
         for phase in [
             LongRunProbabilityPhase::Admission,
             LongRunProbabilityPhase::Key,
@@ -187,14 +268,28 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
 #[test]
 fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     let world = World::new(&prob_world::link(FAIR));
+    let twin = World::new(&prob_world::link(FAIR));
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     world.on_both_routes(|route, subject, claims| {
+        let item = route_item(world.claim(name));
+        let item = &item;
+        assert_eq!(
+            subject.check_bounded_fair_observing(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                &mut PhaseProbe::watching(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the bounded-fair entry refuses another list"
+        );
         if package_route_lacks(route, claims, name) {
             return;
         }
-        let item = route_item(world.claim(name));
-        let item = &item;
         for phase in [
             BoundedFairProbabilityPhase::Intake,
             BoundedFairProbabilityPhase::Declaration,
@@ -234,11 +329,37 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
 #[test]
 fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
     let world = mdp_world(">=", "x.phase = 1");
+    let twin = mdp_world(">=", "x.phase = 1");
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     world.on_both_routes(|route, subject, claims| {
         let item = route_item(world.claim(name));
         let item = &item;
+        assert_eq!(
+            subject.check_cyclic_mdp_observing(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                &mut PhaseProbe::watching(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the cyclic MDP entry refuses another list"
+        );
+        assert_eq!(
+            subject.check_cyclic_mdp_with_identity(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                IdentityLimits::default(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the identity-limited cyclic MDP entry refuses another list"
+        );
         for phase in [
             CyclicMdpProbabilityPhase::OriginalAdmission,
             CyclicMdpProbabilityPhase::StoppedGraph,
@@ -303,14 +424,34 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
         "<= 4",
         true,
     ));
+    let twin = World::new(&reward_model(
+        "if done then 3 else 1",
+        0,
+        "x.phase = 1",
+        "<= 4",
+        true,
+    ));
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Cost");
     let name = "Cost";
     world.on_both_routes(|route, subject, claims| {
+        let item = route_item(world.claim(name));
+        let item = &item;
+        assert_eq!(
+            subject.check_cyclic_reward_observing(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                &mut PhaseProbe::watching(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the cyclic reward entry refuses another list"
+        );
         if package_route_lacks(route, claims, name) {
             return;
         }
-        let item = route_item(world.claim(name));
-        let item = &item;
         for phase in [
             RewardProbabilityPhase::Unit,
             RewardProbabilityPhase::Original,

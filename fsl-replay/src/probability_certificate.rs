@@ -33,7 +33,7 @@ pub(crate) fn claims_match_evaluator(
     let input = system.input();
     let built_from = input
         .source_probabilistic
-        .is_none_or(|source| std::ptr::eq(source.claims(), claims));
+        .is_some_and(|source| std::ptr::eq(source.claims(), claims));
     let evaluator_claims = input.probabilistic.claims();
     built_from
         && evaluator_claims.len() == claims.len()
