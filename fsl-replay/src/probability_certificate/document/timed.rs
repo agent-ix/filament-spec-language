@@ -104,8 +104,19 @@ pub(super) fn check(
         && matches!(relation, super::super::ValueRelation::Lower(_))
     {
         return mean_bounds::check(
-            system, claim, bytes, document, &timed, &mut mean_bounds::Context {
-                route, scale, relation, limits, cancel, meter: &mut meter, storage: &mut storage,
+            system,
+            claim,
+            bytes,
+            document,
+            &timed,
+            &mut mean_bounds::Context {
+                route,
+                scale,
+                relation,
+                limits,
+                cancel,
+                meter: &mut meter,
+                storage: &mut storage,
             },
         );
     }
@@ -1254,8 +1265,13 @@ fn enumerate_region_mean_time(
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
 ) -> Result<MeanTimeGraph, ProbabilityDocumentError> {
     let limits = if expand.is_some() {
-        ProbabilityDocumentLimits { states: usize::MAX, ..limits }
-    } else { limits };
+        ProbabilityDocumentLimits {
+            states: usize::MAX,
+            ..limits
+        }
+    } else {
+        limits
+    };
     let (base_scale, subdivisions) = match route {
         TimedProbabilityRoute::Region => region_scale_parts(timed, claim, scale)?,
         TimedProbabilityRoute::Digital => (scale, 1),
@@ -1263,10 +1279,15 @@ fn enumerate_region_mean_time(
     let mut caps = place_caps(timed, scale)?;
     for part in predicate.clock_parts().into_iter().flatten() {
         for constraint in part.clocks() {
-            let bound = time_units(constraint.bound(), scale).ok_or(ProbabilityDocumentError::Unsupported)?;
+            let bound = time_units(constraint.bound(), scale)
+                .ok_or(ProbabilityDocumentError::Unsupported)?;
             for (place, cap) in timed.places().iter().zip(&mut caps) {
                 if place.clock() == constraint.clock() {
-                    *cap = (*cap).max(bound.checked_add(1).ok_or(ProbabilityDocumentError::Unsupported)?);
+                    *cap = (*cap).max(
+                        bound
+                            .checked_add(1)
+                            .ok_or(ProbabilityDocumentError::Unsupported)?,
+                    );
                 }
             }
         }
@@ -1324,8 +1345,13 @@ fn enumerate_region_mean_time(
         if expand.is_some_and(|named| !named.contains(&key)) {
             insert_checker_state(
                 key.clone(),
-                CheckerState { terminal: current.target.then_some(true), choices: Vec::new() },
-                &mut states, storage, limits,
+                CheckerState {
+                    terminal: current.target.then_some(true),
+                    choices: Vec::new(),
+                },
+                &mut states,
+                storage,
+                limits,
             )?;
             costs.insert(key, Vec::new());
             continue;
@@ -1391,9 +1417,29 @@ fn enumerate_region_mean_time(
                 target: mean_target(timed, predicate, binding, &current.timed, cancel)?,
                 ..current.clone()
             };
-            let observed_key = mean_region_key(system, timed, binding, &observed, &caps, base_scale, subdivisions, scale, route)?;
-            admit_mean_region_state(observed_key.clone(), observed, &mut reached, &mut pending, limits, storage)?;
-            choices.push(vec![ProbabilityEdge { target: observed_key, probability: one() }]);
+            let observed_key = mean_region_key(
+                system,
+                timed,
+                binding,
+                &observed,
+                &caps,
+                base_scale,
+                subdivisions,
+                scale,
+                route,
+            )?;
+            admit_mean_region_state(
+                observed_key.clone(),
+                observed,
+                &mut reached,
+                &mut pending,
+                limits,
+                storage,
+            )?;
+            choices.push(vec![ProbabilityEdge {
+                target: observed_key,
+                probability: one(),
+            }]);
             choice_costs.push(vec![zero()]);
             edges = edges.saturating_add(1);
             charge_work(meter, cancel, 1)?;
@@ -1406,7 +1452,10 @@ fn enumerate_region_mean_time(
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
         admit_workload(system, claim, &actions)?;
-        for action in actions.into_iter().filter(|_| current.tail == DigitalTail::Running) {
+        for action in actions
+            .into_iter()
+            .filter(|_| current.tail == DigitalTail::Running)
+        {
             charge_work(meter, cancel, 1)?;
             let mut choice: Vec<ProbabilityEdge> = Vec::new();
             let mut enabled = true;
@@ -1763,7 +1812,7 @@ fn mean_region_corner_after_effects(
 fn next_mean_region_delay(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    predicate: &fsl_semantics::check::CheckedPredicate,
+    _predicate: &fsl_semantics::check::CheckedPredicate,
     binding: Option<&filament_exact::ObjectReference>,
     current: &MeanRegionState,
     caps: &[u64],
@@ -1850,9 +1899,26 @@ fn next_mean_region_delay(
             if key != current_key || current.tail != DigitalTail::Running {
                 result.push((key, reached.clone(), cost.clone()));
             }
-            if current.tail == DigitalTail::Running && timed.is_quiescent(current.timed.discrete()).map_err(|_| ProbabilityDocumentError::Unsupported)? {
-                let entered = MeanRegionState { tail: DigitalTail::IdleDelayed, ..reached };
-                let entered_key = mean_region_key(system, timed, binding, &entered, caps, base_scale, subdivisions, scale, route)?;
+            if current.tail == DigitalTail::Running
+                && timed
+                    .is_quiescent(current.timed.discrete())
+                    .map_err(|_| ProbabilityDocumentError::Unsupported)?
+            {
+                let entered = MeanRegionState {
+                    tail: DigitalTail::IdleDelayed,
+                    ..reached
+                };
+                let entered_key = mean_region_key(
+                    system,
+                    timed,
+                    binding,
+                    &entered,
+                    caps,
+                    base_scale,
+                    subdivisions,
+                    scale,
+                    route,
+                )?;
                 result.push((entered_key, entered, cost));
             }
             return Ok(result);

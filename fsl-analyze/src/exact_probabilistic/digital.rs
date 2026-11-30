@@ -1078,7 +1078,11 @@ fn units(value: &Rational, scale: u64) -> Option<u64> {
 /// Each clock place's cap: one plus the largest scaled constant its value is
 /// compared with, in its clock field or in one a collection write carries it
 /// into (FR-196 "Canonical probability product key").
-fn caps_of(timed: &TimedSystem<'_, '_>, form: &Form<'_>, scale: &u64) -> Result<Vec<u64>, ProductRefusal> {
+fn caps_of(
+    timed: &TimedSystem<'_, '_>,
+    form: &Form<'_>,
+    scale: &u64,
+) -> Result<Vec<u64>, ProductRefusal> {
     let mut largest = vec![0_u64; timed.model().clocks().len()];
     for constraint in model_constraints(timed) {
         let constant = units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
@@ -1090,8 +1094,11 @@ fn caps_of(timed: &TimedSystem<'_, '_>, form: &Form<'_>, scale: &u64) -> Result<
     for (_, predicate) in form.reads() {
         for part in predicate.clock_parts().into_iter().flatten() {
             for constraint in part.clocks() {
-                let constant = units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
-                let entry = largest.get_mut(constraint.clock().index()).ok_or_else(|| fault("clock-field-exists"))?;
+                let constant =
+                    units(constraint.bound(), *scale).ok_or_else(|| fault("constant-scales"))?;
+                let entry = largest
+                    .get_mut(constraint.clock().index())
+                    .ok_or_else(|| fault("clock-field-exists"))?;
                 *entry = (*entry).max(constant);
             }
         }
@@ -2035,7 +2042,12 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok((region_clocks, claim_clocks))
     }
 
-    fn truths(&mut self, state: &ModelSimState, clocks: &[u64], binding: usize) -> Step<Result<Vec<bool>, Hit>> {
+    fn truths(
+        &mut self,
+        state: &ModelSimState,
+        clocks: &[u64],
+        binding: usize,
+    ) -> Step<Result<Vec<bool>, Hit>> {
         let (model, state_key) = self
             .system
             .state_key(
@@ -2054,10 +2066,16 @@ impl<'c> Builder<'_, '_, 'c> {
         let readings = match self.readings.get(&(binding, model.clone())) {
             Some(readings) => readings.clone(),
             None => {
-                let readings = self.timed.claim_readings(
-                    &fsl_eval::simulation::model::TimedState::new(state.clone(), valuation.clone()),
-                    &predicates,
-                ).map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+                let readings = self
+                    .timed
+                    .claim_readings(
+                        &fsl_eval::simulation::model::TimedState::new(
+                            state.clone(),
+                            valuation.clone(),
+                        ),
+                        &predicates,
+                    )
+                    .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
                 self.readings.insert((binding, model), readings.clone());
                 readings
             }
@@ -2594,7 +2612,11 @@ impl<'c> Builder<'_, '_, 'c> {
             let mut source = self.nodes[at].key.monitor;
             let mut letters = Vec::with_capacity(taken.chain.len());
             for hop_index in 0..taken.chain.len() {
-                let truths = match self.truths(&taken.chain[hop_index].reached.model, &taken.chain[hop_index].reached.clocks, binding)? {
+                let truths = match self.truths(
+                    &taken.chain[hop_index].reached.model,
+                    &taken.chain[hop_index].reached.clocks,
+                    binding,
+                )? {
                     Ok(truths) => truths,
                     Err(hit) => {
                         let key =

@@ -1623,7 +1623,10 @@ fn run_timed_mean(
     };
     let (product, lower_product) = match built {
         ProbBuild::Built(product) => (product, None),
-        ProbBuild::Partial { product, lower_product } => (product, Some(lower_product)),
+        ProbBuild::Partial {
+            product,
+            lower_product,
+        } => (product, Some(lower_product)),
         ProbBuild::Undefined(path) => {
             return undefined::run(
                 simulation,
@@ -1719,37 +1722,98 @@ fn run_timed_mean(
         let checked = (|| {
             let identity = claim_subject::claim_identity(claim)?;
             let mut certificate = certificate_of(
-                &product, None, &solved.values[..product.states.len()],
-                fsl_replay::ProbabilityDocumentIoLimits { bytes: document_limits.bytes, storage_bytes: document_limits.storage_bytes }, cancel,
+                &product,
+                None,
+                &solved.values[..product.states.len()],
+                fsl_replay::ProbabilityDocumentIoLimits {
+                    bytes: document_limits.bytes,
+                    storage_bytes: document_limits.storage_bytes,
+                },
+                cancel,
             )?;
-            if let Some(tamper) = tamper { tamper(&mut certificate); }
-            let mut targets = product.labels.iter().enumerate().filter(|(_, labels)| labels.first().copied().unwrap_or(false))
-                .filter_map(|(at, _)| product.states[at].certificate_state.clone()).collect::<Vec<_>>();
+            if let Some(tamper) = tamper {
+                tamper(&mut certificate);
+            }
+            let mut targets = product
+                .labels
+                .iter()
+                .enumerate()
+                .filter(|(_, labels)| labels.first().copied().unwrap_or(false))
+                .filter_map(|(at, _)| product.states[at].certificate_state.clone())
+                .collect::<Vec<_>>();
             targets.sort();
             targets.dedup();
-            let base = fsl_replay::assemble_probability_proof_document(ProbabilityCertificateDocument {
-                cyclic_dtmc: false, identity: identity.clone(), targets, event: None, failures: Vec::new(), reward: None,
-                optimization: ProbabilityObjective::Minimum,
-                timed: Some(TimedProbabilityObjective { route, unit: timed.source().unit_node.clone(), scale, form: TimedProbabilityForm::ExpectedElapsed, chain: None }),
-                values: certificate.values.clone(), ranking: Vec::new(), policy: None,
-            }, fsl_replay::ProofProfile::Exact, Vec::new());
+            let base = fsl_replay::assemble_probability_proof_document(
+                ProbabilityCertificateDocument {
+                    cyclic_dtmc: false,
+                    identity: identity.clone(),
+                    targets,
+                    event: None,
+                    failures: Vec::new(),
+                    reward: None,
+                    optimization: ProbabilityObjective::Minimum,
+                    timed: Some(TimedProbabilityObjective {
+                        route,
+                        unit: timed.source().unit_node.clone(),
+                        scale,
+                        form: TimedProbabilityForm::ExpectedElapsed,
+                        chain: None,
+                    }),
+                    values: certificate.values.clone(),
+                    ranking: Vec::new(),
+                    policy: None,
+                },
+                fsl_replay::ProofProfile::Exact,
+                Vec::new(),
+            );
             let bytes = fsl_replay::write_value_bounds_proof_document(
-                &base, fsl_replay::SubsystemBoundKind::Lower,
-                fsl_replay::BoundMembers { ranking: false, policy: false }, document_limits, cancel, Some(&work),
+                &base,
+                fsl_replay::SubsystemBoundKind::Lower,
+                fsl_replay::BoundMembers {
+                    ranking: false,
+                    policy: false,
+                },
+                document_limits,
+                cancel,
+                Some(&work),
             )?;
-            let checked = checker.check_document_as_with_work_scope(claims, &identity, &bytes, fsl_replay::CertificateRole::Claim, document_limits, cancel, &work)?;
+            let checked = checker.check_document_as_with_work_scope(
+                claims,
+                &identity,
+                &bytes,
+                fsl_replay::CertificateRole::Claim,
+                document_limits,
+                cancel,
+                &work,
+            )?;
             Ok::<_, ProbabilityDocumentError>((certificate, checked))
         })();
-        let (certificate, check) = match checked { Ok(result) => result, Err(error) => return document_failure(error, subject) };
-        let binding = match claim_binding(&system, claim) { Ok(binding) => binding, Err(error) => return graph_failure(error, &limits, subject) };
+        let (certificate, check) = match checked {
+            Ok(result) => result,
+            Err(error) => return document_failure(error, subject),
+        };
+        let binding = match claim_binding(&system, claim) {
+            Ok(binding) => binding,
+            Err(error) => return graph_failure(error, &limits, subject),
+        };
         let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
             return checked_report(Ok(check), certificate, binding, extremum, subject);
         };
-        let evidence = Box::new(ExactProbabilityEvidence { certificate, value: accepted.value().clone(), side: accepted.side() });
+        let evidence = Box::new(ExactProbabilityEvidence {
+            certificate,
+            value: accepted.value().clone(),
+            side: accepted.side(),
+        });
         return EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
-            claim: check, upper: fsl_replay::ExactBound::Infinity,
-            method: fsl_replay::BoundsMethod::IntervalIteration { precision_bits: limits.max_precision_bits, sweeps: 0 },
-            extremum, binding: binding.map(|bound| bound.reference), evidence,
+            claim: check,
+            upper: fsl_replay::ExactBound::Infinity,
+            method: fsl_replay::BoundsMethod::IntervalIteration {
+                precision_bits: limits.max_precision_bits,
+                sweeps: 0,
+            },
+            extremum,
+            binding: binding.map(|bound| bound.reference),
+            evidence,
         }));
     }
     // FR-922-AC-6: where the grid does not state the dense value (a region

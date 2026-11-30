@@ -21,7 +21,15 @@ pub(super) fn check(
     timed: &TimedSystem<'_, '_>,
     cx: &mut Context<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let Context { route, scale, relation, limits, cancel, meter, storage } = cx;
+    let Context {
+        route,
+        scale,
+        relation,
+        limits,
+        cancel,
+        meter,
+        storage,
+    } = cx;
     let (route, scale, relation, limits, cancel) = (*route, *scale, *relation, *limits, *cancel);
     let Some((bound, predicate)) = mean_time_query(claim) else {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -47,7 +55,11 @@ pub(super) fn check(
         if row.value < zero() {
             return Err(ProbabilityDocumentError::Malformed);
         }
-        reserve_storage(storage, row.state.as_bytes().len() + std::mem::size_of::<(ProbabilityProductKey, Rational)>(), limits)?;
+        reserve_storage(
+            storage,
+            row.state.as_bytes().len() + std::mem::size_of::<(ProbabilityProductKey, Rational)>(),
+            limits,
+        )?;
         values.insert(row.state.clone(), row.value.clone());
     }
     let named: BTreeSet<_> = values.keys().cloned().collect();
@@ -55,49 +67,95 @@ pub(super) fn check(
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
     let MeanTimeGraph { graph, costs, .. } = enumerate_region_mean_time(
-        system, timed, claim, binding.as_ref(), predicate, scale, route,
-        limits, cancel, meter, storage, Some(&named),
+        system,
+        timed,
+        claim,
+        binding.as_ref(),
+        predicate,
+        scale,
+        route,
+        limits,
+        cancel,
+        meter,
+        storage,
+        Some(&named),
     )?;
     if !named.contains(&graph.initial)
         || named.iter().any(|key| !graph.states.contains_key(key))
-        || target_keys(&graph).into_iter().filter(|key| named.contains(key)).collect::<Vec<_>>() != document.targets
+        || target_keys(&graph)
+            .into_iter()
+            .filter(|key| named.contains(key))
+            .collect::<Vec<_>>()
+            != document.targets
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     for key in &named {
-        let state = graph.states.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        let state = graph
+            .states
+            .get(key)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         if state.terminal == Some(true) && *value > zero() {
-            return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key.clone()));
+            return Ok(rejected(
+                ProbabilityCertificateRule::InequalityFails,
+                key.clone(),
+            ));
         }
         let action_costs = costs.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         for (choice, edge_costs) in state.choices.iter().zip(action_costs) {
             let mut sum = zero();
             for (edge, cost) in choice.iter().zip(edge_costs) {
                 let next = values.get(&edge.target).cloned().unwrap_or_else(zero);
-                let step = arithmetic(filament_exact::RationalArithmetic::Add(cost, &next), meter, cancel)?;
-                let weighted = arithmetic(filament_exact::RationalArithmetic::Multiply(&edge.probability, &step), meter, cancel)?;
-                sum = arithmetic(filament_exact::RationalArithmetic::Add(&sum, &weighted), meter, cancel)?;
+                let step = arithmetic(
+                    filament_exact::RationalArithmetic::Add(cost, &next),
+                    meter,
+                    cancel,
+                )?;
+                let weighted = arithmetic(
+                    filament_exact::RationalArithmetic::Multiply(&edge.probability, &step),
+                    meter,
+                    cancel,
+                )?;
+                sum = arithmetic(
+                    filament_exact::RationalArithmetic::Add(&sum, &weighted),
+                    meter,
+                    cancel,
+                )?;
             }
             if value > &sum {
-                return Ok(rejected(ProbabilityCertificateRule::InequalityFails, key.clone()));
+                return Ok(rejected(
+                    ProbabilityCertificateRule::InequalityFails,
+                    key.clone(),
+                ));
             }
         }
     }
-    let value = values.get(&graph.initial).ok_or(ProbabilityDocumentError::Malformed)?;
-    if relation.tests_threshold() && !match &bound {
-        Bound::AtLeast(threshold) => value >= threshold,
-        Bound::AtMost(threshold) => value <= threshold,
-    } {
-        return Ok(rejected(ProbabilityCertificateRule::ThresholdMissed, graph.initial));
+    let value = values
+        .get(&graph.initial)
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    if relation.tests_threshold()
+        && !match &bound {
+            Bound::AtLeast(threshold) => value >= threshold,
+            Bound::AtMost(threshold) => value <= threshold,
+        }
+    {
+        return Ok(rejected(
+            ProbabilityCertificateRule::ThresholdMissed,
+            graph.initial,
+        ));
     }
-    Ok(ExactProbabilityCertificateCheck::Accepted(ExactProbabilityAcceptance {
-        initial_values: None,
-        value: value.clone(),
-        side: ProbabilityBoundSide::AtLeast,
-        certificate: ExactProbabilityCertificate { values: document.values },
-        document: Some(bytes.into()),
-        bound: Some(super::super::SubsystemBoundKind::Lower),
-        policy: Vec::new(),
-    }))
+    Ok(ExactProbabilityCertificateCheck::Accepted(
+        ExactProbabilityAcceptance {
+            initial_values: None,
+            value: value.clone(),
+            side: ProbabilityBoundSide::AtLeast,
+            certificate: ExactProbabilityCertificate {
+                values: document.values,
+            },
+            document: Some(bytes.into()),
+            bound: Some(super::super::SubsystemBoundKind::Lower),
+            policy: Vec::new(),
+        },
+    ))
 }

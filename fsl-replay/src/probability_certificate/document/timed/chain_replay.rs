@@ -130,7 +130,7 @@ pub(super) fn solve(
         if key_text(timed, &current)? != stated.state {
             return Err(refuse(ChainRefusal::StateDiffers));
         }
-        if mean_target(system, predicate, binding, current.discrete(), cancel)? != stated.goal {
+        if mean_target(timed, predicate, binding, &current, cancel)? != stated.goal {
             return Err(refuse(ChainRefusal::GoalDiffers));
         }
         if stated.goal {

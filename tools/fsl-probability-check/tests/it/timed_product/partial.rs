@@ -73,4 +73,3 @@ fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
         assert_eq!(output["value"], json!({"numerator":"1", "denominator":"1"}));
     }
 }
-
