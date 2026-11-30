@@ -3574,6 +3574,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         deadline: state.deadline,
                         tail: Tail::Running,
                         tied: Vec::new(),
+                        window: state.window.clone(),
                     })
                 })
                 .collect::<Step<Vec<_>>>()?;

@@ -5349,24 +5349,30 @@ mod time_window_exact {
         );
     }
 
-    /// AC-27's `Send` with `reply` taking `reply` (a `discrete` support, or
-    /// no `delay` line at all for a free delay), `extra` declarations and the
-    /// claim read under `scheduler`.
+    /// AC-27's `Send` with `reply` taking `reply` (a `discrete` support, or,
+    /// with `None`, no operation taking a `delay` line: free delays), `extra`
+    /// declarations and the claim read under `scheduler`.
     fn send_under(
         reply: Option<&str>,
         extra: &str,
         scheduler: &str,
         claim: &str,
     ) -> crate::timed_world::World {
-        let reply_delay = reply
-            .map(|support| format!("delay M::Call::reply ~ discrete {{ {support} }};\n"))
-            .unwrap_or_default();
+        // With no support given, neither operation has a `delay` line: a
+        // free subject, digital as it cannot time-lock.
+        let (send_delay, reply_delay) = match reply {
+            Some(support) => (
+                "delay M::Call::send ~ discrete { 2 ms: 1 };\n".to_owned(),
+                format!("delay M::Call::reply ~ discrete {{ {support} }};\n"),
+            ),
+            None => (String::new(), String::new()),
+        };
         timed_world_with(
             &[("send", &["phase"]), ("reply", &["phase"])],
             &format!(
                 "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
                  post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
-                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 {send_delay}\
                  pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
                  post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
                  {reply_delay}{COSTS}{extra}\
@@ -5393,7 +5399,7 @@ mod time_window_exact {
         assert_eq!(
             exact_settled(&send_under(None, "", "Even", W1)),
             pending,
-            "free delay"
+            "free delays"
         );
         assert_eq!(
             exact_settled(&send_under(
