@@ -1264,6 +1264,11 @@ impl<'c> Shared<'_, '_, 'c> {
         trace: u64,
         evaluating: &mut dyn FnMut(),
     ) -> Result<Drawn, SampleHalt> {
+        // A sample pays for its own predicate readings: a reading cached by an
+        // earlier sample would make a sample's work depend on which samples
+        // the same worker drew before it, so the worker count would change
+        // the stop.
+        self.truths.clear();
         let (binding, start) = self.start(test)?;
         // A timed formula, measure or delay-weighted fraction reads a time
         // window.
