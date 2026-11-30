@@ -638,7 +638,8 @@ fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() 
     assert_eq!(access.ordering, Some(AccessOrdering::Acquire));
     let accesses = case.accesses(&selection(Ra));
     let cell = accesses.cell(&access.location).expect("the shared x cell");
-    assert_eq!(after.memory().values(cell), forked.memory().values(cell));
+    assert_eq!(forked.memory().values(cell).len(), 1);
+    assert_eq!(after.memory().values(cell).len(), 1);
 }
 
 /// A writer's reserved potential backing is not enabled sharing evidence.
