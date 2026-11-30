@@ -579,7 +579,7 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 | `on each` claims (R-14, R-21) | needs the per-instance product |
 | quantiles, measures and value bounds (R-12, R-13) | needs the monitor and accumulator product |
 | weighted long-run fraction (R-16) | the tool's weighted ratio is not shown to be this measure |
-| nested, Boolean or lower-bounded windows | needs the monitor product |
+| windows other than `eventually[0, h] holds(P)` (nested, Boolean or lower-bounded) and `until` or `always` events and reachability | not exported; the first kind needs the monitor product |
 | several post-states for one draw | the intermediate state is not a position |
 | operation parameters that are not random | not read by the reference's weighted exploration |
 | probabilistic timed claims (R-17, R-18) | digitizing here would share the theorem under test |
