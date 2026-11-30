@@ -2068,7 +2068,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     pub fn fairness_set_with_targets(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
-        authored_targets: &[fsl_semantics::check::CheckedProtocolFairness],
+        authored_targets: &[filament_checked::model::protocol::CheckedProtocolFairness],
     ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
         let Some(protocol) = self.protocol else {
             return self.package_fairness_set(authored, authored_targets);
@@ -2095,7 +2095,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     fn package_fairness_set(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
-        authored_targets: &[fsl_semantics::check::CheckedProtocolFairness],
+        authored_targets: &[filament_checked::model::protocol::CheckedProtocolFairness],
     ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
         let Some(package) = self.package_program.as_ref() else {
             return Err(ProtocolFairnessError::UnknownProtocolTarget {
