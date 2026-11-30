@@ -326,7 +326,7 @@ impl PackageSourceMap {
         if let Some(regions) = self.regions(&key) {
             return Ok(regions);
         }
-        if self.occurrences(&key.node()).next().is_none() {
+        if self.occurrences(key.node()).next().is_none() {
             Err(UnresolvedOccurrence::UnknownNode(key.node().clone()))
         } else {
             Err(UnresolvedOccurrence::UnknownOccurrence(key))
