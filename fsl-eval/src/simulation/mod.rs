@@ -45,7 +45,8 @@ pub use discovery::{
 };
 pub use expansion::{Expansion, ExpansionLimit, ExpansionStop, StateFindings};
 pub use explore::{
-    explore_request, Exploration, Limits, Outcome, Stats, TransitionSystem, CANCELLED_STOP,
+    explore_request, Exploration, Limits, Outcome, PackedPayload, Stats, TransitionSystem,
+    CANCELLED_STOP,
 };
 pub use footprint::{any_affects, independent, Footprint, Location};
 pub use frontier::{Frontier, Limit};

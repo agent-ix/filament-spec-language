@@ -636,7 +636,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
-        model_key: &StateKey,
+        _model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError>;
 
     /// The subject's expansion of `state`, its steps held to their
@@ -744,7 +744,7 @@ fn retained<'l, S: LiveSubject>(
 }
 
 impl<'a> LiveSubject for ModelSystem<'a> {
-    type Reconstruction = ();
+    type Reconstruction = ModelLiveReconstruction;
 
     #[implements("FR-255-AC-42")]
     fn successor_state_retained_bytes(&self, state: &Self::State) -> usize {
@@ -752,23 +752,35 @@ impl<'a> LiveSubject for ModelSystem<'a> {
             .saturating_add(model_state_retained_bytes(state.state()))
     }
 
-    #[implements("FR-126-AC-32")]
+    #[implements("FR-126-AC-32", "FR-101-AC-21")]
     fn reconstruction(
         &self,
-        _state: &ModelSimState,
-        _model_key: &StateKey,
+        state: &ModelSimState,
+        model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        Ok(())
+        Ok(match self.packed_state(state) {
+            Some(payload) => ModelLiveReconstruction::Packed(payload),
+            None => ModelLiveReconstruction::CanonicalKey(copy_product_key(model_key.as_bytes())?),
+        })
     }
 
-    #[implements("FR-126-AC-32")]
+    #[implements("FR-126-AC-32", "FR-101-AC-21")]
     fn restore_reconstruction(
         &self,
-        _reconstruction: &Self::Reconstruction,
-        model_key: &StateKey,
+        reconstruction: &Self::Reconstruction,
+        _model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_state_key_for_reconstruction(model_key.as_bytes(), IdentityLimits::default())
-            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+        match reconstruction {
+            ModelLiveReconstruction::Packed(payload) => self
+                .restore_packed_state(payload)
+                .ok_or_else(|| {
+                    StateRebuildError::Restore("packed model restore is unavailable".into())
+                })?
+                .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
+            ModelLiveReconstruction::CanonicalKey(key) => self
+                .restore_state_key_for_reconstruction(key, IdentityLimits::default())
+                .map_err(|error| StateRebuildError::Restore(error.to_string())),
+        }
     }
 
     fn constraint_value(
@@ -894,6 +906,12 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     ) -> Result<Second<ModelTransition>, ModelCheckRefusal> {
         run.quotient_phase(explored)
     }
+}
+
+#[derive(Clone, Debug)]
+enum ModelLiveReconstruction {
+    Packed(fsl_eval::simulation::PackedPayload),
+    CanonicalKey(Vec<u8>),
 }
 
 impl<M> LiveSubject for ProtocolSystem<'_, M>

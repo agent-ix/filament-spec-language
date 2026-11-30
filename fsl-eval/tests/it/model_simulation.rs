@@ -956,6 +956,95 @@ fn the_state_key_is_the_simulation_state_envelope() {
     }
 }
 
+/// FR-101-AC-21 (TC-1417): the checked bounded scalar layout is a bijection
+/// with canonical model-state bytes over a generated 201-state family.
+#[trace("TC-1417", "FR-101-AC-21")]
+#[test]
+fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
+    let mut world = world_with_level_bound(Vec::new(), "", 200);
+    let initial: Vec<_> = (0..=200)
+        .map(|value| world.start(&format!("s{value}"), &[Obj("c1", value, 0, None)]))
+        .collect();
+    let system = system(&world, initial, &["c1", "c2"], UNLIMITED);
+    let layout = system
+        .packed_layout()
+        .expect("bounded fields and finite object universes have a layout");
+    let states = system.initial();
+    let packed: Vec<_> = states
+        .iter()
+        .map(|state| {
+            system
+                .pack_state(state)
+                .expect("the state is in the layout")
+        })
+        .collect();
+    let canonical: Vec<_> = states
+        .iter()
+        .map(|state| system.state_key(state, Default::default()).expect("key").0)
+        .collect();
+
+    for ((state, packed_state), key) in states.iter().zip(&packed).zip(&canonical) {
+        let unpacked = layout.unpack(packed_state).expect("packed state unpacks");
+        let Value::Integer(unpacked_value) =
+            &unpacked.populations[&counters()]["c1"].fields[&field("value")]
+        else {
+            panic!("unpacked value remains an integer");
+        };
+        let Value::Integer(source_value) =
+            &state.state().populations[&counters()]["c1"].fields[&field("value")]
+        else {
+            panic!("source value remains an integer");
+        };
+        assert_eq!(unpacked_value, source_value);
+        assert_eq!(
+            system
+                .packed_state_key(packed_state)
+                .expect("canonical key")
+                .as_bytes(),
+            key,
+        );
+    }
+    for left in 0..packed.len() {
+        for right in 0..packed.len() {
+            assert_eq!(
+                packed[left] == packed[right],
+                canonical[left] == canonical[right]
+            );
+        }
+    }
+}
+
+/// FR-101-AC-21 (TC-1417): unbounded fields use canonical bytes as the retained
+/// representation and restore to the same checked state identity.
+#[trace("TC-1417", "FR-101-AC-21")]
+#[test]
+fn unbounded_model_states_retain_and_restore_the_canonical_byte_fallback() {
+    let mut world = world_with_unbounded_fields(Vec::new());
+    let initial = world.start("unbounded", &[Obj("c1", 1, 0, None)]);
+    let system = self::system(&world, vec![initial], &["c1"], UNLIMITED);
+    let state = system.initial().remove(0);
+    assert!(system.packed_layout().is_none());
+
+    let retained = system
+        .packed_state(&state)
+        .expect("canonical bytes cover model states without a finite layout");
+    let restored = system
+        .restore_packed_state(&retained)
+        .expect("the model recognizes its retained snapshot")
+        .expect("the retained canonical bytes restore");
+    assert_eq!(
+        system
+            .state_key(&restored, Default::default())
+            .expect("restored key")
+            .0,
+        system
+            .state_key(&state, Default::default())
+            .expect("source key")
+            .0,
+    );
+    assert_eq!(restored.provenance(), state.provenance());
+}
+
 fn counter_text() -> String {
     format!(r#"{{"node":"{}","package":"{PACKAGE}"}}"#, ident("Counter"))
 }
@@ -2779,7 +2868,13 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
 
 /// FR-056-AC-58 (TC-3005): model state identity retains the Float64 bits of
 /// a field, including the sign bit on zero.
-#[trace("TC-3005", "FR-056-AC-58", "FR-106-AC-57", "FR-106-AC-58")]
+#[trace(
+    "TC-3005",
+    "FR-056-AC-58",
+    "FR-106-AC-57",
+    "FR-106-AC-58",
+    "FR-101-AC-21"
+)]
 #[test]
 fn float_model_state_keys_distinguish_signed_zero() {
     let mut world = float_world();
@@ -2812,6 +2907,33 @@ fn float_model_state_keys_distinguish_signed_zero() {
         plus_key, minus_key,
         "states differing only by signed zero have distinct keys"
     );
+    assert!(
+        system.packed_layout().is_none(),
+        "float fields use the byte fallback"
+    );
+    let plus_payload = system
+        .packed_state(plus)
+        .expect("the exact canonical key is a retained fallback");
+    let minus_payload = system
+        .packed_state(minus)
+        .expect("the exact canonical key is a retained fallback");
+    assert_ne!(plus_payload, minus_payload);
+    for (source, payload) in [(plus, plus_payload), (minus, minus_payload)] {
+        let restored = system
+            .restore_packed_state(&payload)
+            .expect("the model recognizes its fallback")
+            .expect("canonical fallback restores");
+        assert_eq!(
+            system
+                .state_key(&restored, Default::default())
+                .expect("restored key")
+                .0,
+            system
+                .state_key(source, Default::default())
+                .expect("source key")
+                .0,
+        );
+    }
 }
 
 /// FR-106-AC-57 (TC-1171): admitted Float snapshot fields, sets, and bags
