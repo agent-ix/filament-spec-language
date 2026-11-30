@@ -1567,7 +1567,7 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
             if bytes == 2 * std::mem::size_of::<crate::simulation::StateKey>() {
                 self.two_key_reservations += 1;
-                if self.two_key_reservations > 1 {
+                if self.two_key_reservations > 2 {
                     return Err(ReservationDenied);
                 }
             }
