@@ -2497,7 +2497,7 @@ impl Scope {
     }
 
     /// Build the bounded, source-free scope view consumed by evaluators.
-    #[implements("FR-400-AC-2")]
+    #[implements("FR-359-AC-2")]
     pub fn evaluator_view(&self) -> filament_checked::model::scope::CheckedScopeView {
         use filament_checked::construct;
         use filament_checked::model::dispatch::DispatchOperation as EvaluatorDispatchOperation;
@@ -2612,9 +2612,9 @@ mod evaluator_view_tests {
         .expect("the fixture key is valid")
     }
 
-    /// FR-400-AC-2: project slots from a composite's own and inherited record
+    /// FR-359-AC-2: project slots from a composite's own and inherited record
     /// declarations, while leaving unrelated declarations out of the view.
-    #[trace("FR-400-AC-2")]
+    #[trace("FR-359-AC-2")]
     #[test]
     fn evaluator_scope_projects_record_slots_only_from_composite_ancestors() {
         let base_key = key("Base");
@@ -2622,6 +2622,7 @@ mod evaluator_view_tests {
         let unrelated_key = key("Unrelated");
         let base_field = FieldDeclaration::new("value", ValueType::Integer, Presence::Required);
         let child_field = FieldDeclaration::new("value", ValueType::Integer, Presence::Required);
+        let child_prefix = FieldDeclaration::new("prefix", ValueType::Integer, Presence::Required);
         let unrelated_field =
             FieldDeclaration::new("value", ValueType::Integer, Presence::Required);
         let types = TypeEnvironment::new(
@@ -2634,7 +2635,7 @@ mod evaluator_view_tests {
                 CompositeDeclaration::new(
                     child_key.clone(),
                     "Child",
-                    CompositeShape::Record(vec![child_field]),
+                    CompositeShape::Record(vec![child_prefix, child_field]),
                 )
                 .with_supertypes(vec![base_key.clone()]),
                 CompositeDeclaration::new(
@@ -2658,7 +2659,7 @@ mod evaluator_view_tests {
 
         let evaluator_scope = scope.evaluator_view();
         let inherited = RecordField::new(base_key, "value");
-        assert_eq!(evaluator_scope.record_slot(&child_key, &inherited), Some(0));
+        assert_eq!(evaluator_scope.record_slot(&child_key, &inherited), Some(1));
         assert_eq!(
             evaluator_scope.record_slot(&unrelated_key, &inherited),
             None
