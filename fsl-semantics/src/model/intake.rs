@@ -39,7 +39,7 @@
     reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
 )]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -426,17 +426,17 @@ pub struct InventoryArtifact {
 /// explicit caller inputs; no bundle directory or ambient module search is
 /// consulted. The resulting package is admitted through FR-056's existing
 /// `package_input` path.
-#[implements("FR-355-AC-1")]
+#[implements("FR-355-AC-1", "FR-355-AC-5")]
 pub fn package_input_from_inventory(
     root: &Path,
     inventory: &[ArtifactInput<'_>],
     module_roots: &[PathBuf],
 ) -> Result<InventoryPackage, InventoryPackageFailure> {
     let module_roots: Vec<_> = module_roots.iter().map(PathBuf::as_path).collect();
-    let bundle = Bundle::from_inventory(root, inventory, &module_roots)
+    let inventory_bundle = Bundle::from_inventory(root, inventory, &module_roots)
         .map_err(InventoryPackageFailure::Bundle)?;
-    let package_identity = bundle.package().identity();
-    let artifacts = bundle
+    let package_identity = inventory_bundle.package().identity();
+    let artifacts = inventory_bundle
         .documents()
         .iter()
         .map(|document| {
@@ -447,27 +447,48 @@ pub fn package_input_from_inventory(
                     object: document.object().map(str::to_owned),
                     object_type_available: document
                         .object()
-                        .is_some_and(|object| bundle.object_type(object).is_some()),
+                        .is_some_and(|object| inventory_bundle.object_type(object).is_some()),
                 },
             )
         })
         .collect();
-    let extractions = extract(&bundle);
-    let resolutions = resolve(&bundle, &extractions);
+    let unsupported_object_paths: BTreeSet<_> = inventory_bundle
+        .documents()
+        .iter()
+        .filter_map(|document| {
+            document
+                .object()
+                .filter(|object| inventory_bundle.object_type(object).is_none())
+                .map(|_| document.path().to_owned())
+        })
+        .collect();
+    let lowering_bundle = if unsupported_object_paths.is_empty() {
+        inventory_bundle
+    } else {
+        let lowering_inventory: Vec<_> = inventory
+            .iter()
+            .filter(|artifact| !unsupported_object_paths.contains(artifact.path))
+            .cloned()
+            .collect();
+        Bundle::from_inventory(root, &lowering_inventory, &module_roots)
+            .map_err(InventoryPackageFailure::Bundle)?
+    };
+    let extractions = extract(&lowering_bundle);
+    let resolutions = resolve(&lowering_bundle, &extractions);
     let limits = agent_ix_extraction_frontend::Limits::declared()
         .map_err(InventoryPackageFailure::Limits)?;
-    let lowered = lower_bundle(&bundle, &extractions, &resolutions, &limits);
+    let lowered = lower_bundle(&lowering_bundle, &extractions, &resolutions, &limits);
     let mut diagnostics = extractions.diagnostics;
     diagnostics.extend(lowered.diagnostics);
     if is_blocked(&diagnostics) {
         return Err(InventoryPackageFailure::Lowering(diagnostics));
     }
-    let manifests: Vec<_> = bundle
+    let manifests: Vec<_> = lowering_bundle
         .semantic_modules()
         .keys()
-        .filter_map(|name| ModuleManifest::from_bundle(&bundle, name))
+        .filter_map(|name| ModuleManifest::from_bundle(&lowering_bundle, name))
         .collect();
-    let envelope = Envelope::new(&bundle, &manifests);
+    let envelope = Envelope::new(&lowering_bundle, &manifests);
     let document = assemble(&envelope, &lowered.types, &lowered.constructs)
         .map_err(InventoryPackageFailure::Assemble)?;
     let document = validate(document).map_err(InventoryPackageFailure::Validation)?;

@@ -105,10 +105,14 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
     let valid = inventory(account(&valid_clauses, false), None);
     let first = run(&valid, CheckLimits::default(), &Cancel::new()).expect("valid inventory");
     assert_eq!(first.fences.len(), 2);
-    assert!(first
-        .fences
-        .iter()
-        .all(|fence| fence.category == Category::Success && fence.diagnostics.is_empty()));
+    assert!(
+        first
+            .fences
+            .iter()
+            .all(|fence| fence.category == Category::Success && fence.diagnostics.is_empty()),
+        "successful fence results had unexpected diagnostics: {:#?}",
+        first.fences
+    );
 
     valid_clauses.extend([
         ("verified_is_not_optional", "present(self.verified)"),
@@ -219,8 +223,9 @@ fn text_fences_are_ignored_and_unavailable_object_types_are_local_refusals() {
     .is_empty());
 
     let unknown = Entry {
-        path: "spec/functional/account.md".to_owned(),
+        path: "spec/functional/gadget.md".to_owned(),
         bytes: ACCOUNT_PREFIX
+            .replace("id: account", "id: gadget")
             .replace("object: entity", "object: gadget")
             .replace(
                 "## Invariants\n\n",
@@ -228,14 +233,15 @@ fn text_fences_are_ignored_and_unavailable_object_types_are_local_refusals() {
             )
             .into_bytes(),
     };
-    let report = run(
-        &inventory(unknown, None),
-        CheckLimits::default(),
-        &Cancel::new(),
-    )
-    .expect("unknown object type is local to its fence");
-    assert_eq!(report.fences.len(), 1);
-    let diagnostic = &report.fences[0].diagnostics[0].diagnostic;
+    let mut entries = inventory(account(&clauses(), false), None);
+    entries.push(unknown);
+    let report = run(&entries, CheckLimits::default(), &Cancel::new())
+        .expect("unknown object type is local to its fence");
+    assert_eq!(report.fences.len(), 3);
+    assert!(report.fences[..2]
+        .iter()
+        .all(|fence| fence.category == Category::Success && fence.diagnostics.is_empty()));
+    let diagnostic = &report.fences[2].diagnostics[0].diagnostic;
     assert_eq!(diagnostic.code(), "missing_declaration");
     assert_eq!(diagnostic.cause(), Some("missing-name"));
 }
@@ -243,7 +249,11 @@ fn text_fences_are_ignored_and_unavailable_object_types_are_local_refusals() {
 #[test]
 #[trace("TC-901", "FR-355-AC-7")]
 fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
-    let repeated = account(&[("duplicate", "true"), ("duplicate", "false")], false);
+    let mut repeated = account(&[("duplicate", "true"), ("duplicate", "false")], false);
+    repeated.bytes = String::from_utf8(repeated.bytes)
+        .expect("fixture utf-8")
+        .replace("object: entity", "object: gadget")
+        .into_bytes();
     let extraction = run(
         &inventory(repeated, None),
         CheckLimits::default(),

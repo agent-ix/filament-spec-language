@@ -31,7 +31,7 @@ fn source(text: &str) -> Source {
 #[test]
 #[trace("TC-901", "FR-355-AC-5")]
 fn non_quire_only_artifact_has_an_empty_quire_fence_list() {
-    let original = source("# Spec\n\n## Invariants\n\n### display\n\n```text\nplain text\n```\n");
+    let original = source("# Spec\n\n## Notes\n\n```text\nplain text\n```\n");
     let fences = extract_quire_fences(&original, &context(), PACKAGE, Limits::default())
         .expect("a text-only fence is a valid empty Quire extraction");
     assert!(fences.is_empty());
