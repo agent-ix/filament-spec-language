@@ -175,12 +175,9 @@ impl ClauseFormula {
             .iter()
             .enumerate()
             .map(|(index, node)| {
-                matches!(
-                    node,
-                    FormulaNode::Holds { .. } | FormulaNode::Aggregate { .. }
-                )
-                .then(|| u64::try_from(index).ok())
-                .flatten()
+                matches!(node, FormulaNode::Holds | FormulaNode::Aggregate)
+                    .then(|| u64::try_from(index).ok())
+                    .flatten()
             })
             .collect();
         Self {
@@ -190,7 +187,7 @@ impl ClauseFormula {
             plan: if formula
                 .nodes()
                 .iter()
-                .any(|node| matches!(node, FormulaNode::Aggregate { .. }))
+                .any(|node| matches!(node, FormulaNode::Aggregate))
             {
                 Err(InternalFault::new(
                     "temporal.facts",

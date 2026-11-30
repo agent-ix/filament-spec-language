@@ -1154,9 +1154,10 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
             &mut budget,
             &Cancel::new(),
         )
+        .map_err(|error| format!("{error:?}"))
         .unwrap_or_else(|error| {
             panic!(
-                "the bounded refusal fits its identity budget: {error:?}; used {} of {}",
+                "the bounded refusal fits its identity budget: {error}; used {} of {}",
                 budget.used, budget.limit
             )
         });

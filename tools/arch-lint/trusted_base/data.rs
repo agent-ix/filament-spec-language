@@ -12,6 +12,7 @@ const CLASSES: Classes = Classes {
     checker_files: &[
         "probability_certificate.rs",
         "probability_certificate/**",
+        "probability_certificate_wire.rs",
         "certificate.rs",
         "certificate/**",
         "hybrid_replay.rs",

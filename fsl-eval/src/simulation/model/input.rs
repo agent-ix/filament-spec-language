@@ -2177,7 +2177,7 @@ impl ModelEvaluator for CheckedPackage {
             for (index, formula) in clause.formula().nodes().iter().enumerate() {
                 if matches!(
                     formula,
-                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                    filament_checked::model::temporal::FormulaNode::Holds
                 ) {
                     if let Some((condition, _)) =
                         fsl_semantics::source::temporal_condition(node, index)
@@ -2831,7 +2831,7 @@ impl ModelEvaluator for BarePackage<'_> {
         for (index, formula) in clause.formula().nodes().iter().enumerate() {
             if matches!(
                 formula,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             ) {
                 if let Ok(term) = self.project_holds(key, index) {
                     collect(term.projection());
@@ -2912,7 +2912,7 @@ impl ModelEvaluator for BarePackage<'_> {
         for (index, formula) in clause.formula().nodes().iter().enumerate() {
             if !matches!(
                 formula,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             ) {
                 continue;
             }

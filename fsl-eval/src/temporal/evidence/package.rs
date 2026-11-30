@@ -798,8 +798,8 @@ fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>
     Some(match node {
         FormulaNode::Constant(true) => ("filament.op.temporal.true", None),
         FormulaNode::Constant(false) => ("filament.op.temporal.false", None),
-        FormulaNode::Holds { .. } => ("filament.op.temporal.holds", None),
-        FormulaNode::Aggregate { .. } => ("filament.op.temporal.aggregate", None),
+        FormulaNode::Holds => ("filament.op.temporal.holds", None),
+        FormulaNode::Aggregate => ("filament.op.temporal.aggregate", None),
         FormulaNode::Not(_) => ("filament.op.temporal.not", None),
         FormulaNode::And(..) => ("filament.op.temporal.and", None),
         FormulaNode::Or(..) => ("filament.op.temporal.or", None),

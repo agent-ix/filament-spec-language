@@ -2358,7 +2358,7 @@ impl<'g> Candidate<'g> {
                         .map_err(encoding)?;
                     let label = serde_json::to_string(&value);
                     fsl_foundation::node_wire::discard_node_json(value);
-                    Ok::<Box<str>, EmitRefusal>(label.map_err(encoding)?.into())
+                    Ok::<std::sync::Arc<str>, EmitRefusal>(label.map_err(encoding)?.into())
                 })
                 .transpose()?,
             declaration: node.declaration().map(|segments| CheckedDeclaration {
@@ -7461,7 +7461,7 @@ pub fn emit_timed_models(
     }
     let operand_rows = write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
-        graph_version: base.graph().graph_version.clone(),
+        graph_version: base.resolved_graph().graph_version.clone(),
         nodes,
         operand_rows,
     };
@@ -11761,7 +11761,7 @@ impl ForeignNodes {
     fn position(&self, key: &NodeKey) -> Option<filament_contract_model::CheckedNodePathSegment> {
         self.positions.get(key).map(|(package, node)| {
             filament_contract_model::CheckedNodePathSegment::Dependency {
-                package: package.clone(),
+                package: package.clone().into(),
                 node: *node,
             }
         })

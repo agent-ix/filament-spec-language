@@ -102,6 +102,10 @@ pub(super) const SUBJECT_ROUTES: &[&str] = &[
 
 pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     (
+        "fsl_replay::probability_certificate_wire::check_probability_certificate",
+        EN5,
+    ),
+    (
         "fsl_replay::probability_certificate::source::check_probability_certificate_source",
         EN5,
     ),
