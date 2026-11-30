@@ -3,8 +3,10 @@
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use fsl_bench::mc::frame_candidates::{self, Assignment, Prepared};
+use ix_trace_rs::implements;
 use std::time::Duration;
 
+#[implements("FR-120-AC-33")]
 fn assignments(c: &mut Criterion) {
     let mut group = c.benchmark_group("mc/frame_candidates/assignments");
     group.sample_size(10);
