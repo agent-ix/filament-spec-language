@@ -18,12 +18,12 @@ use fsl_replay::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::FormulaNode;
 use filament_checked::node::NodeKind;
 
 use fsl_foundation::bound::TemporalUpper;
 use fsl_semantics::check::{
-    CheckedBody, CheckedInterval, CheckedOperator, CheckedTemporalClause, FormulaNode,
-    TemporalProfile,
+    CheckedBody, CheckedInterval, CheckedOperator, CheckedTemporalClause, TemporalProfile,
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::CheckedGraph;
@@ -271,7 +271,13 @@ pub fn produce(
         tick_bounds.insert(operator.node.index(), bound);
         intervals.push((id, tick_interval));
     }
-    let shape = TickShape::of(clause.formula(), &tick_bounds, &target.uncertainty);
+    let source_formula = clause.formula();
+    let evaluator_clause = clause.evaluator_view();
+    let shape = TickShape::of(
+        evaluator_clause.formula(),
+        &tick_bounds,
+        &target.uncertainty,
+    );
     // Every interval operator with an upper bound and every past operator
     // keeps a buffer (FR-251 "Buffers", "Unbounded past operators").
     for (index, node) in shape.nodes() {
@@ -283,13 +289,11 @@ pub fn produce(
         }
     }
 
-    let formula = clause.formula();
+    let formula = evaluator_clause.formula();
     let mut atoms = Vec::new();
     for (index, formula_node) in formula.nodes().iter().enumerate() {
         if matches!(formula_node, FormulaNode::Holds { .. }) {
-            let id = formula
-                .node_id(index)
-                .expect("the iterated formula node has an arena id");
+            let id = fsl_semantics::check::FormulaNodeId::from_arena_index(index);
             let (body, slots) = node
                 .condition(id)
                 .ok_or(MonitorPlanRefusal::MissingAtomBody { index })?;
@@ -312,8 +316,9 @@ pub fn produce(
     )?;
     let program = MonitorProgram::new(
         SubformulaId::new(formula.root().index()),
+        source_formula.clone(),
         formula.clone(),
-        clause.activation(),
+        evaluator_clause.activation(),
         atoms,
         guard,
     )

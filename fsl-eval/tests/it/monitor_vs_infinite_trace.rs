@@ -35,7 +35,9 @@ fn atom_level(fixture: &Fixture, node: &FormulaNode) -> i64 {
 /// The monitor's definite verdict per position against the batch verdict.
 fn agree(body: &str, levels: &[i64]) {
     let fixture = counter(INFINITE, body);
-    let formula = fixture.clause.formula();
+    let source_formula = fixture.clause.formula();
+    let evaluator_clause = fixture.clause.evaluator_view();
+    let formula = evaluator_clause.formula();
     let mut bounds = BTreeMap::new();
     for operator in fixture.clause.operators() {
         if let Some(CheckedInterval::Steps(interval)) = &operator.interval {
@@ -57,7 +59,7 @@ fn agree(body: &str, levels: &[i64]) {
     capacities.insert(root, 64);
     let mut monitor = TickMonitorReference::new(TickMonitorSpec {
         formula,
-        activation: fixture.clause.activation(),
+        activation: evaluator_clause.activation(),
         bounds,
         uncertainty: int(0),
         width_bits: 20,
@@ -67,7 +69,7 @@ fn agree(body: &str, levels: &[i64]) {
         unprojectable: Default::default(),
         exact: true,
     });
-    let atoms: Vec<(usize, i64)> = formula
+    let atoms: Vec<(usize, i64)> = source_formula
         .nodes()
         .iter()
         .enumerate()
@@ -170,13 +172,15 @@ fn monitor_and_batch(
     truth: fn(&str, i64) -> bool,
 ) -> (Option<TickOutcome>, TemporalOutcome) {
     let fixture = counter(INFINITE, body);
-    let formula = fixture.clause.formula();
+    let source_formula = fixture.clause.formula();
+    let evaluator_clause = fixture.clause.evaluator_view();
+    let formula = evaluator_clause.formula();
     let root = formula.root().index();
     let mut capacities = BTreeMap::new();
     capacities.insert(root, 64);
     let mut monitor = TickMonitorReference::new(TickMonitorSpec {
         formula,
-        activation: fixture.clause.activation(),
+        activation: evaluator_clause.activation(),
         bounds: BTreeMap::new(),
         uncertainty: int(0),
         width_bits: 20,
@@ -186,7 +190,7 @@ fn monitor_and_batch(
         unprojectable: Default::default(),
         exact: true,
     });
-    let atoms: Vec<(usize, &str)> = formula
+    let atoms: Vec<(usize, &str)> = source_formula
         .nodes()
         .iter()
         .enumerate()

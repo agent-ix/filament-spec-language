@@ -296,9 +296,9 @@ impl Run<'_, '_> {
                 stats: totals.stats(),
             });
         }
-        if !self.copy.classes.is_empty() {
+        if !self.copy.classes().is_empty() {
             reductions.push(AppliedReduction::CopySwap {
-                classes: self.copy.classes.clone(),
+                classes: self.copy.classes().to_vec(),
             });
         }
         Ok(HyperOutcome::HoldsReduced {

@@ -107,6 +107,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::hyper::CopyGroup;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
@@ -143,7 +144,7 @@ use fsl_replay::{
     ModelCheckLimit, ModelCheckLimits, ModelStep, ReachedLimit, ReductionCause, RunStats,
     UndecidedCause,
 };
-use fsl_semantics::check::{CheckedHyperClause, CopyGroup, FormulaNodeId, HyperForm};
+use fsl_semantics::check::{CheckedHyperClause, FormulaNodeId, HyperForm};
 use ix_trace_rs::implements;
 
 use super::check::{
@@ -157,6 +158,21 @@ use super::graph::{
 };
 use super::reduce;
 use crate::analyze::EngineBounds;
+
+fn source_copy_group(copy: &CopyGroup) -> fsl_semantics::check::CopyGroup {
+    fsl_semantics::check::CopyGroup {
+        classes: copy.classes().to_vec(),
+        generators: copy
+            .generators()
+            .iter()
+            .map(|generator| fsl_semantics::check::CopyGenerator {
+                first: generator.first(),
+                second: generator.second(),
+                atoms: generator.atoms().to_vec(),
+            })
+            .collect(),
+    }
+}
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_route::reductions::Reductions;
 use lift::{through, Lifted};
@@ -1012,7 +1028,7 @@ impl<'a> Run<'_, 'a> {
                     members: &members,
                     edges: &edges,
                     automaton: &run.product.automaton(),
-                    reduction: run.reduced.then(|| self.copy.clone()),
+                    reduction: run.reduced.then(|| source_copy_group(&self.copy)),
                     cancel: self.cancel,
                 })
                 .map_err(|_| fault("hyper-product-certificate"))
@@ -1481,7 +1497,7 @@ impl<'a> Run<'_, 'a> {
         }
         if explored.iter().any(|run| run.reduced) {
             reductions.push(AppliedReduction::CopySwap {
-                classes: self.copy.classes.clone(),
+                classes: self.copy.classes().to_vec(),
             });
         }
         Ok(
