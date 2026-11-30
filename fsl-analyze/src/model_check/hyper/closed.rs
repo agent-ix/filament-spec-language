@@ -93,7 +93,7 @@ impl Run<'_, '_> {
         }
         let mut lists: Vec<Vec<ClosedExecution>> = Vec::with_capacity(self.systems.len());
         for (index, system) in self.systems.iter().enumerate() {
-            let skips: BTreeSet<String> = source_clause
+            let skips: BTreeSet<String> = evaluator_clause
                 .align_skip()
                 .iter()
                 .filter_map(|key| system.operation_text_of(key))
@@ -203,7 +203,7 @@ impl Run<'_, '_> {
         if let Some(outcome) = first_open {
             return Ok(restated(outcome, &totals));
         }
-        if !clause.mu_universal().is_empty() && !matched {
+        if !source_clause.mu_universal().is_empty() && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),

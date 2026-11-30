@@ -123,6 +123,7 @@ pub(super) fn hyper_item<'a>(
                     return single(
                         package,
                         clause,
+                        &evaluator_clause,
                         alone,
                         system,
                         &letters,
@@ -236,6 +237,7 @@ struct SingleControl<'a> {
 fn single(
     package: &fsl_package::CheckedPackage,
     clause: &fsl_semantics::check::CheckedHyperClause,
+    evaluator_clause: &filament_checked::model::hyper::CheckedHyperClause,
     simulation: ModelSimulationRequest<'_>,
     system: &ModelSystem<'_>,
     letters: &CheckedHyperLetters<'_, '_>,
@@ -258,6 +260,7 @@ fn single(
     let run = match crate::model_check::check_single_existential(
         crate::model_check::SingleExistentialRequest {
             clause,
+            evaluator_clause,
             subject,
             letters,
             limits: budgets,

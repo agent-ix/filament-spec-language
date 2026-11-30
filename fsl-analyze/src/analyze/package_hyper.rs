@@ -289,6 +289,7 @@ impl<'a> PackageHyperSubject<'a> {
         let run = match crate::model_check::check_single_existential(
             crate::model_check::SingleExistentialRequest {
                 clause: source_clause,
+                evaluator_clause,
                 subject,
                 letters: &letters,
                 limits: budgets,
