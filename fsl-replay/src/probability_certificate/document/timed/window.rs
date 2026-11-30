@@ -919,9 +919,10 @@ fn graph_failure(
     )
 }
 
-/// The checker's own graph of a time-window measure under its scheduler,
+/// The checker's own graph of a time-window measure under its admitted scheduler,
 /// after the lock pre-pass, with each terminal's payoff.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[implements("FR-204-AC-41", "FR-875-AC-9")]
 pub(super) fn rebuild(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
