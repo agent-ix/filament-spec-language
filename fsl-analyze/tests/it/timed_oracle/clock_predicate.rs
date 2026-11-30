@@ -4,15 +4,12 @@
 //! stutter position. The sampler and the record checker end a run by one
 //! rule (FSpec FR-410 `idle-tail`): a quiescent run whose window has not
 //! started ends `idle-tail` where a clock-reading start can still start it,
-//! and `complete` where it never can. Until a claim predicate that reads a
-//! clock has a package form, the checker refuses such a claim with a typed
-//! `unsupported_construct`/`not-yet-implemented` cause naming the construct
-//! at the read, and a claim that reads no clock checks unchanged. The
-//! refusal is the interim for FR-254-AC-11 (either typed stop, never
-//! `measured`) and for FR-254-AC-12's decided claims; an `on each` claim
-//! whose `when` guard reads a clock is refused at checking (FR-254-AC-13).
+//! and `complete` where it never can. A claim predicate that reads a clock
+//! of the claim's `over` object checks, is written as a `clock_predicate`
+//! (FSpec FR-322) and is sampled (FR-254-AC-11, AC-12, AC-14); the reads
+//! with no package form are refused (FR-254-AC-13, AC-15).
 
-use filament_exact::{Cancel, Integer, ObjectReference, Rational, ValueType};
+use filament_exact::{Cancel, Integer, ObjectReference, Origin, Rational, Role, ValueType};
 use fsl_eval::simulation::model::{
     sample_timed_from, PlaceConstraint, PredicateReading, TimedReading, TimedSample, TimedState,
     TimedSystem, WindowStart,
@@ -20,13 +17,19 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     replay_timed_record, ChoicePoint, SampleEnd, SampledDisagreement, TimedRecord, TimedReplay,
 };
+use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_package::{AnalysisView, BareClauseRefusal, BarePackage, EmitLimits, V2ReadLimits};
+use fsl_replay::statistical::{
+    Decision, IdleTailReason, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
+};
 use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::check::{
-    BoundedMeasure, CheckCause, CheckedPredicate, ClockId, ClockOp, Event, ProbForm, TemporalCause,
-    TimedConstruct,
+    BoundedMeasure, CheckCause, CheckedPredicate, CheckedProbabilisticClaim, ClockId, ClockOp,
+    Event, ProbForm, TemporalCause, TimedConstruct,
 };
 use ix_trace_rs::trace;
 
+use super::clock_readers::{after_go, settle, verdict};
 use super::models::{formula, sampled, PROFILES};
 use crate::timed_world::{self, DENSE};
 
@@ -70,8 +73,8 @@ const AC_13: (&str, &str) = (
     "probability >= 0.5 [eventually[0 ms, 1 ms] holds(k.phase = 0)]",
 );
 
-/// The FR-254-AC-12 claims over `Wake`: decided by step 2, each reads a clock
-/// in a predicate, so each is refused until step 2 admits it.
+/// The FR-254-AC-12 claims over `Wake`: each reads a clock in a predicate and
+/// has one reading on every completion.
 const AC_12: [(&str, &str); 2] = [
     (
         "on origin",
@@ -83,51 +86,6 @@ const AC_12: [(&str, &str); 2] = [
         "mean of (fraction holds(c.x >= 2 ms) over [0, 1 ms]) <= 0.25",
     ),
 ];
-
-/// The quantile claim of FR-254-AC-11: `A` is `holds(c.x >= 2 ms)`.
-fn clock_claim() -> String {
-    claim_on(AC_11[0].0, AC_11[0].1)
-}
-
-/// FSpec FR-420 "Windows on an idle tail" (FR-420-AC-20): each claim of
-/// FR-254-AC-11 reads a clock, so a completion with a stutter at 2 ms or
-/// later starts the window while the empty completion does not, and the
-/// sampler (which reads the discrete state only) would end every run
-/// `complete` as if no window ever started. Until step 2 settles them with
-/// one of the two typed stops, the check refuses each
-/// `unsupported_construct`/`not-yet-implemented`, naming the clock-reading
-/// predicate, and never `UnknownField`. The AC-12 claims, decided by step 2,
-/// are refused the same way until it lands.
-#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]
-#[test]
-fn a_clock_reading_claim_predicate_is_refused_as_unsupported() {
-    for (on, form) in AC_11.into_iter().chain(AC_12) {
-        let claim = claim_on(on, form);
-        let refusals = timed_world::refusals(&document(), PROFILES, &body(&claim));
-        let [refusal] = refusals.as_slice() else {
-            panic!("{form}: one refusal: {refusals:?}");
-        };
-        assert_eq!(
-            (refusal.cause.code(), refusal.cause.cause()),
-            (
-                fsl_foundation::diagnostic::Code::UnsupportedConstruct,
-                Some("not-yet-implemented")
-            ),
-            "{form}: {refusal:?}"
-        );
-        assert!(is_clock_predicate_refusal(refusal), "{form}: {refusal:?}");
-    }
-}
-
-fn is_clock_predicate_refusal(refusal: &SemanticCheckRefusal) -> bool {
-    matches!(
-        refusal.cause.as_ref(),
-        CheckCause::TimedNotChecked {
-            construct: TimedConstruct::ClockReadingPredicate,
-            ..
-        }
-    )
-}
 
 /// The claim `form` with the activation `on` and the `over` binder `c`.
 fn claim_on(on: &str, form: &str) -> String {
@@ -145,52 +103,242 @@ fn claim_free(form: &str) -> String {
     )
 }
 
-/// The guard test: no checked claim reads a clock in a predicate. A claim
-/// whose `A`, `B`, predicate or `when` guard reads a clock is refused at the
-/// check, so it cannot reach the sampler's window start, which reads
-/// `state.discrete()` only and ends a run with no started window `complete`.
-/// Each form fails this test if the refusal is bypassed, that is if the claim
-/// checks.
-#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]
+/// A statistical claim `name` of `form` over `c` under `W` on origin.
+fn named(name: &str, form: &str) -> String {
+    format!(
+        "probabilistic {name} using ev on M over (c: M::Call) under W on origin \
+         with alpha 0.1, beta 0.1, indifference 0.005 {{ {form} }}\n"
+    )
+}
+
+/// `Wake` with the FR-254-AC-11 claims `N0`, `N1` and the AC-12 claims `D0`,
+/// `D1`, checked from source.
+fn admitted() -> crate::timed_world::World {
+    let claims: String = AC_11
+        .iter()
+        .enumerate()
+        .map(|(at, (_, form))| named(&format!("N{at}"), form))
+        .chain(
+            AC_12
+                .iter()
+                .enumerate()
+                .map(|(at, (_, form))| named(&format!("D{at}"), form)),
+        )
+        .collect();
+    timed_world::world(&document(), PROFILES, &body(&claims))
+}
+
+fn checked<'w>(world: &'w crate::timed_world::World, name: &str) -> &'w CheckedProbabilisticClaim {
+    world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim(name)
+        .unwrap_or_else(|| panic!("{name} checks"))
+}
+
+/// FSpec FR-420-AC-20: each claim of FR-254-AC-11, checked from source,
+/// reads differently between completions and stops typed at the state just
+/// after `go`, never `measured`.
+#[trace(
+    "TC-709",
+    "FR-254-AC-11",
+    "FR-254-AC-14",
+    "FSpec-TC-374",
+    "FSpec-FR-420-AC-20"
+)]
 #[test]
-fn a_clock_reading_claim_never_reaches_the_sampler() {
+fn a_source_clock_claim_that_differs_between_completions_stops_typed() {
+    let world = admitted();
+    for name in ["N0", "N1"] {
+        match settle(&world, checked(&world, name)) {
+            StatisticalOutcome::Unsupported {
+                cause: StatisticalUnsupported::NotStochasticIdleTail { state },
+                ..
+            } => assert_eq!(state, after_go(&world), "{name}"),
+            StatisticalOutcome::Stopped {
+                stop: StatisticalStop::IdleTailUndecided(stopped),
+                ..
+            } => assert_eq!(
+                (stopped.state, stopped.reason),
+                (after_go(&world), IdleTailReason::ClockPredicate),
+                "{name}"
+            ),
+            other => panic!("{name}: a typed idle-tail stop, got {other:?}"),
+        }
+    }
+}
+
+/// FSpec FR-420-AC-21: each claim of FR-254-AC-12, checked from source, has
+/// one reading on every completion: `x >= 1 ms` and `phase = 1` both first
+/// hold at the sampled 1 ms position (estimate 1), and `x >= 2 ms` holds
+/// nowhere in `[0, 1 ms]` (mean 0).
+#[trace(
+    "TC-709",
+    "FR-254-AC-12",
+    "FR-254-AC-14",
+    "FSpec-TC-374",
+    "FSpec-FR-420-AC-21"
+)]
+#[test]
+fn a_source_clock_claim_with_one_reading_is_decided() {
+    let world = admitted();
+    for (name, estimate) in [("D0", ms(1)), ("D1", ms(0))] {
+        let decided = verdict(settle(&world, checked(&world, name)));
+        assert_eq!(
+            (decided.estimate, decided.decision),
+            (Some(estimate), Decision::Accepted),
+            "{name}"
+        );
+    }
+}
+
+/// The wire ids of the `clock_predicate` nodes of the package of `world`,
+/// emitted and admitted by the strict reader, which checks each node's id,
+/// its part and constraint order, and that the `timed_model` root lists each
+/// constraint it names.
+fn clock_predicates(world: &crate::timed_world::World) -> Vec<String> {
+    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
+        .expect("the package emits");
+    let domain = fsl_semantics::model::intake::package_input([document().as_slice()])
+        .expect("the domain package admits");
+    fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &domain,
+        V2ReadLimits::fixture(),
+    )
+    .expect("the strict reader admits the written bytes");
+    let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).expect("JSON");
+    let mut ids: Vec<String> = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter(|node| node["semantic_form"] == "clock_predicate")
+        .map(|node| node["node_id"].to_string())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// FSpec FR-322 "Clock-reading predicate expression": the claims of AC-11
+/// and AC-12 read two distinct predicates, `x >= 2 ms` and `x >= 1 ms`, one
+/// node each.
+#[trace("TC-709", "FR-254-AC-14", "FSpec-TC-353")]
+#[test]
+fn a_clock_reading_claim_is_written_as_one_clock_predicate_per_predicate() {
+    assert_eq!(clock_predicates(&admitted()).len(), 2);
+}
+
+/// FSpec TC-353 PF-30: the written order of parts and of constraints, and
+/// `1000 ms` for `1 s`, are no part of a `clock_predicate`'s identity; the
+/// comparison is.
+#[trace("TC-709", "FR-254-AC-14", "FSpec-TC-353")]
+#[test]
+fn a_clock_predicate_id_reads_neither_source_order_nor_unit_spelling() {
+    let ids = |predicate: &str| {
+        let claim = named(
+            "P",
+            &format!("mean of (fraction holds({predicate}) over [0, 4 ms]) <= 0.25"),
+        );
+        let ids = clock_predicates(&timed_world::world(&document(), PROFILES, &body(&claim)));
+        assert_eq!(ids.len(), 1, "{predicate}: {ids:?}");
+        ids
+    };
+    let written = ids("c.phase = 1 and c.x >= 1 s or c.x >= 2 ms and c.x <= 3 ms or c.x = 5 ms");
+    assert_eq!(
+        written,
+        ids("c.x = 5 ms or c.x <= 3 ms and c.x >= 2 ms or c.x >= 1000 ms and c.phase = 1")
+    );
+    assert_ne!(
+        written,
+        ids("c.phase = 1 and c.x > 1 s or c.x >= 2 ms and c.x <= 3 ms or c.x = 5 ms")
+    );
+}
+
+/// FR-254-AC-15: a disjunct that constrains no clock has no part, and a
+/// formula atom, a claim without `over` and an `on each` guard have no
+/// package form for their reads; each is refused, so no package is written
+/// and no sample drawn.
+#[trace("TC-709", "FR-254-AC-15")]
+#[test]
+fn a_clock_read_with_no_package_form_is_refused() {
+    let data_only = claim_on(
+        "on origin",
+        "mean of (fraction holds(c.x >= 2 ms or c.phase = 0) over [0, 4 ms]) <= 0.25",
+    );
+    let refusals = timed_world::refusals(&document(), PROFILES, &body(&data_only));
+    let [refusal] = refusals.as_slice() else {
+        panic!("one refusal: {refusals:?}");
+    };
+    assert_eq!(
+        (refusal.cause.code(), refusal.cause.cause()),
+        (
+            fsl_foundation::diagnostic::Code::UnsupportedConstruct,
+            Some("expression-form")
+        ),
+        "{refusal:?}"
+    );
+
     let elapsed = "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.phase = 1) \
                    within 2 ms <= 1 ms]";
-    let extra: [(&str, &str); 4] = [
-        (
+    let claims = [
+        claim_on(
             "on origin",
-            "probability >= 0.5 [elapsed from holds(c.x >= 2 ms) until holds(c.phase = 0) \
-             within 2 ms <= 1 ms]",
+            "probability >= 0.5 [eventually[0 ms, 1 ms] holds(c.x >= 2 ms)]",
         ),
-        (
-            "on origin",
-            "probability >= 0.5 [elapsed from holds(c.phase = 0) until holds(c.x >= 2 ms) \
-             within 2 ms <= 1 ms]",
+        claim_on("on each (q: M::Call) when (q.x >= 2 ms)", elapsed),
+        claim_on("on each (q: M::Call) when (c.x >= 2 ms)", elapsed),
+        claim_free(
+            "probability >= 0.5 [elapsed from holds(exists(d in M::calls: d.x >= 2 ms)) \
+             until holds(exists(d in M::calls: d.phase = 1)) within 2 ms <= 1 ms]",
         ),
-        ("on each (q: M::Call) when (q.x >= 2 ms)", elapsed),
-        ("on each (q: M::Call) when (c.x >= 2 ms)", elapsed),
+        claim_free(
+            "mean of (fraction holds(forall(d in M::calls: d.x >= 2 ms)) over [0, 4 ms]) <= 0.25",
+        ),
     ];
-    for (on, form) in AC_11.into_iter().chain(AC_12).chain([AC_13]).chain(extra) {
-        let claim = claim_on(on, form);
+    for claim in claims {
         let refusals = timed_world::try_refusals(&document(), PROFILES, &body(&claim))
             .expect_err("the clock-reading claim must be refused, not checked");
         assert!(
             refusals.iter().any(is_clock_predicate_refusal),
-            "{on} {form}: {refusals:?}"
+            "{claim}: {refusals:?}"
         );
     }
-    // A claim with no `over` binder reads objects through a population.
-    for form in [
-        "probability >= 0.5 [elapsed from holds(exists(d in M::calls: d.x >= 2 ms)) \
-         until holds(exists(d in M::calls: d.phase = 1)) within 2 ms <= 1 ms]",
-        "mean of (fraction holds(forall(d in M::calls: d.x >= 2 ms)) over [0, 4 ms]) <= 0.25",
-    ] {
-        let refusals = timed_world::try_refusals(&document(), PROFILES, &body(&claim_free(form)))
-            .expect_err("the clock-reading claim must be refused, not checked");
-        assert!(
-            refusals.iter().any(is_clock_predicate_refusal),
-            "{form}: {refusals:?}"
-        );
+}
+
+/// FSpec TC-353 PF-34: no package route reads a `clock_predicate` yet, so a
+/// claim holding one reads back typed pending.
+#[trace("TC-709", "FR-254-AC-16", "FSpec-TC-353")]
+#[test]
+fn a_package_clock_reading_claim_stays_typed_pending() {
+    let claim = format!(
+        "probabilistic E using ev on M over (c: M::Call) under W on origin {{ {} }}\n",
+        AC_11[0].1
+    );
+    let world = timed_world::world(&document(), PROFILES, &body(&claim));
+    let emission = fsl_package::emit_checked(&world.package, EmitLimits::fixture())
+        .expect("the package emits");
+    let domain = fsl_semantics::model::intake::package_input([document().as_slice()])
+        .expect("the domain package admits");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &domain,
+        V2ReadLimits::fixture(),
+    )
+    .expect("the strict reader admits the written bytes");
+    let bare = BarePackage::new(&admitted);
+    let selected =
+        AnalysisView::claim_name(&bare, "E").expect("the package names its probabilistic claim");
+    let occurrence = OccurrenceKey::new(
+        bare.node_key(&selected.declaration)
+            .expect("the claim has a structural key"),
+        Origin::new(Role::new("claim"), selected.occurrence.ordinal),
+    );
+    match bare.probability_claim_form(&occurrence) {
+        Err(BareClauseRefusal::Pending { fact, .. }) => {
+            assert_eq!(fact, "probabilistic-clock-predicate");
+        }
+        other => panic!("typed pending, got {other:?}"),
     }
 }
 
@@ -264,24 +412,6 @@ fn an_on_each_claim_whose_guard_reads_a_clock_is_refused_at_checking() {
     };
     let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &body);
     assert_eq!(&unit[span.start..span.end], "k.x");
-}
-
-/// The refusal is at the read: its span is the text `c.x`, not the start of
-/// the unit.
-#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]
-#[test]
-fn the_refusal_is_located_at_the_clock_read() {
-    let claim = clock_claim();
-    let body = body(&claim);
-    let refusals = timed_world::refusals(&document(), PROFILES, &body);
-    let [refusal] = refusals.as_slice() else {
-        panic!("one refusal: {refusals:?}");
-    };
-    let CheckCause::TimedNotChecked { span, .. } = refusal.cause.as_ref() else {
-        panic!("a timed refusal: {refusal:?}");
-    };
-    let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &body);
-    assert_eq!(&unit[span.start..span.end], "c.x");
 }
 
 /// The same claim over the discrete `phase` reads no clock and checks.

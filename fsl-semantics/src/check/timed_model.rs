@@ -2199,7 +2199,11 @@ impl TimedModel {
     /// List a `clock_constraint` node a claim names on a clock of this
     /// model: `false` when `claim`'s place is no clock of this model.
     pub(crate) fn add_claim_constraint(&mut self, claim: &ClaimConstraint) -> bool {
-        let Some(index) = self.place_nodes.iter().position(|held| *held == claim.place) else {
+        let Some(index) = self
+            .place_nodes
+            .iter()
+            .position(|held| *held == claim.place)
+        else {
             return false;
         };
         self.claim_constraints.push((

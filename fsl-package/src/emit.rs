@@ -7052,8 +7052,8 @@ fn settle_clock_predicates(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut [CheckedSourceMapEntry],
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
-    let settled = timed_order::order_clock_predicates(nodes, source_map)
-        .map_err(EmitRefusal::TimedOrder)?;
+    let settled =
+        timed_order::order_clock_predicates(nodes, source_map).map_err(EmitRefusal::TimedOrder)?;
     let mut keys = ids.key_reader();
     let mut changes = Vec::with_capacity(settled.len());
     for (at, parts) in settled {

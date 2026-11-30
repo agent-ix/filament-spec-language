@@ -62,11 +62,11 @@ use super::super::observation::Observations;
 use super::super::profile::{TemporalProfile, CLAUSE_PROFILE_AUTHORITY};
 use super::super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal, TemporalCause};
 use super::super::state_graph_claim::StatePredicate;
-use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
 use super::super::temporal_clause::{
     build_formula, checked_constraint, checked_operators, horizon, CheckedFormula, CheckedInterval,
     FormulaNode, HorizonFault, IntervalReading,
 };
+use super::super::timed_model::{claim_clock_parts, ClaimClockInput, ClaimPartDraft};
 use super::model::{literal, site_location, Pass, Site};
 use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
 use crate::family::CheckContext;
@@ -1448,8 +1448,7 @@ impl Pass<'_, '_> {
                     .any(|threshold| std::ptr::eq(*threshold, **expression))
             })
             .filter(|expression| {
-                claim.over.is_none()
-                    || guard.is_some_and(|guard| std::ptr::eq(guard, **expression))
+                claim.over.is_none() || guard.is_some_and(|guard| std::ptr::eq(guard, **expression))
             })
             .find_map(|expression| self.unadmitted_clock_read(claim, expression));
         // FR-230 "Clock constraints and guards": a threshold is a value the

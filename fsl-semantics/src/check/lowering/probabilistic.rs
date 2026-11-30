@@ -29,9 +29,8 @@ use crate::check::node_key::{
 };
 use crate::check::probabilistic::{
     Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedProbabilisticModel,
-    ClaimClockPart,
-    CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ReachTarget, Reward,
-    Statement, Weighting,
+    CheckedTemporalFormula, ClaimActivation, ClaimClockPart, Event, FractionMeasure, ProbForm,
+    ReachTarget, Reward, Statement, Weighting,
 };
 use crate::check::refusal::SemanticCheckRefusal;
 use crate::check::timed_model::clock_fields;
@@ -669,7 +668,8 @@ impl Lowering<'_> {
         }
         let mut members = Vec::with_capacity(lowered.len());
         for (data, constraints) in lowered {
-            let predicate = GroupMember::Binding(Binding::new("predicate", LeafTerm::reference(data)));
+            let predicate =
+                GroupMember::Binding(Binding::new("predicate", LeafTerm::reference(data)));
             members.push(TupleMember::Group(GroupTerm::new(
                 std::iter::once(predicate)
                     .chain(

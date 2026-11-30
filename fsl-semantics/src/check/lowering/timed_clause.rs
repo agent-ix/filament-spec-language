@@ -19,9 +19,9 @@
 
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{EffectiveId, Identifier, NodeKey, Rational, Value, ValueType};
+use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
-use filament_semantic_value::location::ExpressionLocation as Location;
 
 use super::{refuse, require_admitted, Binder, Binders, Lowering, PlaceStep};
 use crate::check::family::OccurrenceRole;

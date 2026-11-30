@@ -329,7 +329,9 @@ impl BarePackage<'_> {
     ) -> Result<bool, BareSelectionFailure> {
         for predicate in predicates {
             let node = self.node_by_key(predicate)?.ok_or_else(|| {
-                BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
+                BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(
+                    claim.node().clone(),
+                ))
             })?;
             if node.semantic_form.as_ref() == "clock_predicate" {
                 return Ok(true);

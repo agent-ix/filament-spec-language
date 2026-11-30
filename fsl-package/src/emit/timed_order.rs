@@ -22,8 +22,8 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use filament_contract_model::{
-    clock_predicate_part_order, CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
-    LiteralKind, TimedModelForm,
+    clock_predicate_part_order, CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2,
+    CheckedSourceMapEntry, CheckedTerm, LiteralKind, TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
 use ix_trace_rs::implements;
