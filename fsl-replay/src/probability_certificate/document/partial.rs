@@ -1,26 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSpec FR-411 "Evidence on a partial product": where `max_states` stops the
-//! whole graph, a `lower` document is built and checked over the states it
-//! names and their successors.
+//! Claim-side lower documents read their named states and successors,
+//! independently of whether the caller can enumerate the whole product.
 
 use super::*;
 
-/// The `cyclic_dtmc` flag of the base a partial product's `lower` document
-/// takes for `claim`: the cyclic chain for an `eventually`, the acyclic
-/// profile for an expected reward. No other form has one.
-pub(super) fn cyclic_dtmc(claim: &CheckedProbabilisticClaim) -> Option<bool> {
+/// Whether the base has a named-state checking scope for a lower document.
+pub(super) fn admits(claim: &CheckedProbabilisticClaim, cyclic_dtmc: bool) -> bool {
+    if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
+        != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
+    {
+        return false;
+    }
     match claim.form {
         ProbForm::Reach {
             target: ReachTarget::Eventually(_),
             ..
-        } => Some(true),
-        ProbForm::ExpectedReward { .. } => Some(false),
-        _ => None,
+        } => true,
+        ProbForm::ExpectedReward { .. } => !cyclic_dtmc,
+        _ => false,
     }
 }
 
-/// The graph of the states `rows` name and their successors, where
-/// `exhausted` stopped the whole graph. `exhausted` stands wherever that part
+/// The graph of the states `rows` name and their successors.
+/// `exhausted` stands wherever that part
 /// cannot show the document: more states named than `max_states` admits, a
 /// base with no partial form, or a named or listed target key the part does
 /// not reach.

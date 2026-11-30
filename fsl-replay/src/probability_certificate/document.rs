@@ -1712,7 +1712,7 @@ fn subject_graph_with_identity(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if expand.is_some() && (allow_fair || partial::cyclic_dtmc(claim) != Some(cyclic_dtmc)) {
+    if expand.is_some() && (allow_fair || !partial::admits(claim, cyclic_dtmc)) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if allow_fair {
@@ -1859,7 +1859,7 @@ fn subject_graph_with_identity(
                 captured = Some(states);
                 Ok((graph, None))
             } else {
-                super::cyclic::enumerate_graph(
+                super::cyclic::enumerate_graph_expanding(
                     system,
                     Some(predicate),
                     reference,
@@ -1871,6 +1871,8 @@ fn subject_graph_with_identity(
                     storage,
                     true,
                     true,
+                    None,
+                    expand,
                 )
                 .map(|graph| (graph, None))
             }
@@ -2384,51 +2386,45 @@ fn check_document_bytes(
         }
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Graph)?;
-    // The whole graph first; its subject, or the reason it could not be built.
-    let whole = subject_graph_with_identity(
-        system,
-        claims,
-        item,
-        limits,
-        cancel,
-        fsl_foundation::IdentityLimits::default(),
-        document.cyclic_dtmc,
-        !fairness_records.is_empty(),
-        None,
-        &mut meter,
-        &mut storage,
-        control,
-    );
-    // FSpec FR-411 "Evidence on a partial product": where `max_states` stops
-    // the whole graph, a claim-side `lower` document is checked over the
-    // states it names and their successors.
-    let (subject, explored) = match whole {
-        Err(
-            exhausted @ ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::States,
-                ..
-            },
-        ) if bound_side == Some(SubsystemBoundKind::Lower)
-            && offer.role == CertificateRole::Claim
-            && fairness_records.is_empty() =>
-        {
-            let subject = partial::explored_subject(
-                system,
-                claims,
-                item,
-                limits,
-                cancel,
-                document.cyclic_dtmc,
-                &document.values,
-                &document.targets,
-                exhausted,
-                &mut meter,
-                &mut storage,
-                control,
-            )?;
-            (subject, true)
-        }
-        whole => (whole?, false),
+    let explored = bound_side == Some(SubsystemBoundKind::Lower)
+        && offer.role == CertificateRole::Claim
+        && fairness_records.is_empty()
+        && partial::admits(claim, document.cyclic_dtmc);
+    let subject = if explored {
+        let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
+        partial::explored_subject(
+            system,
+            claims,
+            item,
+            limits,
+            cancel,
+            document.cyclic_dtmc,
+            &document.values,
+            &document.targets,
+            exceeded(
+                ProbabilityDocumentLimit::States,
+                bound,
+                bound.saturating_add(1),
+            ),
+            &mut meter,
+            &mut storage,
+            control,
+        )?
+    } else {
+        subject_graph_with_identity(
+            system,
+            claims,
+            item,
+            limits,
+            cancel,
+            fsl_foundation::IdentityLimits::default(),
+            document.cyclic_dtmc,
+            !fairness_records.is_empty(),
+            None,
+            &mut meter,
+            &mut storage,
+            control,
+        )?
     };
     let (graph, objective, bound, bounded_ranks, event, failures, reward, _captured) = subject;
     if objective != document.optimization

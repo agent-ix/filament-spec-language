@@ -181,6 +181,38 @@ fn a_partial_reward_lower_checked_either_way_refuses_a_false_document() {
     }
 }
 
+/// An unnamed continuation cannot invalidate the lower prefix: a cycle or
+/// failure to reach the target has positive-infinite expected reward.
+#[test]
+fn a_partial_reward_lower_does_not_admit_the_whole_continuation() {
+    for continuation in ["self.attempts = 1 and not self.delivered", "false"] {
+        let model = two_step()
+            .replace("pre C using v on M::Msg::send_c { self.attempts = 1 }", &format!("pre C using v on M::Msg::send_c {{ {continuation} }}"))
+            .replace("post C_done using v on M::Msg::send_c { self.attempts = 2 and self.delivered }", "post C_done using v on M::Msg::send_c { self.attempts = 1 and not self.delivered }");
+        let source = claim(&model, "Even", ">=", "rational(0,1)", "m.delivered");
+        let mut limits = ExactProbLimits::default();
+        limits.model.limits.max_states = 1;
+        let (request, settlement) = request_with(&source, SNAPSHOT, limits, DOMAIN);
+        let request = request.unwrap_or_else(|| {
+            panic!("the named acyclic prefix has a lower proof: {settlement:?}")
+        });
+        assert_eq!(document(&request)["values"].as_array().unwrap().len(), 1);
+        for max_states in [1, 1000] {
+            let mut offered = request.clone();
+            offered["limits"]["states"] = json!(max_states);
+            accepted(&offered, "5", "2");
+        }
+        let mut counterpart = request.clone();
+        counterpart["claim_side"] = json!(false);
+        let (code, output) = run(&counterpart);
+        assert_eq!(
+            code, 2,
+            "the counterpart retains whole-graph admission: {output}"
+        );
+        assert_eq!(output["status"], "unsupported", "{output}");
+    }
+}
+
 /// The acyclic expected-reward `upper` keeps its properness ranking through
 /// the value-bounds wrapping (FR-1042 "Conditions"): the checker accepts it,
 /// and refuses it with a changed rank, no ranking or a lowered value.

@@ -431,6 +431,28 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
         });
         refused(&other_identity, "conflicting_identity");
     }
+    let mut edge_limited = within(claim, 2);
+    edge_limited["limits"]["edges"] = json!(2);
+    let (code, output) = run(&edge_limited);
+    assert_eq!(
+        code, 2,
+        "three reconstructed edges exceed the budget: {output}"
+    );
+    assert_eq!(output["status"], "stopped", "{output}");
+    assert_eq!(
+        output["limit"]["setting"], "exact_prob.max_transitions",
+        "{output}"
+    );
+
+    let mut storage_limited = within(claim, 2);
+    storage_limited["limits"]["storage_bytes"] = json!(1);
+    let (code, output) = run(&storage_limited);
+    assert_eq!(code, 2, "the graph also consumes storage: {output}");
+    assert_eq!(output["status"], "stopped", "{output}");
+    assert_eq!(
+        output["limit"]["setting"], "certificate_check.max_working_bytes",
+        "{output}"
+    );
 
     // Lowered below the threshold, the settlement refuses the proof too.
     let (_, settlement) = partial_chain(ratio(1, 4));
@@ -1015,6 +1037,64 @@ fn a_partial_lower_over_an_acyclic_eventual_names_only_the_stopped_graph() {
         assert_eq!(emitted["values"].as_array().map(Vec::len), Some(rows));
         assert_eq!(emitted["ranking"].as_array().map(Vec::len), Some(rows));
         accepted(claim, value);
+    }
+}
+
+/// A target beyond an unnamed successor is outside the lower document's
+/// scope even when the checker could enumerate it with its larger limits.
+#[test]
+fn a_partial_lower_derives_the_same_targets_with_larger_checker_limits() {
+    let source = acyclic("rational(2,5)", false)
+        .replace(
+            "pre A using v on M::Msg::send_a { false }",
+            "pre A using v on M::Msg::send_a { self.attempts = 2 and not self.delivered }",
+        )
+        .replace("self.delivered or self.attempts = 2", "self.delivered");
+    let exact = proof(&source);
+    let original = document(&exact);
+    let targets = original["objective"]["targets"].as_array().unwrap();
+    assert_eq!(
+        targets.len(),
+        2,
+        "two targets in the whole graph: {original}"
+    );
+    let values = original["values"].as_array().unwrap();
+    // The initial value is 1 and its rank exceeds both the one-step
+    // continuation and the target ranks.
+    let s = original["ranking"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .max_by_key(|row| row["rank"].as_u64().unwrap())
+        .unwrap()["state"]
+        .clone();
+    assert_eq!(values.len(), 4, "s, two targets and an undecided successor");
+    let g = keys(&proof(&acyclic("rational(2,5)", false))).g;
+    assert!(
+        targets.contains(&g),
+        "the unchanged immediate target remains in the whole graph"
+    );
+    let offered = edit(
+        &bound(&exact, "lower", &[(&s, rational(1, 2))], None, true),
+        |doc| {
+            doc["values"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["state"] == s || row["state"] == g);
+            doc["ranking"] = json!([]);
+            insert_row(doc, "ranking", json!({"state": s, "rank": 1}));
+            insert_row(doc, "ranking", json!({"state": g, "rank": 0}));
+            doc["objective"]["base"]["targets"] = json!([g]);
+        },
+    );
+    for request in [&offered, &within(&offered, 2)] {
+        accepted(request, rational(1, 2));
+        refused(
+            &edit(request, |doc| {
+                doc["objective"]["base"]["targets"] = json!([])
+            }),
+            "objective mismatch",
+        );
     }
 }
 

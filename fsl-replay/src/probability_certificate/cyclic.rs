@@ -148,7 +148,7 @@ pub(super) fn enumerate_graph_capturing<P: StatePredicate>(
 /// [`enumerate_graph_capturing`], expanding only the keys in `expand` where it
 /// is given: the other states those reach are kept with no choices.
 #[allow(clippy::too_many_arguments)]
-fn enumerate_graph_expanding<P: StatePredicate>(
+pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
     system: &ModelSystem<'_>,
     target: Option<&P>,
     binding: Option<&ObjectReference>,
