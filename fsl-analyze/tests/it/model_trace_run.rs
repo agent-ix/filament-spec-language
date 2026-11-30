@@ -263,14 +263,19 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     let bytes = fsl_replay::spine::write_clause_run_result(&report).expect("the report writes");
     let written: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
     // FR-267 registers the `incomplete` row only: its outcome names the
-    // exhausted counter.
+    // exhausted counter, its bound and its setting.
     assert_eq!(
         written["disposition"]["temporal"]["kind"], "incomplete",
         "{written}"
     );
     assert_eq!(
         written["disposition"]["outcome"],
-        serde_json::json!({"kind": "incomplete", "limit": "work_units"}),
+        serde_json::json!({
+            "kind": "incomplete",
+            "limit": "work_units",
+            "value": reached.value.to_string(),
+            "setting": "accounting.work_units",
+        }),
         "{written}"
     );
     let fsl_replay::spine::NativeRunResult::Clause(read_back) =
@@ -286,9 +291,11 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     assert_eq!(read_back.truth(), None);
     assert!(matches!(
         read_back.outcome(),
-        Some(fsl_replay::spine::NativeRunOutcome::Incomplete(
-            "work_units"
-        ))
+        Some(fsl_replay::spine::NativeRunOutcome::Incomplete {
+            limit: "work_units",
+            setting: Some("accounting.work_units"),
+            ..
+        })
     ));
 }
 
@@ -383,7 +390,12 @@ fn a_model_trace_over_its_candidate_bound_is_incomplete() {
     let written: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
     assert_eq!(
         written["disposition"]["outcome"],
-        serde_json::json!({"kind": "incomplete", "limit": "max_candidates"}),
+        serde_json::json!({
+            "kind": "incomplete",
+            "limit": "max_candidates",
+            "value": (LARGEST_STEP - 1).to_string(),
+            "setting": "expansion.max_candidates",
+        }),
         "{written}"
     );
 }

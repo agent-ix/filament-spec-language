@@ -908,7 +908,8 @@ fn tc_451_step_5_function_shape_and_lookup_refusals() {
 }
 
 /// FR-100-AC-6 (TC-451 step 7): `seven` with `call.accounting` `{"work_units": 0}` writes outcome
-/// `{"kind": "incomplete", "limit": "work_units"}`, exit 22.
+/// `{"kind": "incomplete", "limit": "work_units"}` with its value and setting,
+/// exit 22.
 #[test]
 #[trace("TC-451", "FR-100-AC-6")]
 fn tc_451_step_7_zero_work_units_is_incomplete() {
@@ -927,7 +928,10 @@ fn tc_451_step_7_zero_work_units_is_incomplete() {
     let document: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         document["outcome"],
-        json!({"kind": "incomplete", "limit": "work_units"})
+        json!({
+            "kind": "incomplete", "limit": "work_units", "value": "0",
+            "setting": "accounting.work_units"
+        })
     );
 }
 
@@ -983,7 +987,10 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
         assert_eq!(result.exit_code, 22);
         assert_eq!(
             result.value.as_value()["outcome"],
-            json!({"kind": "incomplete", "limit": "work_units"})
+            json!({
+                "kind": "incomplete", "limit": "work_units", "value": "0",
+                "setting": "accounting.work_units"
+            })
         );
         return;
     }
@@ -1058,7 +1065,10 @@ fn native_run_integer_bits_limit_reaches_evaluation() {
     let document: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
         document["outcome"],
-        json!({"kind": "incomplete", "limit": "integer_bits"})
+        json!({
+            "kind": "incomplete", "limit": "integer_bits", "value": "0",
+            "setting": "accounting.integer_bits"
+        })
     );
 }
 
@@ -1434,7 +1444,10 @@ fn native_run_live_occurrence_limit_stops_deep_recursion() {
     assert_eq!(code, Some(22), "{stderr}");
     assert_eq!(
         document["outcome"],
-        json!({"kind": "incomplete", "limit": "evaluation.live_occurrences"})
+        json!({
+            "kind": "incomplete", "limit": "evaluation.live_occurrences", "value": "1048576",
+            "setting": "evaluation.live_occurrences"
+        })
     );
     let (code, document, stderr) = run_recursion(
         1_000_000,
@@ -1462,7 +1475,10 @@ fn native_run_live_occurrence_limit_defaults_and_refusals() {
     assert_eq!(code, Some(22));
     assert_eq!(
         document["outcome"],
-        json!({"kind": "incomplete", "limit": "evaluation.live_occurrences"})
+        json!({
+            "kind": "incomplete", "limit": "evaluation.live_occurrences", "value": "1048576",
+            "setting": "evaluation.live_occurrences"
+        })
     );
 }
 

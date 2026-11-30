@@ -1192,6 +1192,8 @@ fn spine_run_document(
         CallOutcome::Undefined { reason, .. } => types::SpineOutcome::Undefined { reason },
         CallOutcome::Incomplete(incomplete) => types::SpineOutcome::Incomplete {
             limit: incomplete.limits_field(),
+            value: incomplete.record.limit.to_string(),
+            setting: incomplete.setting_name(),
         },
         CallOutcome::RelationshipIncomplete(reasons) => types::SpineOutcome::IncompleteReasons {
             reasons: reasons.clone(),

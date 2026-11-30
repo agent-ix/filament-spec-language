@@ -2223,7 +2223,7 @@ fn work(usage: &fsl_replay::spine::ClauseRunUsage) -> u64 {
 /// second call's `step` the clause settles `incomplete` on that limit at the
 /// second call and the first call is unaffected.
 #[test]
-#[trace("TC-2628", "FR-643-AC-12")]
+#[trace("TC-2628", "FR-643-AC-12", "FR-267-AC-43")]
 fn each_call_reports_its_own_usage_and_is_charged_its_own_limit() {
     use filament_semantic_value::catalog::Category;
     use fsl_analyze::monitor::SettleTrigger;
@@ -2293,6 +2293,19 @@ fn each_call_reports_its_own_usage_and_is_charged_its_own_limit() {
     assert_eq!(
         step.statuses[0].1.settlement().map(|s| (s.step, s.trigger)),
         Some((2, SettleTrigger::Limit))
+    );
+    // FR-267-AC-43: the written report names the bound and the setting.
+    let bytes = spine::write_clause_run_result(step.statuses[0].1.record().report())
+        .expect("the stopped report writes");
+    let written: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(
+        written["disposition"]["outcome"],
+        serde_json::json!({
+            "kind": "incomplete",
+            "limit": "work_units",
+            "value": (second - 1).to_string(),
+            "setting": "accounting.work_units",
+        })
     );
     let step = limited
         .step(sample(&text(levels[2])), &cancel)

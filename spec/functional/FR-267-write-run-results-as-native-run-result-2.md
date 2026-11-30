@@ -679,7 +679,9 @@ same imported identity information in their respective existing carriers.
 | Outcome | `locus` | FR-100 | Refused source region when assigned | Restore locus or absence |
 | Outcome | `location` | FR-100 | Refused semantic location when assigned | Restore location or absence |
 | Outcome | `reason` | FR-100 | Undefined reason when assigned | Restore reason |
-| Outcome | `limit` | FR-100 | Incomplete accounting counter when assigned | Restore counter |
+| Outcome | `limit` | FR-100 | Incomplete limit name when assigned | Restore limit |
+| Outcome | `value` | FR-100, FSpec FR-352 | Incomplete bound as a decimal string, for a limit a setting raises | Restore bound or absence |
+| Outcome | `setting` | FR-100, FSpec FR-352 | The setting that raises the limit, with `value` | Check against `limit` |
 | Completed value | `kind` | FR-100 | Boolean or integer tag | Select value kind |
 | Completed value | `value` | FR-100 | Boolean for Boolean kind | Restore Boolean |
 | Completed value | `decimal` | FR-100 | Exact decimal string for integer kind | Restore integer |

@@ -37,7 +37,7 @@ fn read(value: &Value) -> Result<crate::spine::ClauseRunRecord, String> {
 /// Write `report`, read it back, and check that the record restores the
 /// report's typed disposition (FR-267): its verdict, trace refusal or
 /// contradiction. An `Incomplete` restores none: its outcome carries the
-/// limit kind only.
+/// limit, its value and its setting only.
 fn round_trips(report: &ClauseRunReport) -> Value {
     let value = document(report);
     let record = read(&value).expect("the document reads");
@@ -79,6 +79,80 @@ fn edited(value: &Value, edit: impl FnOnce(&mut Value)) -> Value {
 
 fn temporal(value: &Value) -> &Value {
     &value["disposition"]["temporal"]
+}
+
+/// The outcome of a run stopped by an accounting `work_units` bound of 0.
+fn zero_work_units() -> Value {
+    json!({
+        "kind": "incomplete",
+        "limit": "work_units",
+        "value": "0",
+        "setting": "accounting.work_units",
+    })
+}
+
+/// FR-267-AC-43: a temporal clause run and a state clause run stopped by
+/// `work_units` 0 each name the bound and the setting in their outcome, read
+/// back, and refuse without either member or with another setting or spelling.
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+#[test]
+fn a_budget_stop_names_its_bound_and_setting() {
+    let mut temporal_run = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
+    temporal_run.accounting = default_accounting(0);
+    let temporal_run = document(&report(temporal_run));
+    let mut state_run = super::super::witness::parent_order_request(
+        "healthy-parent",
+        vec![
+            super::super::frame::object("root", 1, None),
+            super::super::frame::object("child", 2, Some("root")),
+        ],
+        true,
+    );
+    state_run.accounting = default_accounting(0);
+    let state_run = document(&report(state_run));
+
+    for stopped in [&temporal_run, &state_run] {
+        assert_eq!(stopped["disposition"]["outcome"], zero_work_units());
+        let record = read(stopped).expect("the written record reads back");
+        assert!(matches!(
+            record.outcome(),
+            Some(crate::spine::NativeRunOutcome::Incomplete {
+                limit: "work_units",
+                value: Some("0"),
+                setting: Some("accounting.work_units"),
+            })
+        ));
+        for (member, path) in [
+            ("value", "disposition.outcome.value"),
+            ("setting", "disposition.outcome.setting"),
+        ] {
+            refuses(
+                &edited(stopped, |value| {
+                    value["disposition"]["outcome"]
+                        .as_object_mut()
+                        .expect("an object")
+                        .remove(member);
+                }),
+                path,
+            );
+        }
+        for (member, wrong, path) in [
+            (
+                "setting",
+                json!("accounting.integer_bits"),
+                "disposition.outcome.setting",
+            ),
+            ("value", json!("00"), "disposition.outcome.value"),
+            ("value", json!(0), "disposition.outcome"),
+        ] {
+            refuses(
+                &edited(stopped, |value| {
+                    value["disposition"]["outcome"][member] = wrong;
+                }),
+                path,
+            );
+        }
+    }
 }
 
 /// FR-330-AC-2's lasso violation: stage `evaluate`, `violation`, `closed-scope`,
@@ -191,11 +265,7 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     assert_eq!(starved.basis, SettlementBasis::Unavailable);
     let incomplete = round_trips(&starved);
     assert_eq!(temporal(&incomplete), &json!({"kind": "incomplete"}));
-    assert_eq!(incomplete["disposition"]["outcome"]["kind"], "incomplete");
-    assert_eq!(
-        incomplete["disposition"]["outcome"]["limit"], "work_units",
-        "{incomplete}"
-    );
+    assert_eq!(incomplete["disposition"]["outcome"], zero_work_units());
 
     let undefined = report(finite(Unit::Undefined, "Undefined", &[0, 1, 2]));
     assert_eq!(undefined.basis, SettlementBasis::ClosedScope);
@@ -364,7 +434,8 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
                 .as_object_mut()
                 .expect("an object")
                 .remove("temporal");
-            value["disposition"]["outcome"]["limit"] = json!("max_window_values");
+            value["disposition"]["outcome"] =
+                json!({"kind": "incomplete", "limit": "max_window_values"});
         }),
         "disposition.outcome.limit",
     );
@@ -813,6 +884,13 @@ fn insufficient_data_window_limit_and_family_undefined_rows_round_trip() {
     assert_eq!(
         window["disposition"]["outcome"],
         json!({"kind": "incomplete", "limit": "max_window_values"})
+    );
+    refuses(
+        &edited(&window, |value| {
+            value["disposition"]["outcome"]["value"] = json!("2");
+            value["disposition"]["outcome"]["setting"] = json!("monitor.max_window_values");
+        }),
+        "disposition.outcome.setting",
     );
     for member in ["limit", "value", "setting"] {
         refuses(
