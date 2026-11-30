@@ -49,7 +49,11 @@ fn both_orders(world: &World) -> ProbabilisticCounterexample {
         .probabilistic_counterexample
         .as_ref()
         .expect("the refutation carries its witness");
-    assert_eq!(*reproduced.mass(), ratio(1, 1), "{record:#?}");
+    assert_eq!(
+        *reproduced.mass().expect("replayed path-set mass"),
+        ratio(1, 1),
+        "{record:#?}"
+    );
     let witness = reproduced.evidence().clone();
     let [left, right] = witness.paths.as_slice() else {
         panic!("one path per order: {witness:#?}");
