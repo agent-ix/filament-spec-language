@@ -1513,7 +1513,15 @@ fn offered_ranks(
         return Ok(None);
     }
     for key in graph.states.keys() {
-        ranks.entry(key.clone()).or_insert(0);
+        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+        // Entry owns a transient key even when its named rank already exists.
+        cx.reserve(
+            std::mem::size_of::<ProbabilityProductKey>().saturating_add(key.as_bytes().len()),
+        )?;
+        if let std::collections::btree_map::Entry::Vacant(row) = ranks.entry(key.clone()) {
+            cx.reserve(std::mem::size_of::<u64>())?;
+            row.insert(0);
+        }
     }
     Ok(Some(ranks))
 }
@@ -2039,6 +2047,127 @@ mod tests {
 
     fn key(n: u8) -> ProbabilityProductKey {
         ProbabilityProductKey(vec![n])
+    }
+
+    /// Rank completion accounts for the unnamed frontier independently of
+    /// admission of the named rows, and stops before retaining another key.
+    #[trace("TC-3151", "FR-1042-AC-8", "FSpec-FR-412-AC-5")]
+    #[test]
+    fn partial_boundary_rank_completion_obeys_work_storage_and_cancellation() {
+        use filament_exact::{CancelCause, LimitKind};
+
+        let named = CheckerGraph {
+            initial: key(0),
+            states: BTreeMap::from([
+                (
+                    key(0),
+                    CheckerState {
+                        terminal: None,
+                        choices: vec![vec![ProbabilityEdge {
+                            target: key(1),
+                            probability: rational(1),
+                        }]],
+                    },
+                ),
+                (
+                    key(1),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+            ]),
+            scheduler_actions: Default::default(),
+            actions_by_state: None,
+        };
+        let ranking = vec![(key(0), 1), (key(1), 0)];
+        let expanded = BTreeSet::from([key(0), key(1)]);
+        let limits = super::super::tests::limits();
+        let cancel = Cancel::new();
+        let mut prefix = Context::new(limits, &cancel, None);
+        prefix.expanded = Some(expanded.clone());
+        assert_eq!(
+            offered_ranks(&named, ranking.clone(), &mut prefix).unwrap(),
+            Some(BTreeMap::from([(key(0), 1), (key(1), 0)]))
+        );
+        let prefix_storage = prefix.storage;
+        let prefix_work = prefix.meter.consumed(LimitKind::WorkUnits);
+
+        let mut frontier = named.clone();
+        frontier.states.get_mut(&key(0)).unwrap().choices[0] = vec![
+            ProbabilityEdge {
+                target: key(1),
+                probability: fraction(1, 2),
+            },
+            ProbabilityEdge {
+                target: key(2),
+                probability: fraction(1, 2),
+            },
+        ];
+        frontier.states.insert(
+            key(2),
+            CheckerState {
+                terminal: Some(false),
+                choices: Vec::new(),
+            },
+        );
+        let mut complete = Context::new(limits, &cancel, None);
+        complete.expanded = Some(expanded.clone());
+        assert_eq!(
+            offered_ranks(&frontier, ranking.clone(), &mut complete).unwrap(),
+            Some(BTreeMap::from([(key(0), 1), (key(1), 0), (key(2), 0)]))
+        );
+        assert!(
+            complete.storage > prefix_storage,
+            "the boundary rank owns additional storage"
+        );
+        assert!(
+            complete.meter.consumed(LimitKind::WorkUnits) > prefix_work,
+            "the boundary visit consumes work"
+        );
+
+        let mut storage_limits = limits;
+        storage_limits.storage_bytes = prefix_storage;
+        let mut bounded = Context::new(storage_limits, &cancel, None);
+        bounded.expanded = Some(expanded.clone());
+        assert!(
+            matches!(offered_ranks(&frontier, ranking.clone(), &mut bounded), Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, .. }) if bound == prefix_storage)
+        );
+        assert_eq!(
+            bounded.storage, prefix_storage,
+            "denial precedes cloning the boundary key"
+        );
+
+        let mut work_limits = limits;
+        work_limits.accounting.work_units = prefix_work;
+        let mut bounded = Context::new(work_limits, &cancel, None);
+        bounded.expanded = Some(expanded.clone());
+        assert!(
+            matches!(offered_ranks(&frontier, ranking.clone(), &mut bounded), Err(ProbabilityDocumentError::Accounting(cause)) if cause.limit_kind == LimitKind::WorkUnits && cause.limit == prefix_work && cause.consumed == prefix_work)
+        );
+
+        let cancel = Cancel::new();
+        let requested = cancel.clone();
+        let mut visits = 0;
+        let first_boundary_visit = ranking.len() + named.states.len() + 1;
+        let mut observe = |phase| {
+            if matches!(phase, CyclicMdpProbabilityPhase::Rows) {
+                visits += 1;
+                if visits == first_boundary_visit {
+                    requested.cancel(CancelCause::Requested);
+                }
+            }
+        };
+        let mut interrupted = Context::new(limits, &cancel, Some(&mut observe));
+        interrupted.expanded = Some(expanded);
+        assert!(matches!(
+            offered_ranks(&frontier, ranking, &mut interrupted),
+            Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
+        ));
+        assert_eq!(
+            visits, first_boundary_visit,
+            "cancellation is requested during the boundary visit"
+        );
     }
     fn fraction(n: i64, d: i64) -> Rational {
         Rational::new(n.into(), d.into()).unwrap()
