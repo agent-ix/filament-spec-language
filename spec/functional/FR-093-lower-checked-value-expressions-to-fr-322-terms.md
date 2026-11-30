@@ -712,6 +712,17 @@ contains is admitted with no node, except an operand whose lowered type is
 operand. A `ConvertScalar` whose operand type equals its target builds no
 node. Where no node is built, the parent references the operand's node.
 
+**Implicit reference arguments.** When a dispatch argument's local read is
+admitted at `Reference<T>` by FSpec FR-151's reference subsumption while its
+binder is typed `Reference<S>` for a proper subtype `S` of `T`, S4 SHALL
+emit `filament.op.reference.upcast` over that binder reference. Its operator
+is `convert`, its `type_argument` member and result type name the
+`Reference<T>` type node, and it carries no law, mode or leaves. The dispatch
+argument references this upcast node. An identical reference type retains
+the direct binder reference. The upcast preserves the reference identity and
+adds no runtime charge, as FSpec FR-149 requires; a downcast or an unrelated
+argument retains FR-151's check refusal and yields no package.
+
 For `=` and `!=`, an integer literal directly compared with an unconverted
 `Int[lo, hi]` operand takes that operand's type and is narrowed to it (FR-358
 step 6). If the literal is outside `[lo, hi]`, `check` SHALL refuse
@@ -1108,6 +1119,7 @@ fix the leaf spelling.
 | FR-093-AC-2 | For `both`, `nb` (`function nb using v(a: Boolean): Boolean pure { both(a, true) }`) and `h` of FR-092-AC-4, the nodes of `a and b`, `both(a, true)` and `let y = a in y` are three distinct `expression` nodes, each with the operation, members and arguments its row gives. No node is built for a read of `a`, `b` or `y`: each is a `reference` to that parameter's node. | Test (TC-415) |
 | FR-093-AC-3 | For each row of the application table whose checked node the `Value` family builds in a function body (every row except `Attribute`, `Navigate`, `AllInstances`, `Lookup`, `Dispatch` and `Pre`), a fixture function whose body holds that checked node lowers to one `expression` node with the row's `operator`, `semantic_form`, `operation.identity`, member, mode, laws, leaves and argument shape, and its `result_type` is the type node of the checked node's `value_type`. | Test (TC-415) |
 | FR-093-AC-78 | `function n using v(b: Bytes): Integer pure { length(b) }` lowers the checked Bytes length application to one `call` node with identity `filament.op.bytes.length`, one argument `ref(b)` and result type `Integer`. `function c using v(a: Bytes, b: Bytes): Bytes pure { concat(a, b) }` lowers the checked Bytes concatenation to one `call` node with identity `filament.op.bytes.concat`, arguments `[ref(a), ref(b)]` in source order and result type `Bytes`. Each emitted package is admitted by the checked-package/v2 reader. | Test (TC-1231) |
+| FR-093-AC-79 | Over a source-authored selected domain package in which `Gadget` specializes `Widget`, `Widget` declares the queries `accept(x: Reference<Widget>): Boolean` and `acceptChild(x: Reference<Gadget>): Boolean`, and `Rock` is unrelated, `function invoke using v(r: Reference<M::Widget>, a: Reference<M::Gadget>): Boolean pure { r.accept(a) }` emits exactly one `filament.op.reference.upcast` application, with operator `convert`, a `type_argument` naming `Reference<M::Widget>`, the same result type and one argument referencing `a`'s original parameter node. The dispatch references `r` and the upcast node in argument order, and the strict reader admits the package. With `a: Reference<M::Widget>` the same call builds no upcast node. With that parameter and `r.acceptChild(a)` the downcast refuses during checking; with `a: Reference<M::Rock>`, `r.accept(a)` refuses during checking. Both refusals yield no package. | Test |
 | FR-093-AC-4 | `function c1 using v(x: Int[0, 9]): Int[0, 10] pure { x }` builds no convert node: `c1`'s `body` binding references `x`'s parameter node. `function c2 using v(): Int[0, 9] pure { 3 }` lowers its body to a `convert` node with `filament.op.numeric.narrow` and member `type_argument` naming `Int[0, 9]`'s node, over the literal `3`. `function c3 using v(x: Int[0, 9]): Rational[0, 9; 1, 1] pure { convert<Rational[0, 9; 1, 1]>(x) }` lowers to `filament.op.numeric.convert`. `function fm using v(s: Sequence<Sequence<Int[0, 9]>[0, 2]>[0, 3]): Sequence<Int[0, 9]>[0, 6] pure { flatMap(x in s: x) }` lowers its body to one `filament.op.collection.flat_map` node and no map node. | Test (TC-415) |
 | FR-093-AC-5 | In `function q using v(s: Sequence<Int[0, 9]>[0, 5]): Boolean pure { forall(x in s: exists(y in s: x = y)) and exists(z in s: true) }`, `x`'s parameter node has level 1, `y`'s level 2 and `z`'s level 1. The `forall` argument list is `[reference(s's node), binding{name: "x", value: reference(the exists node)}]`. | Test (TC-415) |
 | FR-093-AC-6 | A text equality carries law `text_profile` with the layer table's text-profile `DefinitionRef` and mode `text_profile` equal to the operands' profile. | Test (TC-415) |
