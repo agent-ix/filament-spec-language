@@ -914,14 +914,6 @@ impl Plan<'_> {
             if let Some(cause) = cancelled(self.cancel) {
                 return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
             }
-            let trace = tally
-                .draws
-                .checked_mul(stride)
-                .and_then(|base| base.checked_add(u64::from(index)))
-                .ok_or(StatisticalRefusal::TraceIndexRange {
-                    max_draws: limits.max_draws,
-                    tests: self.tests,
-                })?;
             {
                 let remaining = limits.max_draws.saturating_sub(tally.draws).max(1);
                 let batch_len = self

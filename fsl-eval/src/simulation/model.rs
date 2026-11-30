@@ -1184,7 +1184,7 @@ impl ModelSystem<'_> {
 
     /// Run one model operation under its ticket's ordered work admission.
     #[implements("FR-191-AC-8")]
-    pub(crate) fn with_probability_admission<T>(
+    pub fn with_probability_admission<T>(
         &self,
         operation: impl FnOnce() -> T,
     ) -> Result<T, crate::simulation::ExpansionStop> {

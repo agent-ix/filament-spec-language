@@ -255,7 +255,7 @@ fn check_statistical_inner(
         scope: scope.clone(),
         package,
         claim,
-        reading: reading.worker_copy(),
+        reading: reading.worker_copy().into_reading(),
         sampler: sampler.clone(),
         timed_sampling,
         cancel: cancel.clone(),
@@ -570,7 +570,7 @@ enum Reading<'c> {
 
 impl<'c> Reading<'c> {
     #[implements("FR-191-AC-8")]
-    fn worker_copy(&self) -> Self {
+    fn worker_copy(&self) -> WorkerReading<'c> {
         match self {
             Self::Formula {
                 formula,
@@ -578,14 +578,13 @@ impl<'c> Reading<'c> {
                 horizon,
                 timed_horizon,
                 ..
-            } => Self::Formula {
+            } => WorkerReading::Formula {
                 formula: *formula,
                 profile: *profile,
                 horizon: *horizon,
                 timed_horizon: timed_horizon.clone(),
-                compiled: None,
             },
-            Self::Measure { measure, judge } => Self::Measure {
+            Self::Measure { measure, judge } => WorkerReading::Measure {
                 measure: Measure {
                     reward: measure.reward,
                     from: measure.from,
@@ -602,14 +601,59 @@ impl<'c> Reading<'c> {
                     MeasureJudge::Quantile(event) => MeasureJudge::Quantile(event.clone()),
                 },
             },
-            Self::Fraction { fraction, event } => Self::Fraction {
+            Self::Fraction { fraction, event } => WorkerReading::Fraction {
                 fraction: *fraction,
                 event: event.clone(),
             },
-            Self::LongRun { predicate, weight } => Self::LongRun {
+            Self::LongRun { predicate, weight } => WorkerReading::LongRun {
                 predicate: *predicate,
                 weight: *weight,
             },
+        }
+    }
+}
+
+/// Transferable description from which a worker builds its private reading.
+enum WorkerReading<'c> {
+    Formula {
+        formula: &'c CheckedTemporalFormula,
+        profile: TemporalProfile,
+        horizon: u64,
+        timed_horizon: Option<Rational>,
+    },
+    Measure {
+        measure: Measure<'c>,
+        judge: MeasureJudge,
+    },
+    Fraction {
+        fraction: &'c FractionMeasure,
+        event: Option<CheckedBound>,
+    },
+    LongRun {
+        predicate: &'c CheckedPredicate,
+        weight: Option<&'c Weighting>,
+    },
+}
+
+impl<'c> WorkerReading<'c> {
+    #[implements("FR-191-AC-8")]
+    fn into_reading(self) -> Reading<'c> {
+        match self {
+            Self::Formula {
+                formula,
+                profile,
+                horizon,
+                timed_horizon,
+            } => Reading::Formula {
+                formula,
+                profile,
+                horizon,
+                timed_horizon,
+                compiled: None,
+            },
+            Self::Measure { measure, judge } => Reading::Measure { measure, judge },
+            Self::Fraction { fraction, event } => Reading::Fraction { fraction, event },
+            Self::LongRun { predicate, weight } => Reading::LongRun { predicate, weight },
         }
     }
 }
@@ -1532,27 +1576,34 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         std::thread::scope(|thread_scope| {
             for _ in 0..workers {
                 let sender = sender.clone();
-                let factory = &self.worker_factory;
+                let simulation = self.worker_factory.simulation.clone();
+                let scope = self.worker_factory.scope.clone();
+                let package = self.worker_factory.package;
+                let claim = self.worker_factory.claim;
+                let reading = self.worker_factory.reading.worker_copy();
+                let sampler = self.worker_factory.sampler.clone();
+                let timed_sampling = self.worker_factory.timed_sampling;
+                let worker_cancel = self.worker_factory.cancel.clone();
                 let observer = self.worker_observer.clone();
                 let ordered = &ordered;
                 let next = &next;
                 let stopped = &stopped;
                 thread_scope.spawn(move || {
                     let system = ModelSystem::new_probability_worker(
-                        factory.simulation.clone(),
-                        factory.scope.clone(),
-                        &factory.cancel,
+                        simulation,
+                        scope.clone(),
+                        &worker_cancel,
                     )
                     .ok();
                     let mut shared = system.as_ref().and_then(|system| {
                         open(
                             system,
-                            factory.package,
-                            factory.claim,
-                            factory.reading.worker_copy(),
-                            &factory.sampler,
-                            factory.timed_sampling,
-                            &factory.cancel,
+                            package,
+                            claim,
+                            reading.into_reading(),
+                            &sampler,
+                            timed_sampling,
+                            &worker_cancel,
                         )
                         .ok()
                         .map(|(shared, _)| shared)
@@ -1576,7 +1627,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                             }
                             break 'work;
                         }
-                        if cancel.tripped().is_some() {
+                        if cancel.tripped().is_some() || worker_cancel.tripped().is_some() {
                             if let Some(observer) = &observer {
                                 observer(trace, WorkerSampleEvent::Finished);
                             }
@@ -1663,7 +1714,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                         stopped.store(true, std::sync::atomic::Ordering::Release);
                         ordered.cancel();
                         let _ = acknowledge.send(false);
-                        for (_, (_, _, acknowledge)) in pending.drain() {
+                        for (_, (_, _, acknowledge)) in std::mem::take(&mut pending) {
                             let _ = acknowledge.send(false);
                         }
                         while let Ok((_, _, _, acknowledge)) = receiver.recv() {
@@ -1676,7 +1727,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                     stopped.store(true, std::sync::atomic::Ordering::Release);
                     ordered.cancel();
                     let _ = acknowledge.send(false);
-                    for (_, (_, _, acknowledge)) in pending.drain() {
+                    for (_, (_, _, acknowledge)) in std::mem::take(&mut pending) {
                         let _ = acknowledge.send(false);
                     }
                     while let Ok((_, _, _, acknowledge)) = receiver.recv() {
@@ -1692,7 +1743,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
                 }
                 let _ = acknowledge.send(keep_going);
                 if !keep_going {
-                    for (_, (_, _, acknowledge)) in pending.drain() {
+                    for (_, (_, _, acknowledge)) in std::mem::take(&mut pending) {
                         let _ = acknowledge.send(false);
                     }
                     while let Ok((_, _, _, acknowledge)) = receiver.recv() {
