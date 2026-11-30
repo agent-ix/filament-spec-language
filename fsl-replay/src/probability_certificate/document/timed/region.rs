@@ -13,6 +13,7 @@
 )]
 
 use crate::ClockPlace;
+use ix_trace_rs::implements;
 
 /// One clock's cell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -93,11 +94,41 @@ impl CheckerRegion {
         self.cells.iter().all(|cell| cell.saturated)
     }
 
+    /// The integer vertices of the closure, derived from this checker's
+    /// independently ranked cells.
+    #[implements("FR-922-AC-5")]
+    pub(super) fn closure_vertices(&self) -> Vec<Vec<u64>> {
+        let open_ranks = self
+            .cells
+            .iter()
+            .filter(|cell| !cell.saturated && cell.rank > 0)
+            .map(|cell| cell.rank)
+            .max()
+            .unwrap_or(0);
+        (0..=open_ranks)
+            .map(|split| {
+                self.cells
+                    .iter()
+                    .map(|cell| {
+                        if cell.saturated {
+                            cell.whole
+                        } else if cell.rank > 0 && cell.rank > split {
+                            cell.whole + 1
+                        } else {
+                            cell.whole
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     fn live(&self) -> impl Iterator<Item = &Cell> {
         self.cells.iter().filter(|cell| !cell.saturated)
     }
 
     /// The region first reached by any positive delay.
+    #[implements("FR-922-AC-1")]
     pub(super) fn successor(&self) -> Self {
         let mut next = self.clone();
         let at_integer = self.live().any(|cell| cell.rank == 0);
@@ -108,21 +139,21 @@ impl CheckerRegion {
             }
             if at_integer {
                 if cell.rank == 0 {
-                    if cell.whole + 1 == self.caps[index] {
-                        *cell = Cell {
-                            whole: self.caps[index],
-                            rank: 0,
-                            saturated: true,
-                        };
-                    } else {
-                        cell.rank = 1;
-                    }
+                    cell.rank = 1;
                 } else {
                     cell.rank += 1;
                 }
             } else if top > 0 && cell.rank == top {
-                cell.whole += 1;
-                cell.rank = 0;
+                if cell.whole + 1 == self.caps[index] {
+                    *cell = Cell {
+                        whole: self.caps[index],
+                        rank: 0,
+                        saturated: true,
+                    };
+                } else {
+                    cell.whole += 1;
+                    cell.rank = 0;
+                }
             }
         }
         next.renumber();
@@ -253,6 +284,33 @@ mod tests {
         }
     }
 
+    #[trace("FR-922-AC-5")]
+    #[test]
+    fn checker_closure_vertices_follow_its_fraction_ranks() {
+        let region = CheckerRegion::from_places(
+            &[3, 3, 3, 3],
+            &[
+                ClockPlace::Integer(0),
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 1,
+                    class: 2,
+                },
+                ClockPlace::Saturated,
+            ],
+        )
+        .expect("ordered open ranks form a region");
+
+        assert_eq!(
+            region.closure_vertices(),
+            vec![vec![0, 1, 2, 3], vec![0, 0, 2, 3], vec![0, 0, 1, 3]],
+            "the independent checker produces the same mathematical closure",
+        );
+    }
+
     /// A successor that jumps every clock to its next integer skips the
     /// regions between two integer crossings: the fixture catches it.
     #[trace("FR-922-AC-1")]
@@ -275,6 +333,26 @@ mod tests {
                 .expect("valid places");
         assert!(region.is_unbounded());
         assert_eq!(region.successor(), region);
+    }
+
+    #[trace("FR-922-AC-1")]
+    #[test]
+    fn a_clock_below_its_cap_enters_the_open_region_before_saturating() {
+        let at_cap_minus_one = CheckerRegion::from_places(&[2], &[ClockPlace::Integer(1)])
+            .expect("an integer below the cap is a region");
+        let open = at_cap_minus_one.successor();
+        assert_eq!(
+            open.places(),
+            vec![ClockPlace::Open {
+                integer: 1,
+                class: 1
+            }]
+        );
+        assert_eq!(
+            open.successor().places(),
+            vec![ClockPlace::Saturated],
+            "the cap is reached only after crossing the open interval",
+        );
     }
 
     #[trace("FR-920-AC-1")]

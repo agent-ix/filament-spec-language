@@ -509,7 +509,7 @@ fn gap() -> Row {
         name: "3324-gap",
         world: models::two_step(&(extrema_claims(form) + &formula("F", form))),
         space: Space::new(3, Lock::Frozen),
-        claims: waiting_on_regions(extrema_rows(&Payoff::Holds("F"))),
+        claims: extrema_rows(&Payoff::Holds("F")),
     }
 }
 
@@ -640,6 +640,49 @@ fn row_3444_two_clock_regions_bounded_minimum_routes() {
 #[test]
 fn row_3444_two_clock_regions_bounded_maximum_routes() {
     assert_routes(&two_clocks(true).only(&["Max", "Half"]));
+}
+
+/// FR-922-AC-4 subject B (`strict`, `x < 1 ms`) or its closed twin C
+/// (`x <= 1 ms`): time diverges only through `third`, so `late` is reached on
+/// every scheduler, value 1. There is no `_hand` test: the falsifier's grid
+/// cannot place a `first` at 1/n and a `third` between 2/3 and 1 off its grid,
+/// so a grid behaviour locks and reads 0; the value is FR-922-AC-4's, by hand.
+fn forced_third(strict: bool) -> Row {
+    let form = "eventually[0 ms, 4 ms] holds(c.late)";
+    let guard = if strict {
+        "self.x < 1 ms"
+    } else {
+        "self.x <= 1 ms"
+    };
+    let text = every("Reached", &format!("probability >= 0.5 [ {form} ]")) + &formula("F", form);
+    Row {
+        name: if strict {
+            "3444-subject-b"
+        } else {
+            "3444-subject-c"
+        },
+        world: models::forced_third(guard, guard, &text),
+        space: Space::new(3, Lock::Frozen),
+        claims: vec![claim(
+            "Reached",
+            Payoff::Holds("F"),
+            AtLeast(half()),
+            one(),
+            one(),
+        )],
+    }
+}
+
+#[trace("FR-922-AC-4")]
+#[test]
+fn row_3444_subject_b_strict_invariants_routes() {
+    assert_routes(&forced_third(true));
+}
+
+#[trace("FR-922-AC-4")]
+#[test]
+fn row_3444_subject_c_closed_twin_routes() {
+    assert_routes(&forced_third(false));
 }
 
 // --- QSL-3445: dense times below every integer-time value -------------------
@@ -1178,27 +1221,13 @@ fn row_3468_time_lock_closed_early_routes() {
     assert_routes(&time_lock_claim("Early"));
 }
 
-/// `Later` waits on the region process (QSL-3495, ADR-038 step 6): the
-/// admission table sends a time-locked free subject to the region route.
+/// `Later` reads the position the lock never reaches: the admission table
+/// sends a time-locked free subject to the region route (QSL-3495 6.4), which
+/// decides it.
 #[trace("FSpec-FR-421-AC-8")]
 #[test]
-#[ignore = "QSL-3495: region MDP decides time-locked free subject; settles incomplete:UnresolvedDynamics until step 6"]
 fn row_3468_time_lock_closed_later_routes() {
     assert_routes(&time_lock_claim("Later"));
-}
-
-/// Until step 6, `Later` settles the typed `incomplete`, never a verdict: a
-/// wrong answer fails here.
-#[trace("FSpec-FR-421-AC-8")]
-#[test]
-fn row_3468_time_lock_closed_later_settles_incomplete() {
-    let mut row = time_lock_claim("Later");
-    row.claims = row
-        .claims
-        .into_iter()
-        .map(|claim| claim.exact_expects(Expect::Declines("incomplete:UnresolvedDynamics")))
-        .collect();
-    assert_routes(&row);
 }
 
 #[trace("FSpec-FR-421-AC-8")]
@@ -1231,8 +1260,7 @@ fn split() -> Row {
             AtLeast(ratio(1, 4)),
             zero(),
             half(),
-        )
-        .exact_expects(Expect::HandOrIncomplete)],
+        )],
     }
 }
 

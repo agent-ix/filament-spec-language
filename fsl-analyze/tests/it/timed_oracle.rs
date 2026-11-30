@@ -12,7 +12,9 @@ use ix_trace_rs::trace;
 use crate::timed_world::{self, World};
 
 mod admission;
+mod chain;
 mod clock_predicate;
+mod clock_readers;
 mod falsifier;
 mod models;
 mod probability;

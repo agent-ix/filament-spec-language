@@ -1002,7 +1002,19 @@ fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireErro
     Ok(written)
 }
 
-fn reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
+/// `reference` as FSpec FR-181 typed canonical form, the `TypedValue`
+/// reference of graph evidence: its identity is the lowercase hexadecimal of
+/// the key's UTF-8 bytes.
+#[implements("FR-628-AC-4")]
+pub(super) fn typed_reference(
+    reference_value: &ObjectReference,
+) -> Result<Json, CounterexampleWireError> {
+    let mut written = reference(reference_value)?;
+    reference_identity_bytes_to_hex(&mut written);
+    Ok(written)
+}
+
+pub(super) fn reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
     fsl_eval::simulation::model::value_json(&Value::Reference(reference.clone()))
         .ok_or(CounterexampleWireError::Unspelled("object reference"))
 }
@@ -1863,11 +1875,44 @@ fn zero_rational() -> Rational {
 ///
 /// [`CounterexampleWireError::Unspelled`] when the receiver or an argument
 /// text cannot be read as JSON.
+#[implements("FR-120-AC-40")]
 pub fn task_source_transition_wire(
     identity: &ModelTransition,
 ) -> Result<Json, CounterexampleWireError> {
-    serde_json::to_value(TransitionIdentity::borrowed(identity))
-        .map_err(|_| CounterexampleWireError::Unspelled("source transition"))
+    let mut written = serde_json::to_value(TransitionIdentity::borrowed(identity))
+        .map_err(|_| CounterexampleWireError::Unspelled("source transition"))?;
+    reference_identity_bytes_to_hex(&mut written);
+    Ok(written)
+}
+
+/// Write every reference's object-identity bytes as FR-181's lowercase hex.
+#[implements("FR-120-AC-40")]
+fn reference_identity_bytes_to_hex(value: &mut Json) {
+    match value {
+        Json::Object(object) => {
+            let is_reference = object.get("type").and_then(Json::as_str) == Some("reference");
+            if is_reference {
+                if let Some(Json::String(identity)) = object.get_mut("identity") {
+                    let mut hex = String::with_capacity(identity.len().saturating_mul(2));
+                    for byte in identity.as_bytes() {
+                        const HEX: &[u8; 16] = b"0123456789abcdef";
+                        hex.push(char::from(HEX[usize::from(byte >> 4)]));
+                        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
+                    }
+                    *identity = hex;
+                }
+            }
+            for member in object.values_mut() {
+                reference_identity_bytes_to_hex(member);
+            }
+        }
+        Json::Array(elements) => {
+            for element in elements {
+                reference_identity_bytes_to_hex(element);
+            }
+        }
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
+    }
 }
 
 /// FSpec FR-181's finite task-transition identity spelling.
@@ -2338,7 +2383,7 @@ fn graph_step(
 ) -> Result<Json, CounterexampleWireError> {
     let mut written = json!({
         "type": "step",
-        "transition": model_transition(&step.transition)?,
+        "transition": task_source_transition_wire(&step.transition)?,
         "post_state": state(&step.post_state)?,
     });
     if let Some(delay) = &step.delay {
@@ -2401,12 +2446,57 @@ pub fn graph_evidence_wire(
     sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
-    use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
-    let key = match over {
-        Some(found) => reference(found)?,
-        None => Json::Null,
+    let instance = serde_json::to_value(super::StateGraphInstance::new(parameter, over)?)
+        .map_err(|_| CounterexampleWireError::Unspelled("evidence instance"))?;
+    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+}
+
+/// FSpec FR-393's spelling of HP-5 evidence, whose `instance` names every
+/// object parameter in declaration order. With two or more parameters the
+/// member is FR-400's list of `{parameter, key}` bindings.
+///
+/// # Errors
+///
+/// [`CounterexampleWireError`] for a state, transition or object reference
+/// with no spelling.
+#[implements("FSpec-FR-393-AC-6", "FR-181-AC-12")]
+pub fn graph_evidence_wire_for_parameters(
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    form: crate::model_check::state_graph::StateGraphPropertyForm,
+    parameters: &[(&str, &ObjectReference)],
+    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
+    claim: Option<&OccurrenceKey>,
+) -> Result<Json, CounterexampleWireError> {
+    let one = |parameter, over| {
+        serde_json::to_value(super::StateGraphInstance::new(parameter, over)?)
+            .map_err(|_| CounterexampleWireError::Unspelled("evidence instance"))
     };
-    let instance = json!({"type": "instance", "parameter": parameter, "key": key});
+    let instance = match parameters {
+        [] => one(None, None)?,
+        [(parameter, reference_value)] => one(Some(*parameter), Some(*reference_value))?,
+        bindings => Json::Array(
+            bindings
+                .iter()
+                .map(|(parameter, reference_value)| {
+                    Ok(json!({
+                        "parameter": parameter,
+                        "key": typed_reference(reference_value)?,
+                    }))
+                })
+                .collect::<Result<Vec<_>, CounterexampleWireError>>()?,
+        ),
+    };
+    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+}
+
+fn graph_evidence_wire_with_instance(
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    form: crate::model_check::state_graph::StateGraphPropertyForm,
+    instance: Json,
+    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
+    claim: Option<&OccurrenceKey>,
+) -> Result<Json, CounterexampleWireError> {
+    use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
     let mut written = json!({"type": "graph-evidence", "instance": instance});
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
@@ -2473,7 +2563,7 @@ pub fn graph_evidence_wire(
                 at["predicate"] = json!(role);
             }
             if let Some(guard) = &undefined.transition {
-                at["transition"] = model_transition(guard)?;
+                at["transition"] = task_source_transition_wire(guard)?;
             }
             written["arm"] = json!("undefined");
             written["stem"] = model_path(stem)?;

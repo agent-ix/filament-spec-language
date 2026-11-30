@@ -1030,12 +1030,13 @@ fn a_rejection_serializes_its_locus_and_verdict() {
     else {
         panic!("a rejected abstract step");
     };
-    let identity: serde_json::Value = serde_json::from_slice(
+    let mut identity: serde_json::Value = serde_json::from_slice(
         &transition
             .canonical_bytes(quire_canonical::Limits::new(u64::MAX))
             .expect("an identity"),
     )
     .expect("a document");
+    identity["receiver"]["identity"] = serde_json::json!("63");
     assert_eq!(
         wire["verdict"],
         serde_json::json!({
@@ -1066,6 +1067,35 @@ fn a_rejection_serializes_its_locus_and_verdict() {
         (
             FailedStep::Fails(RefinementFailure::StutterChanged { position: 2 }),
             serde_json::json!({"kind": "StutterChanged", "position": "2"}),
+        ),
+        (
+            FailedStep::Fails(RefinementFailure::AbstractClockGuard {
+                position: 5,
+                operation: "Spec::tick".to_owned(),
+            }),
+            serde_json::json!({
+                "kind": "AbstractClockGuard",
+                "position": "5",
+                "operation": "Spec::tick",
+            }),
+        ),
+        (
+            FailedStep::Fails(RefinementFailure::AbstractTimeInvariant {
+                position: 6,
+                model: "Spec".to_owned(),
+            }),
+            serde_json::json!({
+                "kind": "AbstractTimeInvariant",
+                "position": "6",
+                "model": "Spec",
+            }),
+        ),
+        (
+            FailedStep::Fails(RefinementFailure::UndefinedContract {
+                position: 7,
+                clause: "pre".to_owned(),
+            }),
+            serde_json::json!({"kind": "UndefinedContract", "position": "7"}),
         ),
         (
             FailedStep::NoAbstractMatch {
@@ -1123,9 +1153,12 @@ fn a_rejection_serializes_its_locus_and_verdict() {
         ),
     ];
     for (verdict, expected) in kinds {
-        assert_eq!(
-            serde_json::to_value(&verdict).expect("serializes"),
-            expected
+        let wire = serde_json::to_value(&verdict).expect("serializes");
+        assert_eq!(wire, expected);
+        assert_valid(
+            &provider_definition("StepVerdict"),
+            &wire,
+            "a serialized FR-149 step verdict",
         );
     }
 }
@@ -1209,12 +1242,13 @@ fn an_unmatched_concrete_step_names_its_transition_in_the_checker_diagnostic() {
     assert_eq!(*position, expected_post);
     assert_eq!(transition, expected_transition);
 
-    let expected_transition_wire: serde_json::Value = serde_json::from_slice(
+    let mut expected_transition_wire: serde_json::Value = serde_json::from_slice(
         &expected_transition
             .canonical_bytes(quire_canonical::Limits::new(u64::MAX))
             .expect("the concrete transition identity encodes"),
     )
     .expect("the concrete transition is canonical JSON");
+    expected_transition_wire["receiver"]["identity"] = serde_json::json!("63");
     let wire = serde_json::to_value(&at).expect("the checker locus serializes");
     assert_eq!(
         wire["verdict"],
@@ -1224,6 +1258,11 @@ fn an_unmatched_concrete_step_names_its_transition_in_the_checker_diagnostic() {
             "transition": expected_transition_wire,
         }),
         "the serialized checker diagnostic retains the exact concrete transition"
+    );
+    assert_valid(
+        &provider_definition("StepVerdict"),
+        &wire["verdict"],
+        "the unmatched concrete step verdict",
     );
 }
 

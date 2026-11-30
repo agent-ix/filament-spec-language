@@ -708,6 +708,7 @@ fn type_arguments<'c>(cst: &'c LosslessCst, node: &'c CstNode) -> Vec<&'c CstNod
 }
 
 /// A type-form node's head and bounds, with no arguments yet.
+#[implements("FR-650-AC-10")]
 fn type_head(cst: &LosslessCst, node: &CstNode) -> Result<TypeForm, FormsRefusal> {
     let span = node.span();
     if node.production() == Production::UnitExpression {
@@ -789,7 +790,16 @@ fn type_head(cst: &LosslessCst, node: &CstNode) -> Result<TypeForm, FormsRefusal
             Item::Token(_) | Item::Node(_) => {}
         }
     }
-    Ok(TypeForm::new(head, span).with_bounds(bounds))
+    let quantity_bounds = match nodes_of(&items, Production::QuantityLiteral).as_slice() {
+        [] => None,
+        [minimum, maximum] => Some((quantity_form(cst, minimum)?, quantity_form(cst, maximum)?)),
+        _ => return Err(unexpected(node)),
+    };
+    let form = TypeForm::new(head, span).with_bounds(bounds);
+    Ok(match quantity_bounds {
+        Some(bounds) => form.with_quantity_bounds(bounds),
+        None => form,
+    })
 }
 
 /// One expression node before its children are built: its payload, its

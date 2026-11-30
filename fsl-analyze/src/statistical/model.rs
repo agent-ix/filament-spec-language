@@ -67,6 +67,7 @@ use crate::model_check::admit;
 use crate::model_check::false_extension::false_extension_rejects;
 use fsl_route::reductions::SymmetryDeclaration;
 
+pub(crate) mod idle_clock;
 mod window;
 
 use window::{ReplayHalt, Replayed};
@@ -114,11 +115,9 @@ fn read_on_each(
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
 ) -> OnEachRead {
-    let probabilistic = simulation.input.probabilistic;
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
-        Ok(item) => item,
-        Err(error) => return OnEachRead::Document(error.into()),
-    };
+    if let Err(error) = crate::analyze::claim_identity(claim) {
+        return OnEachRead::Document(error.into());
+    }
     let admitted = ModelSystem::new_with_cancel(simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return OnEachRead::Cancelled(cause);
@@ -127,10 +126,10 @@ fn read_on_each(
         Ok(system) => system,
         Err(failure) => return OnEachRead::Admission(Box::new(failure)),
     };
-    match fsl_replay::on_each_has_instance(&system, probabilistic.claims(), &item, cancel) {
-        Ok(fsl_replay::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
-        Ok(fsl_replay::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
-        Ok(fsl_replay::OnEachInstances::Some) => OnEachRead::Unimplemented,
+    match crate::analyze::on_each_has_instance(&system, claim, cancel) {
+        Ok(crate::analyze::OnEachInstances::NoInitialState) => OnEachRead::NoInitialState,
+        Ok(crate::analyze::OnEachInstances::NoInstance) => OnEachRead::NoInstance,
+        Ok(crate::analyze::OnEachInstances::Some) => OnEachRead::Unimplemented,
         Err(error) => OnEachRead::Document(error),
     }
 }
@@ -141,7 +140,7 @@ fn read_on_each(
 /// The claim is refused before the subject is read when only exact evidence
 /// decides it ([`require_statistical`]) or the method does not decide its
 /// form; the subject is then admitted, its tests listed, and the claim
-/// decided by [`check_sampled`] over FR-188's behaviours.
+/// decided by `check_sampled` over FR-188's behaviours.
 ///
 /// # Errors
 ///
@@ -152,7 +151,7 @@ fn read_on_each(
 /// [`StatisticalRefusal::RequiresBound`] when the `over` type's population has
 /// no universe; [`StatisticalRefusal::Workers`] for zero workers;
 /// [`StatisticalRefusal::GeneratorMismatch`]; and every refusal
-/// of [`check_sampled`].
+/// of `check_sampled`.
 pub fn check_statistical(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,

@@ -3,6 +3,7 @@
 //! admitted using production source/model/checker code in the child.
 
 use base64::Engine;
+use fsl_analyze::analyze::claim_identity;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -14,15 +15,12 @@ use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::{ClaimItem, Diagnostic};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
-};
+use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_foundation::{RequestIndex, SourceIdentity};
 use fsl_package::{ModelIdentity, ObligationIdentity};
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::{
-    probability_certificate_document, write_probability_certificate, ProbabilityDocumentError,
-    ProbabilityDocumentLimits,
+    write_probability_certificate, ProbabilityDocumentError, ProbabilityDocumentLimits,
 };
 use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -105,7 +103,7 @@ fn compile_source(
 fn proof_request_with(
     claim: &str,
     inspect: impl FnOnce(
-        &ModelSystem<'_>,
+        &fsl_replay::ProbabilityCheckSubject<'_>,
         &[fsl_semantics::check::CheckedProbabilisticClaim],
         &ObligationIdentity,
         &[u8],
@@ -119,7 +117,7 @@ fn proof_request_with(
 fn proof_source_request(
     source: &str,
     inspect: impl FnOnce(
-        &ModelSystem<'_>,
+        &fsl_replay::ProbabilityCheckSubject<'_>,
         &[fsl_semantics::check::CheckedProbabilisticClaim],
         &ObligationIdentity,
         &[u8],
@@ -169,7 +167,7 @@ fn proof_source_request(
         meter: fsl_replay::AccountingLimits::default().0,
         emit: limits.package.emit(),
     };
-    let system = ModelSystem::new(simulation.clone()).unwrap();
+    let subject = super::bounded::checker(package, &simulation);
     let engines = Engines::fsl().unwrap();
     let mut records = analyze_items(
         &engines,
@@ -192,7 +190,7 @@ fn proof_source_request(
         .exact_probabilistic
         .as_ref()
         .expect("a real EN-5 proof carries its checked certificate");
-    let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let item = claim_identity(claim).unwrap();
     let document_limits = ProbabilityDocumentLimits {
         bytes: 1_000_000,
         storage_bytes: 8_000_000,
@@ -240,15 +238,14 @@ fn proof_source_request(
                 .unwrap()
         }
     } else {
-        let document = probability_certificate_document(
-            &system,
-            package.graph().probabilistic_model().claims(),
-            &item,
-            &evidence.certificate,
-            document_limits,
-            &cancel,
-        )
-        .unwrap();
+        let retained = record
+            .terminal()
+            .unwrap()
+            .exact_certificate_document()
+            .unwrap();
+        let document =
+            fsl_replay::read_probability_certificate(retained, document_limits, &cancel).unwrap();
+        assert_eq!(document.values, evidence.certificate.values);
         write_probability_certificate(&document, document_limits, &cancel).unwrap()
     };
     let retained = record
@@ -262,7 +259,7 @@ fn proof_source_request(
     );
     let certificate = retained.to_vec();
     inspect(
-        &system,
+        &subject,
         package.graph().probabilistic_model().claims(),
         &item,
         &certificate,
@@ -293,14 +290,12 @@ fn source_request(source: &str, item: &ObligationIdentity, certificate: String) 
 #[test]
 fn cancelling_at_every_observed_document_graph_and_arithmetic_poll_returns_no_acceptance() {
     use filament_exact::CancelCause;
-    use fsl_replay::{check_probability_certificate_document, ExactProbabilityCertificateCheck};
+    use fsl_replay::ExactProbabilityCertificateCheck;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, OnceLock};
 
-    proof_request_with(CLAIM, |system, claims, item, bytes, limits| {
-        let check = |cancel: &Cancel| {
-            check_probability_certificate_document(system, claims, item, bytes, limits, cancel)
-        };
+    proof_request_with(CLAIM, |subject, claims, item, bytes, limits| {
+        let check = |cancel: &Cancel| subject.check_document(claims, item, bytes, limits, cancel);
         let live = Cancel::new();
         let _counting = live.count_charges();
         assert!(matches!(
@@ -404,7 +399,7 @@ fn replace_checked_source(request: &mut Value, source: &str) {
         .probabilistic_model()
         .claim("Likely")
         .unwrap();
-    let item = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let item = claim_identity(claim).unwrap();
     let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
     request["source"]["content"] = json!(source);
     request["byte_provision"][0][2] = json!(source.as_bytes());
@@ -630,7 +625,7 @@ fn claim_under(source: &str, model: &str) -> ObligationIdentity {
         .probabilistic_model()
         .claim("Likely")
         .unwrap();
-    let claimed = fsl_replay::probabilistic_claim_identity(claim).unwrap();
+    let claimed = claim_identity(claim).unwrap();
     ObligationIdentity::new(
         claimed.node().clone(),
         Some(ModelIdentity::new(model.to_owned())),
@@ -1270,11 +1265,8 @@ fn alter_long_run_keys(document: &mut Value, change: impl Fn(&mut Value)) {
 #[trace("TC-1401", "FR-201-AC-29")]
 #[test]
 fn long_run_foreign_and_model_only_keys_cannot_alias_the_checked_subject() {
-    use fsl_replay::{
-        check_probability_certificate_document, read_long_run_probability_certificate,
-        ProbabilityDocumentError as Error,
-    };
-    let original = proof_request_with(LONG_RUN, |system, claims, item, bytes, limits| {
+    use fsl_replay::{read_long_run_probability_certificate, ProbabilityDocumentError as Error};
+    let original = proof_request_with(LONG_RUN, |subject, claims, item, bytes, limits| {
         let original: Value = serde_json::from_slice(bytes).unwrap();
         for shape in [
             "foreign binding",
@@ -1314,14 +1306,7 @@ fn long_run_foreign_and_model_only_keys_cannot_alias_the_checked_subject() {
                     "{shape} must reach semantic checking"
                 );
                 assert_eq!(
-                    check_probability_certificate_document(
-                        system,
-                        claims,
-                        item,
-                        &bytes,
-                        limits,
-                        &Cancel::new()
-                    ),
+                    subject.check_document(claims, item, &bytes, limits, &Cancel::new()),
                     Err(Error::ObjectiveMismatch),
                     "{shape}"
                 );

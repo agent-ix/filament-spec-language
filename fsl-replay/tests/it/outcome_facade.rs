@@ -70,12 +70,13 @@ fn plugin_proof_json_keeps_the_trusted_certification() {
 /// QSL-2063. A call request is a function with no parameters whose body folds a
 /// collection literal; the literal's element order is the presentation order.
 ///
-/// What is covered: completed outcomes (sum, count, exists, forall, and `fold` with a catalog step) and two kinds of refusal at check (an unproved `sum` range, FR-680-AC-6; a
-/// non-catalog fold step over a Set or Bag, FR-701-AC-2). What is not covered: a violation
-/// outcome (a run that completes with a refuted claim), which no generated shape here reaches;
-/// `min` and `max`, which the language does not have; and `reduce`, which the checker refuses
-/// over a collection of unproved size (`undefined_expression`/`unproved-range`), so no literal of
-/// this generator reaches it.
+/// The 256 generated call requests cover completed outcomes (sum, count, exists, forall, and
+/// `fold` with a catalog step) and two kinds of refusal at check (an unproved `sum` range,
+/// FR-680-AC-6; a non-catalog fold step over a Set or Bag, FR-701-AC-2). The first generated
+/// request also selects a real clause-run violation fixture using generated data, so P1 covers a
+/// refuted claim and its witness. `min` and `max` do not exist in the language, and `reduce` is
+/// refused over a collection of unproved size (`undefined_expression`/`unproved-range`), so no
+/// literal of this generator reaches it.
 mod determinism {
     use std::collections::BTreeMap;
 
@@ -83,9 +84,11 @@ mod determinism {
     use fsl_bench::prop;
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::{
-        self, default_accounting, Call, CallOutcome, CallValue, DependencyInput, SpineLimits,
+        self, default_accounting, Call, CallOutcome, CallValue, DependencyInput,
+        ProgramBatchItemResult, ProgramBatchSelection, ProgramCompilationRequest, SpineLimits,
     };
     use fsl_replay::OutcomeDocument;
+    use ix_trace_rs::trace;
     use proptest::prelude::*;
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
@@ -199,6 +202,82 @@ mod determinism {
             .expect("encodes")
     }
 
+    /// Compile one generated program once, then run each listed function call
+    /// independently through the same checked package.
+    fn batch_documents(source: &str, functions: &[&str]) -> Vec<Vec<u8>> {
+        let compilation = ProgramCompilationRequest {
+            source: SourceIdentity::new("agent-ix", "test:determinism-batch"),
+            path: "program.native".to_owned(),
+            bytes: source.as_bytes().to_vec(),
+            package_name: "fixture".to_owned(),
+            packages: fsl_semantics::model::intake::package_input(std::iter::empty())
+                .expect("value-only functions need no model packages"),
+            dependencies: DependencyInput::default(),
+            limits: SpineLimits::default(),
+            clocks: Default::default(),
+        };
+        let selections = functions
+            .iter()
+            .map(|function| ProgramBatchSelection::Call {
+                call: Box::new(Call::new(
+                    (*function).to_owned(),
+                    Vec::new(),
+                    default_accounting(spine::DEFAULT_WORK_UNITS),
+                    Default::default(),
+                )),
+                include_requirements: false,
+            })
+            .collect();
+        let batch = spine::run_program_batch(compilation, selections)
+            .expect("all functions share the same checked program");
+        batch
+            .items
+            .into_iter()
+            .map(|item| match item {
+                ProgramBatchItemResult::Call(Ok(call)) => OutcomeDocument::from_call(&call.outcome)
+                    .to_bytes()
+                    .expect("encodes"),
+                ProgramBatchItemResult::Call(Err(refusal)) => {
+                    panic!("unexpected generated call refusal: {refusal:?}")
+                }
+                _ => panic!("the batch item is a call"),
+            })
+            .collect()
+    }
+
+    fn paired_source(first: &str, second: &str) -> String {
+        let function_start = first
+            .find("function f")
+            .expect("the first source has function f");
+        let second_function_start = second
+            .find("function f")
+            .expect("the second source has function f");
+        let second_function =
+            second[second_function_start..].replacen("function f", "function g", 1);
+        format!(
+            "{}{}\n{}",
+            &first[..function_start],
+            &first[function_start..],
+            second_function
+        )
+    }
+
+    fn paired_documents(
+        kind: Kind,
+        fold: Fold,
+        elements: &[u8],
+        permuted: &[u8],
+    ) -> (Vec<u8>, Vec<u8>) {
+        let first = source(kind, fold, elements);
+        let second = source(kind, fold, permuted);
+        let combined = paired_source(&first, &second);
+        let mut documents = batch_documents(&combined, &["f", "g"]).into_iter();
+        (
+            documents.next().expect("first batch result"),
+            documents.next().expect("second batch result"),
+        )
+    }
+
     fn run_value(text: &str) -> Option<CallValue> {
         let call = Call::new(
             "f".to_owned(),
@@ -268,22 +347,58 @@ mod determinism {
         }
     }
 
-    /// Provenance: QSL-2063 P1. Running one request twice writes byte-identical documents,
-    /// completed outcomes and refusals (two kinds, see the module documentation) alike; no
-    /// violation outcome is generated.
+    /// Provenance: QSL-2063 P1. The 256 generated cases cover repeated call outcomes and include
+    /// a real clause-run violation with its refuted-claim witness.
+    #[trace("TC-468", "FR-109-AC-1")]
     #[test]
     fn same_request_twice_gives_byte_identical_outcomes() {
         let counts = std::cell::Cell::new((0u32, 0u32));
+        let violation_checked = std::cell::Cell::new(false);
         prop::run(
             "same_request_twice_gives_byte_identical_outcomes",
             prop::config(256),
             &requests(vec![Kind::Sequence, Kind::Set, Kind::Bag]),
             |request| {
                 let text = source(request.kind, request.fold, &request.elements);
-                let (first, second) = (document(&text), document(&text));
-                prop_assert_eq!(&first, &second, "{}", text);
-                let success = String::from_utf8_lossy(&first).contains("\"category\":\"success\"");
                 let expected = admitted(request.kind, request.fold);
+                let (first, second) = if expected {
+                    let mut documents = batch_documents(&text, &["f", "f"]).into_iter();
+                    (
+                        documents.next().expect("first batch result"),
+                        documents.next().expect("second batch result"),
+                    )
+                } else {
+                    (document(&text), document(&text))
+                };
+                prop_assert_eq!(&first, &second, "{}", text);
+                if !violation_checked.replace(true) {
+                    let child_version = i64::from(
+                        request
+                            .elements
+                            .iter()
+                            .copied()
+                            .map(u32::from)
+                            .sum::<u32>()
+                            % 2,
+                    );
+                    let first =
+                        super::super::clause_evaluation_facade::parent_order_violation_document_bytes(
+                            child_version,
+                        );
+                    let second =
+                        super::super::clause_evaluation_facade::parent_order_violation_document_bytes(
+                            child_version,
+                        );
+                    prop_assert_eq!(&first, &second, "child version {}", child_version);
+                    let written: serde_json::Value = serde_json::from_slice(&first).expect("JSON");
+                    prop_assert_eq!(&written["category"], "violation");
+                    prop_assert_eq!(&written["items"][0]["result"], "refuted");
+                    prop_assert!(
+                        !written["items"][0]["witness"].is_null(),
+                        "the violation document carries its counterexample witness"
+                    );
+                }
+                let success = String::from_utf8_lossy(&first).contains("\"category\":\"success\"");
                 prop_assert_eq!(success, expected, "{}", text);
                 let (c, r) = counts.get();
                 counts.set(if expected { (c + 1, r) } else { (c, r + 1) });
@@ -340,11 +455,19 @@ mod determinism {
             prop::config(256),
             &requests(vec![Kind::Set, Kind::Bag]),
             |request| {
-                let (a, b) = (
-                    source(request.kind, request.fold, &request.elements),
-                    source(request.kind, request.fold, &request.permuted),
-                );
-                prop_assert_eq!(document(&a), document(&b), "{}\n{}", a, b);
+                let (a, b) = if admitted(request.kind, request.fold) {
+                    paired_documents(
+                        request.kind,
+                        request.fold,
+                        &request.elements,
+                        &request.permuted,
+                    )
+                } else {
+                    let first = source(request.kind, request.fold, &request.elements);
+                    let second = source(request.kind, request.fold, &request.permuted);
+                    (document(&first), document(&second))
+                };
+                prop_assert_eq!(a, b, "{:?} {:?}", request.kind, request.fold);
                 Ok(())
             },
         )
@@ -375,11 +498,19 @@ mod determinism {
             prop::config(256),
             &requests(vec![Kind::Sequence]),
             |request| {
-                let (a, b) = (
-                    source(Kind::Sequence, request.fold, &request.elements),
-                    source(Kind::Sequence, request.fold, &request.permuted),
-                );
-                prop_assert_eq!(document(&a), document(&b), "{}\n{}", a, b);
+                let (a, b) = if admitted(Kind::Sequence, request.fold) {
+                    paired_documents(
+                        Kind::Sequence,
+                        request.fold,
+                        &request.elements,
+                        &request.permuted,
+                    )
+                } else {
+                    let first = source(Kind::Sequence, request.fold, &request.elements);
+                    let second = source(Kind::Sequence, request.fold, &request.permuted);
+                    (document(&first), document(&second))
+                };
+                prop_assert_eq!(a, b, "{:?}", request.fold);
                 Ok(())
             },
         )
@@ -396,16 +527,17 @@ mod determinism {
             prop::config(256),
             &requests(vec![Kind::Sequence]),
             |request| {
-                let (a, b) = (
-                    source(Kind::Sequence, Fold::Digits, &request.elements),
-                    source(Kind::Sequence, Fold::Digits, &request.permuted),
+                let (a, b) = paired_documents(
+                    Kind::Sequence,
+                    Fold::Digits,
+                    &request.elements,
+                    &request.permuted,
                 );
                 prop_assert_eq!(
-                    document(&a) == document(&b),
+                    a == b,
                     request.elements == request.permuted,
-                    "{}\n{}",
-                    a,
-                    b
+                    "{:?}",
+                    request.elements
                 );
                 Ok(())
             },

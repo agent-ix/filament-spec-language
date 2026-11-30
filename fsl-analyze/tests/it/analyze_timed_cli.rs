@@ -23,7 +23,9 @@ use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{analyze, label, package_selection, request_over, Workspace};
+use crate::analyze_cli_support::{
+    analyze, analyze_under, label, package_selection, request_over, Workspace,
+};
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit, rpc_unit_with};
 use crate::zone_replay::{replay, reproduced};
 use crate::zone_search::{assert_edges_cover, claim, operations, proved, violated};
@@ -179,6 +181,37 @@ fn a_timed_item_limit_and_the_zone_setting_are_refused() {
     assert!(
         document.contains("zone_check.max_symbolic_states"),
         "{document}"
+    );
+}
+
+/// FR-255-AC-49 (TC-721): the zone certificate of a timed claim is checked
+/// under the caller's edge bound, which the stop names.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_caller_certificate_edge_bound_stops_the_certificate_check() {
+    let ws = Workspace::new("caller-certificate-edges");
+    let request = request_over(
+        &ws,
+        &rpc_unit(4, &settles("[0 ms, 3 ms]")),
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Settles"}]}),
+    );
+    let silent = crate::analyze_cli_support::analyze_under(&request, &[]);
+    assert_eq!(label(&silent.item(0)), "proved", "{}", silent.document());
+    let run = crate::analyze_cli_support::analyze_under(
+        &request,
+        &[(
+            fsl_foundation::Setting::CertificateCheckMaxCertificateEdges,
+            1,
+        )],
+    );
+    let item = run.item(0);
+    assert_ne!(item["record"]["certification"], "certified", "{item}");
+    assert!(
+        item.to_string()
+            .contains("certificate_check.max_certificate_edges"),
+        "{item}"
     );
 }
 
@@ -359,10 +392,10 @@ fn a_timed_state_graph_claim_is_decided_from_a_package_selection() {
     let items = json!([{"claim": "Reaches"}]);
     let source_path = request_over(
         &ws,
-        &rpc_unit(
+        &direct_package_milliseconds(rpc_unit(
             4,
             "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
-        ),
+        )),
         &crate::zone_search::rpc_document(),
         &[rpc_snapshot()],
         json!({"items": items.clone()}),
@@ -445,8 +478,11 @@ fn package_retx_elapsed_quantile_matches_source_route() {
 }
 
 /// FR-940-AC-39, TC-633: fair timed Retx keeps package/source parity at the
-/// current typed-incomplete boundary. QSL-3496 adds region fairness support
-/// that will replace this current-parity expectation with the exact verdict.
+/// current typed-incomplete boundary: the required region MDP is not built,
+/// so both routes settle `incomplete` with FSpec FR-331's
+/// `route-unavailable{reason: region-mdp}` (FSpec FR-331-AC-74). QSL-3496
+/// adds region fairness support that will replace this current-parity
+/// expectation with the exact verdict.
 #[trace("FR-940-AC-39", "TC-633")]
 #[test]
 fn package_retx_fair_mean_time_matches_source_route() {
@@ -535,13 +571,13 @@ fn package_retx_claim_matches_source_route(
     if expected_label == "incomplete" {
         assert_eq!(
             source_item["record"]["cause"]["kind"],
-            "bounded-search-incomplete",
+            "route-unavailable",
             "{}",
             source.document()
         );
         assert_eq!(
             source_item["record"]["cause"]["reason"],
-            "unresolved-dynamics",
+            "region-mdp",
             "{}",
             source.document()
         );
@@ -569,13 +605,13 @@ fn package_retx_claim_matches_source_route(
     if expected_label == "incomplete" {
         assert_eq!(
             package_item["record"]["cause"]["kind"],
-            "bounded-search-incomplete",
+            "route-unavailable",
             "{}",
             package.document()
         );
         assert_eq!(
             package_item["record"]["cause"]["reason"],
-            "unresolved-dynamics",
+            "region-mdp",
             "{}",
             package.document()
         );
@@ -2659,4 +2695,46 @@ fn an_initial_position_violation_is_refuted_on_both_timed_routes() {
     assert_eq!(items[0]["record"]["backend"], "en-6", "{items:#?}");
     assert_eq!(items[1]["record"]["backend"], "en-1", "{items:#?}");
     assert_eq!(run.exit, 10, "route records: {items:#?}");
+}
+
+/// FR-255-AC-49 (TC-721): over a timed model `temporal.limits.max_states`
+/// states `zone_check.max_symbolic_states`, and the package route refuses it
+/// beside the caller's bound as the source route does.
+#[trace("TC-721", "FR-255-AC-49")]
+#[test]
+fn a_timed_item_stating_a_caller_zone_bound_is_refused_on_both_routes() {
+    let ws = Workspace::new("caller-zone-twice");
+    let source_path = request_over(
+        &ws,
+        &direct_package_milliseconds(rpc_unit(
+            4,
+            "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
+        )),
+        &crate::zone_search::rpc_document(),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "Reaches", "temporal": {"limits": {"max_states": 100}}}]}),
+    );
+    let source: Value =
+        serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+            .expect("source request JSON");
+    let (members, _) = package_selection(&ws, &source["request"]);
+    let package_path = ws.write(
+        "package-analyze.json",
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
+    );
+    for path in [source_path, package_path] {
+        let run = analyze_under(
+            &path,
+            &[(fsl_foundation::Setting::ZoneCheckMaxSymbolicStates, 5)],
+        );
+        assert_eq!(run.exit, 20, "{}", run.document());
+        let document = run.document().to_string();
+        assert!(document.contains("items[0]"), "{document}");
+        assert!(
+            document.contains("zone_check.max_symbolic_states"),
+            "{document}"
+        );
+    }
 }

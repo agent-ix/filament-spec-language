@@ -628,6 +628,42 @@ fn counter(profile: &str, formulas: &[&str]) -> World {
     counter_with(COUNTER_CONTRACT, profile, formulas)
 }
 
+/// Over `Counter` with the universe `[c]`, an initial state holding no
+/// object and `setTo(n: Integer)`: row 8 `no-instance` comes before row 9
+/// `object-lifecycle` and row 12 `parameter-domain`.
+#[trace("TC-900", "FR-315-AC-62")]
+#[test]
+fn no_instance_precedes_the_lifecycle_and_parameter_domain_rows() {
+    let document = document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required")],
+        vec![operation_with(
+            "Counter",
+            "setTo",
+            &[("n", "ix://filament/native/Integer".to_owned())],
+            None,
+            &["value"],
+            false,
+        )],
+    );
+    let world = world(
+        ("Counter", "c"),
+        &document,
+        "",
+        INFINITE,
+        &["always holds(c.value <= 3)"],
+        &[],
+    );
+    let refused = world
+        .query_with(&["c"], 0, SmtQueryKind::InductionBase { depth: 1 })
+        .expect_err("no key is admitted");
+    assert!(
+        matches!(refused, SmtEncodingRefusal::Refused(Refusal::NoInstance)),
+        "{refused:?}"
+    );
+    assert_eq!((refused.code(), refused.row()), (Some("no-instance"), 8));
+}
+
 #[trace("TC-1201", "FR-315-AC-33")]
 #[test]
 fn bounded_on_each_queries_use_the_finite_monitor_and_end_letter() {

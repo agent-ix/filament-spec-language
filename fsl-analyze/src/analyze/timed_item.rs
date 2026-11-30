@@ -26,7 +26,6 @@ use fsl_route::reductions::ObligationReductions;
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
-use fsl_semantics::family::ClassifyFailure;
 use ix_trace_rs::implements;
 
 use super::clause_item::{clause_name, replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
@@ -39,6 +38,7 @@ use super::{
     AnalyzeItem, AnalyzeLimits, EngineBounds, EngineReport, Refusal, SourceProvision,
     SubjectBinding, TemporalItem, ENGINE_SETTINGS,
 };
+use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 use crate::zone_check::{manifest as en6, ZoneCheckItem, ZoneCheckLimits, ZoneCheckRequest};
 
 /// The alias of the model whose time source the package declares, which the
@@ -224,8 +224,13 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
         TimedSubjectRefusal::Unbounded { .. } => Refusal::Failed(INVALID_VALUE),
         TimedSubjectRefusal::ParameterizedGuard { .. }
         | TimedSubjectRefusal::NestedUnboundedCollection { .. } => Refusal::Unsupported(NOT_YET),
-        TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(ClassifyFailure::Limit(_))) => {
-            Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+        TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
+            match classify_extent_failure(failure) {
+                ExtentFailureDisposition::ResourceExhausted => {
+                    Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+                }
+                ExtentFailureDisposition::Failed(code) => Refusal::Failed(code),
+            }
         }
         TimedSubjectRefusal::NoTimedModel { .. } | TimedSubjectRefusal::NotSimulated(_) => {
             Refusal::Failed(BROKEN)
@@ -310,13 +315,21 @@ pub(super) fn zone_limits(bounds: &EngineBounds) -> ZoneCheckLimits {
 }
 
 /// The certificate checker's limits under `bounds`: its work is
-/// `zone_check.max_check_work`.
+/// `zone_check.max_check_work`, its edges and bytes are
+/// `certificate_check.max_certificate_edges` and `.max_certificate_bytes`.
+#[implements("FR-255-AC-49")]
 pub(super) fn certificate_limits(bounds: &EngineBounds) -> CertificateCheckLimits {
     let default = CertificateCheckLimits::default();
     CertificateCheckLimits {
         max_check_work: bounds
             .get(Setting::ZoneCheckMaxCheckWork)
             .unwrap_or(default.max_check_work),
+        max_certificate_edges: bounds
+            .get(Setting::CertificateCheckMaxCertificateEdges)
+            .unwrap_or(default.max_certificate_edges),
+        max_certificate_bytes: bounds
+            .get(Setting::CertificateCheckMaxCertificateBytes)
+            .unwrap_or(default.max_certificate_bytes),
         ..default
     }
 }
@@ -507,6 +520,28 @@ mod tests {
         assert_eq!(certificate_limits(&bounds).max_check_work, 3);
     }
 
+    /// FR-255-AC-49: the caller's `certificate_check.*` bounds are the ones
+    /// the certificate checker and the probability document run under.
+    #[trace("TC-721", "FR-255-AC-49")]
+    #[test]
+    fn caller_certificate_bounds_reach_the_checkers() {
+        use crate::analyze::ProbabilisticLimits;
+
+        let mut caller = EngineBounds::default();
+        assert!(caller.set(Setting::CertificateCheckMaxCertificateEdges, 11));
+        assert!(caller.set(Setting::CertificateCheckMaxCertificateBytes, 12));
+        assert!(caller.set(Setting::CertificateCheckMaxWorkingBytes, 13));
+        let checker = certificate_limits(&caller);
+        assert_eq!(checker.max_certificate_edges, 11);
+        assert_eq!(checker.max_certificate_bytes, 12);
+        let exact = ProbabilisticLimits::Exact(Default::default()).under(&caller);
+        let ProbabilisticLimits::Exact(exact) = exact else {
+            panic!("the evidence kind is unchanged");
+        };
+        assert_eq!(exact.document.bytes, 12);
+        assert_eq!(exact.document.storage_bytes, 13);
+    }
+
     /// A clock owner with no universe is a defect of the request's binding,
     /// never an engine fault; the model-intrinsic forms EN-6 does not read are
     /// unsupported; only a missing timed model, which the package rules out,
@@ -559,11 +594,13 @@ mod tests {
         });
         assert_eq!(code(absent), Some(BROKEN));
         let limit = subject_refusal(&TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(
-            ClassifyFailure::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::setting::Setting::S3Nodes,
-                1,
-                2,
-            )),
+            fsl_semantics::family::ClassifyFailure::Limit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::setting::Setting::S3Nodes,
+                    1,
+                    2,
+                ),
+            ),
         )));
         assert!(matches!(
             limit,

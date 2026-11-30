@@ -1591,9 +1591,6 @@ fn a_tl_lowering_result_is_written_and_strictly_read() {
     );
     assert_eq!(record.classified.as_deref(), Some("mltl.closed-trace/v1"));
     assert_eq!(record.dimensions, vec![Dimension::Direction]);
-
-    // FR-931-AC-3's refusal writes `details: null`, which the `/2` reader
-    // refuses (QSL-3655); the command-error arm is covered by the shared helper.
 }
 
 /// FR-931-AC-20 over FR-931-AC-4's cross-evaluation record.
@@ -2511,7 +2508,7 @@ fn a_timed_clause_lowers_to_no_formula() {
 /// FR-931-AC-3: every malformed `tl_lowering` member is refused, exit 20,
 /// naming the member.
 #[test]
-#[trace("TC-2602", "FR-931-AC-3")]
+#[trace("TC-2602", "FR-931-AC-3", "FR-267-AC-36")]
 fn a_malformed_tl_lowering_member_is_refused() {
     let unit = low(EVENT_POSITION, LOW_BODY);
     let lower = |member: Value| run(&unit, true, ("tl_lowering", member));
@@ -2559,6 +2556,39 @@ fn a_malformed_tl_lowering_member_is_refused() {
     assert_eq!(code, 20, "{value}");
     assert!(value.to_string().contains("missing-name"), "{value}");
     refusal_names(&value, "tl_lowering.clause");
+
+    // FR-931-AC-3 and FR-267-AC-36: each refusal's `details` is an object that
+    // names the member, so the `/2` reader and the route's reader both read it
+    // as a command error.
+    let refused_details = |member: Value, details: Value| {
+        use crate::support::route_result::canonical;
+        use fsl_command::command::{read_tl_lowering_result, RouteResult};
+        use fsl_replay::spine::NativeRunLimits;
+
+        let (code, refused) = lower(member);
+        assert_eq!(code, 20, "{refused}");
+        assert_eq!(refused["details"], details, "{refused}");
+        let bytes = canonical(&refused);
+        assert!(
+            fsl_replay::spine::read_native_run_result(&bytes).is_ok(),
+            "the /2 reader reads {refused}"
+        );
+        assert!(
+            matches!(
+                read_tl_lowering_result(&bytes, NativeRunLimits::UNBOUNDED),
+                Ok(RouteResult::CommandError(_))
+            ),
+            "the route reader gives the command-error form of {refused}"
+        );
+    };
+    refused_details(
+        json!({"clause": "Low", "correspondence": "mltl.closed-trace/v2"}),
+        json!({"member": "tl_lowering.correspondence", "value": "mltl.closed-trace/v2"}),
+    );
+    refused_details(
+        json!({"clause": "Nothing"}),
+        json!({"member": "tl_lowering.clause", "name": "Nothing"}),
+    );
 }
 
 /// FR-931-AC-4: cross-evaluation agrees on the behaviours of AC-6's snapshot.
@@ -3405,12 +3435,12 @@ fn package_clause_selection_outcomes(
                     .is_some()
             {
                 let temporal = &actual.1["disposition"]["temporal"];
-                if temporal["kind"] == "violated" {
-                    assert_eq!(temporal["counterexample"]["trace"], "model", "{}", actual.1);
-                } else {
-                    assert_eq!(temporal["kind"], "undefined", "{}", actual.1);
-                    assert!(temporal.get("counterexample").is_none());
-                }
+                assert!(
+                    temporal["kind"] == "violated" || temporal["kind"] == "undefined",
+                    "{}",
+                    actual.1
+                );
+                assert_eq!(temporal["counterexample"]["trace"], "model", "{}", actual.1);
                 let mut malformed = actual.1.clone();
                 malformed["disposition"]["temporal"]["counterexample"] = Value::Null;
                 assert!(fsl_replay::spine::read_native_run_result(

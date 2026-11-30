@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared-control finite-horizon induction and independently accepted proofs.
+use super::measure_document::{
+    measure_document, measure_objective, measure_product_key, vacuous_measure_document,
+};
 use super::*;
 use crate::exact_probabilistic::{
     backward_induction, decide_measure_exact, Dyadic, FhObjective, QualifiedFhError,
 };
 use fsl_replay::{
-    conditional_measure_probability_certificate, measure_probability_objective,
-    measure_probability_product_key,
-    partial_lower_measure_probability_certificate_document_with_work_scope,
-    write_measure_probability_certificate, MeasurePayoffKind,
+    conditional_measure_probability_certificate, write_measure_probability_certificate,
+    MeasurePayoffKind,
 };
 use ix_trace_rs::implements;
 
@@ -40,7 +41,7 @@ pub(super) fn run(
         return not_yet();
     };
     let claims = package.graph().probabilistic_model().claims();
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
@@ -64,7 +65,7 @@ pub(super) fn run(
         ProbForm::Quantile { .. } => MeasurePayoffKind::Shifted,
         _ => return not_yet(),
     };
-    let (payoff, reward, optimization) = match measure_probability_objective(
+    let (payoff, reward, optimization) = match measure_objective(
         &system,
         claim,
         kind,
@@ -73,7 +74,11 @@ pub(super) fn run(
         &mut meter,
         &mut storage,
     ) {
-        Ok(selected) => selected,
+        Ok(selected) => (
+            selected.payoff,
+            selected.objective.reward,
+            selected.objective.optimization,
+        ),
         Err(error) => return document_failure(error, subject),
     };
     let (mut product, lower_product) =
@@ -108,6 +113,15 @@ pub(super) fn run(
             }
             Err(error) => return build_refusal(error, subject),
         };
+    let checker = check_subject(&simulation, cancel);
+    if let Some(cause) = cancel.tripped() {
+        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+    }
+    let checker = match checker {
+        Some(Ok(checker)) => checker,
+        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        None => return broken(),
+    };
     let Some((_, _, initial)) = product.initial.first() else {
         return broken();
     };
@@ -131,17 +145,9 @@ pub(super) fn run(
         let empty = ExactProbabilityCertificate { values: Vec::new() };
         let checked = (|| {
             let document =
-                fsl_replay::vacuous_measure_probability_certificate_document_with_work_scope(
-                    &system,
-                    claims,
-                    &item,
-                    document_limits,
-                    cancel,
-                    Some(&work),
-                )?;
+                vacuous_measure_document(&system, claim, &item, document_limits, cancel, &work)?;
             let bytes = write_measure_probability_certificate(&document, document_limits, cancel)?;
-            fsl_replay::check_probability_certificate_document_as_with_work_scope(
-                &system,
+            checker.check_document_as_with_work_scope(
                 claims,
                 &item,
                 &bytes,
@@ -319,7 +325,7 @@ pub(super) fn run(
             Ok(pending) => pending,
             Err(error) => return document_failure(error, subject),
         };
-        let key = match measure_probability_product_key(
+        let key = match measure_product_key(
             reference,
             &state.model,
             control,
@@ -372,6 +378,8 @@ pub(super) fn run(
         return finish_measure_interval(
             &bound,
             &system,
+            &checker,
+            claim,
             claims,
             &item,
             &product,
@@ -395,24 +403,29 @@ pub(super) fn run(
             return max_states_limit(&limits, subject);
         }
         let checked = (|| {
-            let document = partial_lower_measure_probability_certificate_document_with_work_scope(
+            let document = measure_document(
                 &system,
-                claims,
+                claim,
                 &item,
+                &product,
                 &certificate,
                 kind,
                 document_limits,
                 cancel,
-                Some(&work),
+                &work,
             )?;
+            let (document, members) = super::bound_members::measure_side(
+                &document,
+                fsl_replay::SubsystemBoundKind::Lower,
+            );
             let bytes = fsl_replay::write_value_bounds_measure_certificate(
                 &document,
                 fsl_replay::SubsystemBoundKind::Lower,
+                members,
                 document_limits,
                 cancel,
             )?;
-            fsl_replay::check_probability_certificate_document_as_with_work_scope(
-                &system,
+            checker.check_document_as_with_work_scope(
                 claims,
                 &item,
                 &bytes,
@@ -472,18 +485,19 @@ pub(super) fn run(
         }));
     }
     let checked = (|| {
-        let numerator = fsl_replay::measure_probability_certificate_document_with_work_scope(
+        let numerator = measure_document(
             &system,
-            claims,
+            claim,
             &item,
+            &product,
             &certificate,
             kind,
             document_limits,
             cancel,
-            Some(&work),
+            &work,
         )?;
         let document = if kind == MeasurePayoffKind::Satisfied {
-            let (activated, _, _) = measure_probability_objective(
+            let activated = measure_objective(
                 &system,
                 claim,
                 MeasurePayoffKind::Activated,
@@ -491,7 +505,8 @@ pub(super) fn run(
                 cancel,
                 &mut meter,
                 &mut storage,
-            )?;
+            )?
+            .payoff;
             let terminal = product
                 .states
                 .iter()
@@ -522,23 +537,23 @@ pub(super) fn run(
                 FhResult::Exact { values, .. } => values,
                 _ => return Err(ProbabilityDocumentError::Malformed),
             };
-            let denominator = fsl_replay::measure_probability_certificate_document_with_work_scope(
+            let denominator = measure_document(
                 &system,
-                claims,
+                claim,
                 &item,
+                &product,
                 &rows(&denominator)?,
                 MeasurePayoffKind::Activated,
                 document_limits,
                 cancel,
-                Some(&work),
+                &work,
             )?;
             conditional_measure_probability_certificate(numerator, denominator)?
         } else {
             numerator
         };
         let bytes = write_measure_probability_certificate(&document, document_limits, cancel)?;
-        fsl_replay::check_probability_certificate_document_as_with_work_scope(
-            &system,
+        checker.check_document_as_with_work_scope(
             claims,
             &item,
             &bytes,
@@ -553,6 +568,7 @@ pub(super) fn run(
         if matches!(claim.form, ProbForm::MeanOfFraction { .. }) {
             return refute_mean(
                 &system,
+                &checker,
                 claim,
                 &product,
                 &policy,
@@ -568,6 +584,7 @@ pub(super) fn run(
         }
         return refute(
             &system,
+            &checker,
             claim,
             &product,
             RefutationContext {
@@ -614,6 +631,8 @@ fn claim_side_bound(form: &ProbForm) -> Option<Bound> {
 fn finish_measure_interval(
     bound: &Bound,
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
+    claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
     item: &fsl_package::ObligationIdentity,
     product: &ProbProduct,
@@ -658,24 +677,26 @@ fn finish_measure_interval(
     };
     let check = |certificate: &ExactProbabilityCertificate,
                  side: fsl_replay::SubsystemBoundKind| {
-        let document = fsl_replay::measure_probability_certificate_document_with_work_scope(
+        let document = measure_document(
             system,
-            claims,
+            claim,
             item,
+            product,
             certificate,
             kind,
             interval_limits,
             cancel,
-            Some(work),
+            work,
         )?;
+        let (document, members) = super::bound_members::measure_side(&document, side);
         let bytes = fsl_replay::write_value_bounds_measure_certificate(
             &document,
             side,
+            members,
             interval_limits,
             cancel,
         )?;
-        fsl_replay::check_probability_certificate_document_as_with_work_scope(
-            system,
+        checker.check_document_as_with_work_scope(
             claims,
             item,
             &bytes,
@@ -747,6 +768,7 @@ struct RefutationContext<'a> {
 
 fn refute(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     context: RefutationContext<'_>,
@@ -772,7 +794,7 @@ fn refute(
     } else {
         MeasurePayoffKind::Event
     };
-    let (payoff, _, _) = match measure_probability_objective(
+    let payoff = match measure_objective(
         system,
         claim,
         kind,
@@ -781,7 +803,7 @@ fn refute(
         &mut meter,
         &mut storage,
     ) {
-        Ok(selected) => selected,
+        Ok(selected) => selected.payoff,
         Err(error) => return document_failure(error, subject),
     };
     let terminal = match product
@@ -912,8 +934,8 @@ fn refute(
         Err(report) => return *report,
     };
     replay_produced_witness(
-        system, claim, product, produced, initial, binding, None, limits, cancel, subject, tamper,
-        meter, storage, work,
+        system, checker, claim, product, produced, initial, binding, None, limits, cancel, subject,
+        tamper, meter, storage, work,
     )
 }
 
@@ -949,6 +971,7 @@ fn induction_failure(error: QualifiedFhError, cancel: &Cancel) -> ProbabilityDoc
 #[allow(clippy::too_many_arguments)]
 fn refute_mean(
     system: &ModelSystem<'_>,
+    checker: &ProbabilityCheckSubject<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     product: &ProbProduct,
     policy: &[Option<usize>],
@@ -961,7 +984,7 @@ fn refute_mean(
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     work: &filament_exact::WorkScope,
 ) -> EngineReport {
-    let item = match fsl_replay::probabilistic_claim_identity(claim) {
+    let item = match claim_subject::claim_identity(claim) {
         Ok(item) => item,
         Err(_) => return broken(),
     };
@@ -969,15 +992,16 @@ fn refute_mean(
         return not_yet();
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
-    let document = match fsl_replay::measure_probability_certificate_document_with_work_scope(
+    let document = match measure_document(
         system,
-        package.graph().probabilistic_model().claims(),
+        claim,
         &item,
+        product,
         certificate,
         MeasurePayoffKind::Fraction,
         document_limits,
         cancel,
-        Some(work),
+        work,
     ) {
         Ok(document) => document,
         Err(error) => return document_failure(error, subject),
@@ -1051,15 +1075,7 @@ fn refute_mean(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    match fsl_replay::replay_probabilistic_witness_with_work_scope(
-        package,
-        system,
-        &item,
-        &witness,
-        limits,
-        cancel,
-        Some(work),
-    ) {
+    match checker.replay_witness_with_work_scope(&item, &witness, limits, cancel, Some(work)) {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let mut spelled = Vec::new();
             for (key, action) in &token.evidence().scheduler {

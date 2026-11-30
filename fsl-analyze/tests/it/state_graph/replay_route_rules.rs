@@ -3,13 +3,15 @@
 //! subject the same way from source and from package bytes. Each evidence
 //! here is written by hand over a two-state timed model.
 
-use fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
+use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::simulation::model::{PopulationUniverse, DEFAULT_MAX_CLOCKS};
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     GraphEvidence, GraphEvidenceEnvelope, GraphReplaySettlement, ModelPath, ModelTraceSubject,
-    ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, TimedReplay, TrapClosure,
-    WitnessPath, WitnessSource,
+    ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, SubjectIdentity,
+    TimedReplay, TrapClosure, WitnessPath, WitnessSource,
 };
+use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
 
 use crate::timed_world;
@@ -70,6 +72,25 @@ fn request(
     evidence: &Evidence,
     timing: Option<TimedReplay>,
 ) -> (ReplayRequestWire, ModelTraceSubject) {
+    let universes = world.request().universes;
+    request_proved_over(
+        world,
+        evidence,
+        timing,
+        universes,
+        ObligationKind::StateGraphAuthored,
+    )
+}
+
+/// [`request`] whose envelope's subject part is over `universes`, of `kind`.
+/// The returned subject is the world's.
+fn request_proved_over(
+    world: &timed_world::World,
+    evidence: &Evidence,
+    timing: Option<TimedReplay>,
+    universes: Vec<PopulationUniverse>,
+    kind: fn(OccurrenceKey) -> ObligationKind,
+) -> (ReplayRequestWire, ModelTraceSubject) {
     let name = match evidence {
         Evidence::IdleWitness => "Idle",
         Evidence::NeverTrap => "Never",
@@ -102,8 +123,19 @@ fn request(
     };
     let occurrence: OccurrenceKey = claim.occurrence().expect("an occurrence").clone();
     let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
+    let mut proved = world.request();
+    proved.universes = universes;
+    let subject_obligation = ItemObligation {
+        subject: SubjectIdentity::of(&ModelSubject {
+            simulation: proved,
+            proof_bounds: Vec::new(),
+        }),
+        kind: kind(occurrence.clone()),
+        reductions: Default::default(),
+    };
     let envelope = GraphEvidenceEnvelope::new(
         obligation.clone(),
+        subject_obligation,
         occurrence.clone(),
         occurrence.node().clone(),
         Vec::new(),
@@ -270,4 +302,109 @@ fn a_graph_replay_takes_the_requests_i2_input_bytes() {
         ),
         "one byte under refuses at the package read"
     );
+}
+
+/// FSpec FR-393-AC-4: two envelopes whose evidence is equal and whose
+/// subjects differ only in a universe's key order have different obligation
+/// identities. FR-170-AC-11: replay over another order, or of a part of
+/// another kind, is refused by both routes.
+#[trace("TC-595", "FR-170-AC-11", "FSpec-FR-393-AC-4")]
+#[test]
+fn a_graph_envelope_binds_its_subject_in_universe_order() {
+    let world = guarded("self.x >= 1 ms");
+    let mut forward = world.request().universes;
+    forward[0].keys.push("spare".to_owned());
+    let mut reversed = forward.clone();
+    reversed[0].keys.reverse();
+    let proved = |universes: &[PopulationUniverse], kind| {
+        request_proved_over(
+            &world,
+            &Evidence::NeverTrap,
+            timing(true),
+            universes.to_vec(),
+            kind,
+        )
+    };
+    let envelope = |universes| match proved(universes, ObligationKind::StateGraphAuthored)
+        .0
+        .source
+    {
+        ReplaySource::ModelGraph(envelope) => envelope,
+        other => panic!("a model-graph source, got {other:?}"),
+    };
+    let first = envelope(&forward);
+    let second = envelope(&reversed);
+    assert_eq!(first.family_payload(), second.family_payload());
+    assert_eq!(first.claim_triple(), second.claim_triple());
+    assert_ne!(first.subject_obligation(), second.subject_obligation());
+    assert_eq!(
+        first
+            .subject_obligation()
+            .subject
+            .universe(&forward[0].population),
+        Some(forward[0].keys.as_slice())
+    );
+
+    let replay = |over: &[PopulationUniverse], kind| {
+        let (wire, mut subject) = proved(&forward, kind);
+        subject.universes = over.to_vec();
+        fsl_replay::replay_model_graph(wire, &subject, ReplayLimits::default())
+    };
+    let Ok(ReplayResult::ModelGraph(replayed)) =
+        replay(&forward, ObligationKind::StateGraphAuthored)
+    else {
+        panic!("the proved subject replays");
+    };
+    assert_eq!(replayed.settlement, GraphReplaySettlement::Reproduced);
+    assert_eq!(
+        mismatch(replay(&reversed, ObligationKind::StateGraphAuthored)),
+        "obligation_identity"
+    );
+    assert_eq!(
+        mismatch(replay(&forward, ObligationKind::Authored)),
+        "obligation_identity"
+    );
+    let (wire, mut subject) = proved(&forward, ObligationKind::StateGraphAuthored);
+    subject.universes = forward.clone();
+    subject.initial = Vec::new();
+    assert_eq!(
+        mismatch(fsl_replay::replay_model_graph(
+            wire,
+            &subject,
+            ReplayLimits::default()
+        )),
+        "obligation_identity"
+    );
+
+    // The package route reads the same part, before it reads the timing.
+    let plain = unguarded();
+    let (identities, equality) = handoff(&plain);
+    let package = |over: &[PopulationUniverse], other_initial: bool| {
+        let (mut wire, mut subject) = request_proved_over(
+            &plain,
+            &Evidence::NeverTrap,
+            None,
+            forward.clone(),
+            ObligationKind::StateGraphAuthored,
+        );
+        subject.universes = over.to_vec();
+        if other_initial {
+            subject.initial = Vec::new();
+        }
+        wire.byte_provision.clear();
+        mismatch(fsl_replay::replay_model_graph_from_package(
+            wire,
+            fsl_replay::HandoffSupply {
+                dependencies: &[],
+                identities: &identities,
+                equality: Some(&equality),
+                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            },
+            &subject,
+            ReplayLimits::default(),
+        ))
+    };
+    assert_eq!(package(&forward, false), "timing");
+    assert_eq!(package(&reversed, false), "obligation_identity");
+    assert_eq!(package(&forward, true), "obligation_identity");
 }

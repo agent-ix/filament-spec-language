@@ -100,7 +100,31 @@ pub(super) struct TypeItem {
     /// The names of the traits implemented for the type.
     pub(super) implements: BTreeSet<String>,
     /// Every field of a struct or of an enum's variants, with its name.
-    pub(super) fields: Vec<(String, syn::Type)>,
+    pub(super) fields: Vec<Field>,
+    /// Every trait impl block for the type.
+    pub(super) trait_impls: Vec<TraitImpl>,
+}
+
+/// A field with its declared visibility.
+#[derive(Clone)]
+pub(super) struct Field {
+    pub(super) name: String,
+    pub(super) ty: syn::Type,
+    pub(super) visibility: syn::Visibility,
+}
+
+/// One `impl Trait for Type` block: the trait as written, with its generic
+/// arguments, the associated types it sets and every method it defines.
+#[derive(Clone)]
+pub(super) struct TraitImpl {
+    pub(super) module: usize,
+    pub(super) path: syn::Path,
+    pub(super) generics: syn::Generics,
+    /// `(name, type)` of each associated type.
+    pub(super) types: Vec<(String, syn::Type)>,
+    /// The index of each method in [`Index::values`], including a method
+    /// whose name an inherent or earlier item already holds.
+    pub(super) methods: Vec<usize>,
 }
 
 /// One item: where it is defined and what it is.
@@ -423,7 +447,7 @@ impl Index {
         visibility: &syn::Visibility,
         variants: BTreeSet<String>,
         alias: Option<syn::Type>,
-        fields: Vec<(String, syn::Type)>,
+        fields: Vec<Field>,
     ) -> usize {
         let name = ident.to_string();
         let id = self.types.len();
@@ -440,6 +464,7 @@ impl Index {
             supertraits: Vec::new(),
             implements: BTreeSet::new(),
             fields,
+            trait_impls: Vec::new(),
         });
         self.define(module, name, Def::Type(id));
         id
@@ -573,15 +598,14 @@ impl Index {
                         .fields
                         .named
                         .iter()
-                        .map(|field| {
-                            (
-                                field
-                                    .ident
-                                    .as_ref()
-                                    .map(ToString::to_string)
-                                    .unwrap_or_default(),
-                                field.ty.clone(),
-                            )
+                        .map(|field| Field {
+                            name: field
+                                .ident
+                                .as_ref()
+                                .map(ToString::to_string)
+                                .unwrap_or_default(),
+                            ty: field.ty.clone(),
+                            visibility: field.vis.clone(),
                         })
                         .collect();
                     self.add_type(
@@ -749,6 +773,13 @@ impl Index {
                 continue;
             };
             let trait_impl = pending.block.trait_.is_some();
+            let mut recorded = pending.block.trait_.as_ref().map(|(_, path, _)| TraitImpl {
+                module: pending.module,
+                path: path.clone(),
+                generics: pending.block.generics.clone(),
+                types: Vec::new(),
+                methods: Vec::new(),
+            });
             if let Some((_, path, _)) = &pending.block.trait_ {
                 let name = match self.resolve_path(pending.module, path, None) {
                     Resolved::Type(implemented) => Some(self.name_of(implemented).to_owned()),
@@ -760,6 +791,11 @@ impl Index {
                 self.types[id].implements.extend(name);
             }
             for member in &pending.block.items {
+                if let (Some(recorded), syn::ImplItem::Type(assoc)) = (recorded.as_mut(), member) {
+                    recorded
+                        .types
+                        .push((assoc.ident.to_string(), assoc.ty.clone()));
+                }
                 let (ident, kind, signature, visibility) = match member {
                     syn::ImplItem::Fn(method) if !is_test_only(&method.attrs) => (
                         &method.sig.ident,
@@ -774,10 +810,9 @@ impl Index {
                 };
                 let name = ident.to_string();
                 // A trait impl's items are reached through the trait's
-                // visibility; an inherent item of the same name wins.
-                if trait_impl && self.types[id].assoc.contains_key(&name) {
-                    continue;
-                }
+                // visibility; an inherent item of the same name wins path
+                // lookup, but the shadowed method is still indexed.
+                let shadowed = trait_impl && self.types[id].assoc.contains_key(&name);
                 let path = format!("{}::{name}", self.types[id].item.path);
                 let value = self.push_value(
                     pending.module,
@@ -788,8 +823,14 @@ impl Index {
                     Some(id),
                     Some(pending.block.generics.clone()),
                 );
-                self.types[id].assoc.insert(name, value);
+                if let Some(recorded) = recorded.as_mut() {
+                    recorded.methods.push(value);
+                }
+                if !shadowed {
+                    self.types[id].assoc.insert(name, value);
+                }
             }
+            self.types[id].trait_impls.extend(recorded);
         }
         self.cache.borrow_mut().clear();
     }
@@ -1120,7 +1161,7 @@ impl Index {
     }
 }
 
-fn fields_of(fields: &syn::Fields, variant: Option<&syn::Ident>) -> Vec<(String, syn::Type)> {
+fn fields_of(fields: &syn::Fields, variant: Option<&syn::Ident>) -> Vec<Field> {
     fields
         .iter()
         .enumerate()
@@ -1134,7 +1175,11 @@ fn fields_of(fields: &syn::Fields, variant: Option<&syn::Ident>) -> Vec<(String,
                 Some(variant) => format!("{variant}.{name}"),
                 None => name,
             };
-            (name, field.ty.clone())
+            Field {
+                name,
+                ty: field.ty.clone(),
+                visibility: field.vis.clone(),
+            }
         })
         .collect()
 }

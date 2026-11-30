@@ -24,25 +24,30 @@ mod bounded;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
 mod cyclic;
-pub use cyclic::admit_acyclic_probabilistic_refutation_subject;
-#[cfg(feature = "test-support")]
-pub use cyclic::admit_acyclic_probabilistic_refutation_subject_with_identity;
 mod document;
 mod reward;
 #[cfg(feature = "test-support")]
 pub use reward::RewardProbabilityPhase;
 mod cyclic_state;
 mod state_predicate;
-pub use bounded::probabilistic_formula_monitor_context;
+pub(crate) use bounded::probabilistic_formula_monitor_context;
 mod source;
+mod subject;
 pub use document::*;
 pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
+#[cfg(feature = "test-support")]
+pub use subject::PhaseProbe;
+pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
 mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
+mod timed_chain;
+pub use timed_chain::{
+    ChainRefusal, ReproducedTimedChain, TimedChain, TimedChainBranch, TimedChainState,
+};
 
 /// A complete canonical product-state key, encoded by the checker.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -684,6 +689,8 @@ pub enum ExactProbabilityGraphError {
     UnsupportedBinding,
     /// No unique checked claim has the requested complete obligation identity.
     ClaimNotBound,
+    /// A checked claim's occurrence ordinal exceeds O-09's `u32` field.
+    ClaimIdentity(fsl_package::ObligationIdentityError),
     /// The bound claim is not an unbounded `eventually` reachability claim,
     /// the only form this bounded slice checks.
     UnsupportedClaimForm,
@@ -1292,10 +1299,11 @@ pub(crate) fn check_model_exact_reachability<P: StatePredicate>(
 ///
 /// The claim is the one whose `occurrence().node()` equals the obligation's
 /// node; name, span and source order never select it. A claim without a
-/// package identity is never bound.
+/// package identity is never bound, and neither is a claim of a list other
+/// than the one `system` was built from.
 /// Cancellation is polled while binding, enumerating and validating the
 /// certificate; a stop retains the caller's cause and yields no acceptance.
-pub fn check_claim_exact_reachability(
+pub(crate) fn check_claim_exact_reachability(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -1304,6 +1312,9 @@ pub fn check_claim_exact_reachability(
     max_edges: usize,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ExactProbabilityGraphError::ClaimNotBound);
+    }
     let claim = bind_claim(claims, item, cancel)?;
     let ProbForm::Reach {
         bound,
@@ -1333,17 +1344,29 @@ pub fn check_claim_exact_reachability(
 ///
 /// # Errors
 ///
-/// Returns `ClaimNotBound` for an unassembled claim or an unrepresentable ordinal.
+/// Returns `ClaimNotBound` for an unassembled claim, or the typed identity
+/// error when the occurrence ordinal cannot be represented.
+#[implements("FR-201-AC-87")]
 pub fn probabilistic_claim_identity(
     claim: &CheckedProbabilisticClaim,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
         .occurrence()
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
-    if u32::try_from(occurrence.origin().ordinal()).is_err() {
-        return Err(ExactProbabilityGraphError::ClaimNotBound);
-    }
-    Ok(ObligationIdentity::from_claim_occurrence(occurrence))
+    // The checker derives the identity with its own code (FR-282): the
+    // claim's node and ordinal, no owning model, and a typed refusal for an
+    // ordinal that does not fit.
+    let ordinal = occurrence.origin().ordinal();
+    let ordinal = u32::try_from(ordinal).map_err(|_| {
+        ExactProbabilityGraphError::ClaimIdentity(
+            fsl_package::ObligationIdentityError::ClaimOrdinalOutOfRange { ordinal },
+        )
+    })?;
+    Ok(ObligationIdentity::new(
+        occurrence.node().clone(),
+        None,
+        ordinal,
+    ))
 }
 
 fn bind_claim<'a>(

@@ -1,0 +1,716 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The producer's own cyclic MDP proof document (FR-1051 P-3, FR-201
+//! "cyclic MDP", FR-200, FR-1041): the stopped graph over every action, the
+//! offered values checked against each action's exact sum, and the progress
+//! ranks derived from those sums, with a fair minimum's zero states `U`
+//! (the non-target states of a maximal fair end component) ranked zero. The
+//! checker derives and checks the same members with its own code; neither
+//! calls the other.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use filament_exact::Rational;
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use fsl_eval::simulation::model::{
+    ModelKeyExpansionError, ModelSimState, ModelSystem, ScheduledIdentity,
+};
+use fsl_package::ObligationIdentity;
+use fsl_replay::{
+    ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue,
+    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityKeyAdmission,
+    ProbabilityObjective,
+};
+use fsl_semantics::check::{
+    Bound, CheckedProbabilisticClaim, ProbForm, ProbScheduler, ReachTarget,
+};
+use ix_trace_rs::implements;
+
+use super::model_graph::{poll, Graph};
+use super::proof_document::{
+    arithmetic, claim_bound, claim_optimization, graph, infinite_trace, key, rank_limit, rational,
+    state_classes, state_event, targets, untimed, violated_values, Ask, Cx, MAX_RANK,
+};
+use super::reward_admission::{self, Profile};
+
+type Values = BTreeMap<Vec<u8>, Rational>;
+type Sums = BTreeMap<Vec<u8>, Vec<Rational>>;
+
+/// The flags the profile reads.
+#[derive(Clone, Copy)]
+struct Mode {
+    reward: bool,
+    fair: bool,
+}
+
+/// The cyclic MDP document of `claim` for `certificate`'s values; `fair`
+/// selects FR-200's fair reachability reading of an `eventually` claim.
+///
+/// # Errors
+/// `Unsupported` outside the profile or where no progress order exists;
+/// `MalformedMember("values")` for rows that do not cover the stopped graph
+/// or do not meet its equations; and as the graph build.
+#[implements("FR-201-AC-39", "FR-201-AC-42", "FR-1041-AC-3")]
+pub(super) fn construct(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    item: &ObligationIdentity,
+    certificate: &ExactProbabilityCertificate,
+    cx: &mut Cx<'_>,
+    fair: bool,
+) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
+    let mode = Mode {
+        reward: matches!(claim.form, ProbForm::ExpectedReward { .. }),
+        fair,
+    };
+    let found = subject(system, claim, cx, mode)?;
+    let converted;
+    let certificate = if found.event {
+        converted = ExactProbabilityCertificate {
+            values: violated_values(&found.graph, certificate, claim_bound(claim)?, cx)?,
+        };
+        &converted
+    } else {
+        certificate
+    };
+    let values = rows(&found.graph, certificate, mode, cx)?;
+    let sums = sums(
+        &found.graph,
+        &values,
+        mode.reward.then_some(&found.costs),
+        cx,
+    )?;
+    if !equations_hold(&found.graph, &values, &sums, found.optimization, mode, cx)? {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+    let zero = if fair && found.optimization == ProbabilityObjective::Minimum {
+        Some(fair_zero_states(
+            system,
+            claim,
+            &found.graph,
+            &found.models,
+            cx,
+        )?)
+    } else {
+        None
+    };
+    let ranks = ranks(
+        &found.graph,
+        &values,
+        &sums,
+        found.optimization,
+        zero.as_ref(),
+        mode,
+        cx,
+    )?;
+    Ok(ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: item.clone(),
+        targets: targets(&found.graph),
+        event: state_event(claim),
+        failures: Vec::new(),
+        reward: found.reward,
+        optimization: found.optimization,
+        timed: None,
+        values: values
+            .into_iter()
+            .map(|(label, value)| ExactProbabilityValue {
+                state: key(&label),
+                value,
+            })
+            .collect(),
+        ranking: ranks
+            .into_iter()
+            .map(|(label, rank)| (key(&label), rank))
+            .collect(),
+        policy: None,
+    })
+}
+
+struct Found {
+    graph: Graph,
+    optimization: ProbabilityObjective,
+    reward: Option<fsl_replay::ProbabilityRewardObjective>,
+    costs: BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
+    event: bool,
+    models: BTreeMap<Vec<u8>, ModelSimState>,
+}
+
+fn subject(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    cx: &mut Cx<'_>,
+    mode: Mode,
+) -> Result<Found, ProbabilityDocumentError> {
+    poll(cx.cancel)?;
+    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let reference = binding.as_ref().map(|bound| &bound.reference);
+    if let ProbForm::ExpectedReward { bound, .. } = &claim.form {
+        if !matches!(claim.scheduler, ProbScheduler::Every)
+            || !claim.fairness.is_empty()
+            || !infinite_trace(claim)
+            || !untimed(system, claim)
+        {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        let (limits, cancel, identity) = (cx.limits, cx.cancel, cx.identity);
+        let found = reward_admission::reward_subject(
+            system,
+            claim,
+            Profile::CyclicMdp,
+            limits,
+            cancel,
+            identity,
+            &mut cx.scope(),
+            None,
+        )?;
+        let objective = found
+            .objective
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        return Ok(Found {
+            graph: found.graph,
+            optimization: claim_optimization(&claim.scheduler, bound),
+            reward: Some(objective),
+            costs: found.costs,
+            event: false,
+            models: BTreeMap::new(),
+        });
+    }
+    if state_event(claim).is_some() {
+        let workload = super::claim_subject::claim_workload(system, claim)?;
+        let found = state_classes(system, claim, reference, workload, true, cx)?;
+        return Ok(Found {
+            graph: found.graph,
+            optimization: found.optimization,
+            reward: None,
+            costs: BTreeMap::new(),
+            event: true,
+            models: BTreeMap::new(),
+        });
+    }
+    let ProbForm::Reach {
+        bound,
+        target: ReachTarget::Eventually(predicate),
+    } = &claim.form
+    else {
+        return Err(ProbabilityDocumentError::Unsupported);
+    };
+    if !matches!(claim.scheduler, ProbScheduler::Every)
+        || !claim.fairness.is_empty() && !mode.fair
+        || !infinite_trace(claim)
+        || !untimed(system, claim)
+    {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let (Bound::AtLeast(threshold) | Bound::AtMost(threshold)) = bound;
+    if *threshold <= rational(0) || *threshold >= rational(1) {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    // The original model, before the query is read: every distribution is
+    // a probability distribution.
+    let (original, _) = graph(
+        system,
+        Ask {
+            target: None,
+            binding: reference,
+            workload: None,
+            stop_at_target: false,
+            full: false,
+            capture: false,
+            expand: None,
+        },
+        cx,
+    )?;
+    for node in original.states.values() {
+        for choice in &node.choices {
+            let mut mass = rational(0);
+            for edge in choice {
+                cx.tick()?;
+                if edge.probability < rational(0) {
+                    return Err(ProbabilityDocumentError::Malformed);
+                }
+                super::cyclic_admission::scalar(&edge.probability, cx.limits.scalar_bits)?;
+                mass = arithmetic(
+                    filament_exact::RationalArithmetic::Add(&mass, &edge.probability),
+                    cx,
+                )?;
+                super::cyclic_admission::scalar(&mass, cx.limits.scalar_bits)?;
+            }
+            if mass != rational(1) {
+                return Err(ProbabilityDocumentError::Malformed);
+            }
+        }
+    }
+    drop(original);
+    let (graph, models) = graph(
+        system,
+        Ask {
+            target: Some(predicate),
+            binding: reference,
+            workload: None,
+            stop_at_target: true,
+            full: true,
+            // Only a fair minimum reads the captured states (its zero
+            // states); a fair maximum stores none.
+            capture: mode.fair
+                && claim_optimization(&claim.scheduler, bound) == ProbabilityObjective::Minimum,
+            expand: None,
+        },
+        cx,
+    )?;
+    Ok(Found {
+        graph,
+        optimization: claim_optimization(&claim.scheduler, bound),
+        reward: None,
+        costs: BTreeMap::new(),
+        event: false,
+        models,
+    })
+}
+
+/// The offered rows, which must be in range and name exactly the stopped
+/// graph's states, ascending.
+fn rows(
+    graph: &Graph,
+    certificate: &ExactProbabilityCertificate,
+    mode: Mode,
+    cx: &mut Cx<'_>,
+) -> Result<Values, ProbabilityDocumentError> {
+    let mut values = BTreeMap::new();
+    let mut previous: Option<&[u8]> = None;
+    for row in &certificate.values {
+        cx.tick()?;
+        cx.charge(
+            std::mem::size_of::<(Vec<u8>, Rational)>()
+                .saturating_add(row.state.as_bytes().len())
+                .saturating_add(super::candidate::rational_bytes(&row.value)),
+        )?;
+        super::cyclic_admission::scalar(&row.value, cx.limits.scalar_bits)?;
+        if row.value < rational(0) || !mode.reward && row.value > rational(1) {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
+        let label = row.state.as_bytes();
+        if previous.is_some_and(|previous| previous >= label) || !graph.states.contains_key(label) {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+        previous = Some(label);
+        values.insert(label.to_vec(), row.value.clone());
+    }
+    if values.len() != graph.states.len() {
+        return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+    Ok(values)
+}
+
+/// Each action's exact sum: its probability-weighted successor values, plus
+/// each draw's cost for an expected reward.
+fn sums(
+    graph: &Graph,
+    values: &Values,
+    costs: Option<&BTreeMap<Vec<u8>, Vec<Vec<Rational>>>>,
+    cx: &mut Cx<'_>,
+) -> Result<Sums, ProbabilityDocumentError> {
+    let bits = cx.limits.scalar_bits;
+    let mut sums = BTreeMap::new();
+    for (label, node) in &graph.states {
+        cx.tick()?;
+        cx.charge(
+            std::mem::size_of::<(Vec<u8>, Vec<Rational>)>()
+                .saturating_add(label.len())
+                .saturating_add(
+                    node.choices
+                        .len()
+                        .saturating_mul(std::mem::size_of::<Rational>()),
+                ),
+        )?;
+        let mut actions = Vec::with_capacity(node.choices.len());
+        for (at, choice) in node.choices.iter().enumerate() {
+            cx.tick()?;
+            let mut sum = rational(0);
+            let mut mass = rational(0);
+            for (edge_at, edge) in choice.iter().enumerate() {
+                let next = values
+                    .get(&edge.target)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
+                let next = match costs {
+                    Some(costs) => {
+                        let cost = costs
+                            .get(label)
+                            .and_then(|rows| rows.get(at))
+                            .and_then(|row| row.get(edge_at))
+                            .ok_or(ProbabilityDocumentError::Malformed)?;
+                        arithmetic(filament_exact::RationalArithmetic::Add(cost, next), cx)?
+                    }
+                    None => next.clone(),
+                };
+                super::cyclic_admission::scalar(&next, bits)?;
+                let term = arithmetic(
+                    filament_exact::RationalArithmetic::Multiply(&edge.probability, &next),
+                    cx,
+                )?;
+                mass = arithmetic(
+                    filament_exact::RationalArithmetic::Add(&mass, &edge.probability),
+                    cx,
+                )?;
+                sum = arithmetic(filament_exact::RationalArithmetic::Add(&sum, &term), cx)?;
+                super::cyclic_admission::scalar(&sum, bits)?;
+            }
+            if mass != rational(1) {
+                return Err(ProbabilityDocumentError::Malformed);
+            }
+            cx.charge(super::candidate::rational_bytes(&sum))?;
+            actions.push(sum);
+        }
+        sums.insert(label.clone(), actions);
+    }
+    Ok(sums)
+}
+
+/// Whether every value is its state's Bellman value: 1 or 0 at a decided
+/// state (0 for a reward), the selected action sum elsewhere.
+fn equations_hold(
+    graph: &Graph,
+    values: &Values,
+    sums: &Sums,
+    optimization: ProbabilityObjective,
+    mode: Mode,
+    cx: &mut Cx<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
+    for (label, node) in &graph.states {
+        cx.tick()?;
+        let value = values
+            .get(label)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        let expected = match node.terminal {
+            Some(_) if mode.reward => rational(0),
+            Some(target) => rational(i64::from(target)),
+            None => {
+                let mut selected: Option<Rational> = None;
+                for sum in sums.get(label).ok_or(ProbabilityDocumentError::Malformed)? {
+                    cx.tick()?;
+                    selected = Some(match (selected, optimization) {
+                        (None, _) => sum.clone(),
+                        (Some(previous), ProbabilityObjective::Minimum) => {
+                            previous.min(sum.clone())
+                        }
+                        (Some(previous), ProbabilityObjective::Maximum) => {
+                            previous.max(sum.clone())
+                        }
+                        _ => return Err(ProbabilityDocumentError::Unsupported),
+                    });
+                }
+                selected.ok_or(ProbabilityDocumentError::Unsupported)?
+            }
+        };
+        if *value != expected {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// FR-201's progress witness. Rank 0 at a target and at a probability-zero
+/// state (for a fair minimum, a zero state of `U` only); elsewhere one more
+/// than the least successor rank: over a minimum probability every action
+/// must lower it (and over a maximum reward), otherwise a tight action
+/// does.
+#[implements("FR-201-AC-42", "FR-1041-AC-3")]
+fn ranks(
+    graph: &Graph,
+    values: &Values,
+    sums: &Sums,
+    optimization: ProbabilityObjective,
+    zero: Option<&BTreeSet<Vec<u8>>>,
+    mode: Mode,
+    cx: &mut Cx<'_>,
+) -> Result<BTreeMap<Vec<u8>, u64>, ProbabilityDocumentError> {
+    if !matches!(
+        optimization,
+        ProbabilityObjective::Minimum | ProbabilityObjective::Maximum
+    ) {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let mut ranks = BTreeMap::new();
+    for (label, node) in &graph.states {
+        cx.tick()?;
+        if node.terminal == Some(true)
+            || !mode.reward
+                && values.get(label) == Some(&rational(0))
+                && (!mode.fair
+                    || optimization == ProbabilityObjective::Maximum
+                    || zero.is_some_and(|states| states.contains(label)))
+        {
+            cx.charge(std::mem::size_of::<(Vec<u8>, u64)>() + label.len())?;
+            ranks.insert(label.clone(), 0);
+        }
+    }
+    let universal = (optimization == ProbabilityObjective::Minimum && !mode.reward && !mode.fair)
+        || (optimization == ProbabilityObjective::Maximum && mode.reward);
+    while ranks.len() < graph.states.len() {
+        let mut changed = false;
+        for (label, node) in &graph.states {
+            cx.tick()?;
+            if ranks.contains_key(label) {
+                continue;
+            }
+            let value = values
+                .get(label)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let action_sums = sums.get(label).ok_or(ProbabilityDocumentError::Malformed)?;
+            let mut candidate: Option<u64> = None;
+            let mut all = !node.choices.is_empty();
+            for (at, choice) in node.choices.iter().enumerate() {
+                let mut lower: Option<u64> = None;
+                for edge in choice {
+                    cx.tick()?;
+                    if edge.probability > rational(0) {
+                        if let Some(rank) = ranks.get(&edge.target) {
+                            lower = Some(lower.map_or(*rank, |previous| previous.min(*rank)));
+                        }
+                    }
+                }
+                if universal {
+                    match lower {
+                        Some(rank) => candidate = Some(candidate.map_or(rank, |c| c.max(rank))),
+                        None => all = false,
+                    }
+                } else if action_sums.get(at) == Some(value) {
+                    if let Some(rank) = lower {
+                        candidate = Some(candidate.map_or(rank, |c| c.min(rank)));
+                    }
+                }
+            }
+            if let Some(candidate) = candidate.filter(|_| !universal || all) {
+                let rank = candidate
+                    .checked_add(1)
+                    .filter(|rank| *rank <= MAX_RANK)
+                    .ok_or_else(|| rank_limit(MAX_RANK + 1))?;
+                cx.charge(std::mem::size_of::<(Vec<u8>, u64)>() + label.len())?;
+                ranks.insert(label.clone(), rank);
+                changed = true;
+            }
+        }
+        if !changed {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+    }
+    Ok(ranks)
+}
+
+/// One state of the fair action graph: each enabled action's identity
+/// (none for a terminal stutter) and successor indexes.
+struct FairState {
+    actions: Vec<(Option<ScheduledIdentity>, Vec<usize>)>,
+    enabled: Vec<ScheduledIdentity>,
+}
+
+/// `U` of FR-200: the non-target states of the stopped graph's maximal
+/// fair end components. A candidate component is kept when every weak
+/// constraint whose operation is enabled throughout it, and every strong
+/// constraint enabled somewhere in it, has an action taken inside it; a
+/// strong constraint left untaken splits the component without its enabled
+/// states, and a weak one rejects it.
+#[implements("FR-1041-AC-3", "FR-200-AC-5")]
+fn fair_zero_states(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    graph: &Graph,
+    models: &BTreeMap<Vec<u8>, ModelSimState>,
+    cx: &mut Cx<'_>,
+) -> Result<BTreeSet<Vec<u8>>, ProbabilityDocumentError> {
+    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let reference = binding.as_ref().map(|bound| &bound.reference);
+    let labels: Vec<&Vec<u8>> = graph.states.keys().collect();
+    let index: BTreeMap<&Vec<u8>, usize> = labels
+        .iter()
+        .enumerate()
+        .map(|(at, label)| (*label, at))
+        .collect();
+    let mut nodes = Vec::with_capacity(labels.len());
+    for (at, (label, node)) in graph.states.iter().enumerate() {
+        poll(cx.cancel)?;
+        if node.terminal == Some(true) {
+            nodes.push(FairState {
+                actions: Vec::new(),
+                enabled: Vec::new(),
+            });
+            continue;
+        }
+        if node.choices.is_empty() {
+            nodes.push(FairState {
+                actions: vec![(None, vec![at])],
+                enabled: Vec::new(),
+            });
+            continue;
+        }
+        let state = models
+            .get(label)
+            .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+        let (limits, cancel, identity) = (cx.limits, cx.cancel, cx.identity);
+        let actions = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut cx.meter,
+                &mut cx.storage,
+                limits.storage_bytes,
+                cancel,
+            );
+            match system.actions_with_budget(state, identity, &mut admission, cancel) {
+                Ok(Ok(actions)) => actions,
+                Ok(Err(_)) => return Err(ProbabilityDocumentError::Unsupported),
+                Err(ModelKeyExpansionError::Key(error)) => return Err(admission.refusal(error)),
+                Err(ModelKeyExpansionError::Expansion(stop)) => {
+                    return Err(match cancel.tripped() {
+                        Some(cause) => ProbabilityDocumentError::Cancelled(cause),
+                        None => ProbabilityDocumentError::Build(Box::new(
+                            ExactProbBuildIssue::Expansion(stop),
+                        )),
+                    })
+                }
+            }
+        };
+        let mut rows = Vec::new();
+        let mut enabled: Vec<ScheduledIdentity> = Vec::new();
+        for action in actions {
+            let mut successors = BTreeSet::new();
+            for draw in action.draws {
+                if draw.probability == rational(0) {
+                    continue;
+                }
+                for (_, successor) in draw.successors {
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        &mut cx.meter,
+                        &mut cx.storage,
+                        limits.storage_bytes,
+                        cancel,
+                    );
+                    let label = (|| {
+                        let raw = system.state_key_bytes_with_budget(
+                            &successor,
+                            identity,
+                            &mut admission,
+                            cancel,
+                        )?;
+                        super::keys::model_state_key_with_budget(
+                            reference,
+                            &raw,
+                            identity,
+                            &mut admission,
+                            cancel,
+                        )
+                    })()
+                    .map_err(|error| admission.refusal(error))?;
+                    successors.insert(
+                        *index
+                            .get(&label.as_bytes().to_vec())
+                            .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?,
+                    );
+                }
+            }
+            if successors.is_empty() {
+                continue;
+            }
+            if !enabled.contains(&action.identity) {
+                enabled.push(action.identity.clone());
+            }
+            rows.push((Some(action.identity), successors.into_iter().collect()));
+        }
+        nodes.push(FairState {
+            actions: rows,
+            enabled,
+        });
+    }
+    let mut obligations = Vec::new();
+    for constraint in &claim.fairness {
+        let operation = constraint.operation();
+        let text = system
+            .operation_text(operation.declaring_type(), operation.name())
+            .ok_or(ProbabilityDocumentError::Unsupported)?
+            .to_owned();
+        if constraint.granularity() == FairnessGranularity::Whole {
+            obligations.push((text, constraint.kind(), None));
+        } else {
+            let mut identities: Vec<ScheduledIdentity> = Vec::new();
+            for node in &nodes {
+                for identity in &node.enabled {
+                    if identity.operation == text && !identities.contains(identity) {
+                        identities.push(identity.clone());
+                    }
+                }
+            }
+            for identity in identities {
+                obligations.push((text.clone(), constraint.kind(), Some(identity)));
+            }
+        }
+    }
+    let actions: Vec<Vec<Vec<usize>>> = nodes
+        .iter()
+        .map(|node| node.actions.iter().map(|(_, next)| next.clone()).collect())
+        .collect();
+    let universe: BTreeSet<usize> = labels
+        .iter()
+        .enumerate()
+        .filter(|(_, label)| {
+            graph
+                .states
+                .get(**label)
+                .is_some_and(|node| node.terminal != Some(true))
+        })
+        .map(|(at, _)| at)
+        .collect();
+    let mut pending: VecDeque<_> =
+        super::proof_document::maximal_end_components(&actions, universe, &mut |_| true, cx)?
+            .into();
+    let mut zero = BTreeSet::new();
+    while let Some(candidate) = pending.pop_front() {
+        cx.tick()?;
+        let mut rejected = false;
+        let mut split = None;
+        for (operation, kind, identity) in &obligations {
+            let names = |action: &ScheduledIdentity| {
+                &action.operation == operation
+                    && (identity.is_none() || identity.as_ref() == Some(action))
+            };
+            let enabled: Vec<bool> = candidate
+                .iter()
+                .map(|state| nodes[*state].enabled.iter().any(names))
+                .collect();
+            let taken = candidate.iter().any(|state| {
+                nodes[*state].actions.iter().any(|(action, next)| {
+                    action.as_ref().is_some_and(names) && next.iter().all(|n| candidate.contains(n))
+                })
+            });
+            if taken {
+                continue;
+            }
+            match kind {
+                FairnessKind::Weak if enabled.iter().all(|on| *on) => {
+                    rejected = true;
+                    break;
+                }
+                FairnessKind::Strong if enabled.iter().any(|on| *on) => {
+                    let retained = candidate
+                        .iter()
+                        .zip(&enabled)
+                        .filter(|(_, on)| !**on)
+                        .map(|(state, _)| *state)
+                        .collect();
+                    split = Some(super::proof_document::maximal_end_components(
+                        &actions,
+                        retained,
+                        &mut |_| true,
+                        cx,
+                    )?);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if rejected {
+            continue;
+        }
+        match split {
+            Some(children) => pending.extend(children),
+            None => zero.extend(candidate.into_iter().map(|at| labels[at].clone())),
+        }
+    }
+    Ok(zero)
+}

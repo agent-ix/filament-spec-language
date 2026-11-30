@@ -68,7 +68,7 @@ pub struct MeasureProbabilityDocument {
     pub values: Vec<ExactProbabilityValue>,
     /// Remaining-horizon ranks in canonical order.
     pub ranking: Vec<(ProbabilityProductKey, u64)>,
-    objective: Objective,
+    objective: MeasureObjective,
     conditional: Option<Box<Conditional>>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,22 +79,55 @@ enum Conditional {
     ),
     Vacuous,
 }
+/// A finite-horizon measure document's objective members (FR-1043
+/// "Objective"). It is shared data: the checker derives its own from the
+/// checked claim and compares, and the producer fills one with the members
+/// it derived.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Objective {
-    kind: &'static str,
-    window: u64,
-    reward: Option<ProbabilityRewardObjective>,
-    comparison: Option<MeasureComparison>,
-    threshold: Option<Rational>,
-    level: Option<Rational>,
-    optimization: ProbabilityObjective,
-    fairness: Vec<fairness::Record>,
+pub struct MeasureObjective {
+    /// `"accumulate"`, `"steps"`, `"fraction"` or `"weighted-fraction"`.
+    pub kind: &'static str,
+    /// The `within` or `over [0, h]` bound.
+    pub window: u64,
+    /// The accumulated reward or the fraction's weight, if any.
+    pub reward: Option<ProbabilityRewardObjective>,
+    /// The normalized comparison, absent for `activated` and `fraction`.
+    pub comparison: Option<MeasureComparison>,
+    /// The comparison's threshold, absent where `comparison` is.
+    pub threshold: Option<Rational>,
+    /// The quantile level of a `shifted` payoff.
+    pub level: Option<Rational>,
+    /// FR-201's optimization.
+    pub optimization: ProbabilityObjective,
+    /// FR-201's fairness records, ascending.
+    pub fairness: Vec<fairness::Record>,
+}
+
+/// FR-1051 C-2: assemble a finite-horizon measure document from members its
+/// caller already computed, `vacuous` selecting the value-free conditional
+/// mode. It derives nothing and grants no acceptance.
+pub fn assemble_measure_probability_document(
+    identity: ObligationIdentity,
+    payoff: MeasurePayoffKind,
+    values: Vec<ExactProbabilityValue>,
+    ranking: Vec<(ProbabilityProductKey, u64)>,
+    objective: MeasureObjective,
+    vacuous: bool,
+) -> MeasureProbabilityDocument {
+    MeasureProbabilityDocument {
+        identity,
+        payoff,
+        values,
+        ranking,
+        objective,
+        conditional: vacuous.then(|| Box::new(Conditional::Vacuous)),
+    }
 }
 
 struct Plan<'a> {
     control: MeasurePlan<'a>,
     predicates: Vec<&'a CheckedPredicate>,
-    objective: Objective,
+    objective: MeasureObjective,
     payoff: MeasurePayoff,
     bound: Bound,
     strict: bool,
@@ -335,7 +368,7 @@ fn plan<'a>(
     } else {
         comparison_kind
     };
-    let objective = Objective {
+    let objective = MeasureObjective {
         kind,
         window,
         reward,
@@ -390,7 +423,7 @@ fn plan<'a>(
 /// Construct the complete shared-owner measure key under the actual caller.
 /// No model, monitor, amount or binding component is projected away.
 #[allow(clippy::too_many_arguments)]
-pub fn measure_probability_product_key(
+pub(in crate::probability_certificate) fn measure_probability_product_key(
     binding: Option<&ObjectReference>,
     raw: &[u8],
     control: MonitorState,
@@ -1494,7 +1527,7 @@ fn read_wire(
         "weighted-fraction" => "weighted-fraction",
         _ => return Err(ProbabilityDocumentError::ObjectiveMismatch),
     };
-    let objective = Objective {
+    let objective = MeasureObjective {
         kind,
         window: measure.window,
         reward,
@@ -1754,212 +1787,6 @@ pub fn write_measure_probability_certificate(
     let bytes = encode(document, limits, cancel)?;
     read_measure_probability_certificate(&bytes, limits, cancel)?;
     Ok(bytes)
-}
-
-/// Build an unchecked exact measure document from the producer's values.
-/// Ranks, objective and reachable coverage come from independent reconstruction;
-/// the offered values are copied without solving any equation.
-#[allow(clippy::too_many_arguments)]
-pub fn measure_probability_certificate_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    payoff: MeasurePayoffKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    measure_probability_certificate_document_with_work_scope(
-        system,
-        claims,
-        item,
-        certificate,
-        payoff,
-        limits,
-        cancel,
-        None,
-    )
-}
-
-/// Build an unchecked exact measure document under the item's shared allowance.
-#[implements("FR-203-AC-29")]
-#[allow(clippy::too_many_arguments)]
-pub fn measure_probability_certificate_document_with_work_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    payoff: MeasurePayoffKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    producer_document(
-        system,
-        claims,
-        item,
-        certificate,
-        payoff,
-        false,
-        limits,
-        cancel,
-        work,
-    )
-}
-
-/// [`measure_probability_certificate_document`], or, where `max_states` stops
-/// the whole graph, the document of a `lower` proof ranking the states
-/// `certificate` names, over the states it names and their successors
-/// (FR-1042 "Document"). Only a `shifted` payoff and a comparison event have
-/// that part. This does not grant acceptance.
-pub fn partial_lower_measure_probability_certificate_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    payoff: MeasurePayoffKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    partial_lower_measure_probability_certificate_document_with_work_scope(
-        system,
-        claims,
-        item,
-        certificate,
-        payoff,
-        limits,
-        cancel,
-        None,
-    )
-}
-
-/// Build a partial lower measure document under the item's shared allowance.
-#[implements("FR-203-AC-29")]
-#[allow(clippy::too_many_arguments)]
-pub fn partial_lower_measure_probability_certificate_document_with_work_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    payoff: MeasurePayoffKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    producer_document(
-        system,
-        claims,
-        item,
-        certificate,
-        payoff,
-        true,
-        limits,
-        cancel,
-        work,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn producer_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    certificate: &ExactProbabilityCertificate,
-    payoff: MeasurePayoffKind,
-    partial_lower: bool,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let mut storage = 0;
-    let plan = plan(
-        system,
-        claim,
-        payoff,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
-    let graph = whole_or_lower_part(
-        system,
-        claim,
-        &plan,
-        partial_lower.then_some((payoff, certificate.values.as_slice())),
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
-    Ok(MeasureProbabilityDocument {
-        identity: item.clone(),
-        payoff,
-        values: certificate.values.clone(),
-        ranking: graph
-            .states
-            .into_iter()
-            .filter_map(|(key, state)| {
-                certificate
-                    .values
-                    .iter()
-                    .any(|value| value.state == key)
-                    .then_some((key, state.rank))
-            })
-            .collect(),
-        objective: plan.objective,
-        conditional: None,
-    })
-}
-
-/// Build unchecked value-free quantile evidence without computing discarded
-/// numeric values or ranks. Only the independent checker proves vacuity.
-pub fn vacuous_measure_probability_certificate_document(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    vacuous_measure_probability_certificate_document_with_work_scope(
-        system, claims, item, limits, cancel, None,
-    )
-}
-
-/// Build value-free vacuous evidence under the item's shared allowance.
-#[implements("FR-203-AC-29")]
-pub fn vacuous_measure_probability_certificate_document_with_work_scope(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&filament_exact::WorkScope>,
-) -> Result<MeasureProbabilityDocument, ProbabilityDocumentError> {
-    let claim = bind_claim(claims, item, cancel)?;
-    if !matches!(claim.form, ProbForm::Quantile { .. }) {
-        return Err(ProbabilityDocumentError::MalformedMember("mode"));
-    }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
-    let mut storage = 0;
-    let selected = plan(
-        system,
-        claim,
-        MeasurePayoffKind::Satisfied,
-        limits,
-        cancel,
-        &mut meter,
-        &mut storage,
-    )?;
-    Ok(MeasureProbabilityDocument {
-        identity: item.clone(),
-        payoff: MeasurePayoffKind::Satisfied,
-        values: Vec::new(),
-        ranking: Vec::new(),
-        objective: selected.objective,
-        conditional: Some(Box::new(Conditional::Vacuous)),
-    })
 }
 
 /// Combine exact numerator and denominator documents into a workload ratio.
@@ -2875,34 +2702,6 @@ fn charge(storage: &mut u64, bound: u64, bytes: u64) -> Result<(), ProbabilityDo
     Ok(())
 }
 
-/// Resolve the shared terminal payoff, actual reward descriptor and operator
-/// from the checked claim. Producers use this same selection as the checker;
-/// only the graph construction and backward induction belong to the engine.
-#[allow(clippy::too_many_arguments)]
-pub fn measure_probability_objective(
-    system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
-    payoff: MeasurePayoffKind,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-) -> Result<
-    (
-        MeasurePayoff,
-        Option<ProbabilityRewardObjective>,
-        ProbabilityObjective,
-    ),
-    ProbabilityDocumentError,
-> {
-    let selected = plan(system, claim, payoff, limits, cancel, meter, storage)?;
-    Ok((
-        selected.payoff,
-        selected.objective.reward,
-        selected.objective.optimization,
-    ))
-}
-
 pub(in crate::probability_certificate) struct ReplayControl<'a> {
     pub(in crate::probability_certificate) control: MeasurePlan<'a>,
     pub(in crate::probability_certificate) predicates: Vec<&'a CheckedPredicate>,
@@ -3270,7 +3069,7 @@ mod partial_lower_tests {
                 },
             ],
             ranking: vec![(root.clone(), 1), (retained.clone(), 0)],
-            objective: Objective {
+            objective: MeasureObjective {
                 kind: "steps",
                 window: 1,
                 reward: None,

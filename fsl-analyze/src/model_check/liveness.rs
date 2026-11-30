@@ -149,7 +149,7 @@ use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::{fairness_constraints, tree_path, FairModel};
 use super::graph::{
     retain_reduced_with_key, Ample, Choice, GraphExploration, ProductStateId, RetainConfig,
-    RetainHooks, RetainedEdge, RetainedGraph,
+    RetainHooks, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
 };
 use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
@@ -555,6 +555,18 @@ fn decide_bindings<S: LiveSubject>(
 /// model subject offers symmetry and partial-order reduction, a protocol
 /// subject neither, so its run is never reduced.
 trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
+    type Reconstruction: Clone + std::fmt::Debug;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error>;
+
+    fn restore_reconstruction(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError>;
+
     /// The subject's expansion of `state`, its steps held to their
     /// footprints when `enforce` (FR-155 "Read enforcement").
     fn expand_live(
@@ -655,6 +667,26 @@ fn retained<'l, S: LiveSubject>(
 }
 
 impl<'a> LiveSubject for ModelSystem<'a> {
+    type Reconstruction = Vec<u8>;
+
+    fn reconstruction(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        quire_canonical::to_vec(
+            &self.key(state),
+            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        )
+    }
+
+    fn restore_reconstruction(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+            .map_err(|error| StateRebuildError::Restore(error.to_string()))
+    }
+
     fn constraint_value(
         &self,
         state: &ModelSimState,
@@ -744,6 +776,22 @@ where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
+    type Reconstruction = Self::State;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        Ok(state.clone())
+    }
+
+    fn restore_reconstruction(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        Ok(reconstruction.clone())
+    }
+
     fn cut_steps(cut: &Cut) -> Vec<ProtocolTransition> {
         cut.steps.clone()
     }
@@ -910,6 +958,7 @@ fn hit_verdict<T: SubjectTransition>(hit: FirstHit<T>) -> Verdict<T> {
             stats: RunStats::default(),
         })),
         FirstHit::Stopped(cause, limit) => stop_verdict(cause, limit),
+        FirstHit::ConcretisationStopped(cause, limit) => stop_verdict(cause, limit),
     }
 }
 
@@ -950,6 +999,10 @@ impl Totals {
     }
 
     #[implements("FR-126-AC-26")]
+    #[allow(
+        clippy::needless_update,
+        reason = "fsl-replay may be built with its test-support counts while this crate is not"
+    )]
     fn stats<S: SubjectSystem>(&self, system: &S) -> RunStats {
         let _ = system;
         RunStats {
@@ -965,6 +1018,7 @@ impl Totals {
             bound_limited: 0,
             message_bound_limited: widen(self.message_limited.len()),
             instance_limited: widen(self.instance_limited.len()),
+            ..RunStats::default()
         }
     }
 
@@ -1055,6 +1109,14 @@ struct LState<State> {
     depth: usize,
 }
 
+#[derive(Clone, Debug)]
+struct LStateReconstruction<Record> {
+    model: Record,
+    model_key: StateKey,
+    property: Property,
+    depth: usize,
+}
+
 /// A subject's transition identity.
 type Tr<S> = <S as TransitionSystem>::TransitionId;
 
@@ -1065,11 +1127,20 @@ type Fair<S> = <Tr<S> as SubjectTransition>::Fairness;
 type PT<T> = ProductTransition<T>;
 
 /// One binding's explored product over the subject `S`.
-type Exploration<S> =
-    GraphExploration<LState<<S as TransitionSystem>::State>, PT<Tr<S>>, Finding<Tr<S>>>;
+type Exploration<S> = GraphExploration<
+    LState<<S as TransitionSystem>::State>,
+    PT<Tr<S>>,
+    Finding<Tr<S>>,
+    LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+>;
 
 /// One binding's retained product over the subject `S`.
-type Retained<S> = RetainedGraph<LState<<S as TransitionSystem>::State>, PT<Tr<S>>, Finding<Tr<S>>>;
+type Retained<S> = RetainedGraph<
+    LState<<S as TransitionSystem>::State>,
+    PT<Tr<S>>,
+    Finding<Tr<S>>,
+    LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+>;
 
 /// What an expansion found, beside its successors.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1965,6 +2036,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         }
     }
 
+    #[implements("FR-126-AC-27")]
     fn successors(
         &self,
         state: &Self::State,
@@ -2101,12 +2173,14 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 observed_keys.push(model_key.clone());
             }
             let properties = self.step(before, &reading)?;
-            if let (true, Before::At(at)) = (properties.is_empty(), before) {
-                self.dead.borrow_mut().push(DeadRoot {
-                    via: Some((self.state_key_of(&state.model)?, at, transition.clone())),
-                    model: model.clone(),
-                    depth: state.depth.saturating_add(1),
-                });
+            if properties.is_empty() {
+                if let Before::At(at) = before {
+                    self.dead.borrow_mut().push(DeadRoot {
+                        via: Some((self.state_key_of(&state.model)?, at, transition.clone())),
+                        model: model.clone(),
+                        depth: state.depth.saturating_add(1),
+                    });
+                }
             }
             if properties
                 .iter()
@@ -2181,6 +2255,34 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                     self.record(Halt::Expansion(stop));
                 }),
         )
+    }
+}
+
+impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
+    type Reconstruction = LStateReconstruction<S::Reconstruction>;
+
+    fn reconstruction(
+        &self,
+        state: &Self::State,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        Ok(LStateReconstruction {
+            model: self.system.reconstruction(&state.model)?,
+            model_key: state.model_key.clone(),
+            property: state.property.clone(),
+            depth: state.depth,
+        })
+    }
+
+    fn restore(
+        &self,
+        reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        Ok(LState {
+            model: self.system.restore_reconstruction(&reconstruction.model)?,
+            model_key: reconstruction.model_key.clone(),
+            property: reconstruction.property.clone(),
+            depth: reconstruction.depth,
+        })
     }
 }
 
@@ -2262,11 +2364,21 @@ struct Explored<'r, S: LiveSubject> {
     dead_cut: bool,
 }
 
+impl<S: LiveSubject> Explored<'_, S> {
+    #[implements("FR-126-AC-32")]
+    fn state_at(&self, id: ProductStateId) -> Result<LState<S::State>, ModelCheckRefusal> {
+        self.graph
+            .state_at(&self.product, id)
+            .map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
+    }
+}
+
 /// A built counterexample, or the stop that ended its concretisation
 /// (FR-161 "Length and limits").
 enum Built<T: SubjectTransition> {
     Counterexample(Box<TemporalCounterexample<T>>),
     Stopped(IncompleteCause, Option<ReachedLimit>),
+    ConcretisationStopped(IncompleteCause, Option<ReachedLimit>),
 }
 
 /// The first phase's finding: a counterexample, or a refused contract.
@@ -2275,6 +2387,8 @@ enum FirstHit<T: SubjectTransition> {
     Undecided,
     /// Concretising the counterexample stopped the run.
     Stopped(IncompleteCause, Option<ReachedLimit>),
+    /// Constructing the concrete path exhausted the shared transition budget.
+    ConcretisationStopped(IncompleteCause, Option<ReachedLimit>),
 }
 
 /// A first-phase finding with the depth it was found at.
@@ -2285,6 +2399,7 @@ impl<T: SubjectTransition> From<Built<T>> for FirstHit<T> {
         match built {
             Built::Counterexample(counterexample) => Self::Violated(counterexample),
             Built::Stopped(cause, limit) => Self::Stopped(cause, limit),
+            Built::ConcretisationStopped(cause, limit) => Self::ConcretisationStopped(cause, limit),
         }
     }
 }
@@ -2374,6 +2489,8 @@ enum Second<T: SubjectTransition> {
     /// A limit stopped the annotated quotient's analysis or the lasso's
     /// concretisation.
     Stopped(IncompleteCause, Option<ReachedLimit>),
+    /// A concrete lasso path exhausted the shared transition budget.
+    ConcretisationStopped(IncompleteCause, Option<ReachedLimit>),
     NoneFair,
 }
 
@@ -2382,6 +2499,7 @@ impl<T: SubjectTransition> From<Built<T>> for Second<T> {
         match built {
             Built::Counterexample(counterexample) => Self::Lasso(counterexample),
             Built::Stopped(cause, limit) => Self::Stopped(cause, limit),
+            Built::ConcretisationStopped(cause, limit) => Self::ConcretisationStopped(cause, limit),
         }
     }
 }
@@ -2431,12 +2549,15 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         self.diagnostic_fairness.unwrap_or(self.fairness)
     }
 
-    /// Decide the bindings in canonical order and settle the run: each
-    /// binding settles on its own, and the one fold of FR-126 "TP-4 items"
-    /// ends the loop and picks the item's outcome.
+    /// Decide the bindings in canonical order and settle the run. Reduced
+    /// lassos are retained while later bindings are checked so every
+    /// concretisation consumes the shared transition budget; a later run
+    /// limit preserves the retained refutation, while a concretisation stop
+    /// does not (FR-126-AC-28, FR-161-AC-5).
     #[implements(
         "FR-126-AC-14",
         "FR-126-AC-15",
+        "FR-126-AC-28",
         "FR-126-AC-27",
         "FR-156-AC-1",
         "FR-160-AC-6",
@@ -2448,11 +2569,61 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             .ok_or_else(|| fault("a-liveness-run-has-a-binding"))?;
         let mut fold = InstanceFold::new(count);
         let mut explored = Vec::with_capacity(self.bindings.len());
+        let mut reduced_refutation: Option<Box<TemporalCounterexample<Tr<S>>>> = None;
         for binding in self.bindings {
-            let verdict = self.decide_binding(binding, &mut totals, &mut explored)?;
+            let mut concretisation_stopped = false;
+            let verdict = self.decide_binding(
+                binding,
+                &mut totals,
+                &mut explored,
+                &mut concretisation_stopped,
+            )?;
+            let verdict = match verdict {
+                InstanceVerdict::Refuted(Some(ModelCheckOutcome::Violated {
+                    counterexample,
+                    ..
+                })) if binding.applied.is_some() => {
+                    if reduced_refutation.is_none() {
+                        reduced_refutation = Some(counterexample);
+                    }
+                    InstanceVerdict::Proved(None)
+                }
+                InstanceVerdict::RunStop {
+                    outcome: Some(ModelCheckOutcome::Stopped { cause, limit, .. }),
+                    cancel: true,
+                } if reduced_refutation.is_some() => {
+                    return Ok(stopped(cause, limit, totals.stats(self.system)));
+                }
+                InstanceVerdict::RunStop { cancel, .. }
+                    if reduced_refutation.is_some() && !cancel && !concretisation_stopped =>
+                {
+                    let Some(counterexample) = reduced_refutation else {
+                        return Err(fault("a-kept-reduced-refutation-is-held"));
+                    };
+                    return Ok(ModelCheckOutcome::Violated {
+                        counterexample,
+                        stats: totals.stats(self.system),
+                    });
+                }
+                InstanceVerdict::RunStop { outcome, .. }
+                    if reduced_refutation.is_some() && concretisation_stopped =>
+                {
+                    let Some(ModelCheckOutcome::Stopped { cause, limit, .. }) = outcome else {
+                        return Err(fault("a-concretisation-stop-is-a-stop"));
+                    };
+                    return Ok(stopped(cause, limit, totals.stats(self.system)));
+                }
+                other => other,
+            };
             if fold.push(verdict) == Step::Stop {
                 break;
             }
+        }
+        if let Some(counterexample) = reduced_refutation {
+            return Ok(ModelCheckOutcome::Violated {
+                counterexample,
+                stats: totals.stats(self.system),
+            });
         }
         let combined = fold
             .finish()
@@ -2462,12 +2633,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// One binding's verdict (FR-126 "TP-4 items"): a refutation, a proof, a
     /// stop that ends only this binding, or a run-level end.
-    #[implements("FR-126-AC-30", "FR-126-AC-31")]
+    #[implements("FR-126-AC-30", "FR-126-AC-31", "FR-161-AC-5")]
     fn decide_binding(
         &self,
         binding: &'r Binding,
         totals: &mut Totals,
         explored: &mut Vec<Explored<'r, S>>,
+        concretisation_stopped: &mut bool,
     ) -> Result<Verdict<Tr<S>>, ModelCheckRefusal> {
         // The model-only passes' sets are this binding's own.
         self.dead_limited.take();
@@ -2481,13 +2653,21 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             Err(_) => return Err(fault("an-unexplored-binding-ends-stopped")),
         };
         let live = self.first_phase(&run)?;
+        if live
+            .as_ref()
+            .is_some_and(|(_, hit)| matches!(hit, FirstHit::ConcretisationStopped(..)))
+        {
+            *concretisation_stopped = true;
+        }
         if let Ending::Stopped(cause, limit) = &run.ending {
             // A stopped binding can still settle its own canonical
             // finding, but cannot be used to rank or cap another binding.
-            let canonical = live.as_ref().is_some_and(|(depth, _)| {
-                run.graph.states().iter().all(|state| {
-                    state.state.depth >= *depth
-                        || state.findings.iter().any(|finding| {
+            let mut canonical = live.is_some();
+            if let Some((depth, _)) = &live {
+                for (index, state) in run.graph.states().iter().enumerate() {
+                    let rebuilt = run.state_at(ProductStateId(index))?;
+                    if rebuilt.depth < *depth
+                        && !state.findings.iter().any(|finding| {
                             matches!(
                                 finding,
                                 Finding::Enabled(_)
@@ -2495,13 +2675,24 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                                     | Finding::ConstraintUndefined(_)
                             )
                         })
-                })
-            });
+                    {
+                        canonical = false;
+                        break;
+                    }
+                }
+            }
             return match live {
                 Some((depth, hit)) if canonical => {
                     // The binding's model-only pass has not run: a dead
                     // root below the finding may hold a shallower one.
                     let dead = self.dead_phase(&run, Some(depth), totals)?;
+                    if dead
+                        .hit
+                        .as_ref()
+                        .is_some_and(|(_, hit)| matches!(hit, FirstHit::ConcretisationStopped(..)))
+                    {
+                        *concretisation_stopped = true;
+                    }
                     if let Some(Ending::Stopped(cause, limit)) = dead.stopped {
                         return Ok(stop_verdict(cause, limit));
                     }
@@ -2515,6 +2706,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             };
         }
         let dead = self.dead_phase(&run, live.as_ref().map(|(depth, _)| *depth), totals)?;
+        if dead
+            .hit
+            .as_ref()
+            .is_some_and(|(_, hit)| matches!(hit, FirstHit::ConcretisationStopped(..)))
+        {
+            *concretisation_stopped = true;
+        }
         run.dead_cut = dead.cut;
         if let Some(Ending::Stopped(cause, limit)) = dead.stopped {
             // The pass did not finish, so a shallower finding may be
@@ -2558,6 +2756,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 return Ok(stop_verdict(IncompleteCause::Cancelled { source }, None));
             }
             Second::Stopped(cause, limit) => return Ok(stop_verdict(cause, limit)),
+            Second::ConcretisationStopped(cause, limit) => {
+                *concretisation_stopped = true;
+                return Ok(stop_verdict(cause, limit));
+            }
             Second::NoneFair => {}
         }
         let chain = self.binding_chain(&run, ignored_fairness_lasso, totals)?;
@@ -2608,7 +2810,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut message_limited = self.dead_message_limited.take();
         let mut constrained = self.dead_constrained.take();
         let mut instance_limited = BTreeSet::new();
-        for state in run.graph.states() {
+        for (index, state) in run.graph.states().iter().enumerate() {
             for (finding, set) in [
                 (&Finding::BoundLimited, &mut limited),
                 (&Finding::MessagesBoundLimited, &mut message_limited),
@@ -2616,7 +2818,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 (&Finding::InstanceBoundLimited, &mut instance_limited),
             ] {
                 if state.findings.contains(finding) {
-                    set.insert(self.state_key(&state.state.model)?);
+                    set.insert(self.state_key(&run.state_at(ProductStateId(index))?.model)?);
                 }
             }
         }
@@ -2789,11 +2991,17 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let automaton_states = widen(product.automaton.borrow().reached_states());
         totals.add::<S>(&exploration.graph, transitions, automaton_states);
-        for state in exploration.graph.states() {
+        for (index, state) in exploration.graph.states().iter().enumerate() {
             if state.findings.contains(&Finding::InstanceBoundLimited) {
+                let state = exploration
+                    .graph
+                    .state_at(&product, ProductStateId(index))
+                    .map_err(|error| {
+                        error.model_refusal(fsl_foundation::IdentityLimits::default())
+                    })?;
                 let (_, state_key) = self
                     .system
-                    .state_key(&state.state.model)
+                    .state_key(&state.model)
                     .map_err(ModelCheckRefusal::Encoding)?;
                 totals.instance_limited.insert(state_key);
             }
@@ -2914,12 +3122,13 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut refused = false;
         for (index, state) in run.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
+            let rebuilt = run.state_at(id)?;
             let violated = |kind| -> Result<Option<Ranked<Tr<S>>>, ModelCheckRefusal> {
                 let built = self.prefix_counterexample(run, id, kind)?;
-                Ok(Some((state.state.depth, FirstHit::from(built))))
+                Ok(Some((rebuilt.depth, FirstHit::from(built))))
             };
-            if let Property::Undefined { locus, cause } = &state.state.property {
-                let site = self.site(&state.state, locus.clone(), None)?;
+            if let Property::Undefined { locus, cause } = &rebuilt.property {
+                let site = self.site(&rebuilt, locus.clone(), None)?;
                 return violated(CounterexampleKind::UndefinedEvaluation(
                     UndefinedEvaluation {
                         site,
@@ -2931,11 +3140,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 if let (Finding::ConstraintUndefined(cause), Some(name)) =
                     (finding, self.constraint)
                 {
-                    let site = self.site(
-                        &state.state,
-                        UndefinedLocus::Constraint(name.to_owned()),
-                        None,
-                    )?;
+                    let site =
+                        self.site(&rebuilt, UndefinedLocus::Constraint(name.to_owned()), None)?;
                     return violated(CounterexampleKind::UndefinedEvaluation(
                         UndefinedEvaluation {
                             site,
@@ -2949,7 +3155,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 match guard_stop(std::slice::from_ref(contract)) {
                     Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
                         let site = self.site(
-                            &state.state,
+                            &rebuilt,
                             UndefinedLocus::Contract(contract.clause),
                             contract.guard_of,
                         )?;
@@ -2961,7 +3167,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         ));
                     }
                     Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
-                        let site = self.site(&state.state, UndefinedLocus::Protocol(node), None)?;
+                        let site = self.site(&rebuilt, UndefinedLocus::Protocol(node), None)?;
                         return violated(CounterexampleKind::UndefinedEvaluation(
                             UndefinedEvaluation { site, cause },
                         ));
@@ -2971,7 +3177,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }
             }
             if refused {
-                return Ok(Some((state.state.depth, FirstHit::Undecided)));
+                return Ok(Some((rebuilt.depth, FirstHit::Undecided)));
             }
         }
         Ok(None)
@@ -3059,10 +3265,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let mut examined = Depths::default();
         let mut live: BTreeMap<(StateKey, StateId), ProductStateId> = BTreeMap::new();
-        for (index, state) in run.graph.states().iter().enumerate() {
-            let state_key = self.state_key(&state.state.model)?;
-            examined.reach(state_key.clone(), state.depth);
-            if let Property::After(at) = &state.state.property {
+        for (index, _state) in run.graph.states().iter().enumerate() {
+            let rebuilt = run.state_at(ProductStateId(index))?;
+            let state_key = self.state_key(&rebuilt.model)?;
+            examined.reach(state_key.clone(), rebuilt.depth);
+            if let Property::After(at) = &rebuilt.property {
                 live.insert((state_key.clone(), *at), ProductStateId(index));
             }
         }
@@ -3435,15 +3642,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         run: &Explored<'_, S>,
         root: ProductStateId,
     ) -> Result<(usize, Lift<'r, S>), LiftStop> {
-        let state = run
-            .graph
-            .state(root)
-            .ok_or_else(|| fault("a-path-starts-at-a-retained-state"))?;
+        let state = run.state_at(root).map_err(LiftStop::from)?;
         Lift::start(
             self.system,
             self.system.permuter(),
             &run.binding.group,
-            &state.state.model,
+            &state.model,
             self.concrete_budget(),
         )
     }
@@ -3460,11 +3664,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             let ProductTransition::Model(transition) = &edge.transition else {
                 continue;
             };
-            let target = run
-                .graph
-                .state(edge.target)
-                .ok_or_else(|| fault("an-edge-targets-a-retained-state"))?;
-            lift.edge(transition, &target.state.model, &edge.permutation)?;
+            let target = run.state_at(edge.target).map_err(LiftStop::from)?;
+            lift.edge(transition, &target.model, &edge.permutation)?;
         }
         Ok(())
     }
@@ -3472,6 +3673,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// A counterexample, or the stop its concretisation settles: an
     /// expansion's limit as the exploration settles it, or
     /// `max_transitions` (FR-161 "Length and limits").
+    #[implements("FR-161-AC-5")]
     fn built(
         &self,
         lifted: Result<TemporalCounterexample<Tr<S>>, LiftStop>,
@@ -3482,7 +3684,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 Ending::Stopped(cause, limit) => Ok(Built::Stopped(cause, limit)),
                 Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
             },
-            Err(LiftStop::Transitions) => Ok(Built::Stopped(
+            Err(LiftStop::Transitions) => Ok(Built::ConcretisationStopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
                     limit: ModelCheckLimit::MaxTransitions,
@@ -3586,6 +3788,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// which it does within the order of the pass's word (FR-161 "Loop
     /// closure"); every pass polls the cancellation and every concrete step
     /// spends `max_transitions`, so no pass count is computed up front.
+    #[implements("FR-161-AC-5")]
     fn lasso(
         &self,
         run: &Explored<'_, S>,
@@ -3783,21 +3986,28 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             }
             edges.push(outgoing);
         }
-        let automaton = run.product.automaton.borrow();
-        let acceptance = (0..automaton.acceptance_set_count())
-            .map(|set| {
-                graph
-                    .states()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, state)| {
-                        matches!(&state.state.property,
-                            Property::After(at) if automaton.is_accepting_in(set, *at))
-                    })
-                    .map(|(index, _)| ProductStateId(index))
-                    .collect()
-            })
-            .collect();
+        let acceptance_set_count = {
+            let automaton = run.product.automaton.borrow();
+            automaton.acceptance_set_count()
+        };
+        let mut acceptance = Vec::with_capacity(acceptance_set_count);
+        for set in 0..acceptance_set_count {
+            let mut members = Vec::new();
+            for (index, _) in graph.states().iter().enumerate() {
+                let state = run.state_at(ProductStateId(index))?;
+                let is_accepting = match &state.property {
+                    Property::After(at) => {
+                        let automaton = run.product.automaton.borrow();
+                        automaton.is_accepting_in(set, *at)
+                    }
+                    Property::Undefined { .. } => false,
+                };
+                if is_accepting {
+                    members.push(ProductStateId(index));
+                }
+            }
+            acceptance.push(members.into_iter().collect());
+        }
         let generators = reduce::generators(&run.binding.group);
         let mut constraints = Vec::new();
         for constraint in self.fairness {
@@ -3926,19 +4136,30 @@ impl FairModel {
                     .map_err(|_| fault("an-edge-joins-two-vertices"))?;
             }
         }
-        let automaton = run.product.automaton.borrow();
-        for set in 0..automaton.acceptance_set_count() {
-            let members: Vec<Vertex> = graph
-                .states()
-                .iter()
-                .enumerate()
-                .filter(|(_, state)| {
-                    matches!(&state.state.property,
-                        Property::After(at) if automaton.is_accepting_in(set, *at))
-                })
-                .map(|(index, _)| vertices.get(index).copied())
-                .collect::<Option<_>>()
-                .ok_or_else(|| fault("a-member-is-a-vertex"))?;
+        let acceptance_set_count = {
+            let automaton = run.product.automaton.borrow();
+            automaton.acceptance_set_count()
+        };
+        for set in 0..acceptance_set_count {
+            let mut members = Vec::new();
+            for (index, _) in graph.states().iter().enumerate() {
+                let state = run.state_at(ProductStateId(index))?;
+                let is_accepting = match &state.property {
+                    Property::After(at) => {
+                        let automaton = run.product.automaton.borrow();
+                        automaton.is_accepting_in(set, *at)
+                    }
+                    Property::Undefined { .. } => false,
+                };
+                if is_accepting {
+                    members.push(
+                        vertices
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
+                    );
+                }
+            }
             fair.add_acceptance_set(members)
                 .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
         }

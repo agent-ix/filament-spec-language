@@ -3,7 +3,7 @@
 //! value-free vacuity evidence.
 
 use filament_exact::{Integer, Rational};
-use fsl_analyze::analyze::AnalyzeRecord;
+use fsl_analyze::analyze::{claim_identity, AnalyzeRecord};
 use fsl_replay::{
     ExactProbabilityCertificateCheck, ProbabilityCertificateLocus, ProbabilityCertificateRule,
     ProbabilityDocumentError, ProofBasis, TerminalValue,
@@ -113,7 +113,7 @@ fn timed_vacuous_certificate_is_independent_and_rejects_numeric_forgery() {
         .probabilistic_model()
         .claim("NoActivation")
         .expect("the target claim checks");
-    let identity = fsl_replay::probabilistic_claim_identity(target_claim).expect("identity");
+    let identity = claim_identity(target_claim).expect("identity");
     let bytes = source
         .terminal()
         .and_then(|terminal| terminal.exact_certificate_document())
@@ -205,8 +205,7 @@ fn timed_vacuous_certificate_is_independent_and_rejects_numeric_forgery() {
         .probabilistic_model()
         .claim("NoActivation")
         .expect("the >= target claim checks");
-    proof.document_mut().identity =
-        fsl_replay::probabilistic_claim_identity(target_claim).expect("identity");
+    proof.document_mut().identity = claim_identity(target_claim).expect("identity");
     for row in &mut proof.document_mut().values {
         row.value = Rational::from_integer(Integer::from(0_i64));
     }
@@ -254,11 +253,10 @@ fn incomplete_elapsed_product_enumeration_does_not_accept_vacuity() {
         .probabilistic_model()
         .claim("NoActivation")
         .expect("the target claim checks");
-    let identity = fsl_replay::probabilistic_claim_identity(claim).expect("identity");
+    let identity = claim_identity(claim).expect("identity");
     let vacuous = assert_vacuous(&settle(&world, "NoActivation"));
     let bytes = serde_json::to_vec(&vacuous).expect("vacuous JSON");
-    let limited = fsl_replay::check_probability_certificate_document(
-        &world.system(),
+    let limited = world.checker().check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &bytes,
