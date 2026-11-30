@@ -244,7 +244,7 @@ fn d10_model_document() -> Vec<u8> {
 struct D10Units {
     sources: Vec<(&'static str, String)>,
     model_document: Vec<u8>,
-    occurrence_key: fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
     clause_node: filament_exact::NodeKey,
     package_bytes: Vec<u8>,
 }
@@ -320,7 +320,7 @@ fn d10_units(reverse: bool) -> D10Units {
         .state_clause("I")
         .expect("D10 precondition exists");
     let clause_node = clause.identity().clone();
-    let occurrence_key = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence_key = filament_semantic_value::provenance::OccurrenceKey::new(
         clause_node.clone(),
         clause.claim().clone(),
     );

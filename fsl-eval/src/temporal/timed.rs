@@ -34,7 +34,7 @@
 //! position) value and one for each window position a scan reads.
 
 use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, NonZeroInteger, Rational};
-use fsl_foundation::bound::TimedInterval;
+use filament_semantic_value::bound::TimedInterval;
 use fsl_semantics::check::{
     BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode,
     TemporalProfile, UnaryTemporal,

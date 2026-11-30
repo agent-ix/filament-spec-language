@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::{closed_object, member, unique_object, RationalObject, WireDefect, WireDefectKind};
 use crate::statistical::{BoundComparison, ClaimForm, VerdictBound};
+use ix_trace_rs::implements;
 
 /// The `type` of a claim bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,15 +19,18 @@ pub enum BoundForm {
     Claim(ClaimForm),
     /// An expected accumulated reward, which only exact evidence decides.
     ExpectedTotal,
+    /// An expected elapsed-time bound over a timed subject.
+    ExpectedElapsed,
 }
 
 impl BoundForm {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Claim(ClaimForm::Probability),
         Self::Claim(ClaimForm::Quantile),
         Self::Claim(ClaimForm::MeanOfFraction),
         Self::Claim(ClaimForm::LongRunFraction),
         Self::ExpectedTotal,
+        Self::ExpectedElapsed,
     ];
 
     /// The written `type`.
@@ -34,6 +38,7 @@ impl BoundForm {
         match self {
             Self::Claim(form) => form.bound_type(),
             Self::ExpectedTotal => "expected-total",
+            Self::ExpectedElapsed => "expected-elapsed",
         }
     }
 }
@@ -54,6 +59,22 @@ const COMPARISONS: [BoundComparison; 2] = [
 ];
 
 impl ProbabilisticBound {
+    /// The bound of a mean-time claim, represented with its expected-elapsed
+    /// wire form.
+    #[implements("FR-1042-AC-11")]
+    pub fn expected_elapsed(bound: &Bound) -> Self {
+        let (comparison, threshold) = match bound {
+            Bound::AtLeast(threshold) => (BoundComparison::GreaterOrEqual, threshold),
+            Bound::AtMost(threshold) => (BoundComparison::LessOrEqual, threshold),
+        };
+        Self {
+            form: BoundForm::ExpectedElapsed,
+            comparison,
+            threshold: threshold.clone(),
+            level: None,
+        }
+    }
+
     /// The bound of the checked claim form `form`, `None` for a form with no
     /// claim bound.
     pub fn of_claim(form: &ProbForm) -> Option<Self> {
@@ -170,9 +191,33 @@ mod tests {
 
     use super::ProbabilisticBound;
     use crate::shared_wire::{WireDefect, WireDefectKind};
+    use filament_exact::{Integer, Rational};
+    use fsl_semantics::check::Bound;
 
-    // FSpec FR-413's claim-bound table, by hand. `expected-total` is the one
-    // form that table does not list yet.
+    #[trace("FR-1042-AC-11", "FSpec-FR-413-AC-7")]
+    #[test]
+    fn expected_elapsed_claim_bound_uses_its_wire_form() {
+        let bound = ProbabilisticBound::expected_elapsed(&Bound::AtMost(Rational::from_integer(
+            Integer::from(3_i64),
+        )));
+        let wire = serde_json::to_value(&bound).expect("writes");
+        assert_eq!(
+            wire,
+            json!({
+                "type": "expected-elapsed",
+                "comparison": "less-or-equal",
+                "threshold": {"numerator": "3", "denominator": "1"}
+            })
+        );
+        assert_eq!(
+            ProbabilisticBound::read(&wire).expect("reads"),
+            bound,
+            "the public bound wire remains round-trippable"
+        );
+    }
+
+    // FSpec FR-413's claim-bound table, by hand. The expected-total and
+    // expected-elapsed forms are the exact-only expected-value bounds.
     #[trace("FSpec-FR-413")]
     #[test]
     fn each_claim_bound_form_reads_back_as_it_was_written() {
@@ -184,6 +229,7 @@ mod tests {
             json!({"type": "long-run-fraction", "comparison": "greater-or-equal",
                 "threshold": half}),
             json!({"type": "expected-total", "comparison": "less-or-equal", "threshold": half}),
+            json!({"type": "expected-elapsed", "comparison": "less-or-equal", "threshold": half}),
             json!({"type": "quantile", "comparison": "greater-or-equal",
                 "threshold": {"numerator": "3", "denominator": "1"}, "level": half}),
         ] {

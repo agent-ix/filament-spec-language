@@ -11,6 +11,7 @@ use filament_exact::{
     Cancel, EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
     ScalarLimits, UniverseId,
 };
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::analyze::{analyze_items, Engines};
 use fsl_analyze::protocol_analysis::{
     protocol_subject, realizability_item, RealizabilityRequest, SubjectBindings, SubjectPackage,
@@ -21,7 +22,6 @@ use fsl_command::emit_checked_v2::Request;
 use fsl_eval::model_subject::{ModelInstance, RoleBinding};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal};
-use fsl_foundation::MemoryModelName;
 use fsl_foundation::RequestIndex;
 use fsl_replay::protocol_analysis::{AssessedRootDraft, BoundsDraft, RunBudget};
 use fsl_replay::{

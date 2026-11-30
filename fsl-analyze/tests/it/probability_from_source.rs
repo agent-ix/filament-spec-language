@@ -886,7 +886,10 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
         .next()
         .expect("initial state");
     let (model_key, _) = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("initial model key");
     let model_product = ProbabilityProductKey::for_model_state(None, &model_key)
         .expect("the initial model key forms a product key");
@@ -1608,8 +1611,8 @@ fn charged_link_rewards(source: &str) -> String {
 #[trace("TC-2066", "FR-120-AC-35", "FR-192-AC-1", "FR-203-AC-13")]
 #[test]
 fn native_probability_reward_admission_preserves_accounting_stop() {
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalRefusal};
     let claims = format!("{DELIVERED}\n{EVENTUALLY}");
     let mut one_model = prob_world::link(&claims);
@@ -1718,9 +1721,9 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
 #[test]
 fn native_probability_reward_admission_cancellation_keeps_its_cause() {
     use filament_exact::CancelCause;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::analyze::statistical_item;
     use fsl_analyze::statistical::StatisticalRequest;
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     use fsl_replay::{IncompleteCause, TerminalValue};
     use std::sync::{Arc, OnceLock};
@@ -2676,9 +2679,9 @@ fn on_each_admission_stop_is_not_an_internal_failure() {
 #[test]
 fn on_each_statistical_cancellation_keeps_its_cause() {
     use filament_exact::CancelCause;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::analyze::statistical_item;
     use fsl_analyze::statistical::StatisticalRequest;
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     use fsl_replay::{IncompleteCause, TerminalValue};
     let world = World::new(&prob_world::link(ON_EACH_SAMPLED));
@@ -2731,12 +2734,12 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
 #[trace("TC-3211", "FR-875-AC-5")]
 #[test]
 fn on_each_statistical_evidence_builds_no_product() {
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::analyze::statistical_item;
     use fsl_analyze::exact_probabilistic::{
         product_construction_counts, reset_product_construction_counts,
     };
     use fsl_analyze::statistical::StatisticalRequest;
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     let world = World::new(&prob_world::link(ON_EACH_SAMPLED));
     let engines = Engines::fsl().unwrap();
@@ -2931,4 +2934,63 @@ fn a_statistical_test_binding_names_the_admitted_member_type() {
     for test in tests {
         assert_admitted_msg_reference(&test["binding"]);
     }
+}
+
+/// FR-875-AC-3: with several initial states the counterexample names the
+/// first failing instance in key order, whichever initial state it fails
+/// from. From the first, `m` is delivered and never activates and `n` is not
+/// delivered; from the second the two are swapped. An undelivered message is
+/// delivered with probability `391/400`, below the bound `99/100`, so both
+/// fail and the first in key order is `m`.
+#[trace("TC-2487", "FR-875-AC-3")]
+#[test]
+fn on_each_names_the_first_failing_key_over_several_initial_states() {
+    let mut model = prob_world::link("");
+    model.body.push_str(&format!(
+        "\n{}\n{}",
+        on_each("rational(99, 100)"),
+        EVENTUALLY
+    ));
+    let open = json!({"delivered": {"boolean": false}, "attempts": {"integer": "0"}});
+    let done = json!({"delivered": {"boolean": true}, "attempts": {"integer": "1"}});
+    let world = World::symmetric_with_initials(
+        &model,
+        &["m", "n"],
+        &[
+            json!({"objects": {"m": done, "n": open}}),
+            json!({"objects": {"m": open, "n": done}}),
+        ],
+    );
+    let subject = world.subject();
+    let system = ModelSystem::new(subject.simulation).expect("the checked Link model admits");
+    let claim = world.claim("E");
+    let item = claim_identity(claim).expect("the on-each identity is canonical");
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        system.meter_limits(),
+    );
+    let outcome = fsl_analyze::analyze::on_each_outcome(
+        &system,
+        claim,
+        &item,
+        limits,
+        fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_witness_paths,
+        &Cancel::new(),
+        &filament_exact::WorkScope::new(limits.accounting),
+    )
+    .expect("the checked on-each claim settles");
+    let fsl_analyze::analyze::OnEach::Fails { evidence } = outcome else {
+        panic!("both messages fail from one initial state");
+    };
+    // `m` is the hand-derived first key; it is not read from the system's
+    // own instance listing.
+    assert_eq!(
+        evidence
+            .instance
+            .as_ref()
+            .expect("an on-each counterexample names an instance")
+            .object()
+            .as_str(),
+        "m"
+    );
 }

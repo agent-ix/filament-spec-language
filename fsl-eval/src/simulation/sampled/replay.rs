@@ -15,7 +15,7 @@
 
 use filament_exact::{Cancel, Identifier, Integer, Rational, Value};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::Workload;
 use ix_trace_rs::implements;
 
@@ -592,7 +592,7 @@ pub fn replay_record(
 #[cfg(test)]
 mod tests {
     use filament_exact::{Cancel, Integer, Rational, Value};
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use ix_trace_rs::trace;
 
     use super::*;

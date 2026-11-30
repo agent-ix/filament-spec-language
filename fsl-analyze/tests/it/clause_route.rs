@@ -7,7 +7,9 @@
 //! verdict is supplied.
 
 use filament_exact::{Cancel, Integer, Origin, Role};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, Category};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, ClauseLimits, Counterexample,
     DeadlineSupply, Engines, ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem,
@@ -15,9 +17,9 @@ use fsl_analyze::analyze::{
 };
 use fsl_analyze::provider;
 use fsl_eval::simulation::Limits;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckLimit, ProofRefusalCause, TerminalRecord,

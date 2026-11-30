@@ -26,8 +26,8 @@ use crate::{
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::ClauseEvaluation;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -4060,7 +4060,7 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
     let mut declarations = fsl_semantics::check::PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types =
         filament_semantic_value::declaration::TypeEnvironment::default().with_units(units);

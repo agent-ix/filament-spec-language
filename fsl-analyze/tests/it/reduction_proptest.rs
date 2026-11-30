@@ -23,7 +23,10 @@ pub(crate) fn reachable_states(
     let mut queue = system.initial();
     while let Some(state) = queue.pop() {
         let key = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("state encodes")
             .0;
         if !seen.insert(key) {
@@ -684,7 +687,10 @@ mod generated {
         let state = &states[pick % states.len()];
         let key = |state: &ModelSimState| {
             system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("encodes")
                 .0
         };
@@ -768,7 +774,10 @@ mod generated {
                 let group = group(&subject);
                 let key = |s: &ModelSimState| {
                     system
-                        .state_key(s, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            s,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("encodes")
                         .0
                 };

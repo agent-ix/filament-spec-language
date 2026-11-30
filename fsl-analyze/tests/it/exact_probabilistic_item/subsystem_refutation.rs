@@ -110,7 +110,10 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0;
         ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
@@ -143,11 +146,17 @@ fn call(world: &World, ok: bool) -> ProductAction {
             action.draws.iter().any(|draw| {
                 draw.successors.iter().any(|(_, post)| {
                     system
-                        .state_key(post, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .unwrap()
                         .0
                         != system
-                            .state_key(initial, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                initial,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .unwrap()
                             .0
                 }) == ok
@@ -172,17 +181,26 @@ fn call_named(world: &World, name: &str) -> ProductAction {
     }
     states.sort_by_key(|state| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0
     });
     states.dedup_by(|left, right| {
         system
-            .state_key(left, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                left,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0
             == system
-                .state_key(right, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    right,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .unwrap()
                 .0
     });
@@ -467,7 +485,7 @@ fn subsystem_certificate_production_uses_the_shared_work_scope() {
     let raw = system
         .state_key(
             &system.initial()[0],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()
         .0;
@@ -699,7 +717,10 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
         .unwrap();
     let owner_initial = package_system.initial()[0].clone();
     let owner_raw = package_system
-        .state_key(&owner_initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &owner_initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     let owner_initial_key =
@@ -1234,7 +1255,10 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
         .flat_map(|draw| draw.successors)
         .map(|(_, post)| {
             let raw = system
-                .state_key(&post, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .unwrap()
                 .0;
             ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
@@ -1720,7 +1744,10 @@ fn call_staying_up(world: &World) -> ProductAction {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let initial = &system.initial()[0];
     let start = system
-        .state_key(initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     let up = system
@@ -1733,14 +1760,20 @@ fn call_staying_up(world: &World) -> ProductAction {
         .map(|(_, post)| post)
         .find(|post| {
             system
-                .state_key(post, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .unwrap()
                 .0
                 != start
         })
         .expect("one call reaches the up state");
     let up_key = system
-        .state_key(&up, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &up,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     let action = system
@@ -1752,7 +1785,10 @@ fn call_staying_up(world: &World) -> ProductAction {
             action.draws.iter().all(|draw| {
                 draw.successors.iter().all(|(_, post)| {
                     system
-                        .state_key(post, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .unwrap()
                         .0
                         == up_key
@@ -1916,7 +1952,10 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0;
         ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
@@ -2009,7 +2048,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
         let raw = system
             .state_key(
                 &system.initial()[0],
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .unwrap()
             .0;
@@ -2035,7 +2074,10 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
         .unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0;
         ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()

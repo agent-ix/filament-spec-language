@@ -33,23 +33,24 @@ use filament_exact::{
     DecimalType, EffectiveId, Identifier, IllTypedCause, Integer, IntegerInterval, Meter, NodeKey,
     Quantity, Rational, RationalDomain, RoundingMode, UnitId, Value, ValueType,
 };
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::quantity::{
     convert_quantity, ConvertedValue, QuantityTarget, QuantityUnit, UnitQuantity,
 };
+use filament_semantic_value::selection::DefinitionRef;
+use filament_semantic_value::temporal::{StateClauseKind, TemporalNodeId, TemporalOperator};
 use fsl_forms::{
     ActivationForm, BoundOp, ClauseKind, EventForm, ExactValueForm, ExactValueKind,
     ExpectedQuantity, ExprNode, ExpressionForm, FractionForm, HorizonForm, MeasureForm,
-    MeasureWindowForm, ProbabilisticBody, ProbabilisticForm, SchedulerForm, StateClauseKind,
-    TemporalFormulaForm, TemporalNodeForm, TemporalNodeId, TemporalOperator, TemporalOperatorForm,
-    WeightingForm,
+    MeasureWindowForm, ProbabilisticBody, ProbabilisticForm, SchedulerForm, TemporalFormulaForm,
+    TemporalNodeForm, TemporalOperatorForm, WeightingForm,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind};
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -1699,7 +1700,7 @@ impl Pass<'_, '_> {
             .input
             .profiles
             .iter()
-            .find(|selection| selection.alias == form.profile.alias)
+            .find(|selection| selection.selection.alias == form.profile.alias)
             .ok_or_else(|| {
                 refusal(ProbabilisticCause::UnresolvedProfile {
                     claim: claim.clone(),
@@ -1707,13 +1708,14 @@ impl Pass<'_, '_> {
                     span,
                 })
             })?;
-        let profile = TemporalProfile::from_identity(&selection.identity).ok_or_else(|| {
-            refusal(ProbabilisticCause::NotTemporalProfile {
-                claim: claim.clone(),
-                profile: selection.identity.clone(),
-                span,
-            })
-        })?;
+        let profile =
+            TemporalProfile::from_identity(&selection.selection.identity).ok_or_else(|| {
+                refusal(ProbabilisticCause::NotTemporalProfile {
+                    claim: claim.clone(),
+                    profile: selection.selection.identity.clone(),
+                    span,
+                })
+            })?;
         DefinitionRef::new(CLAUSE_PROFILE_AUTHORITY, profile.identity())
             .map_err(|_| broken("profile-identity-valid"))
     }

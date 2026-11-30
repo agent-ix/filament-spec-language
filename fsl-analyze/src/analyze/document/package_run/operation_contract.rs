@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedTerm};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelRelationDescriptor, PackageModelInput};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{AnalysisView, BarePackage, PackageModelRelationForm};
 use fsl_replay::contract_check::{
     ContractClaim, ContractOperationIdentity, ContractSelection, ContractSimulationInput,

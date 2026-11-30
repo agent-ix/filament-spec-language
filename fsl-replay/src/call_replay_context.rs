@@ -87,17 +87,17 @@ impl std::fmt::Debug for ReplayRunToken {
     }
 }
 
-/// Monotonic token issuer. It never wraps or reissues a token.
+/// Monotonic token issuer. It never wraps or reissues a token: the token
+/// domain is the counter's own, and is exhausted at its last value.
 struct RunTokenAllocator {
     issued: AtomicU64,
-    limit: u64,
 }
 
 impl RunTokenAllocator {
-    const fn new(limit: u64) -> Self {
+    /// An issuer whose next token follows `issued`.
+    const fn after(issued: u64) -> Self {
         Self {
-            issued: AtomicU64::new(0),
-            limit,
+            issued: AtomicU64::new(issued),
         }
     }
 
@@ -105,7 +105,7 @@ impl RunTokenAllocator {
     fn next(&self) -> Option<ReplayRunToken> {
         self.issued
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |issued| {
-                issued.checked_add(1).filter(|next| *next <= self.limit)
+                issued.checked_add(1)
             })
             .ok()
             .and_then(|issued| issued.checked_add(1))
@@ -114,7 +114,7 @@ impl RunTokenAllocator {
     }
 }
 
-static PROCESS_RUN_TOKEN_ALLOCATOR: RunTokenAllocator = RunTokenAllocator::new(u64::MAX);
+static PROCESS_RUN_TOKEN_ALLOCATOR: RunTokenAllocator = RunTokenAllocator::after(0);
 
 /// The plugin replay context of one run (FR-404): it builds a replay request
 /// only for an item keyed by its own run token and call member. It has no public constructor, no
@@ -383,8 +383,10 @@ fn run_with_replay_context_using_allocator(
 #[cfg(test)]
 mod tests {
     use filament_exact::{Integer, NodeKey, Origin, Role, Value};
-    use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::bound::DomainKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::bound::DomainKind;
+    use fsl_foundation::bound::FiniteBound;
     use std::collections::BTreeMap;
 
     use super::*;
@@ -622,8 +624,8 @@ mod tests {
     #[trace("TC-1173", "FR-404-AC-11")]
     #[test]
     fn an_exhausted_token_issuer_refuses_before_compile() {
-        let allocator = RunTokenAllocator::new(1);
-        let issued = allocator.next().expect("the bounded issuer has one token");
+        let allocator = RunTokenAllocator::after(u64::MAX - 1);
+        let issued = allocator.next().expect("the issuer has one token left");
         assert!(allocator.next().is_none(), "the issuer is exhausted");
 
         let call = Call {
@@ -660,7 +662,7 @@ mod tests {
             filament_semantic_value::catalog::Category::Refusal
         );
         assert!(refusal.details().is_none(), "the refusal has no payload");
-        assert_eq!(issued, ReplayRunToken(NonZeroU64::new(1).unwrap()));
+        assert_eq!(issued, ReplayRunToken(NonZeroU64::MAX));
     }
 
     /// A member's request carries the run's source and limits (FR-404-AC-6), and replays and settles.

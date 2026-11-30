@@ -4,7 +4,7 @@
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{analyze, package_selection_named, Workspace};
+use crate::analyze_cli_support::{analyze, decoded_state, package_selection_named, Workspace};
 
 const SOURCE: &str = include_str!("../../../examples/protocol-recommendation/workflow.native");
 const REQUEST: &str = include_str!("../../../examples/protocol-recommendation/analyze.json");
@@ -56,8 +56,9 @@ fn package_recommendations_preserve_native_steps_and_replay() {
         assert_eq!(recommendation["role"], "Auditor");
         assert_eq!(recommendation["arguments"], json!([]));
         let field = |position: usize| {
-            &prefix[position]["post_state"]["state"]["semantic"]["entries"][0]["value"]["entries"]
-                [0]["value"]["fields"][0]["value"]["value"]
+            decoded_state(&prefix[position]["post_state"])["semantic"]["entries"][0]["value"]
+                ["entries"][0]["value"]["fields"][0]["value"]["value"]
+                .clone()
         };
         assert_eq!(field(0), "0", "advice leaves the model unchanged: {item}");
         assert_eq!(field(1), "1", "the attempt writes the model: {item}");

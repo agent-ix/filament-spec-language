@@ -4,13 +4,17 @@
 //! with every member as written and its span, on real complete-V1 source
 //! through `fsl_cst::parse` and `build_unit`.
 
-use fsl_forms::{
-    build_unit, AccessOrdering, ChannelCapacity, ChannelDelivery, ChannelForm, ChannelOrdering,
-    ChannelOverflow, DeclarationForm, ExpressionForm, FormsCause, JoinPolicy, LossSelector,
-    Outstanding, ParsedUnit, ProtocolConstructKind, ProtocolDeclarationForm, ProtocolMemberForm,
-    ProtocolNodeKind, SchedulingForm, TerminalForm,
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::{
+    AccessOrdering, ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
+    ProtocolNodeKind,
 };
-use fsl_foundation::{Code, MemoryModelName, Phase, SourceIdentity, Span};
+use fsl_forms::{
+    build_unit, ChannelForm, ChannelOrdering, DeclarationForm, ExpressionForm, FormsCause,
+    JoinPolicy, Outstanding, ParsedUnit, ProtocolConstructKind, ProtocolDeclarationForm,
+    ProtocolMemberForm, SchedulingForm, TerminalForm,
+};
+use fsl_foundation::{Code, Phase, SourceIdentity, Span};
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\

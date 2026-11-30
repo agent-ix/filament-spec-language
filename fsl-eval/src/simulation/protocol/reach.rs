@@ -433,7 +433,7 @@ fn search<S, T, F>(
     expand: F,
     worker_limit: NonZeroUsize,
     max_states: usize,
-) -> Result<(Vec<Node<S, T, S>>, usize), ReachRefusal>
+) -> Searched<S, T, S>
 where
     S: Clone + Sync + Send,
     T: Clone + Send + Sync,
@@ -663,16 +663,15 @@ mod tests {
 
     /// The search admits states breadth-first in frontier order, coalesces
     /// equal keys, and gives the same graph on one worker and on several.
-    #[trace("TC-668")]
+    #[trace("TC-668", "FR-126-AC-32")]
     #[test]
     fn the_search_is_breadth_first_and_independent_of_the_worker_count() {
         let (sequential, used) = search(initial(), |state| successors(*state), workers(1), 15)
             .expect("the system expands");
         assert_eq!(used, 1);
-        let order: Vec<u64> = sequential
-            .iter()
-            .map(|node| *node.state.as_ref().expect("completed states were expanded"))
-            .collect();
+        // An expanded node keeps no live state, only what reconstructs it.
+        assert!(sequential.iter().all(|node| node.state.is_none()));
+        let order: Vec<u64> = sequential.iter().map(|node| node.reconstruction).collect();
         assert_eq!(order, (0..STATES).collect::<Vec<_>>());
         assert_eq!(sequential[1].steps, vec![(3, 3), (4, 4), (0, 0)]);
         assert_eq!(sequential[14].steps, vec![(0, 0)]);

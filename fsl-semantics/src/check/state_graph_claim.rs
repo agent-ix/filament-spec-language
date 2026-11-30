@@ -24,17 +24,19 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{
-    ExprNode, Expression, ExpressionBuilder, ExpressionForm, StateClauseKind, StateGraphClaimForm,
+    ExprNode, Expression, ExpressionBuilder, ExpressionForm, StateGraphClaimForm,
     StateGraphClaimKind, StateGraphPredicateForm,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::selection::ProfileSelection;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
 use super::ir::{CheckedBody, CheckedNode};
@@ -55,7 +57,7 @@ pub struct StateGraphDeclaration {
     /// The claim as S2 built it.
     pub form: StateGraphClaimForm,
     /// The profile selection the claim's `using` alias resolved to.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
     /// The object type the `over` parameter ranges over; `None` for a claim
     /// with no `over` binding.
     pub context: Option<EffectiveId>,
@@ -791,10 +793,10 @@ fn check_claim<'a>(
     // FR-165-AC-7: the alias precedes every predicate and constraint, so an
     // identity outside the state-bearing header layers is the claim's first
     // refusal.
-    if HeaderLayer::from_identity(&declaration.selection.identity).is_none() {
+    if HeaderLayer::from_identity(&declaration.selection.selection.identity).is_none() {
         return Err(refuse(StateGraphCause::NotStateLayer {
             alias: form.profile.alias.clone(),
-            identity: declaration.selection.identity.clone(),
+            identity: declaration.selection.selection.identity.clone(),
             span: form.profile.span,
         }));
     }

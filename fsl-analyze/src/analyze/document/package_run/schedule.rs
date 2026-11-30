@@ -9,7 +9,7 @@ use filament_contract_model::{
     CheckedTaskArrival, CheckedTaskCriticality,
 };
 use filament_exact::{Identifier, Integer, Rational};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{BarePackage, CheckedNodeId};
 use fsl_replay::{

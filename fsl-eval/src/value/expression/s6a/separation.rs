@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 pub use fsl_foundation::witness::{
     InvocationBinding, ObservationIdentity, RuntimeValuePath, SeparationStep, ValuePathStep,
     ValuePathSubject,

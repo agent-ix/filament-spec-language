@@ -18,7 +18,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -1515,7 +1516,7 @@ fn probabilistic_item(
                 .unwrap_or("0")
                 .parse::<u64>()
                 .map_err(|_| ())?;
-            let sampler = fsl_foundation::selection::DefinitionRef::new(
+            let sampler = filament_semantic_value::selection::DefinitionRef::new(
                 "agent-ix",
                 "filament.simulation.sampler/v1",
             )
@@ -5575,37 +5576,6 @@ const fn has_activation_scope(kind: Capability) -> bool {
     )
 }
 
-/// FR-621: beside each state key of a counterexample, the state it names,
-/// whose values are FSpec FR-181's typed canonical forms. A state key is the
-/// unpadded base64url spelling of the state's canonical bytes, so the state
-/// is read back from the key and nothing is recomputed.
-#[ix_trace_rs::string_edge]
-fn spell_states(value: &mut Value) {
-    use base64::Engine;
-    match value {
-        Value::Object(members) => {
-            let state = members
-                .get("key")
-                .and_then(Value::as_str)
-                .and_then(|key| {
-                    base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .decode(key)
-                        .ok()
-                })
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .filter(|state| state["type"] == "simulation-state");
-            if let Some(state) = state {
-                members.insert("state".to_owned(), state);
-            }
-            for member in members.values_mut() {
-                spell_states(member);
-            }
-        }
-        Value::Array(entries) => entries.iter_mut().for_each(spell_states),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
-}
-
 /// A result writes each item's claim key against the package's graph, and
 /// the package holds no node of a clock-reading claim's source key, so a run
 /// naming one is refused before any item runs
@@ -5901,7 +5871,7 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
 
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
-#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-29")]
+#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 fn item_document(written: Value, members: ItemMembers) -> Value {
     let ItemMembers {
         claim_name,
@@ -5979,8 +5949,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         }
     }
     let mut spelled = None;
-    if let Some(mut counterexample) = counterexample {
-        spell_states(&mut counterexample);
+    if let Some(counterexample) = counterexample {
         spelled = Some(counterexample.clone());
         if let Some(target) = target {
             item.insert(
@@ -5991,6 +5960,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         item.insert("counterexample".to_owned(), counterexample);
     }
     for member in [
+        "instance",
         "obligations",
         "closure",
         "global",

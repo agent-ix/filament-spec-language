@@ -6,7 +6,7 @@ use ix_trace_rs::trace;
 use super::{checks, recovery_flow, refusals};
 use crate::check::protocol_clause::{CheckedControl, ControlStep, ProtocolNodeId};
 
-fn control(kind: fsl_forms::ProtocolNodeKind) -> CheckedControl {
+fn control(kind: filament_semantic_value::protocol::ProtocolNodeKind) -> CheckedControl {
     CheckedControl {
         node: ProtocolNodeId(usize::MAX),
         kind,
@@ -33,11 +33,11 @@ fn no_specified_control_is_unstepped() {
         "neither specified control remains unstepped"
     );
     assert_eq!(
-        control(fsl_forms::ProtocolNodeKind::Finish).step(),
+        control(filament_semantic_value::protocol::ProtocolNodeKind::Finish).step(),
         ControlStep::Finish
     );
     assert_eq!(
-        control(fsl_forms::ProtocolNodeKind::CompensateTemplate).step(),
+        control(filament_semantic_value::protocol::ProtocolNodeKind::CompensateTemplate).step(),
         ControlStep::CompensateTemplate
     );
 }

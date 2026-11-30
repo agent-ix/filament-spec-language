@@ -296,7 +296,7 @@ fn claim_site(
     name: &str,
 ) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
     let graph = package.graph();
-    let split = |key: &fsl_foundation::source::provenance::OccurrenceKey| {
+    let split = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         (key.node().clone(), key.origin().clone())
     };
     if let Some(clause) = graph

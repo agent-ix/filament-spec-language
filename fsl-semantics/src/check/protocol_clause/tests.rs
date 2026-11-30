@@ -3,7 +3,8 @@
 //! The helpers below are shared by every submodule.
 
 use filament_semantic_value::checking::CheckMode;
-use fsl_forms::{build_unit, AnchorSite, ProtocolDeclarationForm, ProtocolNodeKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{build_unit, AnchorSite, ProtocolDeclarationForm};
 use fsl_foundation::SourceIdentity;
 
 use super::super::{

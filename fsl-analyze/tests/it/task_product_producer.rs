@@ -8,13 +8,13 @@
 use std::collections::BTreeSet;
 
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::{
     explore_task_symbolic, no_release_task_product_certificate, read_back_unchanged,
     task_product_certificate, SymbolicGraph, SymbolicStop, ZoneCheckLimits,
 };
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::{
     CertificateCheckLimits, CertificateRule, DivergentTarget, QuotientIdentity, Zone,

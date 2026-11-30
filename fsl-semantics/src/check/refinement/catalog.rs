@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{NodeKey, ValueType};
-use fsl_foundation::MemoryModelName;
+use filament_semantic_value::memory::MemoryModelName;
 
 use super::protocol::MemoryStepKind;
 use super::ProtocolNodeId;

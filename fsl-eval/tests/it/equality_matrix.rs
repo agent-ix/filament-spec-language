@@ -261,7 +261,7 @@ fn real_public_enum_comparator_fault_retains_its_nested_ill_typed_cause() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.enums = vec![binding];
             declarations.functions = vec![FunctionDeclaration::new(
@@ -2246,7 +2246,7 @@ fn expression_package(types: TypeEnvironment, ieee: bool) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.ieee_profile = ieee.then(|| profile().clone());
@@ -3733,7 +3733,7 @@ fn e20_source_order_row_evaluates_fields_in_declaration_order() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.functions = vec![FunctionDeclaration::new(

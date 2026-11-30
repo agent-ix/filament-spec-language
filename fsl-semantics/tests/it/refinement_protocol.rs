@@ -1334,7 +1334,7 @@ fn class_catalog_is_complete_and_independent_of_refinement_rows() {
         .expect("memory class");
     assert_eq!(
         memory.memory_model(),
-        Some(fsl_foundation::MemoryModelName::Tso)
+        Some(filament_semantic_value::memory::MemoryModelName::Tso)
     );
     assert_eq!(memory.node(), None);
     assert!(memory.binder_types().is_empty());

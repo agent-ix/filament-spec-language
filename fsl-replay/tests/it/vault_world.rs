@@ -723,6 +723,7 @@ mod tp4 {
 
     use filament_exact::ValueType;
     use filament_exact::{Cancel, Meter, Origin, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::automaton::{
         translate, BuchiState, BuchiStates, ContextBinding, Letter, StateContext, SubjectKind,
     };
@@ -731,7 +732,6 @@ mod tp4 {
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::smt::{encode_smt_query, SmtItem, SmtQueryKind};
     use fsl_eval::temporal::AtomReading;
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use fsl_replay::ClauseIdentity;
     use fsl_replay::{
         check_components, check_smt_proof, settle_smt_proof, settle_smt_proof_with_evidence,
