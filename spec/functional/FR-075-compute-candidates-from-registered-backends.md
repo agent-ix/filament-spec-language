@@ -19,6 +19,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-390
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-272
+    type: depends_on
 ---
 # FR-075: Compute lowering-target candidates from a registered-backend registry
 
@@ -381,7 +383,7 @@ When a supplied `memory_models` member is empty, repeats a model, or belongs
 to a descriptor that does not advertise `temporal-satisfaction`,
 `descriptor_from_manifest` SHALL refuse the registration with
 `invalid_capability`/`invalid-memory-models`, keyed by `BackendId`
-(FSpec FR-272). The refusal SHALL retain respectively `empty`,
+([FSpec FR-272](ix://agent-ix/filament-specification/FR-272)). The refusal SHALL retain respectively `empty`,
 `duplicate-label` with the repeated model's label, or `non-temporal` as its
 typed defect. For a supplied member, the non-temporal check precedes the
 empty and duplicate checks; an absent member remains admitted and advertises

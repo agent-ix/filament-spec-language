@@ -116,7 +116,8 @@ function against its operation's contract (ADR-017 AR-5):
 - EN-1 SHALL add no such warning to an item resolved to `sc` or `tso`.
 
 EN-1 SHALL classify each concrete application for the warning by its shared
-pre/post values, as FSpec FR-439 specifies. An RMW whose shared location is unchanged in its
+pre/post values, as [FSpec FR-439](ix://agent-ix/filament-specification/FR-439)
+specifies. An RMW whose shared location is unchanged in its
 post-state is a load with the read part of its ordering (ADR-025 MA-5),
 even if a branch-local register or result changes: `relaxed`, `release`
 and an absent ordering read as `relaxed`; `acquire` and `acq_rel` as
@@ -147,7 +148,8 @@ nested parallel, and its own later store can complete the pair.
 The terminal conversion and outcome JSON writer SHALL retain the exact
 warning transition identities from the settled model-check record. Their
 shared warning reader SHALL refuse a missing endpoint, an unknown member,
-or an endpoint that is not a transition identity (FSpec FR-331-AC-31).
+or an endpoint that is not a transition identity
+([FSpec FR-331-AC-31](ix://agent-ix/filament-specification/FR-331)).
 Existing cross-check warnings remain beside the transferred warnings.
 
 Note. Which locations are shared is decided only at request time (ADR-025
