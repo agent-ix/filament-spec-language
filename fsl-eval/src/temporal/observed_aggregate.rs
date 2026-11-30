@@ -9,7 +9,7 @@ use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedAggregateConditionsRef, CheckedNode, StatePredicate};
+use fsl_semantics::source::{CheckedAggregateConditionsRef, CheckedNode, StatePredicate};
 
 use super::window::{WindowRead, WindowSource};
 use super::{LetterStop, TemporalPosition, UndefinedCause};

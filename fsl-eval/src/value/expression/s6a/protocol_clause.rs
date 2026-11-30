@@ -11,10 +11,11 @@ use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_semantics::check::{CheckedStateClause, ProtocolClauseFamily};
+use fsl_semantics::check::ProtocolClauseFamily;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedInvocation, FrameVerdict, FrameWitness};
+use fsl_semantics::source::CheckedStateClause;
 use fsl_semantics::CheckedGraph;
 
 use super::super::causes::ProtocolClauseFrameRefusal;

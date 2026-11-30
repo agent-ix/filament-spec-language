@@ -14,7 +14,7 @@ use filament_exact::{Integer, NonZeroInteger, Rational};
 
 use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::task::ClockOp;
-use fsl_semantics::check::{ClockConstraint, ConvexPart, PlaceStep, Written};
+use fsl_semantics::source::{ClockConstraint, ConvexPart, PlaceStep, Written};
 use ix_trace_rs::implements;
 
 use super::{

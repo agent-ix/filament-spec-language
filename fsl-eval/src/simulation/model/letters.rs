@@ -25,10 +25,10 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::{CheckedTemporalClause, StatePredicate};
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
+use fsl_semantics::source::{CheckedTemporalClause, StatePredicate};
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};

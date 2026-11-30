@@ -10,7 +10,7 @@
 //! [`claim_start`] places its causes among a timed item's, in FR-125
 //! "Instancing" order.
 
-use fsl_semantics::check::{CheckedTemporalClause, TimedPropertyForm};
+use fsl_semantics::source::{CheckedTemporalClause, TimedPropertyForm};
 use ix_trace_rs::implements;
 
 use crate::automaton::invariant_atom;

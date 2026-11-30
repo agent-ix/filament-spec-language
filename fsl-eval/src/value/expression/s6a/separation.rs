@@ -25,8 +25,8 @@ pub use fsl_foundation::witness::{
     InvocationBinding, ObservationIdentity, RuntimeValuePath, SeparationStep, ValuePathStep,
     ValuePathSubject,
 };
-use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::model::observation::DocumentRef;
+use fsl_semantics::source::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::CheckedGraph;
 
 use filament_eval::Evaluation;

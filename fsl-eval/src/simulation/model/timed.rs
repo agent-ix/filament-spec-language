@@ -38,7 +38,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
-use fsl_semantics::check::{
+use fsl_semantics::source::{
     CheckedTimedPredicate, ClockConstraint, ClockId, ElementBinding, ModelTimeSource, PlaceStep,
     QuantifiedFamily, SlotRef, TimeSourceKind, TimedModel, Urgency,
 };

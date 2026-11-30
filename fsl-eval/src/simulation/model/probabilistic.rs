@@ -28,8 +28,8 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::Reward;
 use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_semantics::source::Reward;
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};

@@ -15,7 +15,7 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
-use fsl_semantics::check::{ClockId, Written};
+use fsl_semantics::source::{ClockId, Written};
 use fsl_semantics::CheckedGraph;
 use fsl_semantics::CheckedNode;
 
