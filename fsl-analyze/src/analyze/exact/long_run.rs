@@ -92,12 +92,15 @@ pub(super) fn run(
         accounting: simulation.meter,
     };
     let claims = package.graph().probabilistic_model().claims();
-    // The delay-weighted workload and every-scheduler weighted forms are not
-    // decided by this long-run solver. They still share its first undefined
-    // read contract, so inspect the ordinary product before refusing those
-    // forms. The key-budgeted builder cannot currently construct a timed
-    // product; use the scoped retaining builder for this undefined-only pass.
-    if delay_weight || (every && weight.is_some()) {
+    // The delay-weighted workload and the every-scheduler weighted form over a
+    // timed subject are not decided by this long-run solver. They still share
+    // its first undefined read contract, so inspect the ordinary product
+    // before refusing those forms. The key-budgeted builder cannot construct
+    // a timed product; use the scoped retaining builder for this undefined-only
+    // pass. An untimed every-scheduler weighted claim is decided below (FR-199).
+    let timed_subject =
+        fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias).is_ok();
+    if delay_weight || (every && weight.is_some() && timed_subject) {
         return match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
             Ok((ProbBuild::Undefined(path), monitor)) => undefined::run(
                 simulation.clone(),
