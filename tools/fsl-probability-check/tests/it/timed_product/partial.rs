@@ -26,8 +26,8 @@ fn no_operation_source() -> &'static str {
      unit s : Time = rational(1, 1);\n\
      unit ms : Time = rational(1, 1000) * s;\n\
      time M dense unit ms;\n\
-     probabilistic Likely using inf on M over (m: M::Msg) under every scheduler on origin {\n\
-         expected elapsed until holds(m.x >= 1 ms) <= 3 ms\n\
+     probabilistic Likely using inf on M over (c: M::Msg) under every scheduler on origin {\n\
+         expected elapsed until holds(c.x >= 1 ms) <= 3 ms\n\
      }\n"
 }
 
@@ -344,7 +344,7 @@ fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
 #[test]
 fn a_strict_clock_target_cannot_use_the_closed_digital_lower_route() {
     let source = no_operation_source()
-        .replace("m.x >= 1 ms", "m.x > 1 ms")
+        .replace("c.x >= 1 ms", "c.x > 1 ms")
         .replace("<= 3 ms", ">= 2 ms");
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 1;
