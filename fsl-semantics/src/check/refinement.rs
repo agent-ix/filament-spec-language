@@ -484,8 +484,8 @@ impl CheckedRow {
                 construct::checked_population_use(
                     usage.row().to_owned(),
                     usage.population().to_owned(),
-                    usage.key().clone(),
-                    usage.member().clone(),
+                    usage.key.clone(),
+                    usage.member.clone(),
                     value,
                     usage.required().clone(),
                 )
@@ -498,9 +498,7 @@ impl CheckedRow {
                     crate::model::clause_observation::Observation::Current => {
                         EvaluatorObservation::Current
                     }
-                    crate::model::clause_observation::Observation::Pre => {
-                        EvaluatorObservation::Pre
-                    }
+                    crate::model::clause_observation::Observation::Pre => EvaluatorObservation::Pre,
                     crate::model::clause_observation::Observation::Post => {
                         EvaluatorObservation::Post
                     }
