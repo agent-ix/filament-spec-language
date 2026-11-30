@@ -115,7 +115,7 @@ fn evaluate_row_outcome(
     let mut meter = Meter::new(UNLIMITED);
     evaluate_refinement_row(
         package,
-        &queue.fields[row].expression,
+        &queue.fields[row].expression.evaluator_view(),
         &observed,
         vec![Value::Reference(receiver)],
         &mut meter,
@@ -382,7 +382,7 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
                 assert!(declared, "only a declared place should admit");
                 let evaluation = evaluate_refinement_row(
                     &package,
-                    &queue.fields[0].expression,
+                    &queue.fields[0].expression.evaluator_view(),
                     &environment,
                     vec![Value::Reference(owner.clone())],
                     &mut meter,

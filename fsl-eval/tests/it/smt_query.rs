@@ -2634,12 +2634,17 @@ fn the_tp3_item_table_is_the_constructors_table() {
         &["always (holds(c.value = 3) implies always holds(c.value = 3))"],
     );
     let clause = &world.clauses[0];
+    let evaluator_clause = clause.evaluator_view();
     let limits = SmtEncodingLimits::default();
-    let of = MonitorTable::of(clause, limits.max_monitor_atoms, limits.max_monitor_states)
+    let of = MonitorTable::of(
+        &evaluator_clause,
+        limits.max_monitor_atoms,
+        limits.max_monitor_states,
+    )
         .expect("tabulates");
     let over = MonitorTable::over(
-        clause.formula(),
-        clause.profile(),
+        evaluator_clause.formula(),
+        evaluator_clause.profile(),
         limits.max_monitor_atoms,
         limits.max_monitor_states,
     )

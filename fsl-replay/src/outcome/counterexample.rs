@@ -298,6 +298,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
 /// The model alphabet reads the formula-kind, unfair, untimed-interval subset
 /// of the model arm that [`read_task_temporal_document`] reads.
 #[allow(private_bounds)] // The reader accepts only subject types with sealed FR-364 spellings.
+#[implements("FSpec-FR-190-AC-33")]
 pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
     document: &Json,
 ) -> Result<TemporalCounterexample<T>, TemporalCounterexampleReadRefusal> {
@@ -575,6 +576,7 @@ fn read_document(
     fn check_step_shape(
         value: &Json,
         pointer: &str,
+        model_alphabet: bool,
     ) -> Result<(), TemporalCounterexampleReadRefusal> {
         exact_members(value, &["transition", "post_state"], &["delay"], pointer)?;
         let transition_pointer = format!("{pointer}/transition");
@@ -624,11 +626,14 @@ fn read_document(
             }
             _ => {}
         }
-        // A source step of the model alphabet may omit its delay; a task step
-        // and the terminal stutter carry theirs (FR-237 "Reading the wire"). A
-        // closure stutter carries none, and a `delay` member is read so that
-        // replay can refuse it at its own pointer.
-        if matches!(kind, "transition" | "closure-stutter") && value.get("delay").is_none() {
+        // A source step may omit its delay, and a task step carries its own
+        // (FR-237 "Reading the wire"). The terminal stutter carries a delay
+        // over a task product and none over the model alphabet. A closure
+        // stutter carries none, and a `delay` member is read so that replay can
+        // refuse it at its own pointer.
+        let delay_optional = matches!(kind, "transition" | "closure-stutter")
+            || (model_alphabet && kind == "terminal-stutter");
+        if delay_optional && value.get("delay").is_none() {
             return Ok(());
         }
         let _ = rational(
@@ -751,10 +756,10 @@ fn read_document(
     // Shape-check the entire payload before classifying a foreign transition
     // alphabet, so a later malformed member wins over an earlier type.
     for (index, step) in prefix.iter().enumerate() {
-        check_step_shape(step, &format!("/prefix/{index}"))?;
+        check_step_shape(step, &format!("/prefix/{index}"), closure_alphabet)?;
     }
     for (index, step) in looped.iter().enumerate() {
-        check_step_shape(step, &format!("/loop/{index}"))?;
+        check_step_shape(step, &format!("/loop/{index}"), closure_alphabet)?;
     }
     let initial_state = required(document, "initial_state", "")?
         .as_u64()
@@ -3706,6 +3711,90 @@ mod tests {
             Err(CounterexampleWireError::Unspelled(
                 "initial terminal stutter"
             ))
+        );
+    }
+
+    /// FSpec FR-190-AC-33: over the model alphabet the terminal-stutter
+    /// `loop` step has no `delay`, and the reader admits it.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-33")]
+    #[test]
+    fn a_model_terminal_stutter_loop_without_a_delay_is_read() {
+        let mut found = counterexample(2, CounterexampleKind::Formula);
+        found.lasso = Some(Lasso {
+            entry: 2,
+            terminal_stutter: true,
+            terminal_stutter_delay: None,
+        });
+        let wire = temporal_wire(&found, None, None).expect("spelled");
+        assert_eq!(wire["loop"][0].get("delay"), None);
+        let read = read_temporal_counterexample::<ModelTransition>(&wire)
+            .expect("a delay-less terminal stutter over the model alphabet");
+        assert_eq!(temporal_wire(&read, None, None).expect("rewrites"), wire);
+    }
+
+    /// FSpec FR-190-AC-33: over a task product the same step carries a
+    /// `delay`, and the reader refuses it without one.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-33")]
+    #[test]
+    fn a_task_product_terminal_stutter_loop_without_a_delay_is_refused() {
+        let activation = TaskTransitionIdentity {
+            action: crate::TaskTransitionAction::Activate,
+            task_set: "S".to_owned(),
+            task: "t".to_owned(),
+            job: 0,
+            slot: 0,
+            generation: 0,
+            release: step(1).transition,
+            source_transition: None,
+            demand: rational(2, 1),
+            jitter: rational(0, 1),
+            deadline: rational(1, 1),
+            priority: Some(1),
+            budget_delta: None,
+        };
+        let mut miss = activation.clone();
+        miss.action = crate::TaskTransitionAction::DeadlineMiss;
+        let task = TemporalCounterexample {
+            initial_state: 0,
+            prefix: vec![
+                ModelStep {
+                    transition: TaskProductTransition::Task(Box::new(activation)),
+                    post_state: key(0),
+                    delay: Some(rational(0, 1)),
+                },
+                ModelStep {
+                    transition: TaskProductTransition::Task(Box::new(miss)),
+                    post_state: key(1),
+                    delay: Some(rational(1, 1)),
+                },
+            ],
+            over_binding: None,
+            fairness: Vec::new(),
+            kind: CounterexampleKind::Formula,
+            lasso: Some(Lasso {
+                entry: 2,
+                terminal_stutter: true,
+                terminal_stutter_delay: Some(rational(1, 1)),
+            }),
+            blocked: Vec::new(),
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        };
+        let mut wire = task_temporal_wire(&task, None, None).expect("task lasso spelling");
+        read_temporal_counterexample::<TaskProductTransition>(&wire)
+            .expect("the task lasso reads with its delay");
+        wire["loop"][0]
+            .as_object_mut()
+            .expect("the loop step")
+            .remove("delay")
+            .expect("the written delay");
+        assert_eq!(
+            read_temporal_counterexample::<TaskProductTransition>(&wire),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "missing-member",
+                pointer: "/loop/0/delay".to_owned(),
+            })
         );
     }
 

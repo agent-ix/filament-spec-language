@@ -11,7 +11,10 @@ use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, EVENT};
 
-fn context(clause: &fsl_semantics::check::CheckedTemporalClause, ordinal: u64) -> StateContext {
+fn context(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    ordinal: u64,
+) -> StateContext {
     StateContext::clause(
         clause,
         OccurrenceKey::new(

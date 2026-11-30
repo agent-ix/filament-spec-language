@@ -1309,6 +1309,15 @@ impl Iterator for Odometer {
     }
 }
 
+/// A visitor of one ordering: its probability, identities and choice factors.
+type OrderingVisit<'v> = dyn FnMut(Rational, &[ScheduledIdentity], &[Rational]) -> Step<()> + 'v;
+
+/// One ordering of tied identities with each choice's factor.
+struct TieOrder<'o> {
+    identities: &'o [ScheduledIdentity],
+    factors: &'o [Rational],
+}
+
 /// Visit every ordering of the tied identities (each with its operation's
 /// workload weight) with its probability times `probability`: drawing without
 /// replacement by the operations' weights, and uniformly within an operation
@@ -1319,7 +1328,7 @@ fn each_ordering(
     probability: Rational,
     prefix: &mut Vec<ScheduledIdentity>,
     factors: &mut Vec<Rational>,
-    visit: &mut dyn FnMut(Rational, &[ScheduledIdentity], &[Rational]) -> Step<()>,
+    visit: &mut OrderingVisit<'_>,
 ) -> Step<()> {
     if tied.is_empty() {
         return visit(probability, prefix, factors);
@@ -3510,8 +3519,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.chain_edges(
                     at,
                     &start,
-                    std::slice::from_ref(&winner),
-                    &order_factors,
+                    TieOrder {
+                        identities: std::slice::from_ref(&winner),
+                        factors: &order_factors,
+                    },
                     &probability,
                     (probability.clone(), least == 0, least, &representative),
                     Edges { planned, scope: 0 },
@@ -4264,8 +4275,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.chain_edges(
                     at,
                     &start,
-                    ordered,
-                    factors,
+                    TieOrder {
+                        identities: ordered,
+                        factors,
+                    },
                     &race_probability,
                     (order, delay == 0, delay, representative),
                     Edges {
@@ -4285,12 +4298,15 @@ impl<'c> Builder<'_, '_, 'c> {
         &mut self,
         at: usize,
         start: &DState,
-        ordered: &[ScheduledIdentity],
-        order_factors: &[Rational],
+        order: TieOrder<'_>,
         race_probability: &Rational,
         outcome: (Rational, bool, u64, &ScheduledIdentity),
         out: Edges<'_>,
     ) -> Step<()> {
+        let TieOrder {
+            identities: ordered,
+            factors: order_factors,
+        } = order;
         let Edges { planned, scope } = out;
         let (probability, zero_delay, elapsed_ticks, representative) = outcome;
         // (probability, states reached after each step, first draw, rewards
@@ -4322,7 +4338,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 first_draw,
                 summed,
                 weights,
-                mut hops,
+                hops,
                 pending_factor,
             ) in chains
             {
@@ -4386,7 +4402,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     } else {
                         pending_factor.mul(&draw.probability)
                     };
-                    hops.push(TraceHop {
+                    // Each draw extends its own copy of the chain's hops: a
+                    // sibling draw's post-state is no position of this run.
+                    let mut drawn = hops.clone();
+                    drawn.push(TraceHop {
                         action: identity.clone(),
                         draw: draw.random.clone(),
                         probability: hop_probability,
@@ -4408,7 +4427,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         first_draw.clone().or_else(|| Some(draw.random.clone())),
                         add_rewards(&summed, &draw.rewards)?,
                         weights,
-                        hops.clone(),
+                        drawn,
                         one(),
                     ));
                 }

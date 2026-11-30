@@ -217,9 +217,13 @@ fn fixture_with_stored_invariant(
     // Its local-root rule is `NodeKind::Local(slot) => break *slot`.
     // Bind the optional read once so present/value share that stable local
     // rather than trying to prove presence of a function's model Attribute.
-    let stored_invariant = include_stored_invariant
-        .then(|| format!("invariant Stored using m on C::Call at current {{ self.r = ref(self.{selected}) }}\n"))
-        .unwrap_or_default();
+    let stored_invariant = if include_stored_invariant {
+        format!(
+            "invariant Stored using m on C::Call at current {{ self.r = ref(self.{selected}) }}\n"
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
         "type ClockRefCount = Integer;\n{}\n\
          protocol Places using p over (call: C::Call) on each (opened: Boolean) when (opened) {{\n\
@@ -2402,7 +2406,7 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
             .environment;
         evaluate_refinement_row(
             &package,
-            expression,
+            &expression.evaluator_view(),
             &environment,
             vec![Value::Reference(receiver.clone())],
             &mut Meter::new(LIMITS),

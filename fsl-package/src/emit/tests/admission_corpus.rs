@@ -841,6 +841,10 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
     const NO_TAG: &str = "lowering builds no node of this tag";
     &[
         (
+            K::Expression(ExpressionForm::ClockPredicate),
+            "FSL lowers no clock-predicate expression node",
+        ),
+        (
             K::ScalarType(ScalarTypeForm::ClockReference),
             "FSL lowers no clock-reference type node",
         ),
@@ -3024,6 +3028,13 @@ fn every_emitted_body_of_the_corpus_is_in_the_stratified_grammar() {
                         .as_array()
                         .expect("literal type table");
                     assert!(!literal_types.is_empty(), "the type table is nonempty");
+                    // FR-322-AC-553: distinct entries in ascending order of
+                    // each reference's encoded bytes.
+                    let encoded: Vec<_> = literal_types.iter().map(jcs).collect();
+                    assert!(
+                        encoded.windows(2).all(|pair| pair[0] < pair[1]),
+                        "the type table is distinct and in ascending byte order"
+                    );
                     let nodes = nodes(&written);
                     for literal_type in literal_types {
                         assert!(
@@ -3034,6 +3045,7 @@ fn every_emitted_body_of_the_corpus_is_in_the_stratified_grammar() {
                             "literal type id resolves to an emitted scalar type: {literal_type}"
                         );
                     }
+                    let mut used = std::collections::BTreeSet::new();
                     for member in node["body"]["members"].as_array().expect("compact members") {
                         let fields = member.as_object().expect("compact member object");
                         let mut member_fields =
@@ -3048,7 +3060,11 @@ fn every_emitted_body_of_the_corpus_is_in_the_stratified_grammar() {
                                 .is_ok_and(|index| index < literal_types.len()),
                             "type reference resolves in the compact table"
                         );
+                        used.insert(type_ref);
                     }
+                    // Every index is in range, so as many used indices as
+                    // entries means every entry is used.
+                    assert_eq!(used.len(), literal_types.len(), "every entry is used");
                     continue;
                 }
                 if matches!(

@@ -92,6 +92,9 @@ filament-semantic-value = { workspace = true, features = ["test-support"] }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+# The protocol restoration assertion reads ProtocolSystem's test-support
+# construction counter; compile this target only when that feature is enabled.
+required-features = ["test-support"]
 
 [lints.rust]
 unsafe_code = "forbid"
