@@ -146,6 +146,7 @@ fn retained_bytes(
 ) -> Option<usize> {
     let mut bytes = std::mem::size_of::<Cached>()
         .saturating_add(4 * std::mem::size_of::<usize>())
+        .saturating_add(std::mem::align_of::<std::sync::atomic::AtomicUsize>() - 1)
         .saturating_add(retained::map::<StateKey, Vec<Anchored>>(1))
         .saturating_add(key.as_bytes().len())
         .saturating_add(anchor.map_or(0, |anchor| anchor.name.capacity()))

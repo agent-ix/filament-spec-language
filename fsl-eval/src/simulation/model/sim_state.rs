@@ -155,6 +155,7 @@ impl ModelSimState {
             .saturating_add(std::mem::size_of::<KeyMemo>())
             .saturating_add(std::mem::size_of::<StateKey>())
             .saturating_add(6 * std::mem::size_of::<usize>())
+            .saturating_add(std::mem::align_of::<std::sync::atomic::AtomicUsize>() - 1)
             .saturating_add(
                 self.canonical_key
                     .key

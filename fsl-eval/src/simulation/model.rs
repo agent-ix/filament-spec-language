@@ -2601,7 +2601,12 @@ impl<'a> ModelSystem<'a> {
         let key = state
             .memoized_key(|state| {
                 let overhead = u64::try_from(
-                    size_of::<crate::simulation::StateKey>() + 4 * size_of::<usize>(),
+                    size_of::<crate::simulation::StateKey>()
+                        + 4 * size_of::<usize>()
+                        // Arc<[u8]>'s allocation layout pads its tail to the
+                        // atomic reference counts' alignment.
+                        + std::mem::align_of::<std::sync::atomic::AtomicUsize>()
+                        - 1,
                 )
                 .map_err(|_| ())?;
                 let room = self.model_result_room().checked_sub(overhead).ok_or(())?;

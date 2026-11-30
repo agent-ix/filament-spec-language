@@ -410,26 +410,33 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
     let (bytes, _) = control
         .state_key(initial.discrete(), IdentityLimits::default())
         .expect("source key");
-    let mut limits = METER;
-    limits.result_units = u64::try_from(bytes.len()).expect("key size") - 1;
-    let system = system_metered(&world, &["c"], 1_000_000, limits);
-    let product = product(&system);
-    let timed = product.source();
-    let initial = timed.initial().remove(0);
-    let first = timed
-        .guarded_expansion(initial.discrete())
-        .expect("key preparation is optional");
-    assert_eq!(relation(&first), relation(&expected));
-    assert_eq!(timed.task_source_memo_entries(), 0);
-    let before = system.canonical_encode_count();
-    system
-        .state_key(initial.discrete(), IdentityLimits::default())
-        .expect("normal source identity still works");
-    assert!(
-        system.canonical_encode_count() > before,
-        "the refused optional key was not published"
-    );
-    assert!(system.optional_result_retention_units() <= limits.result_units);
+    let publication_bytes = bytes.len()
+        + std::mem::size_of::<fsl_eval::simulation::StateKey>()
+        + 4 * std::mem::size_of::<usize>()
+        + std::mem::align_of::<std::sync::atomic::AtomicUsize>()
+        - 1;
+    for bound in [bytes.len() - 1, publication_bytes - 1] {
+        let mut limits = METER;
+        limits.result_units = u64::try_from(bound).expect("key storage size");
+        let system = system_metered(&world, &["c"], 1_000_000, limits);
+        let product = product(&system);
+        let timed = product.source();
+        let initial = timed.initial().remove(0);
+        let first = timed
+            .guarded_expansion(initial.discrete())
+            .expect("key preparation is optional");
+        assert_eq!(relation(&first), relation(&expected));
+        assert_eq!(timed.task_source_memo_entries(), 0);
+        let before = system.canonical_encode_count();
+        system
+            .state_key(initial.discrete(), IdentityLimits::default())
+            .expect("normal source identity still works");
+        assert!(
+            system.canonical_encode_count() > before,
+            "the refused optional key, including padded storage, was not published"
+        );
+        assert_eq!(system.optional_result_retention_units(), 0);
+    }
 }
 
 #[trace("FR-277-AC-1")]
