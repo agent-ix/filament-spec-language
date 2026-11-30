@@ -5,13 +5,14 @@ use super::{ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     ClockPlaceReference, CollectionType, FieldValue, Integer, IntegerDecimalBudget, MapType, Meter,
-    NodeKey, Outcome, Presence, Rational, Reservation, ReservationDenied, ScalarLimits,
-    UnionMember, UnionValue, Value, ValueType,
+    NodeKey, Outcome, Presence, Rational, Reservation, ReservationDenied, UnionMember, UnionValue,
+    Value, ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::relationship_extent::{RelationshipInstance, RelationshipPositions};
 use fsl_foundation::IdentityLimits;
 use fsl_semantics::model::state::{ModelState, StateObject};
+use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -980,26 +981,17 @@ impl Restore<'_, '_, '_> {
 }
 impl ModelSystem<'_> {
     /// Restore state retained by an in-process graph without invoking its
-    /// transition or evaluation callbacks a second time.
+    /// transition or evaluation callbacks a second time. The values it
+    /// rebuilds are metered under the limits each reading of this system
+    /// starts from.
+    #[implements("FR-126-AC-32")]
     pub fn restore_state_key_for_reconstruction(
         &self,
         bytes: &[u8],
         identity: IdentityLimits,
     ) -> Result<ModelSimState, ModelRestoreError> {
-        const UNMETERED: ScalarLimits = ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-        };
         let mut budget = ReconstructionBudget {
-            meter: Meter::new(UNMETERED),
+            meter: Meter::new(self.meter_limits()),
         };
         self.restore_state_key_with_budget(
             bytes,
