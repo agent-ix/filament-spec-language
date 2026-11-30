@@ -795,7 +795,9 @@ fn chain_eventual(
 }
 
 /// Keep the part reached from the initial state without passing a target;
-/// a target keeps no choice.
+/// a target keeps no choice. One unit for each state taken up and each edge
+/// followed; the queue and seen set are dropped with the pass.
+#[implements("FR-203-AC-38")]
 pub(super) fn stop_at_targets(
     graph: &mut Graph,
     cx: &mut Cx<'_>,
@@ -813,6 +815,7 @@ pub(super) fn stop_at_targets(
             node.choices.clear();
         }
         for edge in node.choices.iter().flatten() {
+            cx.tick()?;
             if seen.insert(edge.target.clone()) {
                 pending.push_back(edge.target.clone());
             }
@@ -897,23 +900,32 @@ fn acyclic_state_events(
         cx,
     )?;
     model_graph::topological_order(&whole, cx.cancel)?;
-    let failures = classify(system, target, binding, &mut whole, &mut models, cx)?;
+    let mut failures = Vec::new();
+    let cancel = cx.cancel;
+    classify(
+        &mut whole,
+        &mut models,
+        |model, terminal| outcome(system, target, binding, model, terminal, cancel),
+        Some(&mut failures),
+        cx,
+    )?;
     Ok((whole, failures))
 }
 
 /// Read each state's outcome breadth-first from the initial state; a
-/// decided state keeps no choice. Returns the explicit failures, ascending.
-fn classify(
-    system: &ModelSystem<'_>,
-    target: &ReachTarget,
-    binding: Option<&ObjectReference>,
+/// decided state keeps no choice. One unit for each queue entry taken up and
+/// each edge followed. A caller that retains the explicit failures passes
+/// `failures`, which receives them ascending, each key charged.
+#[implements("FR-203-AC-38", "FR-203-AC-39")]
+fn classify<M>(
     graph: &mut Graph,
-    models: &mut BTreeMap<Vec<u8>, ModelSimState>,
+    models: &mut BTreeMap<Vec<u8>, M>,
+    mut outcome: impl FnMut(&M, bool) -> Result<(Option<bool>, bool), ProbabilityDocumentError>,
+    mut failures: Option<&mut Vec<Vec<u8>>>,
     cx: &mut Cx<'_>,
-) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
+) -> Result<(), ProbabilityDocumentError> {
     let mut pending = VecDeque::from([graph.initial.clone()]);
     let mut classified = BTreeMap::new();
-    let mut failures = Vec::new();
     while let Some(label) = pending.pop_front() {
         cx.tick()?;
         if classified.contains_key(&label) {
@@ -926,30 +938,27 @@ fn classify(
         let model = models
             .remove(&label)
             .ok_or(ProbabilityDocumentError::Malformed)?;
-        let (verdict, failure) = outcome(
-            system,
-            target,
-            binding,
-            &model,
-            node.choices.is_empty(),
-            cx.cancel,
-        )?;
+        let (verdict, failure) = outcome(&model, node.choices.is_empty())?;
         node.terminal = verdict;
-        if failure {
+        if let Some(failures) = failures.as_deref_mut().filter(|_| failure) {
+            cx.charge(label.len().saturating_add(std::mem::size_of::<Vec<u8>>()))?;
             failures.push(label.clone());
         }
         if verdict.is_some() {
             node.choices.clear();
         } else {
             for edge in node.choices.iter().flatten() {
+                cx.tick()?;
                 pending.push_back(edge.target.clone());
             }
         }
         classified.insert(label, node);
     }
     graph.states = classified;
-    failures.sort();
-    Ok(failures)
+    if let Some(failures) = failures {
+        failures.sort();
+    }
+    Ok(())
 }
 
 /// The certificate graph of a cyclic `until` or `always` claim.
@@ -1025,7 +1034,14 @@ pub(super) fn state_classes(
             }
         }
     }
-    classify(system, target, binding, &mut graph, &mut models, cx)?;
+    let cancel = cx.cancel;
+    classify(
+        &mut graph,
+        &mut models,
+        |model, terminal| outcome(system, target, binding, model, terminal, cancel),
+        None,
+        cx,
+    )?;
     drop(models);
     // After classification, so an undefined predicate is reported first.
     if mdp != choosy {
@@ -1052,31 +1068,7 @@ pub(super) fn state_classes(
             union.insert(label);
         }
     }
-    let mut pending = VecDeque::from([graph.initial.clone()]);
-    let mut states = BTreeMap::new();
-    while let Some(label) = pending.pop_front() {
-        cx.tick()?;
-        if states.contains_key(&label) {
-            continue;
-        }
-        let mut node = graph
-            .states
-            .remove(&label)
-            .ok_or(ProbabilityDocumentError::Malformed)?;
-        if union.contains(&label) {
-            node.terminal = Some(true);
-            node.choices.clear();
-        } else if node.terminal.is_some() {
-            node.terminal = Some(false);
-        } else {
-            for edge in node.choices.iter().flatten() {
-                pending.push_back(edge.target.clone());
-            }
-        }
-        cx.charge(label.len().saturating_mul(3))?;
-        states.insert(label, node);
-    }
-    graph.states = states;
+    certificate_walk(&mut graph, &union, cx)?;
     let ranks = if mdp {
         None
     } else {
@@ -1096,6 +1088,45 @@ pub(super) fn state_classes(
             ProbScheduler::Every => ProbabilityObjective::Maximum,
         },
     })
+}
+
+/// The certificate graph of `graph`: reached from its initial state, each
+/// state of `union` an absorbing target and each other decided state an
+/// absorbing non-target. One unit for each queue entry taken up and each
+/// edge followed.
+#[implements("FR-203-AC-38")]
+fn certificate_walk(
+    graph: &mut Graph,
+    union: &BTreeSet<Vec<u8>>,
+    cx: &mut Cx<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    let mut pending = VecDeque::from([graph.initial.clone()]);
+    let mut states = BTreeMap::new();
+    while let Some(label) = pending.pop_front() {
+        cx.tick()?;
+        if states.contains_key(&label) {
+            continue;
+        }
+        let mut node = graph
+            .states
+            .remove(&label)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        if union.contains(&label) {
+            node.terminal = Some(true);
+            node.choices.clear();
+        } else if node.terminal.is_some() {
+            node.terminal = Some(false);
+        } else {
+            for edge in node.choices.iter().flatten() {
+                cx.tick()?;
+                pending.push_back(edge.target.clone());
+            }
+        }
+        cx.charge(label.len().saturating_mul(3))?;
+        states.insert(label, node);
+    }
+    graph.states = states;
+    Ok(())
 }
 
 /// The maximal end components of `graph`, each as its state labels: a set
@@ -1364,4 +1395,81 @@ pub(super) fn bounded_proof_document(
         ProofProfile::Exact,
         fairness,
     ))
+}
+
+#[cfg(test)]
+mod charge_tests {
+    use super::*;
+    use crate::analyze::exact::charge_tests::{graph, keys, labelled, storage_limit, work_limit};
+    use ix_trace_rs::trace;
+
+    /// `a -> {b, c}`: `b` decided true, `c` an explicit failure.
+    fn classify_pass(
+        cx: &mut Cx<'_>,
+        keep: bool,
+    ) -> Result<Vec<Vec<u8>>, ProbabilityDocumentError> {
+        let mut found = graph(&[("a", None, &["b", "c"]), ("b", None, &[]), ("c", None, &[])]);
+        let mut models = labelled([("a", 'a'), ("b", 'b'), ("c", 'c')]);
+        let mut failures = Vec::new();
+        classify(
+            &mut found,
+            &mut models,
+            |model, _| {
+                Ok(match model {
+                    'a' => (None, false),
+                    'b' => (Some(true), false),
+                    _ => (Some(false), true),
+                })
+            },
+            keep.then_some(&mut failures),
+            cx,
+        )?;
+        Ok(failures)
+    }
+
+    /// Three queue entries taken up and the two edges of the undecided `a`
+    /// followed.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn classification_charges_each_entry_and_followed_edge() {
+        work_limit(3 + 2, &|cx| classify_pass(cx, true).map(drop));
+    }
+
+    /// A retained failure is one key byte and one `Vec` inline; a caller
+    /// that keeps no failures pays nothing.
+    #[trace("FR-203-AC-39")]
+    #[test]
+    fn classification_charges_the_failures_it_retains() {
+        storage_limit(1 + std::mem::size_of::<Vec<u8>>(), &|cx| {
+            assert_eq!(classify_pass(cx, true)?, vec![b"c".to_vec()]);
+            Ok(())
+        });
+        let cancel = Cancel::new();
+        let mut cx = Cx::new(
+            ProbabilityDocumentLimits {
+                bytes: 1_000,
+                storage_bytes: 0,
+                states: 16,
+                edges: 16,
+                scalar_bits: 128,
+                accounting: fsl_replay::AccountingLimits::default().0,
+            },
+            &cancel,
+            None,
+        );
+        assert_eq!(classify_pass(&mut cx, false), Ok(Vec::new()));
+    }
+
+    /// The certificate walk over the same shape with `c` in the union: three
+    /// queue entries and the two edges of `a`.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn the_certificate_walk_charges_each_entry_and_followed_edge() {
+        work_limit(3 + 2, &|cx| {
+            let mut found = graph(&[("a", None, &["b", "c"]), ("b", None, &[]), ("c", None, &[])]);
+            certificate_walk(&mut found, &keys(&["c"]), cx)?;
+            assert_eq!(found.states.len(), 3);
+            Ok(())
+        });
+    }
 }
