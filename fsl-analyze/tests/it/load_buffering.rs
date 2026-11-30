@@ -553,3 +553,24 @@ fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
         assert_source_and_package_shapes(&case, model, &[]);
     }
 }
+
+/// Nested branch threads start their own pending-load paths, while the
+/// parent preserves its own pending load until its later store.
+#[trace("FR-226-AC-5", "FSpec-FR-439-AC-13")]
+#[test]
+fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
+    let nested = format!(
+        "parallel Inner {{ branch a {} branch b {} }} join all [a, b];",
+        store("ChildSy", "Y"),
+        load("ChildLx", "X", "relaxed"),
+    );
+    let body = format!(
+        "{} {nested} {}",
+        load("Lx", "X", "relaxed"),
+        store("Sy", "Y")
+    );
+    let case = Case::with_three_cells(&rmw_unit(&body));
+    assert_source_and_package_shapes(&case, Ra, &[("Lx", "Sy")]);
+    let case = Case::with_three_cells(&rmw_unit(&nested));
+    assert_source_and_package_shapes(&case, Ra, &[]);
+}
