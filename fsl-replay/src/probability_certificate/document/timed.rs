@@ -1389,7 +1389,7 @@ fn enumerate_region_mean_time(
             .ok_or(ProbabilityDocumentError::Malformed)?;
         if expand.is_some_and(|named| !named.contains(&key)) {
             if track_goals {
-                insert_mean_goal_hits(&mut goal_hits, key.clone(), Vec::new(), limits, storage)?;
+                insert_mean_goal_hits(&mut goal_hits, &key, Vec::new(), limits, storage)?;
             }
             insert_checker_state(
                 key.clone(),
@@ -1406,7 +1406,7 @@ fn enumerate_region_mean_time(
         }
         if current.target && absorb_targets {
             if track_goals {
-                insert_mean_goal_hits(&mut goal_hits, key.clone(), Vec::new(), limits, storage)?;
+                insert_mean_goal_hits(&mut goal_hits, &key, Vec::new(), limits, storage)?;
             }
             costs.insert(key.clone(), Vec::new());
             insert_checker_state(
@@ -1671,7 +1671,7 @@ fn enumerate_region_mean_time(
         }
         scheduler_actions.insert(key.clone(), aliases);
         if track_goals {
-            insert_mean_goal_hits(&mut goal_hits, key.clone(), choice_goals, limits, storage)?;
+            insert_mean_goal_hits(&mut goal_hits, &key, choice_goals, limits, storage)?;
         }
         costs.insert(key, choice_costs);
     }
@@ -1690,7 +1690,7 @@ fn enumerate_region_mean_time(
 
 fn insert_mean_goal_hits(
     hits: &mut BTreeMap<ProbabilityProductKey, Vec<Vec<bool>>>,
-    key: ProbabilityProductKey,
+    key: &ProbabilityProductKey,
     choices: Vec<Vec<bool>>,
     limits: ProbabilityDocumentLimits,
     storage: &mut u64,
@@ -1702,7 +1702,7 @@ fn insert_mean_goal_hits(
             .saturating_add(std::mem::size_of::<(ProbabilityProductKey, Vec<Vec<bool>>)>()),
         limits,
     )?;
-    hits.insert(key, choices);
+    hits.insert(key.clone(), choices);
     Ok(())
 }
 

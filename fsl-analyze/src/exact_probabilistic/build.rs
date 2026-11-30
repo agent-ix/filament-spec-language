@@ -768,11 +768,15 @@ pub(super) fn lower_completion(
     // edges stay ordered by source and one choice's edges stay adjacent.
     let kept = std::mem::take(&mut completed.edges);
     let mut omitted = omitted.into_iter().peekable();
+    let mut observed_goals = observed_goals.iter().peekable();
     for (position, mut edge) in kept.into_iter().enumerate() {
         while let Some(missing) = omitted.next_if(|(_, missing)| missing.kept_before <= position) {
             completed.edges.push(to_sink(missing));
         }
-        if observed_goals.binary_search(&position).is_ok() {
+        if observed_goals
+            .next_if(|index| **index == position)
+            .is_some()
+        {
             edge.to = ProbStateId(sink);
         }
         completed.edges.push(edge);

@@ -156,11 +156,36 @@ pub(in crate::probability_certificate) fn replay(
     if accepted.value() <= &threshold {
         return Ok(Replay::Parity);
     }
+    charge_work(&mut meter, cancel, 1).map_err(map)?;
+    reserve_storage(
+        &mut storage,
+        bytes
+            .len()
+            .saturating_add(witness.initial_key.as_bytes().len())
+            .saturating_mul(2)
+            .saturating_add(std::mem::size_of::<
+                super::super::super::ProbabilisticCounterexample,
+            >()),
+        document_limits,
+    )
+    .map_err(map)?;
+    // The decoded offered scheduler was compared with the witness above. Move
+    // that accounted copy; retain every other original witness member.
+    let retained = super::super::super::ProbabilisticCounterexample {
+        item: witness.item.clone(),
+        binding: witness.binding.clone(),
+        instance: witness.instance.clone(),
+        initial: witness.initial.clone(),
+        initial_key: witness.initial_key.clone(),
+        scheduler: offered,
+        paths: witness.paths.clone(),
+        subsystem: witness.subsystem.clone(),
+    };
     #[cfg(feature = "test-support")]
     observe(super::super::super::ProbabilityWitnessSemanticPhase::SubsystemFinalPoll);
     poll(cancel).map_err(map)?;
     Ok(Replay::Reproduced(Box::new(
-        super::super::super::ReproducedProbabilityWitness::reproduced(witness.clone(), one()),
+        super::super::super::ReproducedProbabilityWitness::reproduced(retained, one()),
     )))
 }
 
@@ -337,6 +362,14 @@ fn verify(
         == Some(true);
     let mut pretarget = BTreeSet::new();
     let mut pending = VecDeque::new();
+    reserve_storage(
+        storage,
+        initial
+            .as_bytes()
+            .len()
+            .saturating_add(std::mem::size_of::<ProbabilityProductKey>()),
+        limits,
+    )?;
     if initial_goal {
         if values.get(&initial) != Some(&zero()) {
             return Ok((
@@ -398,6 +431,14 @@ fn verify(
                 let (next, next_rank) = if *goal {
                     (zero(), 0)
                 } else {
+                    reserve_storage(
+                        storage,
+                        edge.target
+                            .as_bytes()
+                            .len()
+                            .saturating_add(std::mem::size_of::<ProbabilityProductKey>()),
+                        limits,
+                    )?;
                     pending.push_back(edge.target.clone());
                     (
                         values
@@ -547,14 +588,14 @@ fn recurrent_progress(
     ),
 ) -> Result<(), ProbabilityDocumentError> {
     let (limits, cancel, meter, storage) = accounting;
-    let keys = reached.iter().collect::<Vec<_>>();
     reserve_storage(
         storage,
-        keys.len().saturating_mul(
+        reached.len().saturating_mul(
             std::mem::size_of::<&ProbabilityProductKey>() + 2 * std::mem::size_of::<Vec<usize>>(),
         ),
         limits,
     )?;
+    let keys = reached.iter().collect::<Vec<_>>();
     let mut edges = vec![Vec::new(); keys.len()];
     let mut reverse = vec![Vec::new(); keys.len()];
     for (from, key) in keys.iter().enumerate() {
@@ -581,6 +622,17 @@ fn recurrent_progress(
             }
         }
     }
+    // Work arrays, DFS stacks and the returned SCC partition are all bounded
+    // by the number of reached states in the shared component pass.
+    reserve_storage(
+        storage,
+        keys.len().saturating_mul(
+            6 * std::mem::size_of::<usize>()
+                + 2 * std::mem::size_of::<bool>()
+                + std::mem::size_of::<Vec<usize>>(),
+        ),
+        limits,
+    )?;
     let (_, components, closed) =
         super::super::super::bottom_components(&edges, &reverse, &mut |_| {
             charge_work(meter, cancel, 1)
