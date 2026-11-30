@@ -65,7 +65,7 @@ impl ClauseIdentity {
     /// clause; as [`Self::resolve`] when the lookup does not find its root.
     pub fn of_admitted(
         package: &fsl_package::BarePackage<'_>,
-        clause: &CheckedTemporalClause,
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Result<Self, ClauseRootRefusal> {
         let package = package.package();
         let undeclared = || ClauseRootRefusal::Undeclared {

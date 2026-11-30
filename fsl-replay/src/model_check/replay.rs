@@ -34,6 +34,7 @@
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Meter, Rational, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::{Category, InternalFault};
@@ -69,7 +70,7 @@ use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedTemporalClause, TerminalKeys, TerminalMismatch};
+use fsl_semantics::check::{TerminalKeys, TerminalMismatch};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
@@ -3168,7 +3169,11 @@ impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
         )?;
         if matches!(&reading, AtomReading::Undefined(cause) if !matches!(cause, UndefinedCause::InsufficientData(_)))
         {
-            self.note(position, || UndefinedLocus::Atom(atom));
+            self.note(position, || {
+                UndefinedLocus::Atom(fsl_semantics::check::FormulaNodeId::from_arena_index(
+                    atom.index(),
+                ))
+            });
         }
         Ok(reading)
     }
