@@ -101,6 +101,13 @@ value, ADR-038 RL-7):
    minimum-side partial lower proof SHALL check every enabled action at
    each named state under FR-1042, and SHALL NOT infer global terminal
    reachability or finite expectation from its prefix;
+   for a clock-reading expected-elapsed lower profile, first-hit boundaries
+   are independently rederived observation edges, not a target Boolean
+   cached on a physical key. A discrete no-op can observe the goal at a key
+   previously reached by a delay. That edge contributes zero remaining
+   value and rank. An initially holding goal contributes elapsed zero;
+   complete clock-reading `exact` and `upper` documents remain unsupported
+   outside this observation-aware lower profile;
 6. the deadline and elapsed clocks, activation, completion, censoring and the
    quantile transform's terminal reward (FR-877); and, for a
    `time-window-measure` document, the window clock, each position's

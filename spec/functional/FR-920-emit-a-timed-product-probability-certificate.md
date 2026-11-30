@@ -112,6 +112,16 @@ would have refused the certificate before reading a value.
   on this finite digital TS-5 route. Missing continuation rows, an offered
   delay-only continuation or a different witness policy SHALL NOT acquire
   a reproduced token, even when the pretarget equations hold.
+- For a clock-reading expected-elapsed lower proof, first-hit completion
+  SHALL occur on an actual observation edge whose checked predicate holds,
+  including a discrete step that returns to the same physical product key.
+  Its remaining value and rank are zero on that edge. A pure delay is not
+  such an observation. The initial position is observed before any edge and
+  has elapsed value zero when the predicate already holds. These first-hit
+  boundaries SHALL NOT absorb the original policy chain used for TS-5
+  continuation checking. Complete clock-reading `exact` and `upper`
+  documents are outside this lower profile and SHALL remain unsupported
+  until their checker independently accounts for observation edges.
 
 ### Keys
 
