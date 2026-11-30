@@ -528,7 +528,7 @@ fn decimal_sum_prefixes(
         lower: End::Finite(match &possible.lower {
             End::Finite(value) if value < &Integer::zero() => {
                 let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
-                    .map_or_else(|| Integer::one(), Integer::neg);
+                    .map_or_else(|| Integer::one(), |value| value.neg());
                 value.min(&normalized).clone()
             }
             End::Finite(value) if value.is_zero() => Integer::zero(),
@@ -548,7 +548,7 @@ fn decimal_sum_prefixes(
             End::Finite(value) if value.is_zero() => Integer::zero(),
             End::Finite(value) => {
                 let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
-                    .map_or_else(|| Integer::from(-1_i64), Integer::neg);
+                    .map_or_else(|| Integer::from(-1_i64), |value| value.neg());
                 value.max(&normalized).clone()
             }
             _ => return None,
