@@ -2605,6 +2605,13 @@ impl<'c> Builder<'_, '_, 'c> {
                 taken.chain[hop_index].target = Some(self.key_of(&state, binding, source, None)?);
                 taken.chain[hop_index].reached = state;
                 letters.push(truths);
+                // No time passes between the hops of one instant, so the next
+                // hop reads the measure clock this hop's control left, a
+                // measure this hop started included.
+                let deadline = taken.chain[hop_index].reached.deadline;
+                if let Some(next) = taken.chain.get_mut(hop_index + 1) {
+                    next.reached.deadline = deadline;
+                }
             }
             reached = taken
                 .chain

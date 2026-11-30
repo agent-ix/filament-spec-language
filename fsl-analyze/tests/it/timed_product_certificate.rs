@@ -30,6 +30,7 @@ mod bounded_monitor_profile;
 mod region_idle;
 mod region_successor;
 mod region_walks;
+mod tie_elapsed;
 mod witness_delays;
 mod witness_run;
 
