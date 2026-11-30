@@ -668,6 +668,32 @@ fn executing_a_plan_blocks_only_descendants_of_a_failed_step() {
     assert_eq!(exit, 22, "{value}");
 }
 
+#[trace("FR-621-AC-31", "FR-753-AC-4", "FR-1038-AC-1")]
+#[test]
+fn an_unused_temporal_declaration_does_not_change_verification_steps() {
+    let directory = tempfile::tempdir().unwrap();
+    spine::write(directory.path(), Case::Healthy).unwrap();
+    let initial = snapshot_of(directory.path(), &["c1"], true);
+    std::fs::write(directory.path().join("initial.json"), initial.to_string()).unwrap();
+    let request = json!({"format": "native-run/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
+        "program": {"source": source("unit.native")},
+        "verification_plan": {"plan": "Release", "execute": true,
+            "initial": "initial.json", "seed": 7, "max_trace_length": 8}}});
+    std::fs::write(directory.path().join("unit.native"), format!("{MODEL_HEADER}{RELEASE_PLAN}")).unwrap();
+    let (expected_exit, expected) = write_request(directory.path(), &request);
+    let header = MODEL_HEADER.replace(
+        "profile v = \"filament.model.complete/v1\";",
+        "profile v = \"filament.model.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
+    );
+    let unused = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
+    std::fs::write(directory.path().join("unit.native"), format!("{header}{RELEASE_PLAN}{unused}")).unwrap();
+    let (actual_exit, actual) = write_request(directory.path(), &request);
+    assert_eq!(expected["verification_plan"]["dispositions"]["tested"]["status"], "tested", "{expected}");
+    assert_eq!(actual["verification_plan"]["dispositions"], expected["verification_plan"]["dispositions"]);
+    assert_eq!(actual_exit, expected_exit);
+}
+
 /// A state-subject request with neither initial states nor a supplied finite
 /// population universe declines before cases, retaining its unbounded roots.
 #[trace("FR-1038-AC-2", "FR-120-AC-38", "FR-752-AC-12", "FR-753-AC-6")]
