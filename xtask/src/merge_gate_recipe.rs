@@ -1224,8 +1224,15 @@ impl TestSelector {
             "-p".to_owned(),
             self.package.clone(),
         ];
-        if self.package == "fsl-semantics" && matches!(&self.target, TestTarget::Integration(_)) {
-            arguments.extend(["--features".to_owned(), "test-support".to_owned()]);
+        if self.package == "fsl-semantics" {
+            if let TestTarget::Integration(target) = &self.target {
+                let features = if target == "it_model_dispatch" {
+                    "test-support,allocation-counter-tests"
+                } else {
+                    "test-support"
+                };
+                arguments.extend(["--features".to_owned(), features.to_owned()]);
+            }
         }
         if !self.features.is_empty() {
             arguments.extend(["--features".to_owned(), self.features.join(",")]);
@@ -2228,6 +2235,15 @@ fn integration_roots(package: &str) -> Vec<(String, String)> {
             .iter()
             .map(|(target, path)| ((*target).to_owned(), (*path).to_owned()))
             .collect();
+    }
+    if package == "fsl-semantics" {
+        return vec![
+            ("it".to_owned(), "fsl-semantics/tests/it/main.rs".to_owned()),
+            (
+                "it_model_dispatch".to_owned(),
+                "fsl-semantics/tests/it/model_dispatch.rs".to_owned(),
+            ),
+        ];
     }
     if package == "fsl-bench" {
         return vec![(
@@ -6150,9 +6166,15 @@ mod tests {
                 && matches!(&selector.target, TestTarget::Integration(_))
         }) {
             let command = selector.command(false);
+            let expected = match &selector.target {
+                TestTarget::Integration(target) if target == "it_model_dispatch" => {
+                    "test-support,allocation-counter-tests"
+                }
+                _ => "test-support",
+            };
             let features = command
                 .windows(2)
-                .any(|pair| pair[0] == "--features" && pair[1] == "test-support");
+                .any(|pair| pair[0] == "--features" && pair[1] == expected);
             assert!(features, "{}", command.join(" "));
         }
 

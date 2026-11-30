@@ -1922,7 +1922,7 @@ pub mod fixtures {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 pub(crate) mod tests {
     use super::fixtures::exhaustive_samples;
     use super::ModelRefusalCause;

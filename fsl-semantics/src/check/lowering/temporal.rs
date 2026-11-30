@@ -854,7 +854,7 @@ fn timed_member(interval: &filament_semantic_value::bound::TimedInterval) -> Mem
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tick_interval_tests {
     use filament_exact::{Integer, Rational};
 

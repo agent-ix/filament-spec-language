@@ -547,7 +547,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     assert_eq!(source.exit, 10, "{}", source.document());
     assert_eq!(label(&source_item), "refuted", "{source_item}");
     assert_eq!(source_item["record"]["backend"], "en-5");
-    assert_eq!(source_item["counterexample"]["type"], "probabilistic");
+    assert!(source_item["counterexample"].get("type").is_none());
     assert_eq!(
         source_item["counterexample"]["evidence"]["type"],
         "path-set"

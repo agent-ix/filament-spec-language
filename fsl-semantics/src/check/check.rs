@@ -57,7 +57,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod declared_type_tests;
 mod integer_division_range;
 mod modulo_interval;
@@ -2596,7 +2596,7 @@ impl Scope {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod evaluator_view_tests {
     use super::*;
     use filament_exact::PathSegment;
@@ -3114,7 +3114,7 @@ pub(crate) fn cancelled_refusal(location: &Location) -> SemanticCheckRefusal {
 ///
 /// The walk keeps its own stack, so a type nested to any depth the parser
 /// admits does not consume the thread's stack (FR-356-AC-7).
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 fn clock_reference_as_leaf(
     value_type: &ValueType,
     location: &Location,
@@ -7468,7 +7468,7 @@ fn reaches_leaf<'a>(
     false
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod holds_float_tests {
     use super::*;
 
@@ -7541,7 +7541,7 @@ mod holds_float_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod source_scope_tests {
     use ix_trace_rs::trace;
 

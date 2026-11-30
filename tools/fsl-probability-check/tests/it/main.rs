@@ -2,6 +2,10 @@
 #![forbid(unsafe_code)]
 mod bounded;
 mod cyclic;
+#[path = "../../../../fsl-analyze/tests/it/provider_schema_support.rs"]
+mod provider_schema_support;
+#[path = "../../../../tests/support/published_fspec.rs"]
+mod published_fspec;
 mod reward;
 mod roundtrip;
 mod state_predicate;

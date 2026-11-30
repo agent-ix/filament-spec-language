@@ -410,7 +410,7 @@ pub(crate) fn first_unbounded_component(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::first_unbounded_component;
     use filament_exact::{Identifier, NodeKey, PathSegment, Presence, ValueType};

@@ -1739,7 +1739,7 @@ impl WireGraph {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
 
