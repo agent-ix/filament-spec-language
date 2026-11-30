@@ -2539,12 +2539,26 @@ impl Scope {
             })
             .collect();
 
-        let composites = self.types.composites().collect::<Vec<_>>();
         let mut record_slots = BTreeMap::new();
-        for value_type in &composites {
+        for value_type in self.types.composites() {
             let declaration = value_type.key();
-            for read_type in &composites {
-                let read_declaration = read_type.key();
+            // A composite conforms only to itself and its transitive declared
+            // supertypes, so only those are read; pairing every composite
+            // with every other is quadratic in the package's composites.
+            let mut candidates = BTreeSet::new();
+            let mut pending = vec![declaration.clone()];
+            while let Some(key) = pending.pop() {
+                let Some(candidate) = self.types.composite(key.clone()) else {
+                    continue;
+                };
+                if candidates.insert(key) {
+                    pending.extend(candidate.supertypes().iter().cloned());
+                }
+            }
+            for read_declaration in candidates {
+                let Some(read_type) = self.types.composite(read_declaration.clone()) else {
+                    continue;
+                };
                 if !self
                     .types
                     .composite_conforms(declaration.clone(), read_declaration.clone())
