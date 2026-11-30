@@ -30,7 +30,8 @@ pub use admission::timed_certificate_route;
     "FR-921-AC-17",
     "FR-921-AC-18",
     "FR-921-AC-19",
-    "FR-921-AC-20"
+    "FR-921-AC-20",
+    "FR-1051-AC-24"
 )]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
@@ -43,6 +44,9 @@ pub(super) fn check(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
     let mut fairness_records = Vec::new();
@@ -268,10 +272,12 @@ pub(super) fn check(
 /// FR-922-AC-7). The refuting value, on success.
 ///
 /// # Errors
+/// [`ProbabilityDocumentError::IdentityMismatch`] for a claim list other than
+/// the one `system` was built from, or a document naming another item;
 /// [`ProbabilityDocumentError::Chain`] naming why the chain is refused;
 /// admission errors as for a value certificate.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-922-AC-6", "FR-922-AC-7")]
+#[implements("FR-922-AC-6", "FR-922-AC-7", "FR-1051-AC-24")]
 pub(super) fn check_chain_refutation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -281,6 +287,9 @@ pub(super) fn check_chain_refutation(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<Rational, ProbabilityDocumentError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
     let document =
