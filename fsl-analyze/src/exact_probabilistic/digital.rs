@@ -215,7 +215,6 @@ fn configured<'s, 'a, 'c>(
                 .collect::<Result<Vec<_>, ProductRefusal>>()?
         }
         fsl_semantics::check::ClaimActivation::Origin => vec![None],
-        _ => return Err(fault("claim-activation-is-origin-or-each")),
     };
     let bindings = over_bindings
         .into_iter()
@@ -504,7 +503,6 @@ fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c
                 ..
             }
         ),
-        _ => false,
     };
     if !activation_supported {
         return None;
@@ -1780,11 +1778,11 @@ struct Builder<'r, 'a, 'c> {
 
 /// One `over` binding and, for an `on each` claim, its activation object.
 #[derive(Clone)]
-struct ProductBinding {
-    instance: Option<ModelInstance>,
-    reference: Option<ObjectReference>,
-    each: Option<ObjectReference>,
-    activation_binding: Option<ModelInstance>,
+pub(super) struct ProductBinding {
+    pub(super) instance: Option<ModelInstance>,
+    pub(super) reference: Option<ObjectReference>,
+    pub(super) each: Option<ObjectReference>,
+    pub(super) activation_binding: Option<ModelInstance>,
 }
 
 fn timed_refusal(stop: TimedStop) -> Halt {

@@ -310,7 +310,12 @@ impl SourceGraph {
             base_scale,
             subdivisions,
             caps,
-            bindings: vec![(None, None)],
+            bindings: vec![super::digital::ProductBinding {
+                instance: None,
+                reference: None,
+                each: None,
+                activation_binding: None,
+            }],
             plain_tail: false,
             maximise: false,
             max_states: builder.max_states,

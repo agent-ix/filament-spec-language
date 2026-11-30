@@ -1020,9 +1020,6 @@ fn run_timed(
     let Some(holds) = holds_at(start) else {
         return broken();
     };
-    let Some(value) = values.get(start.index()) else {
-        return broken();
-    };
     let values = values
         .into_iter()
         .map(ExtRational::Finite)
@@ -4978,7 +4975,7 @@ fn replay_produced_witness(
         binding: binding.cloned(),
         instance: match activation_reference(system, claim, &product.states[initial.index()]) {
             Ok(instance) => instance,
-            Err(error) => return graph_failure(error, limits, subject),
+            Err(error) => return document_failure(error, subject),
         },
         initial: first.clone(),
         initial_key,
@@ -5517,7 +5514,7 @@ fn replay_timed_paths(
         binding: binding.cloned(),
         instance: match activation_reference(system, claim, initial_state) {
             Ok(instance) => instance,
-            Err(error) => return graph_failure(error, limits, subject),
+            Err(error) => return document_failure(error, subject),
         },
         initial: first.clone(),
         initial_key,

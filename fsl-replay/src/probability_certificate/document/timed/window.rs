@@ -435,7 +435,6 @@ pub(super) fn claim_measure(
                 ..
             }
         ),
-        _ => false,
     };
     if !activation_supported {
         return None;
