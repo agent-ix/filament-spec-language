@@ -11,7 +11,7 @@
 //! | `mc/observation` | [`observation`] | [`run_observation`] | unrelated records `R` |
 //! | `reach/workers` | [`protocol`] | [`run_reach`] | parallel branches `b`, workers |
 //! | `key/encode` | [`keys`] | [`run_encode`] | objects `n`, fields `f` |
-//! | `en4/sample` | [`service`] | [`run_sample`] | indifference in ten-thousandths |
+//! | `en4/sample` | [`service`] | [`run_sample`] | indifference in ten-thousandths and workers |
 //!
 //! Every generator builds its [`World`] through the layers' public API. A
 //! refusal of a generated unit is a defect of the generator and is returned
@@ -723,13 +723,14 @@ pub fn service(epsilon_ten_thousandths: u32, parser: &ParserContext) -> Result<W
     Ok(World::build_with_context(&model, parser)?)
 }
 
-/// `en4/sample`: `check_statistical` of `P95` by the Okamoto method. The
-/// work's `samples` is the counted samples.
+/// `en4/sample`: `check_statistical` of `P95` by the Okamoto method with the
+/// requested sample worker count. The work's `samples` is the counted samples.
 ///
 /// # Errors
 ///
 /// [`AxisError`] when the claim does not complete.
-pub fn run_sample(world: &World) -> Result<Work, AxisError> {
+#[implements("FR-191-AC-6")]
+pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
     let claim = world
         .package
         .graph()
@@ -740,7 +741,7 @@ pub fn run_sample(world: &World) -> Result<Work, AxisError> {
         .map_err(|e| fail("sampler", e))?;
     let outcome = check_statistical(
         StatisticalRequest {
-            workers: 1,
+            workers,
             subject: world.subject(),
             claim,
             method: StatisticalMethod::Okamoto,
@@ -871,7 +872,7 @@ mod tests {
     fn sample_smallest_size_draws_the_okamoto_sample_count() {
         let parser = ParserContext::new();
         let world = service(400, &parser).expect("the model builds");
-        let drawn = run_sample(&world).expect("runs").samples;
+        let drawn = run_sample(&world, 1).expect("runs").samples;
         assert_eq!(drawn, 1_440);
     }
 }
