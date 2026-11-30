@@ -166,7 +166,25 @@ mod tests {
                     .limit,
                 Some(ExpansionLimit::MaxCandidates)
             );
-            completed.push(expansion);
+            let successors: Vec<_> = expansion
+                .successors
+                .iter()
+                .map(|(transition, state)| {
+                    (
+                        transition.clone(),
+                        exact
+                            .system
+                            .state_key(state, fsl_foundation::IdentityLimits::default())
+                            .expect("a canonical state key")
+                            .0,
+                        state
+                            .reached_by()
+                            .expect("a completed assignment records its step effect")
+                            .clone(),
+                    )
+                })
+                .collect();
+            completed.push((successors, expansion.findings));
         }
         assert_eq!(
             completed[0], completed[1],
