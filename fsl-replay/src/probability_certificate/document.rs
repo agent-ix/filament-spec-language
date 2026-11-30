@@ -73,6 +73,7 @@ pub use value_bounds::{
 mod writer;
 
 /// Write exact signed values for an elapsed quotient recipe in counterexample role.
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 pub fn write_elapsed_quantile_subsystem(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
@@ -1210,6 +1211,7 @@ impl quire_canonical::Reservation for CancellableReadReservation<'_> {
 #[allow(clippy::too_many_arguments)]
 #[ix_trace_rs::string_edge]
 #[implements("FR-877-AC-6", "FR-921-AC-16")]
+#[implements("FR-877-AC-5", "FR-877-AC-16")]
 fn read_document_profile(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,

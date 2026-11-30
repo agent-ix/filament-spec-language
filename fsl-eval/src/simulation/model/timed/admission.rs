@@ -319,6 +319,7 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
 
 /// [`en5_admission`] of the claim read as closed.
 #[implements("FR-204-AC-24")]
+#[implements("FR-877-AC-7", "FR-877-AC-10")]
 fn closed_admission(conditions: RouteConditions) -> Admission {
     let RouteConditions {
         closed: _,
@@ -391,6 +392,7 @@ pub enum RouteChoice {
 /// separately construct and validate their products. Free-delay elapsed
 /// quantiles use the symbolic region quotient, including later activation
 /// and source time-locks. Workload and fairness capabilities remain distinct.
+#[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bool {
     match cause {
         RegionCause::Strict => true,

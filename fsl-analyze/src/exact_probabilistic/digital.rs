@@ -74,6 +74,7 @@ pub(crate) const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 #[implements("FR-204-AC-1")]
 #[implements("FR-125-AC-9")]
 #[implements("FR-940-AC-39")]
+#[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14", "FR-877-AC-15")]
 pub(super) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
@@ -89,6 +90,15 @@ pub(super) fn build<'s, 'a>(
     builder.run()
 }
 
+#[implements(
+    "FR-877-AC-7",
+    "FR-877-AC-8",
+    "FR-877-AC-10",
+    "FR-877-AC-14",
+    "FR-877-AC-15",
+    "FR-877-AC-16",
+    "FR-877-AC-17"
+)]
 fn configured<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
@@ -891,6 +901,7 @@ fn add_rewards(
 /// claim clock), the plain LCD scale and the largest constraint constant, each
 /// a stop naming its setting and bound, never a verdict.
 #[implements("FR-922-AC-8")]
+#[implements("FR-877-AC-10")]
 fn region_preflight(
     limits: &ExactProbLimits,
     timed: &TimedSystem<'_, '_>,
@@ -1059,6 +1070,7 @@ pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabili
 }
 
 /// The lattice denominator written in an FR-920 product certificate.
+#[implements("FR-877-AC-7", "FR-877-AC-9")]
 pub(super) fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1076,6 +1088,7 @@ pub(super) fn certificate_scale(
         .ok_or_else(|| fault("region-scale-fits-u64"))
 }
 
+#[implements("FR-877-AC-7", "FR-877-AC-14", "FR-877-AC-15")]
 pub(crate) fn symbolic_elapsed_claim(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -1090,6 +1103,7 @@ pub(crate) fn symbolic_elapsed_claim(
         ) && super::route::every_delay_given(system, claim))
 }
 
+#[implements("FR-877-AC-8", "FR-877-AC-15")]
 fn free_elapsed_claim(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
     matches!(
         claim.form,
@@ -1491,6 +1505,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }
     }
 
+    #[implements("FR-877-AC-10")]
     fn poll(&self) -> Step<()> {
         if self.cancel.poll() {
             if let Some(cause) = self.cancel.cause() {
@@ -1520,6 +1535,7 @@ impl<'c> Builder<'_, '_, 'c> {
         }))
     }
 
+    #[implements("FR-877-AC-10")]
     fn check_working_bytes(&self, extra: u64) -> Step<()> {
         if self.symbolic_elapsed
             && self
@@ -1537,6 +1553,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-877-AC-10")]
     fn edge_working_bytes(&self) -> u64 {
         u64::try_from(std::mem::size_of::<ProbEdge>() + std::mem::size_of::<Planned>())
             .unwrap_or(u64::MAX)
@@ -1574,6 +1591,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-204-AC-21")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn deadline_bound(&self) -> Step<Option<u64>> {
         if self.source_mode {
             return Ok((!self.lattice_elapsed).then_some(self.subdivisions));
@@ -1677,6 +1695,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The scheduled identities enabled at `clocks` with their enabled
     /// post-states (ADR-026 TS-2 with integer clocks).
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn enabled<'local>(
         &mut self,
         local: &'local Local,
@@ -1779,6 +1798,7 @@ impl<'c> Builder<'_, '_, 'c> {
     // -- keys and truths ---------------------------------------------------
 
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
+    #[implements("FR-877-AC-9", "FR-877-AC-10")]
     fn key_of(
         &self,
         state: &DState,
@@ -1848,6 +1868,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-922-AC-5")]
+    #[implements("FR-877-AC-9", "FR-877-AC-10")]
     fn certificate_key(
         &self,
         state: &DState,
@@ -2535,6 +2556,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Reserve distinct target keys across the whole pending expansion.
+    #[implements("FR-877-AC-10")]
     fn admit_state(&mut self, key: &ProbKey) -> Step<()> {
         if self.index.contains_key(key) || self.pending_keys.contains(key) {
             return Ok(());
@@ -2564,6 +2586,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-877-AC-10")]
     fn admit_edge(&self, pending: usize) -> Step<()> {
         self.poll()?;
         self.check_working_bytes(
@@ -2665,6 +2688,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// The target reached from node `at` by `reached` after the letters of
     /// the discrete steps listed in `landed` (model states, in order).
     #[implements("FR-204-AC-21")]
+    #[implements("FR-877-AC-10", "FR-877-AC-12")]
     fn arrive(
         &mut self,
         at: usize,
@@ -2798,6 +2822,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-924-AC-5")]
+    #[implements("FR-877-AC-10", "FR-877-AC-12")]
     fn expand(&mut self, at: usize) -> Step<()> {
         // Decided states never enter the queue. A queued state needs an edge
         // allowance before querying its successor relation.
@@ -2883,6 +2908,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(planned)
     }
 
+    #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17")]
     fn moves(&mut self, at: usize) -> Step<Vec<Planned>> {
         let state = self.nodes[at].state.clone();
         if self.source_mode && !self.lattice_elapsed && state.deadline == Some(self.subdivisions) {
@@ -3063,6 +3089,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// The delay and observation moves every running state offers.
+    #[implements("FR-877-AC-10", "FR-877-AC-12", "FR-877-AC-15", "FR-877-AC-17")]
     fn running_delays(
         &mut self,
         at: usize,
@@ -3587,6 +3614,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// Free-delay identities remain ordinary scheduler choices and are
     /// handled by the running clock moves until a discrete race is admitted.
     #[implements("FR-204-AC-21", "FR-204-AC-29")]
+    #[implements("FR-877-AC-14", "FR-877-AC-17")]
     fn every_discrete_moves(
         &mut self,
         at: usize,
@@ -4131,6 +4159,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-204-AC-24", "FR-921-AC-7")]
+    #[implements("FR-877-AC-5", "FR-877-AC-14", "FR-877-AC-18")]
     fn workload_moves(
         &mut self,
         at: usize,
@@ -4354,6 +4383,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// identity, in ascending numeric order, the race of `g` with that
     /// assignment, its edges carrying `P(g)` times the outcome's mass.
     #[implements("FR-204-AC-24", "FR-921-AC-7")]
+    #[implements("FR-877-AC-5", "FR-877-AC-14")]
     fn free_delays_moves(
         &mut self,
         at: usize,
@@ -4461,6 +4491,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Absorb the first censor cell before a selected given race fires.
+    #[implements("FR-877-AC-10", "FR-877-AC-17")]
     fn given_censor(
         &mut self,
         at: usize,
@@ -4566,6 +4597,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// The edges of one race outcome: the state after the winning delay, then
     /// each tied identity in order while it is still enabled.
     #[implements("FR-204-AC-20")]
+    #[implements("FR-877-AC-10", "FR-877-AC-17")]
     fn chain_edges(
         &mut self,
         at: usize,
@@ -4905,6 +4937,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-924-AC-5")]
+    #[implements("FR-877-AC-8", "FR-877-AC-10")]
     fn finish(
         mut self,
         initial: Vec<(u32, Option<ModelInstance>, ProbStateId)>,

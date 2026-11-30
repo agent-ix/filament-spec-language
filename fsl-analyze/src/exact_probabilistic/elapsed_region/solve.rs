@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use filament_exact::{Cancel, Charge, ChargePoint, Integer, Meter, Rational, WorkScope};
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_replay::ModelCheckLimit;
+use ix_trace_rs::implements;
 
 use super::super::{
     ExactProbLimits, MeasurePhase, MonitorState, MonitorVerdict, ProbProduct, ProductAction,
@@ -24,6 +25,7 @@ pub(crate) struct Solution {
 
 impl Solution {
     /// All leaves of an acyclic selected strategy, including nonviolating draws.
+    #[implements("FR-877-AC-9")]
     pub(crate) fn finite_paths(
         &self,
         product: &ProbProduct,
@@ -136,6 +138,7 @@ struct Budget<'a> {
 }
 
 impl Budget<'_> {
+    #[implements("FR-877-AC-10")]
     fn step(&mut self) -> Result<(), ProductRefusal> {
         if let Some(cause) = self.cancel.tripped() {
             return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
@@ -145,6 +148,7 @@ impl Budget<'_> {
             .map_err(|error| ProductRefusal::PredicateRefused(ClauseOutcome::Incomplete(error)))
     }
 
+    #[implements("FR-877-AC-10")]
     fn value(&mut self, value: &Rational) -> Result<(), ProductRefusal> {
         self.step()?;
         if value.max_part_bits() > self.bits {
@@ -156,6 +160,7 @@ impl Budget<'_> {
         Ok(())
     }
 
+    #[implements("FR-877-AC-10")]
     fn matrix(&mut self, rows: usize) -> Result<Vec<Vec<Rational>>, ProductRefusal> {
         self.step()?;
         let bytes = rows
@@ -185,6 +190,7 @@ struct Node {
     reward: Option<Rational>,
 }
 
+#[implements("FR-877-AC-13")]
 fn activated(product: &ProbProduct, state: usize) -> bool {
     matches!(
         product.states[state].monitor,
@@ -195,6 +201,7 @@ fn activated(product: &ProbProduct, state: usize) -> bool {
     )
 }
 
+#[implements("FR-877-AC-8", "FR-877-AC-10")]
 fn terminal(
     product: &ProbProduct,
     state: usize,
@@ -226,6 +233,7 @@ fn terminal(
     }
 }
 
+#[implements("FR-877-AC-8", "FR-877-AC-14")]
 fn expect(
     option: &OptionRow,
     values: &[Rational],
@@ -241,6 +249,7 @@ fn expect(
     Ok(sum)
 }
 
+#[implements("FR-877-AC-8", "FR-877-AC-14")]
 fn matrix_solve(
     mut rows: Vec<Vec<Rational>>,
     budget: &mut Budget<'_>,
@@ -273,6 +282,7 @@ fn matrix_solve(
     Ok(rows.into_iter().map(|row| row[count].clone()).collect())
 }
 
+#[implements("FR-877-AC-14")]
 fn evaluate(
     nodes: &[Node],
     policy: &[usize],
@@ -338,6 +348,14 @@ fn evaluate(
 }
 
 /// Quotient all nonterminal components and optimize the exact signed reward.
+#[implements(
+    "FR-877-AC-8",
+    "FR-877-AC-13",
+    "FR-877-AC-14",
+    "FR-877-AC-15",
+    "FR-877-AC-16",
+    "FR-877-AC-18"
+)]
 pub(crate) fn solve(
     product: &ProbProduct,
     q: &Rational,

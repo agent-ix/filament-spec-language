@@ -106,6 +106,7 @@ impl Region {
 
     /// The region first reached by any positive delay.
     #[implements("FR-922-AC-1")]
+    #[implements("FR-877-AC-7", "FR-877-AC-10")]
     pub(super) fn successor(&self) -> Self {
         let mut next = self.clone();
         if !self.zero.is_empty() {

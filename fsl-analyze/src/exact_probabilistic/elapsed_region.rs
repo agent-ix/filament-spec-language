@@ -7,6 +7,7 @@ use std::rc::Rc;
 use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
 use fsl_semantics::check::CheckedProbabilisticClaim;
+use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
 use super::{
@@ -43,6 +44,7 @@ pub(crate) struct Analysis {
 }
 
 /// Build the symbolic elapsed product and its complete source continuation.
+#[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14")]
 pub(crate) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
@@ -54,6 +56,7 @@ pub(crate) fn build<'s, 'a>(
     configured(system, timed, claim, limits, cancel, Some(region))?.run_symbolic()
 }
 
+#[implements("FR-877-AC-9", "FR-877-AC-12", "FR-877-AC-17")]
 fn project(key: &ProbKey) -> Result<SourceKey, ProductRefusal> {
     let key = key
         .certificate_state
@@ -107,6 +110,7 @@ fn project(key: &ProbKey) -> Result<SourceKey, ProductRefusal> {
     .map_err(|_| fault("elapsed-source-projection"))
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn choices(product: &ProbProduct) -> Vec<Vec<Choice>> {
     product
         .ids()
@@ -135,6 +139,7 @@ fn choices(product: &ProbProduct) -> Vec<Vec<Choice>> {
         .collect()
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-16")]
 fn components(
     adjacency: &[Vec<usize>],
     allowed: &BTreeSet<usize>,
@@ -198,6 +203,7 @@ fn components(
     Ok(result)
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-15")]
 fn mecs(
     graph: &[Vec<Choice>],
     allowed: BTreeSet<usize>,
@@ -249,6 +255,7 @@ fn mecs(
     Ok(result)
 }
 
+#[implements("FR-877-AC-12", "FR-877-AC-16")]
 fn backwards(
     adjacency: &[Vec<usize>],
     targets: &BTreeSet<usize>,
@@ -275,10 +282,12 @@ fn backwards(
 }
 
 impl SourceGraph {
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     pub(super) fn is_locked(&self, key: &ProbKey) -> Result<bool, ProductRefusal> {
         Ok(!self.divergent.contains(&project(key)?))
     }
 
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
         let timed = TimedSystem::new(builder.system, &builder.claim.subject.alias)
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
@@ -404,6 +413,7 @@ impl SourceGraph {
         })
     }
 
+    #[implements("FR-877-AC-16", "FR-877-AC-17")]
     fn can_stay(
         &self,
         domain_keys: &BTreeSet<SourceKey>,
@@ -475,6 +485,7 @@ impl SourceGraph {
 }
 
 impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
+    #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10")]
     pub(super) fn run_symbolic(mut self) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
         let source = match SourceGraph::build(&self) {
             Ok(source) => Rc::new(source),
@@ -505,6 +516,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         Ok((ProbBuild::Built(product), Some(Analysis { source, region })))
     }
 
+    #[implements("FR-877-AC-16", "FR-877-AC-17")]
     pub(super) fn source_tick(&mut self, at: usize, state: &DState) -> super::Step<Vec<Planned>> {
         let packed = self.packed_representative(state)?;
         let state = &packed;
@@ -523,6 +535,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         })?])
     }
 
+    #[implements("FR-877-AC-16", "FR-877-AC-17")]
     pub(super) fn source_restart(
         &mut self,
         at: usize,
@@ -553,6 +566,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
     }
 }
 
+#[implements("FR-877-AC-10", "FR-877-AC-12")]
 fn is_entry(key: &ProbKey) -> bool {
     key.certificate_state
         .as_ref()

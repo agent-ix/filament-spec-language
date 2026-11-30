@@ -274,6 +274,7 @@ impl Events<'_> {
 
 impl Encode for Events<'_> {
     #[implements("FR-203-AC-32", "FR-204-AC-21", "FR-877-AC-6", "FR-921-AC-21")]
+    #[implements("FR-877-AC-3", "FR-877-AC-18")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
         writer.begin_object()?;
@@ -502,6 +503,7 @@ pub(super) fn encode_profile(
     encode_fair_profile(document, limits, cancel, cyclic_mdp, false, &[])
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 pub(super) fn encode_fair_profile(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
@@ -521,6 +523,7 @@ pub(super) fn encode_fair_profile(
     )
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn encode_role_profile(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
@@ -662,6 +665,7 @@ pub(super) fn write(
     Ok(bytes)
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 pub(super) fn write_elapsed_quantile_subsystem(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,

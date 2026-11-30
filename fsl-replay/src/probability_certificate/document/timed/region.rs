@@ -36,6 +36,7 @@ pub(super) struct CheckerRegion {
 impl CheckerRegion {
     /// The region of the given places, or `None` when a place is outside its
     /// cap or the ranks are not `1..=K` without a gap.
+    #[implements("FR-920-AC-2", "FR-877-AC-10")]
     pub(super) fn from_places(caps: &[u64], places: &[ClockPlace]) -> Option<Self> {
         if caps.len() != places.len() {
             return None;
@@ -133,6 +134,7 @@ impl CheckerRegion {
 
     /// The region first reached by any positive delay.
     #[implements("FR-922-AC-1")]
+    #[implements("FR-877-AC-10")]
     pub(super) fn successor(&self) -> Self {
         let mut next = self.clone();
         let at_integer = self.live().any(|cell| cell.rank == 0);

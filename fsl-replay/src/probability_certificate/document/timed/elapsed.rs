@@ -56,6 +56,17 @@ pub(super) fn threshold(bound: &Bound) -> &Rational {
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-32", "FR-204-AC-21")]
 #[implements(
+    "FR-877-AC-1",
+    "FR-877-AC-3",
+    "FR-877-AC-4",
+    "FR-877-AC-7",
+    "FR-877-AC-8",
+    "FR-877-AC-9",
+    "FR-877-AC-11",
+    "FR-877-AC-15",
+    "FR-877-AC-16"
+)]
+#[implements(
     "FR-921-AC-16",
     "FR-921-AC-17",
     "FR-921-AC-18",
@@ -437,6 +448,13 @@ fn enumerate(
 /// mass (the transform's minimum is negative); `>= c` when it is positive and
 /// reaches `q` of the decided mass (the transform's maximum is not negative).
 #[implements("FR-203-AC-32")]
+#[implements(
+    "FR-877-AC-2",
+    "FR-877-AC-4",
+    "FR-877-AC-8",
+    "FR-877-AC-9",
+    "FR-877-AC-13"
+)]
 pub(super) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

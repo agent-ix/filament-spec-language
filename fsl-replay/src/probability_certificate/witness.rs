@@ -492,6 +492,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn replay_probabilistic_witness_impl(
     probabilistic: &fsl_semantics::check::CheckedProbabilisticModel,
     system: &ModelSystem<'_>,

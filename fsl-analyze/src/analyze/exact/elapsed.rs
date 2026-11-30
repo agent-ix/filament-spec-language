@@ -27,6 +27,7 @@ struct Refutation<'a> {
     work: &'a filament_exact::WorkScope,
 }
 
+#[implements("FR-877-AC-9", "FR-877-AC-13", "FR-877-AC-14", "FR-877-AC-18")]
 fn refute_symbolic(
     request: Refutation<'_>,
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
@@ -210,6 +211,25 @@ fn refute_symbolic(
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-877-AC-6", "FR-940-AC-39")]
+#[implements(
+    "FR-877-AC-1",
+    "FR-877-AC-2",
+    "FR-877-AC-3",
+    "FR-877-AC-4",
+    "FR-877-AC-5",
+    "FR-877-AC-7",
+    "FR-877-AC-8",
+    "FR-877-AC-9",
+    "FR-877-AC-10",
+    "FR-877-AC-11",
+    "FR-877-AC-12",
+    "FR-877-AC-13",
+    "FR-877-AC-14",
+    "FR-877-AC-15",
+    "FR-877-AC-16",
+    "FR-877-AC-17",
+    "FR-877-AC-18"
+)]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,

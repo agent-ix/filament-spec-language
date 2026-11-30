@@ -6,11 +6,13 @@ use super::super::region::CheckerRegion;
 use super::super::*;
 use super::Query;
 use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
+use ix_trace_rs::implements;
 
 type Error = ProbabilityDocumentError;
 type Distribution = Vec<(usize, Rational)>;
 type Identity = fsl_eval::simulation::model::ScheduledIdentity;
 
+#[implements("FR-877-AC-5", "FR-877-AC-8", "FR-877-AC-16")]
 fn objective(claim: &CheckedProbabilisticClaim, maximum: bool) -> ProbabilityObjective {
     match (&claim.scheduler, maximum) {
         (fsl_semantics::check::ProbScheduler::Every, false) => ProbabilityObjective::Minimum,
@@ -78,6 +80,7 @@ struct Context<'a, 'm, 's> {
 }
 
 /// This shape is checked independently; route table data does not establish it.
+#[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 pub(in super::super) fn eligible(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -150,6 +153,7 @@ impl Context<'_, '_, '_> {
         serde_json::from_slice(&bytes).map_err(|_| Error::Malformed)
     }
 
+    #[implements("FR-877-AC-7")]
     fn fixed(&self, state: &ModelSimState) -> Result<(), Error> {
         if self
             .timed
@@ -182,6 +186,7 @@ impl Context<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-877-AC-10")]
     fn observe(&self, state: &ModelSimState, phase: Measure) -> Result<Measure, Error> {
         match phase {
             Measure::Inactive if self.truth(state, self.query.from)? => {
@@ -196,6 +201,7 @@ impl Context<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-877-AC-10")]
     fn caps_for(&self, phase: Measure, source: bool) -> Vec<u64> {
         let mut caps = self.caps.clone();
         if source && !self.given {
@@ -207,6 +213,7 @@ impl Context<'_, '_, '_> {
     }
 
     /// Project an exact valuation, retaining the joint nonzero fraction order.
+    #[implements("FR-877-AC-7", "FR-877-AC-10")]
     fn region(&self, values: &[Rational], caps: &[u64]) -> Result<CheckerRegion, Error> {
         if values.len() != caps.len() {
             return Err(Error::Unsupported);
@@ -253,6 +260,7 @@ impl Context<'_, '_, '_> {
         CheckerRegion::from_places(caps, &places).ok_or(Error::Unsupported)
     }
 
+    #[implements("FR-877-AC-7", "FR-877-AC-10")]
     fn representative(&self, region: &CheckerRegion, caps: &[u64]) -> Result<Vec<Rational>, Error> {
         let places = region.places();
         let classes = places
@@ -284,6 +292,7 @@ impl Context<'_, '_, '_> {
             .collect()
     }
 
+    #[implements("FR-877-AC-7", "FR-877-AC-10")]
     fn delay(
         &self,
         region: &CheckerRegion,
@@ -319,6 +328,7 @@ impl Context<'_, '_, '_> {
         }))
     }
 
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn model_projection(&self, position: &Position) -> Result<Vec<u8>, Error> {
         let places = position.region.places();
         let model = places.get(..self.caps.len()).ok_or(Error::Unsupported)?;
@@ -344,6 +354,7 @@ impl Context<'_, '_, '_> {
         .into_bytes())
     }
 
+    #[implements("FR-920-AC-2", "FR-877-AC-10")]
     fn key(&self, position: &Position, source: bool) -> Result<ProbabilityProductKey, Error> {
         let places = position.region.places();
         let mut clocks = Vec::new();
@@ -476,6 +487,7 @@ impl Context<'_, '_, '_> {
         key.encode().map_err(Error::Graph)
     }
 
+    #[implements("FR-877-AC-8", "FR-877-AC-10")]
     fn reward(&self, position: &Position) -> Result<Option<(Rational, bool)>, Error> {
         if position.tail {
             return Ok(Some((
@@ -510,6 +522,7 @@ impl Context<'_, '_, '_> {
         )))
     }
 
+    #[implements("FR-877-AC-10")]
     fn admit(
         &mut self,
         network: &mut Network,
@@ -548,6 +561,7 @@ impl Context<'_, '_, '_> {
         Ok(index)
     }
 
+    #[implements("FR-877-AC-10")]
     fn push(&mut self, network: &mut Network, at: usize, action: Action) -> Result<(), Error> {
         self.edges = self
             .edges
@@ -576,6 +590,13 @@ impl Context<'_, '_, '_> {
         Ok(())
     }
 
+    #[implements(
+        "FR-877-AC-7",
+        "FR-877-AC-10",
+        "FR-877-AC-12",
+        "FR-877-AC-15",
+        "FR-877-AC-17"
+    )]
     fn enumerate(&mut self, source: bool, locks: &BTreeSet<Vec<u8>>) -> Result<Network, Error> {
         if self.given {
             return self.enumerate_given(source, locks);
@@ -893,6 +914,7 @@ impl Context<'_, '_, '_> {
         Ok(graph)
     }
 
+    #[implements("FR-877-AC-10")]
     fn given_position(
         &self,
         state: &RegionState,
@@ -967,6 +989,13 @@ impl Context<'_, '_, '_> {
         })
     }
 
+    #[implements(
+        "FR-877-AC-10",
+        "FR-877-AC-14",
+        "FR-877-AC-16",
+        "FR-877-AC-17",
+        "FR-877-AC-18"
+    )]
     fn enumerate_given(
         &mut self,
         source: bool,
@@ -1350,6 +1379,7 @@ fn internal(action: &Action, members: &BTreeSet<usize>) -> bool {
             .all(|(to, p)| p.is_zero() || members.contains(to))
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-15", "FR-877-AC-16", "FR-877-AC-18")]
 fn mecs(
     ctx: &mut Context<'_, '_, '_>,
     graph: &Network,
@@ -1401,6 +1431,7 @@ fn mecs(
     Ok(answer)
 }
 
+#[implements("FR-877-AC-12", "FR-877-AC-17")]
 fn source_locks(
     ctx: &mut Context<'_, '_, '_>,
     source: &Network,
@@ -1456,6 +1487,7 @@ fn source_locks(
     Ok(locks)
 }
 
+#[implements("FR-877-AC-16", "FR-877-AC-18")]
 fn inactive_stay(
     ctx: &mut Context<'_, '_, '_>,
     graph: &Network,
@@ -1640,6 +1672,7 @@ struct Quotient {
     initial: usize,
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn normalized_exit(
     edges: &[(usize, Rational)],
     of: &[usize],
@@ -1664,6 +1697,7 @@ fn normalized_exit(
     Ok(Some(result))
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-15", "FR-877-AC-16", "FR-877-AC-18")]
 fn quotient(
     ctx: &mut Context<'_, '_, '_>,
     graph: &Network,
@@ -1787,6 +1821,7 @@ fn expectation(edges: &[(usize, Rational)], values: &[Rational]) -> Rational {
 }
 
 /// Exact elimination of the selected absorbing chain, including signed rewards.
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn solve(
     ctx: &mut Context<'_, '_, '_>,
     q: &Quotient,
@@ -1852,6 +1887,7 @@ fn solve(
     Ok(values)
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn eliminate(
     rows: &mut [Vec<Rational>],
     mut charge: impl FnMut(&[Rational]) -> Result<(), Error>,
@@ -1886,6 +1922,7 @@ fn eliminate(
     Ok(())
 }
 
+#[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-12", "FR-877-AC-17")]
 #[allow(
     clippy::too_many_arguments,
     reason = "bind checked inputs and the caller's independent accounting scope"
@@ -1950,6 +1987,20 @@ fn build<'a, 'm, 's>(
     Ok((ctx, graph, quotient))
 }
 
+#[implements(
+    "FR-877-AC-1",
+    "FR-877-AC-3",
+    "FR-877-AC-4",
+    "FR-877-AC-5",
+    "FR-877-AC-6",
+    "FR-877-AC-7",
+    "FR-877-AC-8",
+    "FR-877-AC-9",
+    "FR-877-AC-11",
+    "FR-877-AC-15",
+    "FR-877-AC-16",
+    "FR-877-AC-18"
+)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
@@ -2134,6 +2185,7 @@ pub(super) fn check(
     ))
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 pub(in super::super) fn replay_subsystem(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -2373,6 +2425,7 @@ struct Thread {
 }
 
 impl Context<'_, '_, '_> {
+    #[implements("FR-877-AC-9", "FR-877-AC-13")]
     fn thread_position(&self, thread: &Thread, tail: bool) -> Result<Position, Error> {
         let mut values = thread.timed.clocks().values().to_vec();
         if let Some(elapsed) = &thread.elapsed {
@@ -2387,6 +2440,7 @@ impl Context<'_, '_, '_> {
         })
     }
 
+    #[implements("FR-877-AC-9", "FR-877-AC-13")]
     fn recorded(
         &self,
         thread: &Thread,
@@ -2401,6 +2455,13 @@ impl Context<'_, '_, '_> {
 }
 
 /// Replay a complete concrete prefix tree, selecting before each random draw.
+#[implements(
+    "FR-877-AC-2",
+    "FR-877-AC-4",
+    "FR-877-AC-8",
+    "FR-877-AC-9",
+    "FR-877-AC-13"
+)]
 pub(super) fn replay_paths(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

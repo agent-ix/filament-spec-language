@@ -2446,6 +2446,7 @@ enum Watch<'a> {
 
 impl Watch<'_> {
     #[implements("FR-204-AC-21")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn start(&self) -> Phase {
         match self {
             Self::Deadline(_) => Phase::Pending,
@@ -2483,6 +2484,7 @@ impl Watch<'_> {
     /// discrete step happens.
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-204-AC-21")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn delay(
         &self,
         system: &ModelSystem<'_>,
@@ -2529,6 +2531,7 @@ impl Watch<'_> {
     /// has already read this instant on the delay that reached it.
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-204-AC-21")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn idle_observation(
         &self,
         system: &ModelSystem<'_>,
@@ -2559,6 +2562,7 @@ impl Watch<'_> {
     /// after it. A decided event stays decided.
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-204-AC-21")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17")]
     fn observe(
         &self,
         system: &ModelSystem<'_>,
@@ -5019,6 +5023,7 @@ type GivenRacer = (
 /// after the delay, whose picks [`digital_tie_choices`] builds.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-29")]
+#[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-18")]
 fn digital_conditioned_race(
     mut positive_targets: Option<&mut BTreeSet<ProbabilityProductKey>>,
     system: &ModelSystem<'_>,
@@ -5292,6 +5297,7 @@ fn digital_tie_choices(
 /// still enabled takes every draw of its action, the others are skipped. The
 /// result is each branch's probability and state.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-877-AC-10", "FR-877-AC-16", "FR-877-AC-17")]
 fn digital_fire_chain(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -6275,6 +6281,7 @@ fn digital_enabled_actions(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-21")]
+#[implements("FR-877-AC-17")]
 fn digital_state_after_delay(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -6729,6 +6736,7 @@ fn grid_scale(
 /// Recompute the canonical lattice and region refinement from the checked
 /// model. A document cannot select a coarser grid that merges strict-boundary
 /// states.
+#[implements("FR-877-AC-7", "FR-877-AC-9")]
 fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
@@ -6839,6 +6847,7 @@ pub(in crate::probability_certificate) fn replay_window_subsystem(
 }
 
 /// Whether the checked claim uses the elapsed quantile transform.
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 pub(in crate::probability_certificate) fn is_elapsed_quantile_claim(
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
@@ -6846,6 +6855,7 @@ pub(in crate::probability_certificate) fn is_elapsed_quantile_claim(
 }
 
 /// Independently check a cyclic elapsed counterexample's quotient recipe.
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 pub(in crate::probability_certificate) fn replay_elapsed_subsystem(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
