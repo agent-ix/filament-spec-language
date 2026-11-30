@@ -39,6 +39,7 @@ pub use input::{
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
 pub mod probe;
+mod retained;
 mod sim_state;
 pub use sim_state::ModelSimState;
 mod outcome;
@@ -2501,7 +2502,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         transition: &ModelTransition,
     ) -> Result<std::sync::Arc<[u8]>, crate::simulation::EncodingRefusal> {
-        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
+        use filament_exact::length_amount;
 
         let mut keys = self
             .transition_keys
@@ -2536,18 +2537,22 @@ impl<'a> ModelSystem<'a> {
         // Memo admission has its own meter: exhausting it recomputes a key
         // rather than stopping the caller. It retains no more than one
         // default-sized identity, and respects a smaller result allowance.
+        if self.retain_model_result(&mut keys, units) {
+            keys.entries.insert(transition.clone(), bytes.clone());
+        }
+        Ok(bytes)
+    }
+
+    fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
+        use filament_exact::{Charge, ChargePoint, Meter};
         let retained = keys.retained.get_or_insert_with(|| {
             let mut limits = self.meter;
             limits.result_units = limits.result_units.min(identity_limits().input_bytes);
             Meter::new(limits)
         });
-        if retained
+        retained
             .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
             .is_ok()
-        {
-            keys.entries.insert(transition.clone(), bytes.clone());
-        }
-        Ok(bytes)
     }
 
     /// Expand an HP-1 subject with every satisfying operation result retained.

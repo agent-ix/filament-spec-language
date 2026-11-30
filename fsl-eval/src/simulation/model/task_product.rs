@@ -471,7 +471,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let plan = TaskProductPlan::new(&source, claim_name)?;
         let source_clock_maxima = source_clock_maxima(&source);
         Ok(Self {
-            source,
+            source: source.with_task_source_memo(),
             plan,
             source_clock_maxima,
         })
