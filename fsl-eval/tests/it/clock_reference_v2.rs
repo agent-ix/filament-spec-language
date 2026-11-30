@@ -837,7 +837,7 @@ fn assert_supplied_clock_data(
 
 /// Clock DATA retains explicit P without being tested as a Call object;
 /// complete-population admission still precedes declared-place membership.
-#[trace("FR-390-AC-23", "TC-464")]
+#[trace("FR-390-AC-6", "TC-464")]
 #[test]
 fn supplied_clock_data_validates_owner_population_on_source_and_bare() {
     let checked = clock_reference_admission_fixture(false, QSlots::None);
