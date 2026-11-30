@@ -246,6 +246,52 @@ fn fair_loop_is_not_read_at_integer_times() {
     assert_region_not_built(&world, "FairLoop", RegionCause::Fairness);
 }
 
+/// FR-203 "Initial states and instances": instancing is decided before the
+/// claim's form is admitted, so over an empty `initial` list a claim whose
+/// route is not built settles `no-initial-state` and never that stop.
+#[trace("TC-3241", "FR-203-AC-37")]
+#[test]
+fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
+    let world = fair_loop(
+        "probabilistic FairLoop using inf on M over (c: M::Call) under every scheduler \
+         fair strong Call::leave on origin { probability >= 0.9 [ eventually holds(c.late) ] }\n",
+    );
+    // The positive control: with an initial state the route is not built.
+    assert_region_not_built(&world, "FairLoop", RegionCause::Fairness);
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("FairLoop")
+        .expect("the claim FairLoop checks");
+    let mut simulation = world.request();
+    simulation.initial.clear();
+    let request = ProductRequest {
+        subject: ModelSubject {
+            simulation,
+            proof_bounds: Vec::new(),
+        },
+        claim,
+        limits: ExactProbLimits::default(),
+    };
+    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let record = analyze_items(
+        &Engines::fsl().expect("the linked engines are admitted"),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert_eq!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(&TerminalValue::Inconclusive(
+            fsl_replay::InconclusiveCause::NoInitialState
+        )),
+        "{record:#?}"
+    );
+    assert_eq!(record.region_cause, None, "{record:#?}");
+}
+
 /// The rows ADR-038 admits to digital clocks: a given-delay subject, and a
 /// free-delay subject with no reachable time-lock.
 #[trace("TC-2490", "FR-921-AC-5")]

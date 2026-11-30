@@ -1645,15 +1645,26 @@ pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) ->
     run(request, cancel, None, None, None)
 }
 
-/// The report of a claim with no initial state, or of an `over` claim with no
-/// admitted instance, by the one mapping of
+/// The report of a claim with no initial state, or of an `over` or `on each`
+/// claim with no admitted instance, by the one mapping of
 /// [`ModelSystem::claim_instances`] (`instance_stop`); `None` when the claim
 /// has what it needs or the subject does not admit (the route's own admission
 /// then reports it).
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
-    let Some(over) = &request.claim.over else {
+    let activation = match &request.claim.activation {
+        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => Some(&**value_type),
+        _ => None,
+    };
+    let mut types = request
+        .claim
+        .over
+        .iter()
+        .map(|over| &over.value_type)
+        .chain(activation)
+        .peekable();
+    if types.peek().is_none() {
         // A claim over no object type has no instance to miss, only an
         // initial state.
         return system
@@ -1661,18 +1672,24 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
             .next()
             .is_none()
             .then(|| EngineReport::Exact(Box::new(ExactReport::NoInitialState)));
-    };
-    let failure = system.claim_instances(&over.value_type).err()?;
-    Some(match instance_stop(failure) {
-        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
-            EngineReport::Exact(Box::new(ExactReport::NoInstance))
+    }
+    let mut empty = None;
+    for value_type in types {
+        let Err(failure) = system.claim_instances(value_type) else {
+            continue;
+        };
+        match instance_stop(failure) {
+            InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
+                empty = Some(EngineReport::Exact(Box::new(ExactReport::NoInstance)));
+            }
+            InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => {
+                return Some(EngineReport::Exact(Box::new(ExactReport::NoInitialState)));
+            }
+            InstanceStop::Inconclusive(_) => return Some(broken()),
+            InstanceStop::Refused(refusal) => return Some(EngineReport::Refused(refusal)),
         }
-        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => {
-            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
-        }
-        InstanceStop::Inconclusive(_) => broken(),
-        InstanceStop::Refused(refusal) => EngineReport::Refused(refusal),
-    })
+    }
+    empty
 }
 
 #[implements(
@@ -1691,13 +1708,15 @@ fn run(
 ) -> EngineReport {
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
     // claim predicate at a timed state's clocks, so none is read as discrete.
+    // FR-125 instancing precedes every form check (FR-203 "Initial states
+    // and instances"), these two included.
     if request.claim.reads_clock() {
-        return not_yet();
+        return instancing_stop(&request, cancel).unwrap_or_else(not_yet);
     }
     // The one reading of the route, and so of the time-lock search, per claim.
     let region = match region_not_built(&request, cancel) {
         Ok(region) => region,
-        Err(report) => return *report,
+        Err(report) => return instancing_stop(&request, cancel).unwrap_or(*report),
     };
     // Every `on each` form is settled by its instances first (FR-875), so an
     // empty instance set is `no-instance` whatever the form.
