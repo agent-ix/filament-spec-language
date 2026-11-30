@@ -76,6 +76,10 @@ a hand-written stack in each walk.
    target that generates deeply nested FSL sources (nested brackets, sums,
    `else if` chains, nested `let`s and nested `Option` types) and drives
    each through the S1 parser and the S3 checker.
+9. **Iterative drop.** A recursive owned type of the core SHALL drop its
+   nested values from an explicit heap stack, through
+   `fsl_foundation::walk::drop_children`, so dropping a value of any depth
+   uses a small fixed native stack.
 
 ## Acceptance Criteria
 
@@ -85,6 +89,7 @@ a hand-written stack in each walk.
 | FR-356-AC-5 | Each public entry point of the qualified core (the S0 to S4 checker, the prove path and the certificate checkers) has a test that runs a 100,000-deep input through it on a thread with a 512 KiB stack, under limits raised to fit, and returns its result. No crate in the core depends on `stacker` or on `fsl-walk-grow`, either in its own `cargo tree` or in the resolved workspace build, and arch-lint's direction check refuses a core crate's edge to `fsl-walk-grow`. | Test (TC-902) |
 | FR-356-AC-6 | `fsl-walk-grow`'s `maybe_grow` called on a 100,000-deep native recursion completes on a thread with a 512 KiB stack, and is a plain call of its closure under `cfg(kani)`. Each call site of `maybe_grow` outside the core has a test driving a 100,000-deep recursion through it on a thread with a 512 KiB stack, and no code outside `maybe_grow` calls `stacker`. | Test (TC-902) |
 | FR-356-AC-7 | The deep-input fuzz target generates sources nested from 1 to 100,000 levels deep and drives each through the S1 parser and the S3 checker. A run of 10,000 inputs ends with every input returning a result or a stated limit outcome, and no panic, abort or stack overflow. | Test (TC-903) |
+| FR-356-AC-8 | `fsl_foundation::walk::drop_children` drops a value whose nesting is 1,000,000 deep, on a thread with a 512 KiB stack, and drops every nested value exactly once. | Test (TC-902) |
 
 Until ADR-030 slice 1 deletes the S2 forms and S3 checker depth caps, a
 fuzz input nested deeper than either cap ends in that cap's limit outcome,
