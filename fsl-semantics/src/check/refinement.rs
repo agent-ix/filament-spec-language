@@ -1262,7 +1262,7 @@ fn leaf_checked_term(
                     })
                 })?;
             CheckedTerm::DependencyReference {
-                package: node.package.clone(),
+                package: node.package.as_ref().into(),
                 node,
             }
         }
