@@ -490,6 +490,7 @@ struct RegionEdge {
 /// the greatest set from whose states a tick back into the set is reachable.
 /// The regions are the checker's own [`CheckerRegion`].
 #[implements("FR-921-AC-5")]
+#[implements("FR-1042-AC-11", "FR-921-AC-5")]
 fn time_lock_reachable(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

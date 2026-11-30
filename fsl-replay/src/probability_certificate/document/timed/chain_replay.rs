@@ -12,6 +12,7 @@
 use super::chain::{self, ChainState};
 use super::*;
 use crate::probability_certificate::ChainRefusal;
+use ix_trace_rs::implements;
 
 fn refuse(cause: ChainRefusal) -> ProbabilityDocumentError {
     ProbabilityDocumentError::Chain(cause)
@@ -87,6 +88,7 @@ fn branches_of(
 /// value, which the chain's stated value must equal.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-922-AC-6", "FR-922-AC-7")]
+#[implements("FR-201-AC-81", "FR-202-AC-3")]
 pub(super) fn solve(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

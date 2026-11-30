@@ -1081,6 +1081,7 @@ pub(super) fn sampled_undefined_wire(
 }
 
 /// A `binding` member (FSpec FR-410): the typed reference, or `null`.
+#[implements("FR-267-AC-32")]
 pub(super) fn binding_wire(
     binding: Option<&ObjectReference>,
 ) -> Result<Json, CounterexampleWireError> {
@@ -2204,6 +2205,7 @@ fn scheduled_transition(
     .map_err(|_| unspelled())
 }
 
+#[implements("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3")]
 fn probabilistic_wire_using(
     witness: &crate::ProbabilisticCounterexample,
     bound: &ProbabilisticBound,

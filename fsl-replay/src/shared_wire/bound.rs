@@ -77,6 +77,7 @@ impl ProbabilisticBound {
 
     /// The bound of the checked claim form `form`, `None` for a form with no
     /// claim bound.
+    #[implements("FR-1042-AC-11", "FR-202-AC-3")]
     pub fn of_claim(form: &ProbForm) -> Option<Self> {
         let (form, bound, level) = match form {
             ProbForm::Reach { bound, .. } | ProbForm::Probability { bound, .. } => {

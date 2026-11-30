@@ -225,6 +225,7 @@ fn read_policy_hints(
 }
 
 #[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn read_wrapper_projection(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -517,6 +518,7 @@ fn side_of(kind: &str) -> Option<SubsystemBoundKind> {
 /// `policy` member is removed from the exact document and returned unchecked
 /// for the base's checker to resolve.
 #[implements("FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 pub(super) fn unwrap(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,

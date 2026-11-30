@@ -1409,6 +1409,7 @@ fn refute_window_subsystem(
     finish_replay(replayed, claim, system, &witness, &[], limits, subject)
 }
 
+#[implements("FR-201-AC-81", "FR-201-AC-82")]
 fn mean_time_ranking(
     product: &ProbProduct,
     targets: &[bool],
@@ -1485,6 +1486,7 @@ fn mean_time_ranking(
     Some(entries)
 }
 
+#[implements("FR-201-AC-81")]
 fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) -> Option<Vec<bool>> {
     if targets.len() != product.states.len() {
         return None;
@@ -1545,6 +1547,7 @@ fn same_mean_time_choice(
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
 #[implements("FR-940-AC-39")]
 #[implements("FR-1042-AC-11")]
+#[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -2088,6 +2091,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
     "FR-203-AC-32",
     "FR-203-AC-33"
 )]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn run(
     mut request: ProductRequest<'_>,
     cancel: &Cancel,

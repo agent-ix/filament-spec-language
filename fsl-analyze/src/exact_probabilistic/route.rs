@@ -417,6 +417,7 @@ enum TimeLockFact {
 
 /// Whether a time-lock is reachable over the subject's dense runs, by
 /// EN-6's time-lock-freedom search on zones (never by the digital product).
+#[implements("FR-1042-AC-11", "FR-921-AC-5")]
 fn time_lock(
     timed: &TimedSystem<'_, '_>,
     limits: &ExactProbLimits,

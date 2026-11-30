@@ -3,9 +3,11 @@
 
 use super::super::super::{ProbabilisticSchedulerChoice, ValueRelation};
 use super::*;
+use ix_trace_rs::implements;
 
 type Policy = BTreeMap<ProbabilityProductKey, Vec<(usize, Rational)>>;
 
+#[implements("FR-1042-AC-11", "FR-202-AC-3")]
 pub(in crate::probability_certificate) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -162,6 +164,7 @@ pub(in crate::probability_certificate) fn replay(
     )))
 }
 
+#[implements("FR-201-AC-81", "FR-201-AC-82", "FR-201-AC-83", "FR-201-AC-84")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -173,6 +176,7 @@ pub(super) fn check(
     verify(system, claim, bytes, document, timed, cx).map(|(check, _)| check)
 }
 
+#[implements("FR-201-AC-81", "FR-201-AC-82", "FR-201-AC-83", "FR-201-AC-84")]
 fn verify(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -447,6 +451,7 @@ fn verify(
     ))
 }
 
+#[implements("FR-201-AC-82", "FR-202-AC-3")]
 fn reachable_policy(
     graph: &CheckerGraph,
     policy: &Policy,
@@ -501,6 +506,7 @@ fn reachable_policy(
     Ok(reached)
 }
 
+#[implements("FR-201-AC-82", "FR-202-AC-3")]
 fn recurrent_progress(
     graph: &CheckerGraph,
     costs: &RegionPolicyWeights,

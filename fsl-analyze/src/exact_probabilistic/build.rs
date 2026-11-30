@@ -720,6 +720,7 @@ struct Hit {
 /// renormalized and each omitted successor contributes exactly its original
 /// mass at the least continuation value.
 #[implements("FR-1042-AC-25", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
+#[implements("FR-1042-AC-11")]
 pub(super) fn lower_completion(
     product: &ProbProduct,
     omitted: Vec<(usize, OmittedEdge)>,

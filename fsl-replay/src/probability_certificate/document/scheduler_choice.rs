@@ -3,6 +3,7 @@
 
 use super::timed::{charge_work, reserve_storage};
 use super::*;
+use ix_trace_rs::implements;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +26,7 @@ impl super::super::ProbabilisticSchedulerChoice {
     ///
     /// # Errors
     /// Noncanonical or malformed syntax, scalar/work/storage limits, or cancellation.
+    #[implements("FR-201-AC-81", "FR-201-AC-82", "FSpec-FR-412-AC-29")]
     pub fn from_bytes(
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
@@ -97,6 +99,7 @@ impl super::super::ProbabilisticSchedulerChoice {
     ///
     /// # Errors
     /// Invalid actions or probabilities, limits, or cancellation.
+    #[implements("FR-201-AC-81", "FSpec-FR-412-AC-29")]
     pub fn to_bytes(
         &self,
         limits: ProbabilityDocumentLimits,

@@ -2,6 +2,7 @@
 //! Minimum expected-elapsed lower bounds over the rows a document names.
 
 use super::*;
+use ix_trace_rs::implements;
 
 pub(super) struct Context<'a> {
     pub(super) route: TimedProbabilityRoute,
@@ -13,6 +14,7 @@ pub(super) struct Context<'a> {
     pub(super) storage: &'a mut u64,
 }
 
+#[implements("FR-1042-AC-11")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

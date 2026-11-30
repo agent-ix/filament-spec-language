@@ -911,6 +911,7 @@ fn region_preflight(
 /// The least common denominator of every time constant of the model and the
 /// claim (ADR-028 TA-3), as one positive integer.
 #[implements("FR-204-AC-1")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn scale_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1008,6 +1009,7 @@ pub(super) fn region_route(timed: &TimedSystem<'_, '_>, claim: &CheckedProbabili
 /// Whether a clock constraint or timed interval of the claim is strict, `M < c`
 /// included: the route admission table's `closed`, which no claim form changes.
 #[implements("FR-921-AC-5")]
+#[implements("FR-1042-AC-11")]
 pub(super) fn strict_reading(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
@@ -1079,6 +1081,7 @@ fn units(value: &Rational, scale: u64) -> Option<u64> {
 /// Each clock place's cap: one plus the largest scaled constant its value is
 /// compared with, in its clock field or in one a collection write carries it
 /// into (FR-196 "Canonical probability product key").
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn caps_of(
     timed: &TimedSystem<'_, '_>,
     form: &Form<'_>,
@@ -1450,6 +1453,7 @@ fn timed_refusal(stop: TimedStop) -> Halt {
 }
 
 impl<'c> Builder<'_, '_, 'c> {
+    #[implements("FR-1042-AC-11")]
     fn run(mut self) -> Result<ProbBuild, ProductRefusal> {
         match self.explore() {
             Ok(initial) => {
@@ -1720,6 +1724,7 @@ impl<'c> Builder<'_, '_, 'c> {
     // -- keys and truths ---------------------------------------------------
 
     #[implements("FR-196-AC-6", "FR-196-AC-10")]
+    #[implements("FR-201-AC-81")]
     fn key_of(
         &self,
         state: &DState,
@@ -1773,6 +1778,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-922-AC-5")]
+    #[implements("FR-201-AC-81")]
     fn certificate_key(
         &self,
         state: &DState,
@@ -2043,6 +2049,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok((region_clocks, claim_clocks))
     }
 
+    #[implements("FR-1042-AC-11", "FR-201-AC-81")]
     fn truths(
         &mut self,
         state: &ModelSimState,
@@ -2370,6 +2377,7 @@ impl<'c> Builder<'_, '_, 'c> {
     // -- exploration ---------------------------------------------------------
 
     #[implements("FR-204-AC-1")]
+    #[implements("FR-1042-AC-11", "FR-201-AC-81")]
     fn explore(&mut self) -> Step<Vec<(u32, Option<ModelInstance>, ProbStateId)>> {
         self.poll()?;
         let deadline = if matches!(self.form, Form::Elapsed { .. }) {
@@ -2477,6 +2485,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Reserve distinct target keys across the whole pending expansion.
+    #[implements("FR-1042-AC-11")]
     fn admit_state(&mut self, key: &ProbKey) -> Step<()> {
         if self.index.contains_key(key) || self.pending_keys.contains(key) {
             return Ok(());
@@ -2598,6 +2607,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// The target reached from node `at` by `reached` after the letters of
     /// the discrete steps listed in `landed` (model states, in order).
     #[implements("FR-204-AC-21")]
+    #[implements("FR-1042-AC-11", "FR-201-AC-81")]
     fn arrive(
         &mut self,
         at: usize,
@@ -2726,6 +2736,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-924-AC-5")]
+    #[implements("FR-1042-AC-11")]
     fn expand(&mut self, at: usize) -> Step<()> {
         // Decided states never enter the queue. A queued state needs an edge
         // allowance before querying its successor relation.
@@ -4702,6 +4713,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     #[implements("FR-924-AC-5")]
+    #[implements("FR-1042-AC-11")]
     fn finish(
         mut self,
         initial: Vec<(u32, Option<ModelInstance>, ProbStateId)>,

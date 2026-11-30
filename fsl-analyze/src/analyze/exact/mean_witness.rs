@@ -5,7 +5,9 @@ use super::*;
 use crate::exact_probabilistic::{
     ActionChoice, EntryChoice, ProductAction, SchedulerChoice, WitnessScope,
 };
+use ix_trace_rs::implements;
 
+#[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3", "FR-204-AC-22")]
 pub(super) fn refute(
     product: &ProbProduct,
     targets: &[bool],
@@ -300,6 +302,7 @@ pub(super) fn refute(
     ))
 }
 
+#[implements("FR-201-AC-81", "FR-202-AC-3")]
 fn replay_action(
     system: &ModelSystem<'_>,
     action: &ProductAction,

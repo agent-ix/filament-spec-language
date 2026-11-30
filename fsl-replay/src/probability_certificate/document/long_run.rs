@@ -456,6 +456,7 @@ fn read_rows(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn parse_long_run_policy_choice(
     bytes: &str,
     cx: &mut Context<'_>,
@@ -486,6 +487,7 @@ struct Events<'a> {
 }
 
 /// Every policy choice of `document` as a canonical document, ready to embed.
+#[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn policy_choices(
     document: &LongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,

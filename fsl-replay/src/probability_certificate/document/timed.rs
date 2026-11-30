@@ -39,6 +39,13 @@ pub use admission::timed_certificate_route;
     "FR-1051-AC-24"
 )]
 #[allow(clippy::too_many_arguments)]
+#[implements(
+    "FR-1042-AC-11",
+    "FR-201-AC-81",
+    "FR-201-AC-82",
+    "FR-201-AC-83",
+    "FR-201-AC-84"
+)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1277,6 +1284,7 @@ struct MeanRegionState {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1042-AC-11", "FR-201-AC-81", "FR-201-AC-82")]
 fn enumerate_region_mean_time(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1630,6 +1638,7 @@ fn enumerate_region_mean_time(
     })
 }
 
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn mean_target(
     timed: &TimedSystem<'_, '_>,
     predicate: &fsl_semantics::check::CheckedPredicate,
@@ -1663,6 +1672,7 @@ struct MeanClock {
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
 #[implements("FR-922-AC-5")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn mean_region_key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1879,6 +1889,7 @@ fn mean_region_corner_after_effects(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-922-AC-5")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81", "FR-201-AC-82")]
 fn next_mean_region_delay(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -6746,6 +6757,7 @@ fn place_caps(
 
 /// The checker derives the route from the checked clock constraints and
 /// temporal intervals; the objective's route string is never authoritative.
+#[implements("FR-1042-AC-11")]
 fn region_route(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
@@ -6842,6 +6854,7 @@ fn grid_scale(
 /// Recompute the canonical lattice and region refinement from the checked
 /// model. A document cannot select a coarser grid that merges strict-boundary
 /// states.
+#[implements("FR-1042-AC-11", "FR-201-AC-81")]
 fn certificate_scale(
     system: &ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
