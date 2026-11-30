@@ -28,9 +28,12 @@ fn marker_crate() -> PathBuf {
     };
     // The `ix-trace-rs` this crate itself depends on: the workspace may
     // resolve several versions, so follow the dependency edge.
+    let own_manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let own = packages
         .iter()
-        .find(|package| package["name"] == "fsl-string-edge")
+        .find(|package| {
+            package["manifest_path"].as_str().map(Path::new) == Some(own_manifest.as_path())
+        })
         .expect("fsl-string-edge is resolved")["id"]
         .clone();
     let node = metadata["resolve"]["nodes"]
@@ -39,13 +42,20 @@ fn marker_crate() -> PathBuf {
         .iter()
         .find(|node| node["id"] == own)
         .expect("fsl-string-edge is in the resolve graph");
-    let manifest = node["dependencies"]
+    let candidates: Vec<_> = node["dependencies"]
         .as_array()
         .expect("a dependency list")
         .iter()
         .map(named)
-        .find(|package| package["name"] == "ix-trace-rs")
-        .expect("fsl-string-edge depends on ix-trace-rs")["manifest_path"]
+        .filter(|package| package["name"] == "ix-trace-rs")
+        .collect();
+    assert_eq!(
+        candidates.len(),
+        1,
+        "fsl-string-edge must depend on exactly one ix-trace-rs, found {}",
+        candidates.len()
+    );
+    let manifest = candidates[0]["manifest_path"]
         .as_str()
         .expect("a manifest path")
         .to_owned();
