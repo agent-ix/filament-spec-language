@@ -148,6 +148,7 @@ pub(super) fn enumerate_graph_capturing<P: StatePredicate>(
 /// [`enumerate_graph_capturing`], expanding only the keys in `expand` where it
 /// is given: the other states those reach are kept with no choices.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-201-AC-66", "FR-201-AC-67")]
 pub(super) fn enumerate_graph_expanding<P: StatePredicate>(
     system: &ModelSystem<'_>,
     target: Option<&P>,

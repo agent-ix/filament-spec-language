@@ -183,6 +183,7 @@ fn a_partial_reward_lower_checked_either_way_refuses_a_false_document() {
 
 /// An unnamed continuation cannot invalidate the lower prefix: a cycle or
 /// failure to reach the target has positive-infinite expected reward.
+#[trace("FR-201-AC-68")]
 #[test]
 fn a_partial_reward_lower_does_not_admit_the_whole_continuation() {
     for continuation in ["self.attempts = 1 and not self.delivered", "false"] {

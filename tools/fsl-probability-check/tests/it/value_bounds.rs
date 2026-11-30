@@ -364,7 +364,13 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
 /// the upper bound 1, and a separate checker accepts it, whether or not its
 /// own `max_states` admits the whole graph. Below the threshold, or under
 /// another identity, it proves nothing.
-#[trace("TC-3212", "FR-1042-AC-18")]
+#[trace(
+    "TC-3212",
+    "FR-1042-AC-18",
+    "FR-201-AC-66",
+    "FR-201-AC-67",
+    "FSpec-FR-411-AC-19"
+)]
 #[test]
 fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
     let ratio = |n: i64, d: i64| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
@@ -1042,6 +1048,7 @@ fn a_partial_lower_over_an_acyclic_eventual_names_only_the_stopped_graph() {
 
 /// A target beyond an unnamed successor is outside the lower document's
 /// scope even when the checker could enumerate it with its larger limits.
+#[trace("FR-201-AC-66", "FR-201-AC-67", "FSpec-FR-411-AC-19")]
 #[test]
 fn a_partial_lower_derives_the_same_targets_with_larger_checker_limits() {
     let source = acyclic("rational(2,5)", false)

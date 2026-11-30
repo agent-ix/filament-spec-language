@@ -1669,7 +1669,7 @@ type SubjectGraph = (
 /// The graph the checker rebuilds for `item`'s base. With `expand`, it is the
 /// explored part of a partial product, those states and their successors,
 /// which only a base `partial` admits.
-#[implements("FR-203-AC-30")]
+#[implements("FR-203-AC-30", "FR-201-AC-66", "FR-201-AC-68")]
 #[allow(clippy::too_many_arguments)]
 fn subject_graph_with_identity(
     system: &ModelSystem<'_>,
@@ -2240,7 +2240,10 @@ impl Offer<'_> {
     "FR-1042-AC-19",
     "FR-1042-AC-25",
     "FR-1042-AC-26",
-    "FR-1042-AC-33"
+    "FR-1042-AC-33",
+    "FR-201-AC-66",
+    "FR-201-AC-67",
+    "FR-201-AC-68"
 )]
 fn check_document_bytes(
     system: &ModelSystem<'_>,

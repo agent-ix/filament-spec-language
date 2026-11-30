@@ -5,6 +5,7 @@
 use super::*;
 
 /// Whether the base has a named-state checking scope for a lower document.
+#[implements("FR-201-AC-66", "FR-201-AC-68")]
 pub(super) fn admits(claim: &CheckedProbabilisticClaim, cyclic_dtmc: bool) -> bool {
     if fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
         != Some(fsl_semantics::check::TemporalProfile::InfiniteTrace)
@@ -27,6 +28,7 @@ pub(super) fn admits(claim: &CheckedProbabilisticClaim, cyclic_dtmc: bool) -> bo
 /// base with no partial form, or a named or listed target key the part does
 /// not reach.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-201-AC-66", "FR-201-AC-67", "FR-201-AC-68")]
 pub(super) fn explored_subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
