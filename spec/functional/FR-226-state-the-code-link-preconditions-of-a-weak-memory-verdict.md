@@ -115,8 +115,8 @@ function against its operation's contract (ADR-017 AR-5):
   its hint.
 - EN-1 SHALL add no such warning to an item resolved to `sc` or `tso`.
 
-The warning SHALL use the effective access of each concrete application,
-as FSpec FR-439 specifies. An RMW whose shared location is unchanged in its
+EN-1 SHALL classify each concrete application for the warning by its shared
+pre/post values, as FSpec FR-439 specifies. An RMW whose shared location is unchanged in its
 post-state is a load with the read part of its ordering (ADR-025 MA-5),
 even if a branch-local register or result changes: `relaxed`, `release`
 and an absent ordering read as `relaxed`; `acquire` and `acq_rel` as
@@ -125,8 +125,8 @@ acquiring cases clear pending loads on their application alternative.
 A writing RMW remains one atomic RMW, neither endpoint nor the warning's
 acquire-load barrier.
 
-The pre-check SHALL retain concrete successor alternatives before deciding
-the effective access, even if they have one transition identity. It SHALL
+The pre-check SHALL retain concrete successor alternatives before classifying
+the application's shared access, even if they have one transition identity. It SHALL
 unite pending loads from those alternatives, preserving a writing
 alternative's pending loads when a no-write alternative acquires. Source
 and checked-package subjects SHALL use the same observation and domain
@@ -135,8 +135,9 @@ not decide whether a shared value changes. Only enabled application
 footprints at that observation establish sharing (FR-220-AC-11); a
 disabled writer contributes no shared location or warning eligibility.
 Potential footprints reserve backing only. This pre-check adds no
-reachable-state exploration. A classification budget or refusal stop
-SHALL retain its existing stop outcome rather than become empty warnings.
+reachable-state exploration. When classification stops on a budget or
+refusal, EN-1 SHALL retain the existing stop outcome rather than report a
+successful empty-warning pre-check.
 
 The pair's program order SHALL remain within one thread. A parent's load
 does not pair with a child branch's store, nor do sibling branches supply
