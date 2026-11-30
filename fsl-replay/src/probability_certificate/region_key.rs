@@ -448,13 +448,13 @@ mod tests {
         assert_ne!(a, two(1, 1).encode().unwrap());
     }
 
-    #[trace("FR-920-AC-2")]
     /// FR-196 "Timed window monitor key" and FR-920 "Keys": an obligation clock
     /// ranks among the model clocks, so a valid window key can leave the
     /// model clocks' classes with a gap the obligation fills. Here an
     /// obligation at elapsed 0.1 holds class 1 and the model clock at 0.5
     /// class 2; the same model place under a monitor that is not a window
     /// monitor is still refused.
+    #[trace("FR-196-AC-19")]
     #[test]
     fn a_window_key_whose_obligation_holds_a_class_below_the_model_clock_validates() {
         let mut key = with_clock(
@@ -474,6 +474,7 @@ mod tests {
         );
     }
 
+    #[trace("FR-920-AC-2")]
     #[test]
     fn validate_refuses_a_class_gap_a_place_above_the_cap_and_a_bad_corner() {
         let refused = ExactProbabilityGraphError::InvalidDigitalKey;
