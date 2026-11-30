@@ -10,7 +10,7 @@ use filament_contract_model::{
 use filament_exact::{EffectiveId, PathSegment};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::model::key::EffectiveDeclarationPreimage;
+use fsl_semantics::model::view_declarations::DeclarationRef;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Sink, Writer};
@@ -171,19 +171,20 @@ fn visit_model_literals<E>(
 ) -> Result<(), E> {
     visit(LiteralKind::Integer, &view.declarations().len().to_string())?;
     for entry in view.declarations() {
-        visit_preimage(&entry.preimage, visit)?;
+        visit_preimage(entry, visit)?;
     }
     Ok(())
 }
 
 fn visit_preimage<E>(
-    preimage: &EffectiveDeclarationPreimage,
+    entry: DeclarationRef<'_>,
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
-    visit_optional_effective_id(preimage.owner_effective_type.as_ref(), visit)?;
-    visit_declaration(&preimage.original, visit)?;
-    visit(LiteralKind::Integer, &preimage.derivation.len().to_string())?;
-    for fact in &preimage.derivation {
+    visit_optional_effective_id(entry.owner_effective_type().as_ref(), visit)?;
+    visit_declaration(entry.original(), visit)?;
+    let derivation = entry.derivation();
+    visit(LiteralKind::Integer, &derivation.len().to_string())?;
+    for fact in &derivation {
         visit(LiteralKind::Integer, &fact.ordinal.to_string())?;
         visit(LiteralKind::Text, fact.rule.identity)?;
         visit(LiteralKind::Integer, &fact.inputs.len().to_string())?;
