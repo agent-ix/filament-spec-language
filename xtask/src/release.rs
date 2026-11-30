@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! NFR-018 release tag checks and creation.
+
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use ix_trace_rs::implements;
+
+use crate::{clean_clone, Outcome};
+
+/// Check a release tag by running the clean-clone build and source steps at its
+/// commit. The documented examples step is skipped because examples change
+/// between releases.
+#[implements("NFR-018-AC-1", "NFR-018-AC-2")]
+pub fn release_check(workspace_root: &Path, tag: &str) -> Outcome {
+    release_check_with(workspace_root, tag, |repository, commit| {
+        clean_clone::run_at(repository.as_os_str(), commit, false)
+    })
+}
+
+#[implements("NFR-018-AC-1", "NFR-018-AC-2")]
+fn release_check_with<F>(workspace_root: &Path, tag: &str, clean_clone: F) -> Outcome
+where
+    F: FnOnce(&Path, &str) -> Outcome,
+{
+    let commit = match resolve_tag(workspace_root, tag) {
+        Ok(commit) => commit,
+        Err(error) => {
+            return Outcome {
+                stdout: format!("release-check: {error}; clone not started\n"),
+                code: 2,
+            };
+        }
+    };
+    let mut outcome = clean_clone(workspace_root, &commit);
+    outcome.stdout = format!("release-check tag {tag} at {commit}\n{}", outcome.stdout);
+    outcome
+}
+
+/// Run the clean-clone gate at HEAD, then create an annotated release tag only
+/// if the checked commit is still HEAD and the gate passed.
+#[implements("NFR-018-AC-3")]
+pub fn tag_release(workspace_root: &Path, tag: &str) -> Outcome {
+    tag_release_with(workspace_root, tag, |repository, commit| {
+        clean_clone::run_at(repository.as_os_str(), commit, true)
+    })
+}
+
+#[implements("NFR-018-AC-3")]
+fn tag_release_with<F>(workspace_root: &Path, tag: &str, clean_clone: F) -> Outcome
+where
+    F: FnOnce(&Path, &str) -> Outcome,
+{
+    let tag_ref = format!("refs/tags/{tag}");
+    let valid = match git(workspace_root, &["check-ref-format", &tag_ref]) {
+        Ok(output) if output.status.success() => true,
+        _ => false,
+    };
+    if !valid {
+        return failed(
+            2,
+            format!("tag-release: invalid tag name {tag:?}; no tag created"),
+        );
+    }
+    match git(
+        workspace_root,
+        &["show-ref", "--verify", "--quiet", &tag_ref],
+    ) {
+        Ok(output) if output.status.success() => {
+            return failed(
+                2,
+                format!("tag-release: tag {tag} already exists; no tag created"),
+            );
+        }
+        Err(error) => return failed(2, format!("tag-release: {error}; no tag created")),
+        _ => {}
+    }
+    let commit = match resolve_commit(workspace_root, "HEAD") {
+        Ok(commit) => commit,
+        Err(error) => return failed(2, format!("tag-release: {error}; no tag created")),
+    };
+    let mut outcome = clean_clone(workspace_root, &commit);
+    if outcome.code != 0 {
+        outcome.stdout = format!(
+            "tag-release {tag} at {commit}: clean-clone gate failed; no tag created\n{}",
+            outcome.stdout
+        );
+        return outcome;
+    }
+    match resolve_commit(workspace_root, "HEAD") {
+        Ok(current) if current == commit => {}
+        Ok(current) => {
+            outcome.stdout = format!(
+                "tag-release {tag}: HEAD changed from {commit} to {current}; no tag created\n{}",
+                outcome.stdout
+            );
+            outcome.code = 1;
+            return outcome;
+        }
+        Err(error) => {
+            outcome.stdout = format!(
+                "tag-release {tag}: {error}; no tag created\n{}",
+                outcome.stdout
+            );
+            outcome.code = 1;
+            return outcome;
+        }
+    }
+    let message = format!("Release {tag}");
+    match git(
+        workspace_root,
+        &["tag", "--annotate", "--message", &message, tag, &commit],
+    ) {
+        Ok(output) if output.status.success() => {
+            outcome.stdout = format!(
+                "tag-release {tag} at {commit}: annotated tag created\n{}",
+                outcome.stdout
+            );
+            outcome
+        }
+        Ok(output) => failed(
+            1,
+            format!(
+                "tag-release: git tag exited {}: {}; gate passed but tag was not created\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim(),
+                outcome.stdout
+            ),
+        ),
+        Err(error) => failed(
+            1,
+            format!(
+                "tag-release: {error}; gate passed but tag was not created\n{}",
+                outcome.stdout
+            ),
+        ),
+    }
+}
+
+#[implements("NFR-018-AC-1", "NFR-018-AC-2")]
+fn resolve_tag(repository: &Path, tag: &str) -> Result<String, String> {
+    let tag_ref = format!("refs/tags/{tag}^{{commit}}");
+    let output = git(
+        repository,
+        &["rev-parse", "--verify", "--end-of-options", &tag_ref],
+    )
+    .map_err(|error| format!("cannot resolve tag {tag}: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("tag {tag} does not exist"));
+    }
+    let commit = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if commit.is_empty() {
+        return Err(format!("tag {tag} resolved to no commit"));
+    }
+    Ok(commit)
+}
+
+#[implements("NFR-018-AC-3")]
+fn resolve_commit(repository: &Path, revision: &str) -> Result<String, String> {
+    let revision = format!("{revision}^{{commit}}");
+    let output = git(
+        repository,
+        &["rev-parse", "--verify", "--end-of-options", &revision],
+    )
+    .map_err(|error| format!("cannot resolve {revision}: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cannot resolve {revision}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let commit = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if commit.is_empty() {
+        return Err(format!("{revision} resolved to no commit"));
+    }
+    Ok(commit)
+}
+
+#[implements("NFR-018-AC-1", "NFR-018-AC-2", "NFR-018-AC-3")]
+fn git(repository: &Path, arguments: &[&str]) -> Result<Output, String> {
+    Command::new("git")
+        .arg("-C")
+        .arg(repository)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot launch git: {error}"))
+}
+
+#[implements("NFR-018-AC-1", "NFR-018-AC-2", "NFR-018-AC-3")]
+fn failed(code: u8, message: String) -> Outcome {
+    Outcome {
+        stdout: format!("{message}\n"),
+        code,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::path::PathBuf;
+
+    const BASE_MANIFEST: &str =
+        "[package]\nname = \"release-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    const BASE_LOCK: &str =
+        "version = 4\n\n[[package]]\nname = \"release-fixture\"\nversion = \"0.1.0\"\n";
+
+    fn scratch_repo(root: &Path, manifest: &str, lock: &str) -> PathBuf {
+        let repository = root.join("repo");
+        std::fs::create_dir_all(repository.join("src")).expect("repository source");
+        std::fs::write(repository.join("Cargo.toml"), manifest).expect("manifest");
+        std::fs::write(repository.join("Cargo.lock"), lock).expect("lockfile");
+        std::fs::write(repository.join("src/lib.rs"), "pub fn fixture() {}\n").expect("source");
+        git_ok(&repository, &["init", "--quiet"]);
+        commit_fixture(&repository);
+        repository
+    }
+
+    fn commit_fixture(repository: &Path) {
+        git_ok(repository, &["config", "user.name", "QSL test"]);
+        git_ok(
+            repository,
+            &["config", "user.email", "qsl-test@example.invalid"],
+        );
+        git_ok(repository, &["add", "--all"]);
+        git_ok(repository, &["commit", "--quiet", "-m", "fixture"]);
+    }
+
+    fn git_ok(repository: &Path, arguments: &[&str]) -> Output {
+        let output = git(repository, arguments).expect("git fixture command");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            arguments,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    }
+
+    fn tag(repository: &Path, name: &str) -> String {
+        git_ok(
+            repository,
+            &["tag", "--annotate", "--message", "fixture", name, "HEAD"],
+        );
+        resolve_tag(repository, name).expect("tag commit")
+    }
+
+    fn assert_no_tag(repository: &Path, name: &str) {
+        let tag_ref = format!("refs/tags/{name}");
+        let output =
+            git(repository, &["show-ref", "--verify", "--quiet", &tag_ref]).expect("git show-ref");
+        assert!(!output.status.success(), "unexpected tag {tag_ref}");
+    }
+
+    #[test]
+    #[trace("TC-1399", "NFR-018-AC-1")]
+    fn release_check_builds_the_tagged_commit_without_running_examples() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
+        let commit = tag(&repository, "v9.9.9");
+
+        let outcome = release_check(&repository, "v9.9.9");
+
+        assert_eq!(outcome.code, 0, "{}", outcome.stdout);
+        assert!(outcome.stdout.contains(&commit), "{}", outcome.stdout);
+        for evidence in [
+            "step 1 (clone and reject ambient Cargo configuration): passed",
+            "step 2 (empty Cargo home and target): passed",
+            "step 3 (locked workspace build): passed",
+            "step 4 (verify package sources): passed",
+            "step 5 (documented examples): skipped for release check",
+            "step 7 (temporary directory cleanup): passed",
+        ] {
+            assert!(
+                outcome.stdout.contains(evidence),
+                "missing {evidence}: {}",
+                outcome.stdout
+            );
+        }
+    }
+
+    #[test]
+    #[trace("TC-1399", "NFR-018-AC-2")]
+    fn missing_release_tag_refuses_without_starting_a_clone() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
+        let clone_started = std::cell::Cell::new(false);
+
+        let outcome = release_check_with(&repository, "v9.9.9", |_, _| {
+            clone_started.set(true);
+            Outcome {
+                stdout: "unexpected clone\n".to_owned(),
+                code: 0,
+            }
+        });
+
+        assert_eq!(outcome.code, 2, "{}", outcome.stdout);
+        assert!(
+            outcome.stdout.contains("tag v9.9.9 does not exist"),
+            "{}",
+            outcome.stdout
+        );
+        assert!(
+            outcome.stdout.contains("clone not started"),
+            "{}",
+            outcome.stdout
+        );
+        assert!(!clone_started.get(), "missing tag started a clean clone");
+    }
+
+    #[test]
+    #[trace("TC-1399", "NFR-018-AC-2")]
+    fn vanished_locked_revision_fails_at_the_tagged_commit() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let bare = root.path().join("dependency.git");
+        let source = root.path().join("dependency-source");
+        std::fs::create_dir_all(source.join("src")).expect("dependency source");
+        git_ok(
+            root.path(),
+            &[
+                "init",
+                "--bare",
+                "--initial-branch=main",
+                bare.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(
+            source.join("Cargo.toml"),
+            "[package]\nname = \"vanishing-dependency\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("dependency manifest");
+        std::fs::write(source.join("src/lib.rs"), "pub fn fixture() {}\n")
+            .expect("dependency source file");
+        git_ok(&source, &["init", "--quiet"]);
+        commit_fixture(&source);
+        let revision = String::from_utf8_lossy(&git_ok(&source, &["rev-parse", "HEAD"]).stdout)
+            .trim()
+            .to_owned();
+        git_ok(
+            &source,
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+        );
+        git_ok(&source, &["push", "--quiet", "origin", "HEAD:main"]);
+        let manifest = format!(
+            "{BASE_MANIFEST}\n[dependencies]\nvanishing-dependency = {{ git = {:?}, rev = {:?} }}\n",
+            format!("file://{}", bare.display()),
+            revision
+        );
+        let repository = root.path().join("repo");
+        std::fs::create_dir_all(repository.join("src")).expect("repository source");
+        std::fs::write(repository.join("Cargo.toml"), manifest).expect("root manifest");
+        std::fs::write(repository.join("src/lib.rs"), "pub fn fixture() {}\n")
+            .expect("root source");
+        git_ok(&repository, &["init", "--quiet"]);
+        let cargo_home = root.path().join("cargo-home");
+        std::fs::create_dir(&cargo_home).expect("fixture Cargo home");
+        let lock = Command::new("cargo")
+            .args(["generate-lockfile"])
+            .current_dir(&repository)
+            .env("CARGO_HOME", &cargo_home)
+            .stdin(Stdio::null())
+            .output()
+            .expect("generate dependency lockfile");
+        assert!(
+            lock.status.success(),
+            "cargo generate-lockfile failed: {}",
+            String::from_utf8_lossy(&lock.stderr)
+        );
+        commit_fixture(&repository);
+        tag(&repository, "v9.9.9");
+        git_ok(&bare, &["update-ref", "-d", "refs/heads/main"]);
+        git_ok(&bare, &["reflog", "expire", "--expire=now", "--all"]);
+        git_ok(&bare, &["gc", "--prune=now"]);
+
+        let outcome = release_check(&repository, "v9.9.9");
+
+        assert_eq!(outcome.code, 1, "{}", outcome.stdout);
+        assert!(
+            outcome
+                .stdout
+                .contains("first failing step: 3 (locked workspace build)"),
+            "{}",
+            outcome.stdout
+        );
+        assert!(
+            outcome.stdout.contains("vanishing-dependency"),
+            "{}",
+            outcome.stdout
+        );
+        assert!(outcome.stdout.contains(&revision), "{}", outcome.stdout);
+    }
+
+    #[test]
+    #[trace("TC-1399", "NFR-018-AC-3")]
+    fn failed_clean_clone_gate_does_not_create_a_release_tag() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let outside = root.path().join("outside");
+        std::fs::create_dir_all(outside.join("src")).expect("path dependency");
+        std::fs::write(
+            outside.join("Cargo.toml"),
+            "[package]\nname = \"missing-lock-dependency\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .expect("dependency manifest");
+        std::fs::write(outside.join("src/lib.rs"), "pub fn fixture() {}\n")
+            .expect("dependency source");
+        let manifest = format!(
+            "{BASE_MANIFEST}\n[dependencies]\nmissing-lock-dependency = {{ path = {:?} }}\n",
+            outside.display()
+        );
+        let repository = scratch_repo(root.path(), &manifest, BASE_LOCK);
+
+        let outcome = tag_release(&repository, "v9.9.9");
+
+        assert_ne!(outcome.code, 0, "{}", outcome.stdout);
+        assert!(outcome.stdout.contains("--locked"), "{}", outcome.stdout);
+        assert!(
+            outcome.stdout.contains("no tag created"),
+            "{}",
+            outcome.stdout
+        );
+        assert_no_tag(&repository, "v9.9.9");
+    }
+
+    #[test]
+    #[trace("TC-1399", "NFR-018-AC-3")]
+    fn successful_clean_clone_gate_creates_annotated_tag_at_head() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
+        let expected = resolve_commit(&repository, "HEAD").expect("fixture commit");
+        let gate_ran = std::cell::Cell::new(false);
+
+        let outcome = tag_release_with(&repository, "v9.9.9", |repo, commit| {
+            gate_ran.set(true);
+            assert_eq!(commit, expected);
+            assert_no_tag(repo, "v9.9.9");
+            Outcome {
+                stdout: "full clean-clone gate passed\n".to_owned(),
+                code: 0,
+            }
+        });
+
+        assert!(gate_ran.get(), "tag release skipped the clean-clone gate");
+        assert_eq!(outcome.code, 0, "{}", outcome.stdout);
+        assert!(
+            outcome.stdout.contains("annotated tag created"),
+            "{}",
+            outcome.stdout
+        );
+        let tag_object = git_ok(&repository, &["cat-file", "-t", "refs/tags/v9.9.9"]);
+        assert_eq!(String::from_utf8_lossy(&tag_object.stdout).trim(), "tag");
+        let target = resolve_tag(&repository, "v9.9.9").expect("release tag target");
+        assert_eq!(target, expected);
+    }
+}
