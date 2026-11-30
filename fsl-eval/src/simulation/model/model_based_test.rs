@@ -361,7 +361,7 @@ pub enum ModelBasedTestCause {
     },
     /// Initial closure needed for a canonical counterexample ordinal exceeded its bound.
     InitialStateLimit {
-        /// Configured `simulation.max_states`.
+        /// Configured `explore.states`.
         value: u64,
     },
     /// The step setting, below the requested trace length, cut a temporal
@@ -1575,6 +1575,34 @@ fn limit_record(
         ExpansionLimit::EvaluationMeter(kind) => ModelOperationCoverageLimit::Accounting(kind),
         ExpansionLimit::MaxCandidates => ModelOperationCoverageLimit::Candidates,
     };
+    let cause = ModelBasedTestCause::LimitReached {
+        limit: reached,
+        value: limit,
+        setting: match reached {
+            ExpansionLimit::EvaluationMeter(kind) => format!("accounting.{}", kind.as_str()),
+            ExpansionLimit::MaxCandidates => Setting::ExpansionMaxCandidates.name().to_owned(),
+        },
+    };
+    let record = caseless_record(
+        limits,
+        clause,
+        sampler,
+        seed,
+        max_cases,
+        max_trace_length,
+        max_value_bits,
+        ModelBasedTestEvidence::Incomplete,
+        cause,
+    );
+    undetermined_coverage(record, model, coverage_limit, limit)
+}
+
+fn undetermined_coverage(
+    mut record: ModelBasedTestResult,
+    model: Option<&ModelSystem<'_>>,
+    coverage_limit: ModelOperationCoverageLimit,
+    limit: u64,
+) -> ModelBasedTestResult {
     let operations = model.map(|system| {
         system
             .operations()
@@ -1607,28 +1635,9 @@ fn limit_record(
             )])
         },
     });
-    let cause = ModelBasedTestCause::LimitReached {
-        limit: reached,
-        value: limit,
-        setting: match reached {
-            ExpansionLimit::EvaluationMeter(kind) => format!("accounting.{}", kind.as_str()),
-            ExpansionLimit::MaxCandidates => Setting::ExpansionMaxCandidates.name().to_owned(),
-        },
-    };
-    let mut record = caseless_record(
-        limits,
-        clause,
-        sampler,
-        seed,
-        max_cases,
-        max_trace_length,
-        max_value_bits,
-        ModelBasedTestEvidence::Incomplete,
-        cause,
-    );
     record.state_model = model.is_some();
     record.provenance.size_bounded = model
-        .map(|system| model_size_bounded_roots(system, max_value_bits))
+        .map(|system| model_size_bounded_roots(system, record.max_value_bits))
         .unwrap_or_default();
     record.operations = operations;
     record.coverage = coverage;
@@ -2935,18 +2944,23 @@ where
     match outcome {
         Err(ModelBasedTestError::InitialStates(
             crate::simulation::InitialStateRefusal::OverBudget(value),
-        )) => Ok(caseless_record(
-            ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
-            clause.to_owned(),
-            sampler,
-            seed,
-            max_cases,
-            max_trace_length,
-            max_value_bits,
-            ModelBasedTestEvidence::Incomplete,
-            ModelBasedTestCause::InitialStateLimit {
-                value: u64::try_from(value).unwrap_or(u64::MAX),
-            },
+        )) => Ok(undetermined_coverage(
+            caseless_record(
+                ModelBasedRunLimits::for_run(system, position_limit, reachability_limits),
+                clause.to_owned(),
+                sampler,
+                seed,
+                max_cases,
+                max_trace_length,
+                max_value_bits,
+                ModelBasedTestEvidence::Incomplete,
+                ModelBasedTestCause::InitialStateLimit {
+                    value: u64::try_from(value).unwrap_or(u64::MAX),
+                },
+            ),
+            Some(system),
+            ModelOperationCoverageLimit::States,
+            u64::try_from(value).unwrap_or(u64::MAX),
         )),
         other => other,
     }

@@ -3475,4 +3475,19 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         Some(ModelBasedTestCause::InitialStateLimit { value: 1 })
     );
     assert!(result.counterexample.is_none());
+    assert_eq!(
+        result.coverage.as_ref().unwrap().status,
+        ModelOperationCoverageSummaryStatus::Partial
+    );
+    let operations = result.operations.unwrap();
+    assert_eq!(operations.len(), 1);
+    assert_eq!(
+        operations[0].status,
+        ModelOperationCoverageStatus::NotCovered {
+            reason: ModelOperationCoverageReason::Undetermined {
+                stopped_by: fsl_eval::simulation::model::ModelOperationCoverageLimit::States
+                    .stopped_by(1),
+            },
+        }
+    );
 }

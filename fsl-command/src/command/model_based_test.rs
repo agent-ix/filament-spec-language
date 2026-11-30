@@ -389,7 +389,7 @@ fn cause_record(
         ModelBasedTestCause::InitialStateLimit { value } => Cause::LimitReached {
             limit: "max_states".to_owned(),
             value: *value,
-            setting: "simulation.max_states".to_owned(),
+            setting: fsl_foundation::Setting::ExploreStates.name().to_owned(),
         },
         ModelBasedTestCause::TraceStepLimit { value } => Cause::LimitReached {
             limit: "max_steps".to_owned(),
@@ -854,6 +854,20 @@ mod tests {
             json!({"type": "undefined-evaluation", "cause": "division-by-zero",
                 "where": {"locus": {"node": node,
                     "occurrence": {"role": "expression", "ordinal": 2}}}})
+        );
+    }
+    #[trace("FR-752-AC-22")]
+    #[test]
+    fn an_initial_ordinal_limit_uses_the_existing_exploration_setting() {
+        let cause = super::cause_record(
+            &fsl_eval::simulation::model::ModelBasedTestCause::InitialStateLimit { value: 1 },
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(cause).unwrap(),
+            json!({
+                "type": "limit-reached", "limit": "max_states", "value": 1, "setting": "explore.states"
+            })
         );
     }
 }
