@@ -49,7 +49,8 @@ fn subject() -> ModelTraceSubject {
 }
 
 fn wire_and_item(cancel: &Cancel) -> (ReplayRequestWire, ObligationIdentity) {
-    let source = format!("{SOURCE}\nfunction identity using v(): Boolean pure {{ true }}\n{CLAIM}");
+    let source =
+        format!("{SOURCE}\nfunction probeFunction using v(): Boolean pure {{ true }}\n{CLAIM}");
     let identity = SourceIdentity::new("test", "coin.native");
     let limits = SpineLimits::default();
     let parsed = spine::parse(
@@ -89,12 +90,12 @@ fn wire_and_item(cancel: &Cancel) -> (ReplayRequestWire, ObligationIdentity) {
         .node()
         .clone();
     let item = ObligationIdentity::new(item_node.clone(), None, 0);
-    let target = QualifiedName::new(vec![Identifier::new("identity").unwrap()])
+    let target = QualifiedName::new(vec![Identifier::new("probeFunction").unwrap()])
         .expect("the target name is valid");
     let target_node = checked
         .package()
         .graph()
-        .callable("identity")
+        .callable("probeFunction")
         .expect("the target function is checked")
         .identity
         .clone();
