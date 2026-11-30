@@ -1567,8 +1567,13 @@ fn validate_command_details(
     };
     match code {
         Code::UnknownEdition => {
-            if document.stage != "profile" || document.cause.is_some() {
-                return Err(invalid("cause", "unknown_edition has no cause at profile"));
+            if document.stage != "profile"
+                || document.cause.as_deref() != Some("unsupported-selection")
+            {
+                return Err(invalid(
+                    "cause",
+                    "unknown_edition is unsupported-selection at profile",
+                ));
             }
             // Two closed forms: a replay recompile writes `phase`, `code` and
             // `path`; a run writes the whole diagnostic at the edition literal.

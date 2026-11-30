@@ -278,6 +278,7 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
     assert_eq!(error["format"], "native-run-result/2");
     assert_eq!(error["stage"], "profile");
     assert_eq!(error["code"], "unknown_edition");
+    assert_eq!(error["cause"], "unsupported-selection");
     assert_eq!(error["basis"], "unavailable");
     let members = error
         .as_object()
@@ -287,7 +288,7 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
         .collect::<Vec<_>>();
     assert_eq!(
         members,
-        ["basis", "code", "details", "format", "message", "stage"]
+        ["basis", "cause", "code", "details", "format", "message", "stage"]
     );
     let read = fsl_replay::spine::read_native_run_result(&output.stderr).unwrap();
     let fsl_replay::spine::NativeRunResult::CommandError(read) = read else {
@@ -325,6 +326,17 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
             "{changed}"
         );
     }
+    let mut absent = error.clone();
+    absent.as_object_mut().unwrap().remove("cause");
+    let mut other = error.clone();
+    other["cause"] = json!("wrong-selection-role");
+    for changed in [absent, other] {
+        let bytes = serde_json::to_vec(&changed).unwrap();
+        assert!(
+            fsl_replay::spine::read_native_run_result(&bytes).is_err(),
+            "{changed}"
+        );
+    }
 }
 
 /// FR-267-AC-10: command errors have their own closed shape and cannot be
@@ -334,7 +346,7 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
 fn native_result_two_reader_refuses_invalid_command_error_members() {
     let valid = json!({
         "format": "native-run-result/2", "stage": "profile",
-        "code": "unknown_edition", "message": "unknown edition in program.native",
+        "code": "unknown_edition", "cause": "unsupported-selection", "message": "unknown edition in program.native",
         "details": {"phase": "profile", "code": "unknown_edition", "path": "program.native"},
         "basis": "unavailable"
     });
@@ -447,6 +459,7 @@ fn tc_450_step_3_unknown_edition_refuses_at_profile() {
     assert!(output.stdout.is_empty());
     let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(failure["code"], "unknown_edition", "{failure}");
+    assert_eq!(failure["cause"], "unsupported-selection", "{failure}");
     assert_eq!(failure["stage"], "profile");
     let message = failure["message"].as_str().unwrap();
     assert!(message.contains("program.native"), "{failure}");
