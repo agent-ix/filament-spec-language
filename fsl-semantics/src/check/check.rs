@@ -5006,8 +5006,14 @@ impl<'a> Typer<'a> {
                         CheckCause::ProfileProhibitedOperator(BinaryOperator::Divide),
                     ));
                 }
-                Some(_) => return Err(mismatch(location)),
-                None => return Err(mismatch(location)),
+                Some(_) | None => {
+                    return Err(operand_mismatch(
+                        location,
+                        BinaryOperator::Divide,
+                        left_type,
+                        right_type,
+                    ));
+                }
             },
             (l, r, _) if is_integer(l) && is_integer(r) => {
                 // `Divide` is taken by the preceding arm; naming it here keeps

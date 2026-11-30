@@ -138,7 +138,7 @@ fn state_core_locates_live_and_dead_division_in_each_state_clause() {
 /// The complete-value half of DIV-17 retains the division operator's own
 /// source span, and product precedence determines the authored result.
 #[test]
-#[trace("FR-495-AC-4", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
+#[trace("FR-495-AC-4", "FR-091-AC-39", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
 fn complete_value_div17_preserves_results_and_operator_spans() {
     use filament_checked::NodeKind;
     use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
@@ -157,6 +157,23 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
                  profile law = \"filament.value.integer-division.{law}/v1\";\n\
                  function f using v(): Integer pure {{ {body} }}\n"
             );
+            let parsed = fsl_cst::parse(
+                &fsl_cst::ParserContext::new(),
+                SourceIdentity::new("state-core-tests", "original:complete-division"),
+                "complete-division.native",
+                source.as_bytes(),
+                fsl_cst::Limits::default(),
+            )
+            .expect("the complete-value source parses");
+            assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+            let forms = fsl_forms::build_unit(&parsed).expect("the source forms build");
+            let [form] = forms.forms() else {
+                panic!("one authored function");
+            };
+            let fsl_forms::DeclarationForm::Function(function_form) = form.form() else {
+                panic!("the authored declaration is a function");
+            };
+            let spans = &function_form.spans().expect("retained source spans").body;
             let checked = crate::support::front_end::checked(
                 SourceIdentity::new("state-core-tests", "original:complete-division"),
                 "complete-division.native",
@@ -171,11 +188,11 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
             let mut operators = 0;
             while let Some(node) = pending.pop() {
                 if matches!(node.kind(), NodeKind::IntegerDivision { .. }) {
-                    let region = graph
-                        .region(node.location())
+                    let region = spans
+                        .operator_span_at(node.location())
                         .expect("the authored operator");
-                    let start = usize::try_from(region.start()).unwrap();
-                    let end = usize::try_from(region.end()).unwrap();
+                    let start = region.start;
+                    let end = region.end;
                     assert_eq!(&source[start..end], operator, "{law}, {body}");
                     let expected_start = source.find(body).unwrap() + body.find(operator).unwrap();
                     assert_eq!(start, expected_start, "{law}, {body}");
@@ -223,7 +240,12 @@ fn clause_slash_refusals_locate_the_operator_under_each_profile() {
         ("post", "Cell::bump"),
     ] {
         for profile in ["filament.state.core/v1", "filament.value.complete/v1"] {
-            for body in ["7 / 3 = rational(7, 3)", "7 / 3 = 7 / 3"] {
+            for body in [
+                "7 / 3 = rational(7, 3)",
+                "7 / 3 = 7 / 3",
+                "if true then true else (7 / 3 = rational(7, 3))",
+                "if true then true else (7 / 3 = 7 / 3)",
+            ] {
                 let source = format!(
                     "language \"ix:native\" edition \"1-draft\";\n\
                      profile v = {profile:?};\n\
