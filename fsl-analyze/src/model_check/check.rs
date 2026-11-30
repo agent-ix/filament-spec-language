@@ -688,9 +688,9 @@ pub(crate) fn check_model_with_stutter_closure(
 /// to keep, the limits left, and lists the instances it ran over), until none
 /// of them is refuted. The re-searches are charged to the same budget as the
 /// first search, and their work is counted in the outcome's stats. A
-/// re-search that ends undecided (a limit, a horizon, a memory bound) settles
-/// the item with that typed outcome: the later instance is never reported as
-/// the first refuted one.
+/// re-search that ends undecided (a limit, a horizon, a memory bound) keeps
+/// the later refutation already found, and a cancelled one stops the item
+/// ([`combine_with_earlier`]).
 #[implements("FR-161-AC-5")]
 fn first_refuted_instance(
     mut limits: ModelCheckLimits,
