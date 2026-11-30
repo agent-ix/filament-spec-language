@@ -521,7 +521,7 @@ fn a_non_normal_window_residual_is_refused_by_the_checkers_own_key_reader() {
 ///
 /// `step` fires from 0 to 3 ms (free delay, invariant `x <= 3 ms`) and sets
 /// `late`; `eventually[1 ms, 4 ms] holds(c.late)` is 1, so `<= 0.01` is false.
-#[trace("FR-204-AC-21", "FR-196-AC-19")]
+#[trace("FR-204-AC-38")]
 #[test]
 fn the_concrete_witness_run_of_a_window_key_is_read_on_the_model_clocks_only() {
     let body = format!(
