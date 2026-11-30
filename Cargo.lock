@@ -897,7 +897,7 @@ dependencies = [
 [[package]]
 name = "filament-mltl"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-mltl?rev=1b08b5eae5d8fd3f78775993a1fbf9c71a7f99fc#1b08b5eae5d8fd3f78775993a1fbf9c71a7f99fc"
+source = "git+https://github.com/agent-ix/filament-mltl?rev=6be9052c4b965e9d28889c81a79b4ac251e551bb#6be9052c4b965e9d28889c81a79b4ac251e551bb"
 dependencies = [
  "filament-observation",
  "serde",
@@ -1140,6 +1140,7 @@ dependencies = [
 name = "fsl-command"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "filament-checked",
  "filament-contract-model",
  "filament-eval",

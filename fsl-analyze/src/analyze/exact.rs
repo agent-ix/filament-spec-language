@@ -108,6 +108,7 @@ use crate::exact_probabilistic::{
     ProbBuild, ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute,
     UnboundedError, UnboundedObjective,
 };
+use crate::model_check::parameter_instances;
 
 /// The certificate EN-5 produced and the core's checker accepted for a
 /// `proved` item (FR-281-AC-1: the record carries the certificate).
@@ -704,6 +705,12 @@ fn graph_failure(
         | ExactProbabilityGraphError::UnsupportedInitial
         | ExactProbabilityGraphError::UnsupportedBinding
         | ExactProbabilityGraphError::UnsupportedClaimForm => not_yet(),
+        ExactProbabilityGraphError::NoInitialState => {
+            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+        }
+        ExactProbabilityGraphError::NoInstance => {
+            EngineReport::Exact(Box::new(ExactReport::NoInstance))
+        }
         ExactProbabilityGraphError::RequiresBound => EngineReport::Refused(Refusal::RequiresBound),
         ExactProbabilityGraphError::ExtentLimit => EngineReport::Refused(Refusal::Incomplete(
             fsl_replay::IncompleteCause::ResourceExhausted,
@@ -718,7 +725,10 @@ fn graph_failure(
         // A refusal whose cause the checker graph does not keep (a key that
         // will not encode, an undecided or refused expansion): not an engine
         // fault, since a model can cause it.
-        ExactProbabilityGraphError::ExpansionRefused => not_yet(),
+        // The request refuses a conflicting identity with its record before
+        // an engine builds a graph.
+        ExactProbabilityGraphError::ExpansionRefused
+        | ExactProbabilityGraphError::ConflictingIdentity => not_yet(),
         ExactProbabilityGraphError::MissingSuccessor
         | ExactProbabilityGraphError::InvalidDigitalKey
         | ExactProbabilityGraphError::ClaimNotBound => broken(),
@@ -1930,15 +1940,16 @@ pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) ->
     run(request, cancel, None, None, None)
 }
 
-/// The report of an `over` claim with no admitted instance, by the one
-/// mapping of [`ModelSystem::claim_instances`] (`instance_stop`); `None` when
-/// the claim has instances, has no `over`, or the subject does not admit (the
-/// route's own admission then reports it).
-#[implements("FR-203-AC-20", "FR-203-AC-34")]
+/// The report of a claim with no initial state, or of an `over` or `on each`
+/// claim with no admitted instance, by FR-125's order over all of the
+/// claim's object types (`parameter_instances`) and the one mapping to an
+/// item outcome (`instance_stop`); `None` when the claim has what it needs or
+/// the subject does not admit (the route's own admission then reports it).
+#[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
-    let over = request.claim.over.as_ref()?;
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
-    let failure = system.claim_instances(&over.value_type).err()?;
+    let parameters = on_each::claim_parameters(&system, request.claim);
+    let failure = parameter_instances(&[&system], &parameters).err()?;
     Some(match instance_stop(failure) {
         InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
             EngineReport::Exact(Box::new(ExactReport::NoInstance))
@@ -1967,13 +1978,15 @@ fn run(
 ) -> EngineReport {
     // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
     // claim predicate at a timed state's clocks, so none is read as discrete.
+    // FR-125 instancing precedes every form check (FR-203 "Initial states
+    // and instances"), these two included.
     if request.claim.reads_clock() {
-        return not_yet();
+        return instancing_stop(&request, cancel).unwrap_or_else(not_yet);
     }
     // The one reading of the route, and so of the time-lock search, per claim.
     let region = match region_not_built(&request, cancel) {
         Ok(region) => region,
-        Err(report) => return *report,
+        Err(report) => return instancing_stop(&request, cancel).unwrap_or(*report),
     };
     // Every `on each` form is settled by its instances first (FR-875), so an
     // empty instance set is `no-instance` whatever the form.

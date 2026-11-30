@@ -5,13 +5,21 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_exact::{
+    CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, ValueType,
+};
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclaration};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::domain_package::{
+    DomainPackage, DomainPackageRecord, Multiplicity, ValueTypeRef,
+};
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, Observation, ObservationLimits,
 };
+use ix_trace_rs::implements;
 
 use super::BarePackage;
 use crate::AdmittedProtocolObservation;
@@ -26,6 +34,23 @@ fn refused(catalog: CatalogCode, fields: BTreeMap<&'static str, String>) -> Admi
 }
 
 impl BarePackage<'_> {
+    /// Retain the selected model's `Call` declaration so snapshot admission
+    /// and later Bare calls use the same narrow model type projection.
+    ///
+    /// Other model declarations are not projected. Packages without exactly
+    /// one selected `Call` keep the package-only environment.
+    #[implements("FR-106-AC-72")]
+    pub fn with_call_model(
+        mut self,
+        packages: &PackageInput,
+        model_limits: ModelNormalizationLimits,
+    ) -> Self {
+        self.call_model = self
+            .selected_model_call(packages, model_limits)
+            .map(|(_, declaration)| declaration);
+        self
+    }
+
     /// The atomic original Clock declaration context read from this package.
     ///
     /// Selection failures retain the existing unsupported representation
@@ -165,8 +190,10 @@ impl BarePackage<'_> {
         ),
         AdmissionFailure,
     > {
-        let world = self.call_snapshot_world()?;
-        let model_selections = self.model_selections();
+        let (world, model_selections) = self.call_snapshot_world(packages, model_limits)?;
+        let model_selections = model_selections
+            .map(|selection| vec![selection])
+            .unwrap_or_else(|| self.model_selections());
         let table = self.clock_declaration_table()?;
         fsl_semantics::model::observation::admit_current_snapshot(
             fsl_semantics::model::observation::ModelSelections::new(
@@ -201,8 +228,10 @@ impl BarePackage<'_> {
         ),
         AdmissionFailure,
     > {
-        let world = self.call_snapshot_world()?;
-        let model_selections = self.model_selections();
+        let (world, model_selections) = self.call_snapshot_world(packages, model_limits)?;
+        let model_selections = model_selections
+            .map(|selection| vec![selection])
+            .unwrap_or_else(|| self.model_selections());
         let table = self.clock_declaration_table()?;
         fsl_semantics::model::observation::admit_current_snapshot_with_views(
             fsl_semantics::model::observation::ModelSelections::new(
@@ -237,8 +266,10 @@ impl BarePackage<'_> {
         ),
         AdmissionFailure,
     > {
-        let world = self.call_snapshot_world()?;
-        let model_selections = self.model_selections();
+        let (world, model_selections) = self.call_snapshot_world(packages, model_limits)?;
+        let model_selections = model_selections
+            .map(|selection| vec![selection])
+            .unwrap_or_else(|| self.model_selections());
         fsl_semantics::model::observation::admit_current_snapshot_with_provenance(
             model_selections.as_slice(),
             world.types(),
@@ -250,7 +281,12 @@ impl BarePackage<'_> {
         )
     }
 
-    fn call_snapshot_world(&self) -> Result<crate::BareWorld, AdmissionFailure> {
+    #[implements("FR-106-AC-72")]
+    fn call_snapshot_world(
+        &self,
+        packages: &PackageInput,
+        limits: ModelNormalizationLimits,
+    ) -> Result<(crate::BareWorld, Option<DomainPackageRef>), AdmissionFailure> {
         let unsupported = |reason: &str| {
             AdmissionFailure::Refused(Box::new(refused(
                 CatalogCode::new("unknown_required_feature", "unsupported-feature"),
@@ -269,18 +305,83 @@ impl BarePackage<'_> {
             };
             return Err(unsupported(&reason));
         }
-        let world = self
+        let mut world = self
             .world()
             .map_err(|_| unsupported("missing-type-representation"))?;
-        self.object_declarations()
-            .map_err(|_| unsupported("missing-type-representation"))?;
-        Ok(world)
+        let selected_call = self.selected_model_call(packages, limits);
+        let model_selection = selected_call
+            .as_ref()
+            .map(|(selection, _)| selection.clone());
+        if let Some((_, call)) = selected_call {
+            let call_is_unrepresented = !world
+                .types()
+                .object_types()
+                .any(|declaration| declaration == &call);
+            if call_is_unrepresented {
+                world = world
+                    .with_model_object(call)
+                    .map_err(|_| unsupported("missing-type-representation"))?;
+            }
+        } else if self.object_declarations().is_err() {
+            return Err(unsupported("missing-type-representation"));
+        }
+        Ok((world, model_selection))
+    }
+
+    /// Reconstruct only the model-owned `Call` in this package's selected
+    /// model inputs. Other model declarations remain outside this
+    /// raw-v2 snapshot projection.
+    #[implements("FR-106-AC-72")]
+    fn selected_model_call(
+        &self,
+        packages: &PackageInput,
+        limits: ModelNormalizationLimits,
+    ) -> Option<(DomainPackageRef, ObjectTypeDeclaration)> {
+        let selections = self.model_selections();
+        let offered: Vec<_> = selections
+            .iter()
+            .map(|selection| selection.identity.clone())
+            .collect();
+        let admitted =
+            fsl_semantics::model::intake::admit_selections(&offered, packages, limits.intake)
+                .ok()?;
+        let mut found = None;
+        for (selection, document) in admitted {
+            let domain =
+                fsl_semantics::model::intake::read_domain_package(selection, &document).ok()?;
+            let Some(call) = domain.records.iter().find_map(|record| match record {
+                DomainPackageRecord::ObjectType(object)
+                    if object.key.package == domain.model_selection.identity
+                        && object.key.node.rsplit('/').next() == Some("Call") =>
+                {
+                    Some(object)
+                }
+                _ => None,
+            }) else {
+                continue;
+            };
+            if found.is_some() {
+                return None;
+            }
+            let fsl_semantics::model::normalize::NormalizeOutcome::Completed(view) =
+                fsl_semantics::model::normalize::normalize(&domain, limits)
+            else {
+                return None;
+            };
+            let effective_id = view.type_identities().get(&call.key)?.clone();
+            found = Some((
+                domain.model_selection.clone(),
+                call_object_declaration(&domain, effective_id)?,
+            ));
+        }
+        found
     }
 
     /// Admit one current snapshot for a model this package selects, over the
     /// package's own reads, its supply and the caller's domain package
     /// documents (FR-533 "Observation admission"). The returned authority
     /// belongs to this `BarePackage` value alone.
+    #[implements("FR-106-AC-72")]
     pub fn admit_protocol_observation(
         &self,
         model: &DomainPackageRef,
@@ -313,10 +414,32 @@ impl BarePackage<'_> {
                 _ => unsupported("missing-type-representation"),
             };
         }
-        let Ok(world) = self.world() else {
-            return unsupported("missing-type-representation");
+        let world = if self.call_model.is_some() {
+            match self.call_snapshot_world(packages, model_limits) {
+                Ok((world, Some(selected))) if &selected == model => world,
+                Ok(_) => {
+                    return ObservationAdmission::Refused(refused(
+                        CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
+                        BTreeMap::new(),
+                    ));
+                }
+                Err(AdmissionFailure::Refused(record)) => {
+                    return ObservationAdmission::Refused(*record);
+                }
+                Err(AdmissionFailure::Incomplete(record)) => {
+                    return ObservationAdmission::Incomplete(*record);
+                }
+                Err(AdmissionFailure::Fault(fault)) => {
+                    return ObservationAdmission::Fault(fault);
+                }
+            }
+        } else {
+            let Ok(world) = self.world() else {
+                return unsupported("missing-type-representation");
+            };
+            world
         };
-        if self.object_declarations().is_err() {
+        if self.call_model.is_none() && self.object_declarations().is_err() {
             return unsupported("missing-type-representation");
         }
         let table = match self.clock_declaration_table() {
@@ -362,4 +485,123 @@ impl BarePackage<'_> {
             Err(AdmissionFailure::Fault(fault)) => ObservationAdmission::Fault(fault),
         }
     }
+}
+
+#[implements("FR-106-AC-72")]
+fn call_object_declaration(
+    domain: &DomainPackage,
+    effective_id: filament_exact::EffectiveId,
+) -> Option<ObjectTypeDeclaration> {
+    let call = domain.records.iter().find_map(|record| match record {
+        DomainPackageRecord::ObjectType(object)
+            if object.key.package == domain.model_selection.identity
+                && object.key.node.rsplit('/').next() == Some("Call") =>
+        {
+            Some(object)
+        }
+        _ => None,
+    })?;
+    if !call.supertypes.is_empty() {
+        return None;
+    }
+    let mut fields: Vec<_> = domain
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            DomainPackageRecord::FieldMember(field) if field.owner == call.key => {
+                // A raw Clock field is a declared place, not an ordinary
+                // snapshot member. Snapshot data can carry a ClockReference
+                // through a reference-valued model field, but place fields
+                // such as Call.x/y and collections such as Call.q are
+                // described by the clock declaration table instead.
+                if matches!(&field.value_type, ValueTypeRef::Clock) {
+                    return None;
+                }
+                let name = field.key.node.rsplit('/').next()?;
+                let value_type = model_field_type(domain, &field.value_type, field.multiplicity)?;
+                Some(FieldDeclaration::new(name, value_type, field.presence))
+            }
+            _ => None,
+        })
+        .collect();
+    if fields.is_empty() {
+        return None;
+    }
+    fields.sort_by(|left, right| left.name().cmp(right.name()));
+    Some(ObjectTypeDeclaration::new(effective_id, "Call", fields))
+}
+
+#[implements("FR-106-AC-72")]
+fn model_field_type(
+    domain: &DomainPackage,
+    value_type: &ValueTypeRef,
+    multiplicity: Multiplicity,
+) -> Option<ValueType> {
+    let value_type = match value_type {
+        ValueTypeRef::Clock => fsl_semantics::model::clock_reference::reference_type(),
+        ValueTypeRef::Resolved(value_type) => (**value_type).clone(),
+        ValueTypeRef::Native(native) => match native {
+            fsl_semantics::model::domain_package::NativeValueType::Boolean => ValueType::Boolean,
+            fsl_semantics::model::domain_package::NativeValueType::Integer => ValueType::Integer,
+            fsl_semantics::model::domain_package::NativeValueType::Uuid => ValueType::Uuid,
+            fsl_semantics::model::domain_package::NativeValueType::Timestamp => {
+                ValueType::Timestamp
+            }
+            fsl_semantics::model::domain_package::NativeValueType::String => ValueType::String,
+            fsl_semantics::model::domain_package::NativeValueType::Bytes => ValueType::Bytes,
+            fsl_semantics::model::domain_package::NativeValueType::JsonObject => {
+                ValueType::JsonObject
+            }
+            _ => return None,
+        },
+        ValueTypeRef::Package(key) => {
+            let record = domain.records.iter().find(|record| record.key() == key)?;
+            match record {
+                DomainPackageRecord::AliasType(alias) => {
+                    return model_field_type(domain, &alias.target, multiplicity);
+                }
+                DomainPackageRecord::ScalarType(scalar) => match &scalar.domain {
+                    fsl_semantics::model::domain_package::ScalarValueDomain::Integer {
+                        lower,
+                        upper,
+                    } => ValueType::Int(
+                        IntegerInterval::new(Integer::from(*lower), Integer::from(*upper)).ok()?,
+                    ),
+                    fsl_semantics::model::domain_package::ScalarValueDomain::Text(value) => {
+                        ValueType::Text(*value)
+                    }
+                    fsl_semantics::model::domain_package::ScalarValueDomain::Decimal(value) => {
+                        ValueType::Decimal(value.clone())
+                    }
+                    fsl_semantics::model::domain_package::ScalarValueDomain::Native(native) => {
+                        return model_field_type(
+                            domain,
+                            &ValueTypeRef::Native(*native),
+                            multiplicity,
+                        );
+                    }
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
+        ValueTypeRef::Unit(_) => return None,
+    };
+    if multiplicity.lower == 1 && multiplicity.upper == Some(1) {
+        return Some(value_type);
+    }
+    let kind = match (multiplicity.ordered, multiplicity.unique) {
+        (true, true) => CollectionKind::OrderedSet,
+        (true, false) => CollectionKind::Sequence,
+        (false, true) => CollectionKind::Set,
+        (false, false) => CollectionKind::Bag,
+    };
+    let bound = match multiplicity.upper {
+        Some(upper) => Some(CardinalityBound::new(multiplicity.lower, upper).ok()?),
+        None if multiplicity.lower == 0 => None,
+        None => return None,
+    };
+    Some(ValueType::collection(CollectionType::new(
+        kind, value_type, bound,
+    )))
 }

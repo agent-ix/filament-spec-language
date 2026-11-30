@@ -24,6 +24,22 @@ pub(crate) struct Run {
     pub(crate) stdout: Vec<u8>,
 }
 
+/// A counterexample step names its state by `key` alone, in FSpec's closed
+/// `State` object; the key is the unpadded base64url spelling of the state's
+/// canonical bytes, so the state is read back from it.
+pub(crate) fn decoded_state(post_state: &Value) -> Value {
+    use base64::Engine;
+    assert_eq!(
+        post_state,
+        &json!({"key": post_state["key"]}),
+        "a step's state is `key` alone"
+    );
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(post_state["key"].as_str().expect("a state key"))
+        .expect("unpadded base64url");
+    serde_json::from_slice(&bytes).expect("canonical state bytes")
+}
+
 impl Run {
     /// The machine-mode outcome document.
     pub(crate) fn document(&self) -> Value {

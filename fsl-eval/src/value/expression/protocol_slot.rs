@@ -9,6 +9,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::admission::{ObservationAdmission, PathStep};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_package::AdmittedProtocolObservation;
+use ix_trace_rs::implements;
 
 pub(crate) mod charges;
 pub(crate) mod resolve;
@@ -230,4 +231,103 @@ pub(crate) fn reference_occurrences(
         }
     }
     Ok(references)
+}
+
+/// Whether a caller-supplied value contains a typed Clock reference.
+///
+/// Clock references do not participate in `reference_occurrences`, which is
+/// specifically the ordinary ObjectReference walk. Until external Clock
+/// membership has an authenticated origin representation, slot supply must
+/// refuse them instead of silently accepting an unenumerated target.
+pub(crate) fn contains_clock_reference(value: &Value) -> bool {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::ClockReference(_) => return true,
+            Value::Option(option) => pending.extend(option.payload()),
+            Value::Composite(composite) => {
+                pending.extend(composite.slots().iter().filter_map(|slot| match slot {
+                    filament_exact::FieldValue::Present(value) => Some(value),
+                    filament_exact::FieldValue::Absent => None,
+                    filament_exact::FieldValue::Null => None,
+                }));
+            }
+            Value::Collection(collection) => pending.extend(collection.elements()),
+            Value::Map(map) => {
+                for (key, value) in map.entries() {
+                    pending.push(key);
+                    pending.push(value);
+                }
+            }
+            Value::Union(union) => pending.extend(union.payload()),
+            Value::Reference(_)
+            | Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::Rational(_)
+            | Value::Decimal(_)
+            | Value::Float(_)
+            | Value::Quantity(_)
+            | Value::String(_)
+            | Value::Text(_)
+            | Value::Bytes(_)
+            | Value::JsonObject(_)
+            | Value::Enum(_)
+            | Value::Population(_)
+            | Value::Uuid(_)
+            | Value::Timestamp(_) => {}
+        }
+    }
+    false
+}
+
+/// Whether a nested Clock-place value carries a universe outside the
+/// admitted observation. External membership is not yet enumerable, but a
+/// foreign outer universe remains an invalid input independently of that
+/// deferred membership check.
+#[implements("FR-230-AC-45")]
+pub(crate) fn contains_foreign_clock_reference(
+    value: &Value,
+    environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+) -> bool {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::ClockReference(reference) => {
+                if !environment.has_population_universe(reference.universe()) {
+                    return true;
+                }
+            }
+            Value::Option(option) => pending.extend(option.payload()),
+            Value::Composite(composite) => {
+                pending.extend(composite.slots().iter().filter_map(|slot| match slot {
+                    filament_exact::FieldValue::Present(value) => Some(value),
+                    filament_exact::FieldValue::Absent | filament_exact::FieldValue::Null => None,
+                }));
+            }
+            Value::Collection(collection) => pending.extend(collection.elements()),
+            Value::Map(map) => {
+                for (key, value) in map.entries() {
+                    pending.push(key);
+                    pending.push(value);
+                }
+            }
+            Value::Union(union) => pending.extend(union.payload()),
+            Value::Reference(_)
+            | Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::Rational(_)
+            | Value::Decimal(_)
+            | Value::Float(_)
+            | Value::Quantity(_)
+            | Value::String(_)
+            | Value::Text(_)
+            | Value::Bytes(_)
+            | Value::JsonObject(_)
+            | Value::Enum(_)
+            | Value::Population(_)
+            | Value::Uuid(_)
+            | Value::Timestamp(_) => {}
+        }
+    }
+    false
 }
