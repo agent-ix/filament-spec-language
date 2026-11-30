@@ -23,7 +23,15 @@ mod tail;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
-#[implements("FR-203-AC-30", "FR-204-AC-21")]
+#[implements(
+    "FR-203-AC-30",
+    "FR-204-AC-21",
+    "FR-921-AC-16",
+    "FR-921-AC-17",
+    "FR-921-AC-18",
+    "FR-921-AC-19",
+    "FR-921-AC-20"
+)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
@@ -61,9 +69,22 @@ pub(super) fn check(
     }
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    // The route the declared table admits for the conditions the checker
-    // establishes itself; no certificate exists for any other claim.
-    let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
+    let value_free_elapsed = objective.form == TimedProbabilityForm::ElapsedQuantile
+        && document.values.is_empty()
+        && document.ranking.is_empty()
+        && document.targets.is_empty();
+    // The route table normally controls certificate admission. A validated
+    // value-free elapsed document may use the region enumerator to establish
+    // nonactivation even where the table does not admit a numeric certificate.
+    let route = match admission::certificate_route(system, &timed, claim, limits, cancel) {
+        Ok(route) => route,
+        Err(ProbabilityDocumentError::ObjectiveMismatch)
+            if value_free_elapsed && objective.route == TimedProbabilityRoute::Region =>
+        {
+            TimedProbabilityRoute::Region
+        }
+        Err(error) => return Err(error),
+    };
     let scale = certificate_scale(system, &timed, claim, route)?;
     if objective.route != route
         || objective.unit != timed.source().unit_node
@@ -181,6 +202,7 @@ pub(super) fn check(
             &mut meter,
             &mut storage,
             &mut BTreeMap::new(),
+            &mut BTreeSet::new(),
         )?,
         TimedProbabilityRoute::Region => enumerate_region_deadline(
             system,
@@ -507,6 +529,7 @@ fn check_workload_mean_time(
         meter,
         storage,
         &mut BTreeMap::new(),
+        &mut BTreeSet::new(),
     )?;
     if target_keys(&graph) != document.targets {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -2609,7 +2632,7 @@ struct RegionState {
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
 #[implements("FR-204-AC-21")]
-#[implements("FR-924-AC-5")]
+#[implements("FR-921-AC-16", "FR-924-AC-5")]
 fn enumerate_digital_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -2623,6 +2646,7 @@ fn enumerate_digital_deadline(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     terminals: &mut BTreeMap<ProbabilityProductKey, (Rational, bool)>,
+    activated: &mut BTreeSet<ProbabilityProductKey>,
 ) -> Result<CheckerGraph, ProbabilityDocumentError> {
     let caps = place_caps(timed, key_scale)?;
     let mut initial = timed.initial();
@@ -2669,6 +2693,12 @@ fn enumerate_digital_deadline(
             .get(&key)
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
+        if matches!(
+            current.phase,
+            Phase::Active | Phase::Complete | Phase::Censored
+        ) {
+            activated.insert(key.clone());
+        }
         if let Some(value) = phase_value(&current.phase) {
             insert_checker_state(
                 key,
@@ -6419,6 +6449,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
             &mut meter,
             &mut storage,
             &mut BTreeMap::new(),
+            &mut BTreeSet::new(),
         ),
         TimedProbabilityRoute::Region => enumerate_region_deadline(
             system,

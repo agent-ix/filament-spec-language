@@ -1575,6 +1575,7 @@ fn run_timed_mean(
     "FSpec-FR-421-AC-10",
     "FSpec-FR-421-AC-12",
     "FSpec-FR-421-AC-13",
+    "FR-877-AC-6",
     "FR-940-AC-39"
 )]
 fn region_not_built(
@@ -1584,7 +1585,15 @@ fn region_not_built(
     // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
     // delay-weighted guard stays `unsupported` from `long_run`), so the
     // region route does not override it.
-    if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
+    if matches!(request.claim.form, ProbForm::LongRunFraction { .. })
+        || matches!(
+            request.claim.form,
+            ProbForm::Quantile {
+                measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        )
+    {
         return Ok(None);
     }
     let simulation = request.subject.simulation.clone();
