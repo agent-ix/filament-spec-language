@@ -783,14 +783,15 @@ fn with_hyper_replay<T>(
                 "the-hyper-letters-read-source-forms",
             ))
         })?;
+    let evaluator_clause = item.clause.evaluator_view();
     let letters =
-        CheckedHyperLetters::new(package, item.clause, systems.clone()).map_err(|_| {
+        CheckedHyperLetters::new(package, &evaluator_clause, systems.clone()).map_err(|_| {
             ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
                 "hyper-settle-smt",
                 "checked-hyper-letters-build",
             ))
         })?;
-    let matcher = CheckedStepMatch::new(package, item.clause);
+    let matcher = CheckedStepMatch::new(package, &evaluator_clause);
     let mut bindings = Vec::with_capacity(item.clause.parameters().len());
     for (parameter, (_, key)) in item.clause.parameters().iter().zip(item.instance) {
         let alias_index = item
@@ -830,7 +831,7 @@ fn with_hyper_replay<T>(
     let cancel = Cancel::new();
     let replay = HyperReplay {
         clause: item.clause,
-        evaluator_clause: item.clause.evaluator_view(),
+        evaluator_clause: evaluator_clause.clone(),
         systems,
         instance: &bindings,
         letters: &letters,

@@ -677,9 +677,10 @@ fn timed_formula(
         formula.letters,
     )?;
     let mut meter = Meter::new(formula.meter);
+    let evaluator_clause = formula.clause.evaluator_view();
     Ok(
         match evaluate_timed_at(
-            formula.clause,
+            &evaluator_clause,
             &trace,
             TemporalPosition::new(0),
             &mut letters,
@@ -720,8 +721,9 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
     letters: &mut super::ReplayedLetters<'_, S>,
 ) -> Result<LetterRead, ReplayRefusal> {
     let mut meter = Meter::new(formula.meter);
+    let evaluator_clause = formula.clause.evaluator_view();
     match evaluate_timed_at(
-        formula.clause,
+        &evaluator_clause,
         trace,
         TemporalPosition::new(0),
         letters,

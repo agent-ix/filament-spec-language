@@ -451,7 +451,7 @@ fn settle_closed(
         ),
         Ok(executions) => {
             let inputs = ClosedInputs {
-                clause: &evaluator_clause,
+                clause,
                 instance: &binding,
                 letters: &letters,
                 matcher: &matcher,

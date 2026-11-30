@@ -994,7 +994,6 @@ fn witness_exhausted(
     if universal_lasso(replay, counterexample, executed, loop_entry)?.is_none() {
         return Ok(no_value());
     }
-    let clause = replay.clause;
     let evaluator_clause = &replay.evaluator_clause;
     let mut product = WitnessProduct::new(WitnessInputs {
         systems: replay.systems.clone(),
@@ -1537,7 +1536,8 @@ fn first_closed_undefined(
         }
         ClosedVerdict::Holds | ClosedVerdict::Violated { .. } => None,
     };
-    let Some(depth) = closed_horizon(inputs.clause.formula()) else {
+    let evaluator_clause = inputs.clause.evaluator_view();
+    let Some(depth) = closed_horizon(evaluator_clause.formula()) else {
         return Err(fault("the-closed-tuple-evaluates"));
     };
     let limit = judged
@@ -1805,7 +1805,12 @@ fn visible_steps(
             .clause
             .align_skip()
             .iter()
-            .filter_map(|key| system.operation_text_of(key))
+            .filter_map(|key| {
+                system.operation_text_of(&filament_checked::model::operation::OperationKey {
+                    declaring: key.declaring.clone(),
+                    operation: key.operation.clone(),
+                })
+            })
             .collect();
         let mut steps = Vec::new();
         for (index, (step, mark)) in trace.steps.iter().zip(&trace.marks).enumerate() {
