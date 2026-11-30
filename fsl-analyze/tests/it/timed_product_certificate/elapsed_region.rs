@@ -1936,6 +1936,7 @@ fn elapsed_region_finite_reconvergent_histories_share_one_full_key_policy_row() 
 }
 
 #[trace("FR-877-AC-9", "FR-877-AC-10")]
+#[trace("FR-202-AC-4")]
 #[test]
 fn elapsed_region_finite_tree_storage_limit_falls_back_to_checked_compact_subsystem() {
     const STAGES: usize = 12;
@@ -2002,36 +2003,41 @@ fn elapsed_region_finite_tree_storage_limit_falls_back_to_checked_compact_subsys
     exact_limits.document.storage_bytes = STORAGE_BYTES;
     exact_limits.model.limits.max_states = 4096;
     exact_limits.model.limits.max_transitions = 65_536;
-    exact_limits.max_witness_paths = 1_000_000;
     exact_limits.max_iterations = 1_000_000;
     // The real graph rejoins after each fair draw: 37 logical states,
     // but 4096 complete paths of 24 steps. One MiB admits the graph and
     // compact exact evidence, while bounding full-support tree extraction.
-    let record = settle_limited(&world, "Tree", |limits| *limits = exact_limits);
-    assert!(is_refuted(&record), "{record:#?}");
-    let reproduced = record
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("the compact refutation was independently reproduced");
-    assert_eq!(*reproduced.mass(), ratio(1, 1));
-    let witness = reproduced.evidence();
-    assert!(
-        witness.paths.is_empty(),
-        "the over-budget tree is not retained as concrete paths"
-    );
-    let doc = subsystem(witness);
-    assert_eq!(doc["kind"], "exact");
-    assert_eq!(doc["objective"]["timed"]["form"], "elapsed-quantile");
-    let checked =
-        world
-            .checker()
-            .replay_witness(&witness.item, witness, &exact_limits, &Cancel::new());
-    match checked {
-        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
-            assert_eq!(*token.mass(), ratio(1, 1));
-        }
-        other => {
-            panic!("compact evidence must replay within the same storage allowance: {other:?}")
+    for max_paths in [1_000_000, 0] {
+        exact_limits.max_witness_paths = max_paths;
+        let record = settle_limited(&world, "Tree", |limits| *limits = exact_limits);
+        assert!(
+            is_refuted(&record),
+            "max_witness_paths={max_paths}: {record:#?}"
+        );
+        let reproduced = record
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("the compact refutation was independently reproduced");
+        assert_eq!(*reproduced.mass(), ratio(1, 1));
+        let witness = reproduced.evidence();
+        assert!(
+            witness.paths.is_empty(),
+            "max_witness_paths={max_paths}: use the compact alternative"
+        );
+        let doc = subsystem(witness);
+        assert_eq!(doc["kind"], "exact");
+        assert_eq!(doc["objective"]["timed"]["form"], "elapsed-quantile");
+        let checked =
+            world
+                .checker()
+                .replay_witness(&witness.item, witness, &exact_limits, &Cancel::new());
+        match checked {
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) => {
+                assert_eq!(*token.mass(), ratio(1, 1));
+            }
+            other => {
+                panic!("max_witness_paths={max_paths}: compact evidence must replay within the same limits: {other:?}")
+            }
         }
     }
 }
