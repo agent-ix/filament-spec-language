@@ -433,7 +433,7 @@ fn search<S, T, F>(
     expand: F,
     worker_limit: NonZeroUsize,
     max_states: usize,
-) -> Result<(Vec<Node<S, T, S>>, usize), ReachRefusal>
+) -> Searched<S, T, S>
 where
     S: Clone + Sync + Send,
     T: Clone + Send + Sync,
