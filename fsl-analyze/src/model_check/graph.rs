@@ -12,6 +12,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
+use fsl_eval::simulation::SeenIndex;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     EncodingRefusal, ExpansionStop, Limit, Limits, Outcome, Permutation, Stats, SymmetryGroup,
@@ -576,7 +577,7 @@ where
         .iter()
         .map(|(key, _)| StateKey::from_canonical_bytes(key.clone()))
         .collect();
-    let mut known = BTreeMap::new();
+    let mut known = SeenIndex::default();
     let too_many_initial = initial.len() > limits.max_states;
     for (key, state) in initial.into_iter().take(limits.max_states) {
         if let Err(cause) = admit(&state, key.len()) {
@@ -588,8 +589,8 @@ where
             return Ok(GraphExploration { graph, outcome });
         }
         let reconstruction = system.reconstruction(&state)?;
-        let id = graph.insert(state, reconstruction, key.clone(), 0, None);
-        known.insert(key, id);
+        let id = graph.insert(state, reconstruction, key, 0, None);
+        known.insert(graph.states[id.0].key.as_slice(), id.0);
         graph.initial.push(id);
     }
     if too_many_initial {
@@ -682,7 +683,16 @@ where
         if let Some(ample) = ample {
             let candidates: Vec<_> = successors
                 .iter()
-                .map(|(_, key, transition, ..)| (transition, !known.contains_key(key)))
+                .map(|(_, key, transition, ..)| {
+                    (
+                        transition,
+                        known
+                            .find(key, |index, key| {
+                                graph.states[index].key.as_slice() == key.as_slice()
+                            })
+                            .is_none(),
+                    )
+                })
                 .collect();
             let choice = ample.choose(&source_state, &expansion.findings, &candidates);
             match choice {
@@ -708,8 +718,10 @@ where
                 };
             }
             transitions += 1;
-            let target = if let Some(id) = known.get(&key) {
-                *id
+            let target = if let Some(id) = known.find(&key, |index, key| {
+                graph.states[index].key.as_slice() == key.as_slice()
+            }) {
+                id
             } else {
                 if graph.states.len() >= limits.max_states {
                     let mut frontier = graph.frontier(source, &queue);
@@ -734,11 +746,11 @@ where
                 let id = graph.insert(
                     state,
                     reconstruction,
-                    key.clone(),
+                    key,
                     depth.saturating_add(1),
                     Some(parent),
                 );
-                known.insert(key, id);
+                known.insert(graph.states[id.0].key.as_slice(), id.0);
                 queue.push_back(id);
                 id
             };

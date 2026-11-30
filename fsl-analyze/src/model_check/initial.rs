@@ -42,23 +42,38 @@ pub(super) enum Refused<E, I> {
 pub(super) fn admit_initial<T, P, E, I>(
     states: impl IntoIterator<Item = Result<T, I>>,
     max_states: usize,
-    mut key: impl FnMut(usize, T) -> Result<(Vec<u8>, P), E>,
+    key: impl FnMut(usize, T) -> Result<(Vec<u8>, P), E>,
 ) -> Result<Vec<AdmittedInitial<P>>, Refused<E, I>> {
+    admit_initial_with_indices(states, max_states, key).map(|(states, _)| states)
+}
+
+/// [`admit_initial`] with a source-position mapping to each key's first
+/// occurrence, so callers retain indices instead of another copy of keys.
+pub(super) fn admit_initial_with_indices<T, P, E, I>(
+    states: impl IntoIterator<Item = Result<T, I>>,
+    max_states: usize,
+    mut key: impl FnMut(usize, T) -> Result<(Vec<u8>, P), E>,
+) -> Result<(Vec<AdmittedInitial<P>>, Vec<usize>), Refused<E, I>> {
     let mut distinct: BTreeMap<Vec<u8>, (usize, P)> = BTreeMap::new();
+    let mut source_to_first = Vec::new();
     for (index, state) in states.into_iter().enumerate() {
         let state = state.map_err(Refused::Construction)?;
         #[cfg(feature = "test-support")]
         KEYED.with(|keyed| keyed.set(keyed.get().saturating_add(1)));
         let (bytes, payload) = key(index, state).map_err(Refused::Keying)?;
-        distinct.entry(bytes).or_insert((index, payload));
+        let first = distinct.entry(bytes).or_insert((index, payload)).0;
+        source_to_first.push(first);
         if distinct.len() > max_states {
             return Err(Refused::OverBudget);
         }
     }
-    Ok(distinct
-        .into_iter()
-        .map(|(bytes, (index, payload))| (bytes, index, payload))
-        .collect())
+    Ok((
+        distinct
+            .into_iter()
+            .map(|(bytes, (index, payload))| (bytes, index, payload))
+            .collect(),
+        source_to_first,
+    ))
 }
 
 #[cfg(test)]

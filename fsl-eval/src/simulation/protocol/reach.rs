@@ -15,7 +15,6 @@
 //! expansion here.
 
 use std::any::Any;
-use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,6 +29,7 @@ use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::frontier::Limit;
 use crate::simulation::key::{EncodingRefusal, StateKey};
+use crate::simulation::seen::SeenIndex;
 use crate::simulation::subject::{InitialStateRefusal, SubjectSystem};
 use ix_trace_rs::implements;
 
@@ -270,10 +270,9 @@ where
     C: Fn(&S) -> Result<R, ReachRefusal> + Sync,
     R: Send + Sync,
 {
-    // State identity is the full canonical key, so equality cannot collapse
-    // distinct states through a key hash collision; an ordered map compares
-    // keys with `memcmp` rather than hashing every byte of every key.
-    let mut known: BTreeMap<StateKey, usize> = BTreeMap::new();
+    // The index stores only node positions; collision checks read the full
+    // canonical key already owned by each node.
+    let mut known = SeenIndex::default();
     let nodes: RwLock<Vec<Node<S, T, R>>> = RwLock::new(Vec::new());
     let mut frontier = Vec::new();
     let mut workers = 1;
@@ -282,9 +281,9 @@ where
                  parent: Option<(usize, T)>,
                  nodes: &mut Vec<Node<S, T, R>>,
                  frontier: &mut Vec<usize>,
-                 known: &mut BTreeMap<StateKey, usize>,
+                 known: &mut SeenIndex,
                  capture: &C| {
-        if let Some(&index) = known.get(&key) {
+        if let Some(index) = known.find(&key, |index, key| nodes[index].key == *key) {
             return Ok(index);
         }
         if nodes.len() >= max_states {
@@ -292,7 +291,6 @@ where
         }
         let reconstruction = capture(&state)?;
         let index = nodes.len();
-        known.insert(key.clone(), index);
         nodes.push(Node {
             state: Some(state),
             reconstruction,
@@ -300,6 +298,7 @@ where
             steps: Vec::new(),
             parent,
         });
+        known.insert(&nodes[index].key, index);
         frontier.push(index);
         Ok(index)
     };

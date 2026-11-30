@@ -470,8 +470,9 @@ impl<'a> Run<'_, 'a> {
     ) -> Result<Result<Walked, Halt>, ModelCheckRefusal> {
         let limits = &self.request.limits;
         let horizon = self.request.max_depth;
-        let mut seen: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+        let mut seen = fsl_eval::simulation::SeenIndex::default();
         let mut states: Vec<ModelSimState> = Vec::new();
+        let mut keys: Vec<Vec<u8>> = Vec::new();
         let mut revisit = None;
         let mut stop: Option<Result<Halt, ModelCheckRefusal>> = None;
         let walked = fsl_eval::simulation::model::sample_model_walk(
@@ -499,11 +500,14 @@ impl<'a> Run<'_, 'a> {
                     }
                 };
                 let position = states.len();
-                if let Some(entry) = seen.get(&key) {
-                    revisit = Some(*entry);
+                if let Some(entry) =
+                    seen.find(&key, |index, key| keys[index].as_slice() == key.as_slice())
+                {
+                    revisit = Some(entry);
                     return true;
                 }
-                seen.insert(key, position);
+                seen.insert(&key, position);
+                keys.push(key);
                 states.push(state.clone());
                 false
             },

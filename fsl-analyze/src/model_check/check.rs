@@ -106,6 +106,7 @@ use fsl_eval::simulation::protocol::{
     ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
     UnboundCapacity, WeakAccessShape,
 };
+use fsl_eval::simulation::SeenIndex;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit, ExpansionStop, FairLoop,
@@ -448,7 +449,6 @@ struct Node<State, Transition> {
     /// reconstructed from their first-parent path when a witness needs them.
     state: Option<State>,
     key: fsl_eval::simulation::StateKey,
-    state_key: StateKey,
     depth: usize,
     /// The counted steps from the initial state (ADR-027 PB-3): the depth
     /// when every step counts.
@@ -469,7 +469,7 @@ struct Node<State, Transition> {
 /// A product state's key: the model state's key bytes, the monitor state of
 /// each instance and, where it decides which later positions the claim
 /// reads, the counted distance (see [`Run::product`]).
-type ProductKey = (Vec<u8>, Vec<StateId>, usize, Vec<BoundedState>);
+type ProductKey<'a> = (&'a [u8], &'a [StateId], usize, &'a [BoundedState]);
 
 /// FR-255 "Retained bytes": the fixed overhead of one stored EN-1 state.
 pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
@@ -526,7 +526,6 @@ type AtomReadings = BTreeMap<StateKey, BTreeMap<usize, Vec<Option<AtomReading>>>
 type Successor<S> = (
     Vec<u8>,
     Vec<u8>,
-    StateKey,
     Option<<S as TransitionSystem>::TransitionId>,
     <S as TransitionSystem>::State,
     Permutation,
@@ -994,7 +993,7 @@ fn check_safety(
         nodes: Vec::new(),
         canonical: Vec::new(),
         atom_readings: BTreeMap::new(),
-        known: BTreeMap::new(),
+        known: SeenIndex::default(),
         uncounted_edges: Vec::new(),
         enabled: BTreeMap::new(),
         queue: VecDeque::new(),
@@ -2634,7 +2633,7 @@ struct Run<'r, S: SubjectSystem> {
     atom_readings: AtomReadings,
     /// Each product state's index by its key: the model state's key bytes
     /// and the monitor state of each instance.
-    known: BTreeMap<ProductKey, usize>,
+    known: SeenIndex,
     /// The product edges taken on a step that does not count for interval
     /// distance (ADR-027 PB-3), by node, kept only for a claim that reads
     /// the distinction.
@@ -2814,7 +2813,7 @@ where
                     continue;
                 }
                 let (canonical, _) = self.canonical(successor)?;
-                if self.system.state_key(&canonical)?.1 == target.state_key {
+                if self.system.state_key(&canonical)?.1 == target.key {
                     replayed = Some(canonical);
                     break;
                 }
@@ -3227,14 +3226,13 @@ where
             Refused::Keying(halt) => halt,
         })?;
         let before = vec![start; self.item.instance_count()];
-        for (key, index, (state_key, state, permutation)) in initial {
+        for (_key, index, (state_key, state, permutation)) in initial {
             if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                 break;
             }
             let node = Node {
                 state: Some(state),
-                key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                state_key,
+                key: state_key,
                 depth: 0,
                 distance: 0,
                 parent: None,
@@ -3243,7 +3241,7 @@ where
                 permutation,
                 boundary: false,
             };
-            self.create(key, node, &before, None)?;
+            self.create(node, &before, None)?;
         }
         #[cfg(test)]
         let mut merged_states = 0usize;
@@ -3334,7 +3332,7 @@ where
                 self.record_weak_access_classification(&expansion.findings)?;
                 self.contracts(at, &expansion.findings)?;
                 if cut.memory {
-                    self.bound_limited.insert(self.nodes[at].state_key.clone());
+                    self.bound_limited.insert(self.nodes[at].key.clone());
                     // ADR-025 MB-3: a state whose only enabled steps are cut
                     // stores is a boundary state: never stutter-extended and
                     // never a deadlock.
@@ -3344,7 +3342,7 @@ where
                 }
                 if cut.messages {
                     self.message_bound_limited
-                        .insert(self.nodes[at].state_key.clone());
+                        .insert(self.nodes[at].key.clone());
                     if expansion.successors.is_empty() {
                         continue;
                     }
@@ -3353,8 +3351,7 @@ where
                 // no expanded successor it is a boundary state, as MB-3's is:
                 // never closed, stutter-extended or a deadlock.
                 if cut.instances {
-                    self.instance_limited
-                        .insert(self.nodes[at].state_key.clone());
+                    self.instance_limited.insert(self.nodes[at].key.clone());
                     if expansion.successors.is_empty() {
                         continue;
                     }
@@ -3390,16 +3387,15 @@ where
                 for (transition, state) in expansion.successors {
                     let order = self.system.transition_key(&transition)?;
                     let (state, permutation) = self.canonical(state)?;
-                    let (key, state_key) = self.system.state_key(&state)?;
-                    steps.push((order, key, state_key, Some(transition), state, permutation));
+                    let (key, _) = self.system.state_key(&state)?;
+                    steps.push((order, key, Some(transition), state, permutation));
                 }
                 steps.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
                 if terminal && self.stutters() {
-                    let (key, state_key) = self.system.state_key(&state)?;
+                    let (key, _) = self.system.state_key(&state)?;
                     steps.push((
                         Vec::new(),
                         key,
-                        state_key,
                         None,
                         state.clone(),
                         Permutation::identity(),
@@ -3411,13 +3407,12 @@ where
                     // A terminal stutter that coalesces with an explored product
                     // state leaves nothing unexplored.
                     let unexplored = match steps.pop() {
-                        Some((_, key, state_key, None, state, permutation)) => {
+                        Some((_, key, None, state, permutation)) => {
                             let node = Node {
                                 state: Some(state),
                                 key: fsl_eval::simulation::StateKey::from_canonical_bytes(
                                     key.clone(),
                                 ),
-                                state_key,
                                 depth: depth.saturating_add(1),
                                 distance: self.distance_after(at, None),
                                 parent: Some((at, None)),
@@ -3427,13 +3422,8 @@ where
                                 boundary: false,
                             };
                             let (after, canonical, bad) = self.advance(&node, &before)?;
-                            bad.is_some()
-                                || !self.known.contains_key(&self.product(
-                                    key,
-                                    after,
-                                    node.distance,
-                                    &canonical,
-                                ))
+                            let product = self.product(&key, &after, node.distance, &canonical);
+                            bad.is_some() || self.known_index(&product).is_none()
                         }
                         Some(_) => true,
                         None => false,
@@ -3442,7 +3432,7 @@ where
                     continue;
                 }
                 let mut reads = self.ample(at, &state, &before, &mut steps)?.into_iter();
-                for (_, key, state_key, transition, state, permutation) in steps {
+                for (_, key, transition, state, permutation) in steps {
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(
                             ModelCheckLimit::MaxTransitions,
@@ -3456,8 +3446,7 @@ where
                     }
                     let node = Node {
                         state: Some(state),
-                        key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                        state_key,
+                        key: fsl_eval::simulation::StateKey::from_canonical_bytes(key),
                         depth: depth.saturating_add(1),
                         distance: self.distance_after(at, transition.as_ref()),
                         parent: Some((at, transition)),
@@ -3466,7 +3455,7 @@ where
                         permutation,
                         boundary: false,
                     };
-                    self.create(key, node, &before, reads.next().flatten())?;
+                    self.create(node, &before, reads.next().flatten())?;
                     if self.first_bad.is_some() && !self.has_unresolved_local_access() {
                         break;
                     }
@@ -3508,11 +3497,10 @@ where
         let depth = self.nodes[at].depth;
         let mut fresh: Vec<bool> = Vec::with_capacity(steps.len());
         let mut readings: Vec<Reading> = Vec::with_capacity(steps.len());
-        for (_, key, state_key, transition, state, permutation) in steps.iter() {
+        for (_, key, transition, state, permutation) in steps.iter() {
             let node = Node {
                 state: Some(state.clone()),
                 key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
-                state_key: state_key.clone(),
                 depth: depth.saturating_add(1),
                 distance: self.distance_after(at, transition.as_ref()),
                 parent: Some((at, transition.clone())),
@@ -3522,15 +3510,8 @@ where
                 boundary: false,
             };
             let (after, canonical, bad) = self.advance(&node, before)?;
-            fresh.push(
-                bad.is_some()
-                    || !self.known.contains_key(&self.product(
-                        key.clone(),
-                        after.clone(),
-                        node.distance,
-                        &canonical,
-                    )),
-            );
+            let product = self.product(key, &after, node.distance, &canonical);
+            fresh.push(bad.is_some() || self.known_index(&product).is_none());
             readings.push((after, canonical, bad));
         }
         let reaches_known = |transition: &S::TransitionId| {
@@ -3805,13 +3786,13 @@ where
     /// distance decides which later positions it reads, so a state reached
     /// at two distances up to the horizon is two product states; otherwise
     /// the distance is not part of the key.
-    fn product(
+    fn product<'a>(
         &self,
-        key: Vec<u8>,
-        monitor: Vec<StateId>,
+        key: &'a [u8],
+        monitor: &'a [StateId],
         distance: usize,
-        canonical: &[BoundedState],
-    ) -> ProductKey {
+        canonical: &'a [BoundedState],
+    ) -> ProductKey<'a> {
         let reach = match self.item {
             Item::Clause {
                 counting: Counting::ByKind,
@@ -3836,7 +3817,22 @@ where
         // The canonical bounded state is part of the key: the general monitor
         // state alone merges `Open { remaining: 0 }` with `Idle`, which the
         // closure checker keeps apart (FR-338).
-        (key, monitor, distance.min(reach), canonical.to_vec())
+        (key, monitor, distance.min(reach), canonical)
+    }
+
+    fn known_index(&self, product: &ProductKey<'_>) -> Option<usize> {
+        self.known.find(product, |index, product| {
+            let Some(node) = self.nodes.get(index) else {
+                return false;
+            };
+            node.key.as_bytes() == product.0
+                && node.monitor.as_slice() == product.1
+                && node.distance == product.2
+                && self
+                    .canonical
+                    .get(index)
+                    .is_some_and(|canonical| canonical.as_slice() == product.3)
+        })
     }
 
     /// Create the product state of `node`'s model state reached with the
@@ -3846,7 +3842,6 @@ where
     /// monitor rejects is added as the run's first bad state.
     fn create(
         &mut self,
-        key: Vec<u8>,
         mut node: Node<S::State, S::TransitionId>,
         before: &[StateId],
         read: Option<Reading>,
@@ -3856,8 +3851,13 @@ where
             None => self.advance(&node, before)?,
         };
         node.monitor = after;
-        let product = self.product(key, node.monitor.clone(), node.distance, &canonical);
-        let target = self.known.get(&product).copied();
+        let product = self.product(
+            node.key.as_bytes(),
+            &node.monitor,
+            node.distance,
+            &canonical,
+        );
+        let target = self.known_index(&product);
         self.note_uncounted_edge(&node, target.unwrap_or(self.nodes.len()));
         if bad.is_none() && target.is_some() {
             return Ok(());
@@ -3902,13 +3902,16 @@ where
                 }
             }
         }
-        self.retain(&product, &node, &canonical)?;
+        self.retain(&product, &node)?;
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.product_state();
-            probe.model_key(node.state_key.as_bytes());
+            probe.model_key(node.key.as_bytes());
         }
         let at = self.nodes.len();
+        if bad.is_none() {
+            self.known.insert(&product, at);
+        }
         self.nodes.push(node);
         self.canonical.push(canonical);
         self.queue.push_back(at);
@@ -3919,32 +3922,25 @@ where
                     self.first_bad = Some((at, Box::new(Violation { kind, at, binding })));
                 }
             }
-            None => {
-                self.known.insert(product, at);
-            }
+            None => {}
         }
         Ok(())
     }
 
     /// Charge the bytes of a state about to be stored (FR-255 "Retained
-    /// bytes"): the fixed overhead of an EN-1 state, then the buffers the
-    /// stored node and its coalescing entry own.
+    /// bytes"): the fixed overhead of an EN-1 state, then the key and product
+    /// fields retained by the node.
     #[implements("FR-255-AC-40")]
     fn retain(
         &self,
-        (key, monitor, _, canonical_key): &ProductKey,
+        (key, monitor, _, canonical_key): &ProductKey<'_>,
         node: &Node<S::State, S::TransitionId>,
-        canonical: &[BoundedState],
     ) -> Step<()> {
         let sequence = |len: usize, element: usize| widen(len).saturating_mul(widen(element));
         let bytes = [
-            // The model state's key, held by the node and by the index.
-            sequence(key.len(), 2),
-            sequence(node.monitor.len() + monitor.len(), size_of::<StateId>()),
-            sequence(
-                canonical.len() + canonical_key.len(),
-                size_of::<BoundedState>(),
-            ),
+            sequence(key.len(), 1),
+            sequence(monitor.len(), size_of::<StateId>()),
+            sequence(canonical_key.len(), size_of::<BoundedState>()),
         ]
         .into_iter()
         .fold(EN1_STATE_OVERHEAD_BYTES, u64::saturating_add);
@@ -4162,7 +4158,7 @@ where
             self.poll()?;
             let cached = self
                 .atom_readings
-                .get(&node.state_key)
+                .get(&node.key)
                 .and_then(|instances| instances.get(&instance))
                 .and_then(|readings| readings.get(index))
                 .and_then(Option::as_ref)
@@ -4198,7 +4194,7 @@ where
                         })?;
                     let readings = self
                         .atom_readings
-                        .entry(node.state_key.clone())
+                        .entry(node.key.clone())
                         .or_default()
                         .entry(instance)
                         .or_insert_with(|| vec![None; atoms.len()]);

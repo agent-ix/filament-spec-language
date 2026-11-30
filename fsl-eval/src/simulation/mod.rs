@@ -35,6 +35,7 @@ pub mod protocol;
 mod reduction;
 mod sample;
 mod sampled;
+pub mod seen;
 mod subject;
 mod trace;
 
@@ -68,6 +69,9 @@ pub use sampled::{
     SampledPosition, SampledRecord, SampledReplay, SampledReplayRefusal, SampledStep, StepAt,
     TimedDelayDraw, TimedDelayRefusal, TimedRecord, TimedReplay,
 };
+pub use seen::SeenIndex;
+#[cfg(feature = "test-support")]
+pub use seen::{with_seen_set_probe, Packing, SeenSetProbe};
 pub use subject::{
     Bounded, ConstraintError, Cut, InitialStateRefusal, SubjectSystem, SubjectTransition,
 };

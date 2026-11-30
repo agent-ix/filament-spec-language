@@ -30,7 +30,7 @@
 //! with the canonical breadth-first path to it.
 
 use ix_trace_rs::implements;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use filament_exact::Cancel;
 use filament_semantic_value::location::ExpressionLocation;
@@ -40,7 +40,7 @@ use fsl_eval::simulation::model::{
     guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ConstraintValue, ExpansionStop, InitialStateRefusal, SubjectSystem, SymmetryGroup,
+    ConstraintValue, ExpansionStop, InitialStateRefusal, SeenIndex, SubjectSystem, SymmetryGroup,
     TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
@@ -57,7 +57,7 @@ use super::{
     GraphStats, Halt, InstanceView, NodeIndex, PredicateLabel,
 };
 use crate::model_check::check::{fault, widen, EN1_STATE_OVERHEAD_BYTES};
-use crate::model_check::initial::{admit_initial, Refused};
+use crate::model_check::initial::{admit_initial_with_indices, Refused};
 use crate::model_check::ModelCheckRefusal;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
@@ -73,7 +73,7 @@ enum Keying {
 /// The admitted roots and the declaration-order mapping both phases use.
 pub(super) struct Initial {
     nodes: Vec<(Vec<u8>, usize, ModelSimState)>,
-    keys: Vec<Vec<u8>>,
+    source_to_first: Vec<usize>,
     pub(super) starts: Vec<ModelSimState>,
 }
 
@@ -88,9 +88,8 @@ impl Initial {
         retain_starts: bool,
         budgets: Budgets,
     ) -> Result<Result<Self, Halt>, ModelCheckRefusal> {
-        let mut keys = Vec::new();
         let mut starts = Vec::new();
-        let nodes = admit_initial(
+        let (nodes, source_to_first) = admit_initial_with_indices(
             system.initial_for_check_with_symmetry(max_states, symmetry),
             max_states,
             |_, start| {
@@ -108,14 +107,13 @@ impl Initial {
                 let (key, _) = system
                     .state_key(&state, fsl_foundation::IdentityLimits::default())
                     .map_err(|refused| Keying::Refused(refused.into()))?;
-                keys.push(key.clone());
                 Ok((key, state))
             },
         );
         match nodes {
             Ok(nodes) => Ok(Ok(Self {
                 nodes,
-                keys,
+                source_to_first,
                 starts,
             })),
             Err(Refused::OverBudget) => {
@@ -299,26 +297,29 @@ impl Exploration<'_, '_, '_> {
         };
         let Initial {
             nodes,
-            keys,
+            source_to_first,
             starts: _,
         } = initial;
-        let mut known = BTreeMap::new();
+        let mut known = SeenIndex::default();
+        let mut first_to_node = vec![None; source_to_first.len()];
         for (key, index, state) in nodes {
             let node = walk.insert(
                 state,
-                fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
+                fsl_eval::simulation::StateKey::from_canonical_bytes(key),
                 0,
                 None,
                 index,
             );
-            known.insert(key, node);
+            known.insert(walk.graph.nodes[node].key.as_bytes(), node);
+            first_to_node[index] = Some(node);
         }
-        let of_initial = keys
+        let of_initial = source_to_first
             .iter()
-            .map(|key| {
-                known
-                    .get(key)
+            .map(|first| {
+                first_to_node
+                    .get(*first)
                     .copied()
+                    .flatten()
                     .map(NodeIndex)
                     .ok_or_else(|| fault("every-initial-state-has-a-node"))
             })
@@ -350,7 +351,7 @@ impl Exploration<'_, '_, '_> {
         &self,
         walk: &mut Walk,
         at: usize,
-        known: &mut BTreeMap<Vec<u8>, usize>,
+        known: &mut SeenIndex,
     ) -> Result<Result<(), Halt>, ModelCheckRefusal> {
         if let Some(halt) = cancelled(self.cancel) {
             return Ok(Err(halt));
@@ -504,7 +505,13 @@ impl Exploration<'_, '_, '_> {
                 successors
                     .iter()
                     .find(|(_, _, candidate, _, _)| candidate == transition)
-                    .is_some_and(|(_, key, _, _, _)| !known.contains_key(key))
+                    .is_some_and(|(_, key, _, _, _)| {
+                        known
+                            .find(key, |index, key| {
+                                walk.graph.nodes[index].key.as_bytes() == key.as_slice()
+                            })
+                            .is_none()
+                    })
             };
             match por.ample(&state, &enabled, &fresh) {
                 Ok(selected) => Some(selected),
@@ -534,8 +541,10 @@ impl Exploration<'_, '_, '_> {
                 )));
             }
             let edge = walk.graph.edges.len();
-            let target = match known.get(&key) {
-                Some(node) => *node,
+            let target = match known.find(&key, |index, key| {
+                walk.graph.nodes[index].key.as_bytes() == key.as_slice()
+            }) {
+                Some(node) => node,
                 None => {
                     if walk.graph.nodes.len() >= self.limits.limits.max_states {
                         return Ok(Err(stopped(
@@ -548,12 +557,12 @@ impl Exploration<'_, '_, '_> {
                     }
                     let node = walk.insert(
                         state,
-                        fsl_eval::simulation::StateKey::from_canonical_bytes(key.clone()),
+                        fsl_eval::simulation::StateKey::from_canonical_bytes(key),
                         depth.saturating_add(1),
                         Some(edge),
                         root,
                     );
-                    known.insert(key, node);
+                    known.insert(walk.graph.nodes[node].key.as_bytes(), node);
                     node
                 }
             };
