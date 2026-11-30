@@ -332,6 +332,21 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         assert_eq!(read.len(), 1);
         assert_eq!(serde_json::to_value(&read).unwrap(), wire["warnings"]);
 
+        let with_cross_check = terminal
+            .with_cross_check(fsl_replay::CrossCheckRun::Absent {
+                tool: "z3".to_owned(),
+            })
+            .expect("an absent cross-check retains the settlement");
+        assert_eq!(with_cross_check.value(), &settled.value);
+        let combined = serde_json::to_value(OutcomeItem::from_terminal(&with_cross_check))
+            .expect("combined warnings write");
+        assert_eq!(
+            combined["warnings"],
+            serde_json::json!([
+                expected[0], {"code": "cross-check-absent", "tool": "z3"}
+            ])
+        );
+
         let good = expected[0].clone();
         let mut missing = good.clone();
         missing.as_object_mut().unwrap().remove("store");
