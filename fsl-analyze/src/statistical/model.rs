@@ -395,11 +395,16 @@ fn check_statistical_inner(
                             {
                                 break;
                             }
-                            if !acknowledged.recv().unwrap_or(false) {
-                                break;
-                            }
+                            // `false` ends the batch, not the worker: the pool
+                            // serves the run's later batches (each binding
+                            // test), so a worker leaves only when the run
+                            // drops its sender or stops listening.
+                            let listening = acknowledged.recv().is_ok();
                             if let Some(system) = &system {
                                 system.set_probability_admission(None);
+                            }
+                            if !listening {
+                                break;
                             }
                         }
                     }));
