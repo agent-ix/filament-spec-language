@@ -130,3 +130,69 @@ impl super::super::ProbabilisticSchedulerChoice {
         Ok(bytes)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
+    #[test]
+    fn geometric_scheduler_body_is_closed_bounded_and_canonical() {
+        let limits = super::super::tests::limits();
+        let cancel = Cancel::new();
+        let offered = crate::ProbabilisticSchedulerChoice::Randomized(vec![
+            (
+                crate::ProductAction::IdleDelay,
+                Rational::new(3_i64.into(), 4_i64.into()).unwrap(),
+            ),
+            (
+                crate::ProductAction::IdleObserve,
+                Rational::new(1_i64.into(), 4_i64.into()).unwrap(),
+            ),
+        ]);
+        let bytes = offered.to_bytes(limits, &cancel).unwrap();
+        let read = |bytes: &[u8], limits: ProbabilityDocumentLimits, cancel: &Cancel| {
+            crate::ProbabilisticSchedulerChoice::from_bytes(
+                bytes,
+                limits,
+                cancel,
+                (&mut limits.accounting_meter(cancel), &mut 0),
+            )
+        };
+        assert_eq!(read(&bytes, limits, &cancel).unwrap(), offered);
+        let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        unknown["untrusted"] = serde_json::json!(true);
+        let unknown = canonical(&unknown, limits.bytes).unwrap();
+        assert!(matches!(
+            read(&unknown, limits, &cancel),
+            Err(ProbabilityDocumentError::MalformedMember("policy"))
+        ));
+        let mut wrong_mass: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        wrong_mass["choices"][1]["probability"]["numerator"] = serde_json::json!("2");
+        let wrong_mass = canonical(&wrong_mass, limits.bytes).unwrap();
+        assert!(matches!(
+            read(&wrong_mass, limits, &cancel),
+            Err(ProbabilityDocumentError::MalformedMember("policy"))
+        ));
+        let tight = ProbabilityDocumentLimits {
+            storage_bytes: 0,
+            ..limits
+        };
+        assert!(matches!(
+            read(&bytes, tight, &cancel),
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+        let cancelled = Cancel::new();
+        cancelled.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(
+            read(&bytes, limits, &cancelled),
+            Err(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        ));
+    }
+}

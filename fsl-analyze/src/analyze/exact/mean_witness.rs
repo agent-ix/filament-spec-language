@@ -25,9 +25,22 @@ pub(super) fn refute(
     let [(_, _, start)] = product.initial.as_slice() else {
         return None;
     };
+    let mut cx =
+        proof_document::Cx::new(request.document_limits, request.cancel, Some(request.work));
+    if let Err(error) = cx.charge(
+        product
+            .states
+            .len()
+            .saturating_mul(std::mem::size_of::<Option<SchedulerChoice>>()),
+    ) {
+        return Some(document_failure(error, request.subject));
+    }
     let mut policy = Vec::with_capacity(product.states.len());
     let zero = Rational::from_integer(0_i64.into());
     for state in product.ids() {
+        if let Err(error) = cx.tick() {
+            return Some(document_failure(error, request.subject));
+        }
         if request.cancel.poll() {
             if let Some(cause) = request.cancel.tripped() {
                 return Some(settled(
@@ -55,6 +68,9 @@ pub(super) fn refute(
             });
             if self_delay && goal_observation {
                 let observe = action(&ProductAction::IdleObserve)?;
+                if let Err(error) = cx.charge(2 * std::mem::size_of::<(ActionChoice, Rational)>()) {
+                    return Some(document_failure(error, request.subject));
+                }
                 SchedulerChoice::Randomized(vec![
                     (delay, Rational::new(3_i64.into(), 4_i64.into()).ok()?),
                     (observe, Rational::new(1_i64.into(), 4_i64.into()).ok()?),
@@ -66,6 +82,35 @@ pub(super) fn refute(
             return None;
         };
         policy.push(Some(selected));
+    }
+    for state in &product.states {
+        if let Err(error) = cx.tick().and_then(|()| {
+            cx.charge(
+                std::mem::size_of::<crate::exact_probabilistic::ProbKey>().saturating_add(
+                    state
+                        .certificate_state
+                        .as_ref()
+                        .map_or(state.model.len(), |key| key.as_bytes().len())
+                        .saturating_mul(4),
+                ),
+            )
+        }) {
+            return Some(document_failure(error, request.subject));
+        }
+    }
+    for edge in &product.edges {
+        if let Err(error) = cx.tick().and_then(|()| {
+            cx.charge(
+                std::mem::size_of::<crate::exact_probabilistic::ProbEdge>().saturating_add(
+                    edge.rewards.len().saturating_mul(std::mem::size_of::<(
+                        filament_exact::Identifier,
+                        filament_exact::Value,
+                    )>()),
+                ),
+            )
+        }) {
+            return Some(document_failure(error, request.subject));
+        }
     }
     let chain = crate::exact_probabilistic::induced_fair_randomized_chain(product, &policy).ok()?;
     let solved = match decide_expected_reward(
