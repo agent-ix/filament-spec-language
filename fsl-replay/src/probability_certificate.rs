@@ -1506,6 +1506,15 @@ pub(crate) fn instancing_outcome(
     let mut no_initial = false;
     let mut no_instance = false;
     let mut typed = false;
+    // A required bound of any of the claim's types precedes every other
+    // outcome of any of them.
+    for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
+        if let filament_exact::ValueType::Reference(object) = value_type {
+            system
+                .check_parameter_bound(object)
+                .map_err(instance_graph_error)?;
+        }
+    }
     for value_type in claim.over.iter().map(|over| &over.value_type).chain(each) {
         typed = true;
         match system.claim_instances(value_type) {

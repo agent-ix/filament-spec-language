@@ -108,6 +108,7 @@ use crate::exact_probabilistic::{
     ProbBuild, ProbProduct, ProductRefusal, ProductRequest, ProductStop, TimedRoute,
     UnboundedError, UnboundedObjective,
 };
+use crate::model_check::parameter_instances;
 
 /// The certificate EN-5 produced and the core's checker accepted for a
 /// `proved` item (FR-281-AC-1: the record carries the certificate).
@@ -1646,50 +1647,25 @@ pub(super) fn run_package_exact(request: ProductRequest<'_>, cancel: &Cancel) ->
 }
 
 /// The report of a claim with no initial state, or of an `over` or `on each`
-/// claim with no admitted instance, by the one mapping of
-/// [`ModelSystem::claim_instances`] (`instance_stop`); `None` when the claim
-/// has what it needs or the subject does not admit (the route's own admission
-/// then reports it).
+/// claim with no admitted instance, by FR-125's order over all of the
+/// claim's object types (`parameter_instances`) and the one mapping to an
+/// item outcome (`instance_stop`); `None` when the claim has what it needs or
+/// the subject does not admit (the route's own admission then reports it).
 #[implements("FR-203-AC-20", "FR-203-AC-34", "FR-203-AC-37")]
 fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<EngineReport> {
     let system = ModelSystem::new_with_cancel(request.subject.simulation.clone(), cancel).ok()?;
-    let activation = match &request.claim.activation {
-        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => Some(&**value_type),
-        _ => None,
-    };
-    let mut types = request
-        .claim
-        .over
-        .iter()
-        .map(|over| &over.value_type)
-        .chain(activation)
-        .peekable();
-    if types.peek().is_none() {
-        // A claim over no object type has no instance to miss, only an
-        // initial state.
-        return system
-            .initial_iter()
-            .next()
-            .is_none()
-            .then(|| EngineReport::Exact(Box::new(ExactReport::NoInitialState)));
-    }
-    let mut empty = None;
-    for value_type in types {
-        let Err(failure) = system.claim_instances(value_type) else {
-            continue;
-        };
-        match instance_stop(failure) {
-            InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
-                empty = Some(EngineReport::Exact(Box::new(ExactReport::NoInstance)));
-            }
-            InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => {
-                return Some(EngineReport::Exact(Box::new(ExactReport::NoInitialState)));
-            }
-            InstanceStop::Inconclusive(_) => return Some(broken()),
-            InstanceStop::Refused(refusal) => return Some(EngineReport::Refused(refusal)),
+    let parameters = on_each::claim_parameters(&system, request.claim);
+    let failure = parameter_instances(&[&system], &parameters).err()?;
+    Some(match instance_stop(failure) {
+        InstanceStop::Inconclusive(InconclusiveCause::NoInstance) => {
+            EngineReport::Exact(Box::new(ExactReport::NoInstance))
         }
-    }
-    empty
+        InstanceStop::Inconclusive(InconclusiveCause::NoInitialState) => {
+            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+        }
+        InstanceStop::Inconclusive(_) => broken(),
+        InstanceStop::Refused(refusal) => EngineReport::Refused(refusal),
+    })
 }
 
 #[implements(

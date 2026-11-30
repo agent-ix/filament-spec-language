@@ -168,7 +168,7 @@ mod single;
 pub use alias::{alias_provisions, alias_system};
 #[cfg(feature = "test-support")]
 pub use closed_read::{read_closed_undefined, ClosedRead};
-pub(crate) use instance_tuples::{claim_instance_tuples, ParameterRequest};
+pub(crate) use instance_tuples::{claim_instance_tuples, parameter_instances, ParameterRequest};
 
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 

@@ -42,6 +42,7 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
 
 use super::model_graph::poll;
+use crate::model_check::{parameter_instances, ParameterRequest};
 
 const PROFILE: &str = "filament.probability-objective/on-each-reachability/v1";
 
@@ -228,39 +229,53 @@ pub enum OnEachInstances {
     NoInstance,
 }
 
-/// The producer's own FR-125 instancing reading of an `on each` claim: no
-/// initial state settles before no instance, over the claim's `over` type
-/// and its activation type. Only the populations are read.
+/// The object types `claim` ranges over, its `over` parameter then its
+/// `on each` binder, as FR-125's ordering reads them (`parameter_instances`).
+/// S3 admits only object types in both places.
+pub(super) fn claim_parameters<'a, 'm>(
+    system: &'a ModelSystem<'m>,
+    claim: &'a CheckedProbabilisticClaim,
+) -> Vec<ParameterRequest<'a, 'm>> {
+    let over = claim
+        .over
+        .as_ref()
+        .map(|over| (over.name.as_str(), &over.value_type));
+    let each = match &claim.activation {
+        ClaimActivation::Each {
+            binder, value_type, ..
+        } => Some((binder.as_str(), &**value_type)),
+        _ => None,
+    };
+    over.into_iter()
+        .chain(each)
+        .filter_map(|(name, value_type)| match value_type {
+            filament_exact::ValueType::Reference(object) => Some(ParameterRequest {
+                name,
+                object,
+                system,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The producer's own FR-125 instancing reading of an `on each` claim, over
+/// its `over` type and its activation type together. Only the populations
+/// are read.
 fn instancing(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::NoClaimInstances;
-    let ClaimActivation::Each { value_type, .. } = &claim.activation else {
+    if !matches!(claim.activation, ClaimActivation::Each { .. }) {
         return Err(ProbabilityDocumentError::Unsupported);
-    };
-    let mut no_initial = false;
-    let mut no_instance = false;
-    for value_type in claim
-        .over
-        .iter()
-        .map(|over| &over.value_type)
-        .chain(std::iter::once(&**value_type))
-    {
-        match system.claim_instances(value_type) {
-            Ok(_) => {}
-            Err(NoClaimInstances::NotSimulated(error)) => return Err(not_simulated(error)),
-            Err(NoClaimInstances::NoInitialState) => no_initial = true,
-            Err(NoClaimInstances::NoInstance) => no_instance = true,
-        }
     }
-    Ok(if no_initial {
-        OnEachInstances::NoInitialState
-    } else if no_instance {
-        OnEachInstances::NoInstance
-    } else {
-        OnEachInstances::Some
-    })
+    match parameter_instances(&[system], &claim_parameters(system, claim)) {
+        Ok(_) => Ok(OnEachInstances::Some),
+        Err(NoClaimInstances::NoInitialState) => Ok(OnEachInstances::NoInitialState),
+        Err(NoClaimInstances::NoInstance) => Ok(OnEachInstances::NoInstance),
+        Err(NoClaimInstances::NotSimulated(error)) => Err(not_simulated(error)),
+    }
 }
 
 /// A population that does not expand, as the document refusal it settles.
