@@ -267,8 +267,10 @@ fn text_fences_are_ignored_and_unavailable_object_types_are_local_refusals() {
 #[trace("TC-901", "FR-355-AC-7")]
 fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
     let mut repeated = account(&[("duplicate", "true"), ("duplicate", "false")], false);
+    repeated.path = "spec/functional/gadget.md".to_owned();
     repeated.bytes = String::from_utf8(repeated.bytes)
         .expect("fixture utf-8")
+        .replace("id: account", "id: gadget")
         .replace("object: entity", "object: gadget")
         .into_bytes();
     let mut extraction_entries = inventory(account(&clauses(), false), None);
