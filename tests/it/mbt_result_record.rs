@@ -764,8 +764,12 @@ fn the_strict_reader_refuses_a_removed_required_member() {
             .remove("max_value_bits");
     })
     .expect("a record without `max_value_bits` is refused");
-    assert!(refused.contains("provenance"), "{refused}");
-    assert!(refused.contains("max_value_bits"), "{refused}");
+    assert!(
+        refused.starts_with(
+            "invalid member model_based_test.provenance: missing field `max_value_bits`"
+        ),
+        "{refused}"
+    );
 }
 
 /// FSpec FR-190-AC-36: the reader refuses a bare string `cause` and a `cause`
@@ -885,7 +889,7 @@ fn a_refuted_text_clause_retains_a_typed_text() {
 #[test]
 #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-33")]
 fn a_terminal_stutter_loop_is_written_as_one_step() {
-    let (_, value) = counter_run(
+    let (code, value) = counter_run(
         2,
         &[("inc", false)],
         "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
@@ -903,6 +907,7 @@ fn a_terminal_stutter_loop_is_written_as_one_step() {
                 "seed": 7, "max_trace_length": 8}),
         ),
     );
+    assert_eq!(code, 10, "{value}");
     let step = &value["verification_plan"]["dispositions"]["live"];
     assert_eq!(step["status"], "refuted", "{value}");
     let document = json!({"format": "native-model-based-test-result/1",
@@ -911,6 +916,12 @@ fn a_terminal_stutter_loop_is_written_as_one_step() {
     let trace = &step["result"]["counterexample"];
     let prefix = trace["prefix"].as_array().expect("a prefix");
     assert_eq!(prefix.len(), 2, "{value}");
+    // FR-120: an operation is written as its identity text.
+    let inc = r#"{"node":"ix://example/config-version/ConfigVersion/inc","package":"example/config-version"}"#;
+    for step in prefix {
+        assert_eq!(step["transition"]["type"], "transition", "{value}");
+        assert_eq!(step["transition"]["operation"], inc, "{value}");
+    }
     let looped = trace["loop"].as_array().expect("a loop");
     assert_eq!(looped.len(), 1, "{value}");
     let state = looped[0]["post_state"]["key"]
@@ -930,5 +941,28 @@ fn a_terminal_stutter_loop_is_written_as_one_step() {
         Some(&json!([{"name": "versionNumber",
             "value": {"type": "integer", "value": "2"}}])),
         "{state}"
+    );
+}
+
+/// FR-752: the direct request selects a value clause over `Integer`, `Int`
+/// and `Text` parameters, and refuses one with a `Boolean` parameter.
+#[test]
+#[trace("FR-752")]
+fn a_value_clause_with_a_boolean_parameter_is_refused() {
+    let unit = format!("{VALUE_HEADER}predicate Flag using v (b: Boolean): Boolean {{ b }}\n");
+    let (code, refusal) = run(
+        &unit,
+        false,
+        (
+            "model_based_test",
+            json!({"clause": "Flag", "seed": 7, "max_cases": 10}),
+        ),
+    );
+    assert_eq!(code, 20, "{refusal}");
+    assert_eq!(refusal["code"], "invalid_runtime_input", "{refusal}");
+    assert_eq!(refusal["cause"], "invalid-value", "{refusal}");
+    assert_eq!(
+        refusal["details"]["path"], "/model_based_test/clause",
+        "{refusal}"
     );
 }

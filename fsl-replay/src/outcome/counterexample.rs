@@ -3676,6 +3676,90 @@ mod tests {
         );
     }
 
+    /// FSpec FR-190-AC-33: over the model alphabet the terminal-stutter
+    /// `loop` step has no `delay`, and the reader admits it.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-33")]
+    #[test]
+    fn a_model_terminal_stutter_loop_without_a_delay_is_read() {
+        let mut found = counterexample(2, CounterexampleKind::Formula);
+        found.lasso = Some(Lasso {
+            entry: 2,
+            terminal_stutter: true,
+            terminal_stutter_delay: None,
+        });
+        let wire = temporal_wire(&found, None, None).expect("spelled");
+        assert_eq!(wire["loop"][0].get("delay"), None);
+        let read = read_temporal_counterexample::<ModelTransition>(&wire)
+            .expect("a delay-less terminal stutter over the model alphabet");
+        assert_eq!(temporal_wire(&read, None, None).expect("rewrites"), wire);
+    }
+
+    /// FSpec FR-190-AC-33: over a task product the same step carries a
+    /// `delay`, and the reader refuses it without one.
+    #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-33")]
+    #[test]
+    fn a_task_product_terminal_stutter_loop_without_a_delay_is_refused() {
+        let activation = TaskTransitionIdentity {
+            action: crate::TaskTransitionAction::Activate,
+            task_set: "S".to_owned(),
+            task: "t".to_owned(),
+            job: 0,
+            slot: 0,
+            generation: 0,
+            release: step(1).transition,
+            source_transition: None,
+            demand: rational(2, 1),
+            jitter: rational(0, 1),
+            deadline: rational(1, 1),
+            priority: Some(1),
+            budget_delta: None,
+        };
+        let mut miss = activation.clone();
+        miss.action = crate::TaskTransitionAction::DeadlineMiss;
+        let task = TemporalCounterexample {
+            initial_state: 0,
+            prefix: vec![
+                ModelStep {
+                    transition: TaskProductTransition::Task(Box::new(activation)),
+                    post_state: key(0),
+                    delay: Some(rational(0, 1)),
+                },
+                ModelStep {
+                    transition: TaskProductTransition::Task(Box::new(miss)),
+                    post_state: key(1),
+                    delay: Some(rational(1, 1)),
+                },
+            ],
+            over_binding: None,
+            fairness: Vec::new(),
+            kind: CounterexampleKind::Formula,
+            lasso: Some(Lasso {
+                entry: 2,
+                terminal_stutter: true,
+                terminal_stutter_delay: Some(rational(1, 1)),
+            }),
+            blocked: Vec::new(),
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        };
+        let mut wire = task_temporal_wire(&task, None, None).expect("task lasso spelling");
+        read_temporal_counterexample::<TaskProductTransition>(&wire)
+            .expect("the task lasso reads with its delay");
+        wire["loop"][0]
+            .as_object_mut()
+            .expect("the loop step")
+            .remove("delay")
+            .expect("the written delay");
+        assert_eq!(
+            read_temporal_counterexample::<TaskProductTransition>(&wire),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "missing-member",
+                pointer: "/loop/0/delay".to_owned(),
+            })
+        );
+    }
+
     /// FR-128-AC-14: a closure-only engine lasso is written as the sole
     /// `closure-stutter` loop step at the entry state's key, with an empty
     /// prefix as with a stem, and reads back for the model alphabet only.
