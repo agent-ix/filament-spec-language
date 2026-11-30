@@ -33,6 +33,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod criterion_filter;
+
 /// `count` as the `u64` criterion's throughput and the probe's counts take.
 ///
 /// # Panics
