@@ -304,9 +304,47 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     assert_eq!(limit.actual(), node_count as u128);
 }
 
+/// The identity rows of a link package, joined to its admitted package, after
+/// asserting that they hold the `extends` chain of all 1,001 types: the root
+/// lists no supertype and each other type lists exactly its parent.
+fn extends_chain_rows(
+    read: &fsl_package::AdmittedPackageRead<'_>,
+) -> fsl_package::ReadIdentityRows {
+    let identity_rows = read
+        .emission()
+        .identity_rows(
+            read.admitted(),
+            &mut filament_contract_model::NativeJoinBudget::unlimited(),
+        )
+        .expect("the identity rows join the admitted package");
+    identity_rows
+        .selected_source_objects(read.admitted())
+        .expect("the source-object rows match the admitted nodes");
+    assert_eq!(identity_rows.source_objects().len(), LINK_TYPES);
+    let objects: std::collections::BTreeMap<&str, _> = identity_rows
+        .source_objects()
+        .iter()
+        .map(|row| (row.source_identity.as_ref(), row))
+        .collect();
+    assert_eq!(objects.len(), LINK_TYPES);
+    assert!(objects["Link0000"].supertypes.is_empty());
+    for index in 1..LINK_TYPES {
+        let child = objects[format!("Link{index:04}").as_str()];
+        let parent = objects[format!("Link{:04}", index - 1).as_str()];
+        assert_eq!(
+            child.supertypes,
+            std::slice::from_ref(&parent.structural_node),
+            "{} extends exactly its parent",
+            child.source_identity
+        );
+    }
+    identity_rows
+}
+
 /// I2 reads both 1,000-link checked packages without changing their canonical
 /// package identity or bytes, and each refuses one node below its count. The
-/// `extends` relations are read from the source-object identity rows.
+/// `extends` chains and own operations are read from the source-object identity
+/// rows.
 #[trace("TC-3242", "FR-264-AC-13")]
 #[test]
 fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
@@ -344,34 +382,7 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
     assert_eq!(inheritance_read.admitted().name(), "qsl-3570");
     assert_eq!(inheritance_read.canonical_bytes(), inheritance_bytes);
 
-    let identity_rows = inheritance_read
-        .emission()
-        .identity_rows(
-            inheritance_read.admitted(),
-            &mut filament_contract_model::NativeJoinBudget::unlimited(),
-        )
-        .expect("the identity rows join the admitted package");
-    identity_rows
-        .selected_source_objects(inheritance_read.admitted())
-        .expect("the source-object rows match the admitted nodes");
-    assert_eq!(identity_rows.source_objects().len(), LINK_TYPES);
-    let objects: std::collections::BTreeMap<&str, _> = identity_rows
-        .source_objects()
-        .iter()
-        .map(|row| (row.source_identity.as_ref(), row))
-        .collect();
-    assert_eq!(objects.len(), LINK_TYPES);
-    assert!(objects["Link0000"].supertypes.is_empty());
-    for index in 1..LINK_TYPES {
-        let child = objects[format!("Link{index:04}").as_str()];
-        let parent = objects[format!("Link{:04}", index - 1).as_str()];
-        assert_eq!(
-            child.supertypes,
-            std::slice::from_ref(&parent.structural_node),
-            "{} extends exactly its parent",
-            child.source_identity
-        );
-    }
+    extends_chain_rows(&inheritance_read);
 
     inheritance_limits.nodes = (LINK_TYPES - 1) as u64;
     let refusal = fsl_package::read_evaluation_package(
@@ -423,6 +434,19 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
     .expect("I2 reads the redefinition package at exact byte and node counts");
     assert_eq!(redefinition_read.admitted().name(), "qsl-3570");
     assert_eq!(redefinition_read.canonical_bytes(), redefinition_bytes);
+    let identity_rows = extends_chain_rows(&redefinition_read);
+    for row in identity_rows.source_objects() {
+        let [operation] = row.operations.as_slice() else {
+            panic!("{} declares one operation of its own", row.source_identity);
+        };
+        assert_eq!(
+            operation.identity.as_ref(),
+            format!("{}::query", row.source_identity)
+        );
+        assert!(operation.query, "{} is a query", operation.identity);
+        assert!(operation.parameters.is_empty());
+        assert!(operation.clock_parameters.is_empty());
+    }
     redefinition_limits.nodes = (redefinition_nodes - 1) as u64;
     let refusal = fsl_package::read_evaluation_package(
         &redefinition,
