@@ -62,7 +62,12 @@ pub(super) fn check(
         )?;
         values.insert(row.state.clone(), row.value.clone());
     }
-    let named: BTreeSet<_> = values.keys().cloned().collect();
+    let mut named = BTreeSet::new();
+    for key in values.keys() {
+        charge_work(meter, cancel, 1)?;
+        reserve_storage(storage, key.as_bytes().len().saturating_add(std::mem::size_of::<ProbabilityProductKey>()), limits)?;
+        named.insert(key.clone());
+    }
     let binding = claim_binding(system, claim)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?
         .map(|binding| binding.reference);
@@ -106,6 +111,8 @@ pub(super) fn check(
         for (choice, edge_costs) in state.choices.iter().zip(action_costs) {
             let mut sum = zero();
             for (edge, cost) in choice.iter().zip(edge_costs) {
+                charge_work(meter, cancel, 1)?;
+                check_scalar(cost, limits)?;
                 let next = values.get(&edge.target).cloned().unwrap_or_else(zero);
                 let step = arithmetic(
                     filament_exact::RationalArithmetic::Add(cost, &next),
@@ -122,6 +129,7 @@ pub(super) fn check(
                     meter,
                     cancel,
                 )?;
+                check_scalar(&sum, limits)?;
             }
             if value > &sum {
                 return Ok(rejected(
@@ -145,6 +153,7 @@ pub(super) fn check(
             graph.initial,
         ));
     }
+    poll(cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
         ExactProbabilityAcceptance {
             initial_values: None,

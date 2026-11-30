@@ -187,7 +187,15 @@ pub(super) fn requests_with_accounting(
     accounting: filament_exact::ScalarLimits,
     kernel: bool,
 ) -> (Vec<Value>, Settlement) {
-    requests_for(source, snapshot, exact, domain, kernel, None, accounting)
+    requests_for(
+        source,
+        snapshot,
+        exact,
+        domain,
+        kernel,
+        Offering::Certificates(None),
+        accounting,
+    )
 }
 
 fn request_with_mode(
@@ -222,13 +230,38 @@ pub(super) fn requests_with_mode(
         exact,
         domain,
         kernel,
-        None,
+        Offering::Certificates(None),
         fsl_replay::AccountingLimits::default().0,
     )
 }
 
+/// The finite subsystem lower retained by a reproduced refutation, offered to
+/// a fresh checker as the counterpart of the source claim's upper bound.
+pub(super) fn refutation_request(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+) -> (Option<Value>, Settlement) {
+    let (mut requests, settlement) = requests_for(
+        source,
+        snapshot,
+        exact,
+        domain,
+        false,
+        Offering::Counterexample,
+        fsl_replay::AccountingLimits::default().0,
+    );
+    (requests.pop(), settlement)
+}
+
 /// The solver's certificate, altered before the core's checker sees it.
 type Tamper<'a> = &'a dyn Fn(&mut fsl_replay::ExactProbabilityCertificate);
+
+enum Offering<'a> {
+    Certificates(Option<Tamper<'a>>),
+    Counterexample,
+}
 
 /// [`requests_with_mode`] over the certificate `offered` leaves in place of
 /// the solver's: the settlement and the documents are the analyzer's own for
@@ -246,7 +279,7 @@ pub(super) fn requests_offering(
         exact,
         domain,
         false,
-        Some(offered),
+        Offering::Certificates(Some(offered)),
         fsl_replay::AccountingLimits::default().0,
     )
 }
@@ -257,7 +290,7 @@ fn requests_for(
     exact: ExactProbLimits,
     domain: &[u8],
     kernel: bool,
-    offered: Option<Tamper<'_>>,
+    offering: Offering<'_>,
     accounting: filament_exact::ScalarLimits,
 ) -> (Vec<Value>, Settlement) {
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
@@ -349,9 +382,14 @@ fn requests_for(
         claim,
         limits: exact,
     };
-    let item = match offered {
-        Some(offered) => exact_probabilistic_item_tampered(RequestIndex::new(0), request, offered),
-        None => exact_probabilistic_item(RequestIndex::new(0), request),
+    let counterexample = matches!(offering, Offering::Counterexample);
+    let item = match offering {
+        Offering::Certificates(Some(offered)) => {
+            exact_probabilistic_item_tampered(RequestIndex::new(0), request, offered)
+        }
+        Offering::Certificates(None) | Offering::Counterexample => {
+            exact_probabilistic_item(RequestIndex::new(0), request)
+        }
     };
     let mut records = analyze_items(
         &engines,
@@ -378,13 +416,23 @@ fn requests_for(
         };
         assert_eq!(replayed.mass(), token.mass());
     }
-    let documents: Vec<&[u8]> = [
-        terminal.exact_certificate_document(),
-        terminal.exact_counterpart_document(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let documents: Vec<&[u8]> = if counterexample {
+        record
+            .probabilistic_counterexample
+            .as_ref()
+            .and_then(|witness| witness.evidence().subsystem.as_deref())
+            .map(fsl_replay::ProbabilitySubsystemCertificate::as_bytes)
+            .into_iter()
+            .collect()
+    } else {
+        [
+            terminal.exact_certificate_document(),
+            terminal.exact_counterpart_document(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    };
     if documents.is_empty() {
         return (Vec::new(), record.settlement);
     }
@@ -399,7 +447,7 @@ fn requests_for(
             "initial":[{"authority":"test","identity":"s0"}],
             "universes":universes.iter().map(|(node, keys)| json!({"population":{"package":universe_package,"node":node},"keys":keys})).collect::<Vec<_>>(),
             "certificate":String::from_utf8(bytes.to_vec()).unwrap(),
-            "claim_side":position == 0,
+            "claim_side":position == 0 && !counterexample,
             "limits":{"bytes":1_000_000,"storage_bytes":8_000_000,"states":100,"edges":1000,"scalar_bits":128,"expansion":100_000,"stages":{}},
         })
     };
