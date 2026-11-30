@@ -1160,7 +1160,7 @@ mod tests {
         let mut declarations = PackageDeclarations::new(
             source.clone(),
             "test/package",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions = vec![fsl_forms::FunctionDeclaration::new(
             "f",
