@@ -1739,6 +1739,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
             let replayed = ProtocolReplay {
                 payload,
                 clause: evaluator_clause.as_ref(),
+                source_clause: clause,
                 letters,
                 meter,
             };
@@ -2055,6 +2056,7 @@ pub fn replay_protocol_trace_from_package(
 struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
     clause: Option<&'r CheckedTemporalClause>,
+    source_clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
     letters: &'r dyn ModelLetters,
     meter: ScalarLimits,
 }
@@ -2089,10 +2091,12 @@ impl ProtocolReplay<'_> {
         if let Some(clause) = self.clause {
             admitted_over(system.model(), clause, payload.over_binding.as_ref())?;
         }
-        let fairness = match self.clause {
-            Some(clause) => {
-                let protocol_fairness: Vec<_> =
-                    clause.protocol_fairness().iter().cloned().collect();
+        let fairness = match self.clause.zip(self.source_clause) {
+            Some((clause, source_clause)) => {
+                let protocol_fairness: Vec<_> = source_clause
+                    .protocol_fairness()
+                    .map(|(fairness, _)| fairness.clone())
+                    .collect();
                 system
                     .fairness_set_with_targets(clause.fairness(), &protocol_fairness)
                     .map_err(|error| match error {
