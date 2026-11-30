@@ -1561,10 +1561,18 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
 
     struct TightBudget {
         storage_used: usize,
+        storage_limit: usize,
     }
     impl Reservation for TightBudget {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.storage_used += bytes;
+            let used = self
+                .storage_used
+                .checked_add(bytes)
+                .ok_or(ReservationDenied)?;
+            if used > self.storage_limit {
+                return Err(ReservationDenied);
+            }
+            self.storage_used = used;
             Ok(())
         }
     }
@@ -1582,7 +1590,10 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
     let world = World::new(&world::gate("", "self.up = x and self.up = (not x)", ""));
     let system = world.system();
     let start = initial(&system);
-    let mut budget = TightBudget { storage_used: 0 };
+    let mut budget = TightBudget {
+        storage_used: 0,
+        storage_limit: 29_749,
+    };
     let result = system.weighted_steps_with_budget(
         &start,
         world.workload("Unit"),
@@ -1594,10 +1605,10 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
         result.expect("the zero-successor refusal fits without example storage"),
         "zero successors",
     );
-    eprintln!("zero-successor storage reserved: {}", budget.storage_used);
 
     assert_eq!(not_markov.post_states, 0);
     assert!(not_markov.post_state_examples.is_empty());
+    assert_eq!(budget.storage_used, budget.storage_limit);
 }
 
 /// FR-187 Behavior: the stutter step of a terminal state carries every
