@@ -21,15 +21,22 @@ use serde_json::{json, Value};
 use fsl_package::ObligationIdentity;
 use ix_trace_rs::implements;
 
-/// Whether the source claim slice names exactly the evaluator claims admitted
-/// by `system`, compared through the field-for-field projection used at
-/// checker assembly.
+/// Whether `claims` is the source claim list `system` was built from, and
+/// names exactly the evaluator claims it admitted, compared through the
+/// field-for-field projection used at checker assembly. An equal list checked
+/// separately is another list.
+#[implements("FR-1051-AC-24")]
 pub(crate) fn claims_match_evaluator(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
 ) -> bool {
-    let evaluator_claims = system.input().probabilistic.claims();
-    evaluator_claims.len() == claims.len()
+    let input = system.input();
+    let built_from = input
+        .source_probabilistic
+        .is_some_and(|source| std::ptr::eq(source.claims(), claims));
+    let evaluator_claims = input.probabilistic.claims();
+    built_from
+        && evaluator_claims.len() == claims.len()
         && evaluator_claims
             .iter()
             .zip(claims)

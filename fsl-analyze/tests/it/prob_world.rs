@@ -758,13 +758,14 @@ impl World {
     /// Run `check` once over a checker subject of each route: the source
     /// route (`from_checked`) and the package route (`from_package`, over the
     /// package emitted, read back and rebuilt from its wire bytes). `check`
-    /// gets the route's name, its subject and the claims that subject binds.
+    /// gets the route's name, its subject and the claim list that subject's
+    /// system was built from, which is the only list its entries take.
     pub(crate) fn on_both_routes(
         &self,
         mut check: impl FnMut(
             &str,
             &fsl_replay::ProbabilityCheckSubject<'_>,
-            &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
+            &[CheckedProbabilisticClaim],
         ),
     ) {
         let cancel = filament_exact::Cancel::new();
@@ -774,15 +775,11 @@ impl World {
             &cancel,
         )
         .expect("the source subject admits");
-        let source_claims: Vec<_> = self
-            .package
-            .graph()
-            .probabilistic_model()
-            .claims()
-            .iter()
-            .map(fsl_semantics::evaluator::probabilistic_claim)
-            .collect();
-        check("source", &source, &source_claims);
+        check(
+            "source",
+            &source,
+            self.package.graph().probabilistic_model().claims(),
+        );
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let emission = fsl_package::emit_checked(&self.package, fsl_package::EmitLimits::fixture())
             .expect("the checked package emits");
@@ -817,7 +814,12 @@ impl World {
             &cancel,
         )
         .expect("the package subject admits");
-        check("package", &package, owner.input().probabilistic.claims());
+        let input = owner.input();
+        let package_claims = input
+            .source_probabilistic
+            .expect("the package route keeps its source claims")
+            .claims();
+        check("package", &package, package_claims);
     }
 
     /// The claim declared `name`.
