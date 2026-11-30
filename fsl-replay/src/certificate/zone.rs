@@ -1114,9 +1114,9 @@ impl<W: Exact> Zone<W> {
     /// this zone meets lies wholly in `target` (FR-418's coverage of a
     /// successor by its target node).
     ///
-    /// With [`TargetShape::Arbitrary`] the regions are walked one at a time
+    /// With `TargetShape::Arbitrary` the regions are walked one at a time
     /// and the walk stops at the first region `target` does not include.
-    /// With [`TargetShape::UnionOfRegions`] the caller states that `target`
+    /// With `TargetShape::UnionOfRegions` the caller states that `target`
     /// is a union of whole regions (the checker establishes it for a
     /// certificate node's zone), and the answer is the plain inclusion of
     /// `self` in `target`, with no region walked. Stating it of a target
@@ -1124,7 +1124,7 @@ impl<W: Exact> Zone<W> {
     /// not covered.
     ///
     /// `charge` is called once per elementary step, before it; when it
-    /// returns `false` the test stops with [`Coverage::Exhausted`], which
+    /// returns `false` the test stops with `Coverage::Exhausted`, which
     /// is never an acceptance. A work budget and a cancel flag both fit.
     ///
     /// # Errors

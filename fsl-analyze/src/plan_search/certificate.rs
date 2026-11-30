@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-650's `potential` and `closure` certificates: the writer the
 //! search calls after a complete exploration, and the core checker
-//! ([`check`]), which re-derives every entry's successors through
+//! (`check`), which re-derives every entry's successors through
 //! [`ModelSystem`] and re-evaluates goal, policy and objective itself.
 
 use filament_exact::{Cancel, Rational};

@@ -147,7 +147,7 @@ mod tests {
     /// carries no trace tag.
     #[test]
     fn every_format_label_is_unique_versioned_and_round_trips() {
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = alloc::collections::BTreeSet::new();
         for format in WireFormat::ALL {
             let label = format.as_str();
             let (name, version) = label.rsplit_once('/').expect("label has a version");

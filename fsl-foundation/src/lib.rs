@@ -22,8 +22,6 @@ extern crate alloc;
 
 pub mod backend;
 pub mod bound;
-/// Gated on 64-bit atomics, as [`tally`] is: its totals are `u64` counters that
-/// clones share.
 #[cfg(target_has_atomic = "64")]
 pub mod budget;
 pub mod canonical_json;

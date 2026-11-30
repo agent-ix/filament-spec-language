@@ -6,6 +6,9 @@
 //! [`filament_exact::WorkScope`]. A caller charges before the step it pays
 //! for; a charge the bound cannot cover returns a [`BudgetStop`] and changes
 //! nothing, so the step is never taken.
+//!
+//! Gated on 64-bit atomics, as [`crate::tally`] is: its totals are `u64`
+//! counters that clones share.
 
 use crate::diagnostic::LimitExceeded;
 use crate::setting::{Setting, SettingLimits};
