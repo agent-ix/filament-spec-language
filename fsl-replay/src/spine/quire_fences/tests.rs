@@ -118,7 +118,7 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
     valid_clauses.extend([
         ("verified_is_not_optional", "present(self.verified)"),
         ("account_id_is_not_boolean", "self.account_id"),
-        ("unknown_nickname", "self.nickname"),
+        ("unknown_nickname", "deref(self).nickname"),
         ("truncated_expression", "self.suspended and"),
     ]);
     let invalid = inventory(account(&valid_clauses, false), None);
@@ -146,7 +146,7 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
             ("ill_typed", Some("type-mismatch")),
             ("ill_typed", Some("non-boolean-root")),
             ("missing_declaration", Some("missing-name")),
-            ("invalid_syntax", Some("unexpected-end")),
+            ("invalid_syntax", Some("unexpected-token")),
         ]
     );
     assert!(report.fences[2..]
@@ -173,7 +173,7 @@ fn enumeration_references_are_checked_against_the_bundle() {
     ));
     source_clauses.push((
         "unsupported_filter_query",
-        "let tiers: Sequence<Accounts::tier>[1, 1] = sequence[Accounts::tier::Gold] in filter(x in tiers: true) = tiers",
+        "let tiers: Sequence<Accounts::tier>[1, 1] = sequence[Accounts::tier::Gold] in size(filter(x in tiers: true)) = 1",
     ));
     let entries = inventory(account(&source_clauses, false), Some(tier()));
     let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
