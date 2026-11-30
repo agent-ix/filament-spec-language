@@ -604,12 +604,28 @@ fn a_transition_path_names_its_bindings_and_result_type() {
 
     let transition = positive.transitions()[0];
     let nodes = positive.wire["semantic_graph"]["nodes"].as_array().unwrap();
+    let transition_index = nodes
+        .iter()
+        .position(|node| node["node_id"] == transition["node_id"])
+        .expect("the transition is in the local graph");
+    let raw = crate::emit::tests::raw_wire(&positive.emission);
+    let row = raw["semantic_graph"]["operand_rows"][transition_index]
+        .as_array()
+        .expect("the transition's wire operand row");
     let target_index = |target: &Value| {
         nodes
             .iter()
             .position(|node| node["node_id"] == *target)
-            .map(|index| json!({"node": index}))
             .expect("every transition path operand is in the local graph")
+    };
+    let operand_slot = |target: &Value| {
+        let index = target_index(target);
+        let slot = row
+            .iter()
+            .position(|entry| entry.as_u64() == u64::try_from(index).ok())
+            .expect("the transition operand row names the referenced graph node");
+        assert_eq!(row[slot], json!(index));
+        json!({"operand": slot})
     };
     let bound_target = |name: &str| Compiled::bound(transition, name)["target"].clone();
     let input = member_targets(Compiled::bound(transition, "inputs"))[0].clone();
@@ -618,25 +634,25 @@ fn a_transition_path_names_its_bindings_and_result_type() {
     let anchor = bound_target("anchor");
     let subject = bound_target("subject");
     assert_eq!(
-        transition["node_id"]["path"],
+        raw["semantic_graph"]["nodes"][transition_index]["node_id"]["path"],
         json!([
             "state",
             "transition",
             "anchor",
-            target_index(&anchor),
+            operand_slot(&anchor),
             "subject",
-            target_index(&subject),
+            operand_slot(&subject),
             "inputs",
-            target_index(&input),
+            operand_slot(&input),
             "pre",
-            target_index(&pre),
+            operand_slot(&pre),
             "post",
-            target_index(&post),
+            operand_slot(&post),
             "filament.op.state.transition",
             "filament.protocol.finite-global/v1",
             "transition",
             "state_transition",
-            target_index(&transition["semantic_type"]),
+            operand_slot(&transition["semantic_type"]),
         ])
     );
 
