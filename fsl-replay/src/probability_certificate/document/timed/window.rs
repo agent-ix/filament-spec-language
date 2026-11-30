@@ -1007,27 +1007,28 @@ pub(super) fn rebuild(
     Ok((graph, terminals))
 }
 
-#[implements("FR-875-AC-9")]
+#[implements("FR-204-AC-41", "FR-875-AC-9")]
 pub(super) fn activation_key(
     key: &ProbabilityProductKey,
     activation: &filament_exact::ObjectReference,
 ) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
     let mut product: serde_json::Value =
-        serde_json::from_slice(key.as_bytes()).map_err(|_| ExactProbabilityGraphError::Malformed)?;
+        serde_json::from_slice(key.as_bytes())
+            .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
     let members = product
         .as_array_mut()
-        .ok_or(ExactProbabilityGraphError::Malformed)?;
+        .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
     let Some(binding) = members.get_mut(1) else {
-        return Err(ExactProbabilityGraphError::Malformed);
+        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
     };
     let text = fsl_eval::simulation::model::reference_canonical_text(activation)
         .map_err(|_| ExactProbabilityGraphError::UnsupportedBinding)?;
     let each: serde_json::Value =
-        serde_json::from_str(&text).map_err(|_| ExactProbabilityGraphError::Malformed)?;
+        serde_json::from_str(&text).map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
     let over = std::mem::replace(binding, serde_json::Value::Null);
     *binding = serde_json::json!({"over": over, "each": each});
     let bytes = fsl_foundation::canonical_json::encode(&product)
-        .map_err(|_| ExactProbabilityGraphError::Malformed)?;
+        .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -1352,7 +1353,7 @@ pub(in crate::probability_certificate) fn replay(
             if !known {
                 return Err(Error::Refused);
             }
-            if let Some(guard) = guard {
+            if let Some(guard) = claim.activation.guard() {
                 use fsl_eval::simulation::model::PredicateReading;
                 let readings = system
                     .state_predicates_bound_with_cancel(

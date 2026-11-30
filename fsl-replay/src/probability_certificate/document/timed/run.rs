@@ -490,7 +490,7 @@ fn digital_state_key(
         subject.bound,
     )?;
     match subject.activation_binding {
-        Some(instance) => super::activation_key(&key, instance)
+        Some(instance) => super::window::activation_key(&key, instance)
             .map(Some)
             .map_err(ProbabilityDocumentError::Graph),
         None => Ok(Some(key)),
