@@ -30,6 +30,22 @@ fn relation(steps: &GuardedSteps) -> String {
 #[test]
 fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
     let world = task_world("");
+    let control_system = system(&world);
+    let ordinary = TimedSystem::new(&control_system, "M").expect("ordinary source");
+    let control_initial = ordinary.initial().remove(0);
+    let control = ordinary
+        .guarded_expansion(control_initial.discrete())
+        .expect("uncached control");
+    let cold = control_system.canonical_encode_count();
+    for step in &control.steps {
+        control_system
+            .state_key(step.post(), IdentityLimits::default())
+            .expect("control post key");
+    }
+    assert!(
+        control_system.canonical_encode_count() > cold,
+        "the control must exercise genuinely lazy post keys"
+    );
     let system = system(&world);
     let product = product(&system);
     let timed = product.source();
@@ -255,6 +271,18 @@ fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
         let first = timed
             .guarded_expansion(initial.discrete())
             .expect("fresh result survives optional admission");
+        if entries == 0 {
+            let before = system.canonical_encode_count();
+            for step in &first.steps {
+                system
+                    .state_key(step.post(), IdentityLimits::default())
+                    .expect("full post encoding remains valid");
+            }
+            assert!(
+                system.canonical_encode_count() > before,
+                "one below retention must leave a refused optional post key cold"
+            );
+        }
         let second = timed
             .guarded_expansion(initial.discrete())
             .expect("fresh or retained");
@@ -354,4 +382,85 @@ fn ordered_admission_alone_bypasses_a_warm_task_source_memo() {
         .expect("ordered admission");
     assert_eq!(timed.task_source_expansion_count(), 2);
     assert_eq!(timed.task_source_memo_entries(), 1);
+}
+
+#[test]
+fn optional_source_key_refusal_preserves_fresh_expansion() {
+    let world = task_world("");
+    let control = system(&world);
+    let ordinary = TimedSystem::new(&control, "M").expect("ordinary");
+    let initial = ordinary.initial().remove(0);
+    let expected = ordinary
+        .guarded_expansion(initial.discrete())
+        .expect("fresh");
+    let (bytes, _) = control
+        .state_key(initial.discrete(), IdentityLimits::default())
+        .expect("source key");
+    let mut limits = METER;
+    limits.result_units = u64::try_from(bytes.len()).expect("key size") - 1;
+    let system = system_metered(&world, &["c"], 1_000_000, limits);
+    let product = product(&system);
+    let timed = product.source();
+    let initial = timed.initial().remove(0);
+    let first = timed
+        .guarded_expansion(initial.discrete())
+        .expect("key preparation is optional");
+    assert_eq!(relation(&first), relation(&expected));
+    assert_eq!(timed.task_source_memo_entries(), 0);
+    let before = system.canonical_encode_count();
+    system
+        .state_key(initial.discrete(), IdentityLimits::default())
+        .expect("normal source identity still works");
+    assert!(
+        system.canonical_encode_count() > before,
+        "the refused optional key was not published"
+    );
+    assert!(system.optional_result_retention_units() <= limits.result_units);
+}
+
+#[test]
+fn concurrent_anchor_insertion_keeps_the_shared_retention_ledger_bounded() {
+    let world = task_world("");
+    let system = system(&world);
+    let product = product(&system);
+    let timed = product.source();
+    let initial = timed.initial().remove(0);
+    let expected = relation(
+        &TimedSystem::new(&system, "M")
+            .expect("ordinary")
+            .guarded_expansion(initial.discrete())
+            .expect("fresh control"),
+    );
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..4)
+            .map(|index| {
+                let barrier = &barrier;
+                let system = &system;
+                let state = system.pre_state(
+                    initial.discrete().state().clone(),
+                    SelectedAnchor {
+                        kind: AnchorKind::Handler,
+                        name: format!("anchor-{index}"),
+                    },
+                );
+                scope.spawn(move || {
+                    barrier.wait();
+                    timed
+                        .guarded_expansion(&state)
+                        .expect("concurrent source relation")
+                })
+            })
+            .collect();
+        for handle in handles {
+            assert_eq!(relation(&handle.join().expect("source worker")), expected);
+        }
+    });
+    assert_eq!(timed.task_source_memo_entries(), 4);
+    assert!(
+        system.optional_result_retention_units()
+            <= METER
+                .result_units
+                .min(IdentityLimits::default().input_bytes)
+    );
 }

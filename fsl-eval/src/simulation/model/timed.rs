@@ -2040,7 +2040,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return self.compute_guarded_expansion(state, None);
         };
         self.poll_source_cancel()?;
-        let Ok(key) = self.system.canonical_state_key_ref(state) else {
+        let Some((key, _)) = self.system.optional_source_key(state) else {
             return self.compute_guarded_expansion(state, None);
         };
         if let Some(found) = memo.find(key, state.anchor()) {

@@ -4,7 +4,7 @@
 use std::mem::size_of;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{ObjectReference, Rational, Value};
+use filament_exact::{Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::state::{ModelState, StateObject};
 
@@ -34,7 +34,37 @@ pub(super) fn reference(reference: &ObjectReference) -> usize {
 }
 
 pub(super) fn rational(value: &Rational) -> usize {
-    Value::Rational(value.clone()).retained_bytes()
+    numeric_value(&Value::Rational(value.clone()))
+}
+
+fn image_control_size<T>(_: for<'a> fn(&'a Integer) -> &'a T) -> usize {
+    size_of::<Box<T>>().saturating_add(size_of::<T>())
+}
+
+fn numeric_value(value: &Value) -> usize {
+    // For each native Integer, cold storage includes inline I and limb
+    // capacity L. A future immutable BigInt image adds at most C + L + 16:
+    // C is Box<BigInt> + BigInt control storage; Small128 needs <=16 digit
+    // bytes, and conversion of n u32 limbs needs <=4n+4 bytes on u64 digits.
+    // k=ceil((C+16)/I), k>=1, therefore bounds the final total by
+    // (k+1)*(I+L). Value::retained_bytes includes all such inline storage
+    // and limbs, including ValueType bounds, occurrence counters and unit
+    // exponents in shared Arc subgraphs, counted at every occurrence.
+    let Some(extra) = image_control_size(Integer::as_big).checked_add(16) else {
+        return usize::MAX;
+    };
+    let inline = size_of::<Integer>();
+    let Some(factor) = extra.checked_div(inline).and_then(|whole| {
+        whole
+            .checked_add(usize::from(extra.checked_rem(inline)? != 0))?
+            .checked_add(1)
+    }) else {
+        return usize::MAX;
+    };
+    value
+        .retained_bytes()
+        .checked_mul(factor)
+        .unwrap_or(usize::MAX)
 }
 
 pub(super) fn transition(transition: &ModelTransition) -> usize {
@@ -75,7 +105,7 @@ pub(super) fn model(state: &ModelState) -> usize {
             for (field, value) in &object.fields {
                 bytes = bytes
                     .saturating_add(declaration(field))
-                    .saturating_add(value.retained_bytes());
+                    .saturating_add(numeric_value(value));
             }
         }
     }
@@ -172,5 +202,64 @@ mod tests {
             bytes > model(&compact),
             "unused extent capacity is retained too"
         );
+    }
+
+    #[test]
+    fn lazy_numeric_images_in_shared_payloads_and_types_fit_the_bound() {
+        use filament_exact::{IntegerInterval, RationalDomain};
+        let big: Integer = format!("1{}7", "0".repeat(1024))
+            .parse()
+            .expect("large native integer");
+        let rational = Rational::new(big.clone(), big.add(&Integer::one())).expect("rational");
+        let domain = RationalDomain::new(
+            IntegerInterval::new(rational.numerator().clone(), rational.numerator().clone())
+                .expect("numerator"),
+            IntegerInterval::new(
+                rational.denominator().clone(),
+                rational.denominator().clone(),
+            )
+            .expect("denominator"),
+        )
+        .expect("positive denominator");
+        for (payload, payload_type) in [
+            (Value::Integer(Integer::from(u128::MAX)), ValueType::Integer),
+            (Value::Integer(big.clone()), ValueType::Integer),
+            (
+                Value::Rational(rational.clone()),
+                ValueType::Rational(domain),
+            ),
+        ] {
+            let nested = OptionValue::present(payload_type, payload).expect("shared payload");
+            let before = nested.retained_bytes();
+            let admitted = numeric_value(&nested);
+            let Value::Option(option) = &nested else {
+                panic!("shared option");
+            };
+            if let ValueType::Rational(domain) = option.payload_type() {
+                let _ = domain.numerator().lower().as_big();
+                let _ = domain.numerator().upper().as_big();
+                let _ = domain.denominator().lower().as_big();
+                let _ = domain.denominator().upper().as_big();
+            }
+            match option.payload().expect("present") {
+                Value::Integer(value) => {
+                    let _ = value.as_big();
+                }
+                Value::Rational(value) => {
+                    let _ = value.numerator().as_big();
+                    let _ = value.denominator().as_big();
+                }
+                _ => panic!("numeric payload"),
+            }
+            let after = nested.retained_bytes();
+            assert!(
+                after > before,
+                "the regression must actually materialize shared images"
+            );
+            assert!(
+                after <= admitted,
+                "post-warm storage {after} exceeds admitted {admitted}"
+            );
+        }
     }
 }

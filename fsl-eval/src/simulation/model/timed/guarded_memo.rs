@@ -49,16 +49,39 @@ impl GuardedMemo {
         steps: &GuardedSteps,
         candidates: u64,
     ) {
-        // Key caches are shared by ModelSimState clones. Populate every post
-        // before estimating retention so no later key request can grow it.
-        for step in &steps.steps {
-            if system.canonical_state_key_ref(&step.post).is_err() {
+        let base = {
+            let entries = self.entries.lock().expect("task-source memo lock");
+            if entries
+                .get(key)
+                .is_some_and(|rows| rows.iter().any(|(held, _)| held.as_ref() == anchor))
+            {
                 return;
             }
-        }
-        let Some(bytes) = retained_bytes(key, anchor, steps) else {
+            entry_units(
+                entries.get(key).map_or(0, Vec::capacity),
+                key,
+                anchor,
+                steps,
+            )
+        };
+        let Some(mut admitted) = base else {
             return;
         };
+        if !system.try_retain_model_result(admitted) {
+            return;
+        }
+        // A prepared key is also reachable through application-state clones.
+        // Admit its storage before publishing it into the shared OnceLock,
+        // even when subsequent memo insertion is declined.
+        for step in &steps.steps {
+            let Some((_, units)) = system.optional_source_key(&step.post) else {
+                return;
+            };
+            let Some(total) = admitted.checked_add(units) else {
+                return;
+            };
+            admitted = total;
+        }
         let mut entries = self.entries.lock().expect("task-source memo lock");
         if entries
             .get(key)
@@ -66,24 +89,17 @@ impl GuardedMemo {
         {
             return;
         }
-        let held_rows = entries.get(key).map_or(0, Vec::capacity);
-        let bytes = bytes.saturating_add(
-            held_rows
-                .saturating_add(1)
-                .saturating_mul(std::mem::size_of::<Anchored>()),
-        );
-        let Ok(units) = u64::try_from(bytes) else {
+        // Other callers can have populated shared keys or inserted anchor
+        // rows during preparation. Recount and admit the current delta.
+        let Some(required) = entry_units(
+            entries.get(key).map_or(0, Vec::capacity),
+            key,
+            anchor,
+            steps,
+        ) else {
             return;
         };
-        if bytes == usize::MAX
-            || !system.retain_model_result(
-                &mut system
-                    .transition_keys
-                    .lock()
-                    .expect("transition key cache lock"),
-                units,
-            )
-        {
+        if !system.try_retain_model_result(required.saturating_sub(admitted)) {
             return;
         }
         let rows = entries.entry(key.clone()).or_default();
@@ -108,6 +124,19 @@ impl GuardedMemo {
             .map(Vec::len)
             .sum()
     }
+}
+
+fn entry_units(
+    rows: usize,
+    key: &StateKey,
+    anchor: Option<&SelectedAnchor>,
+    steps: &GuardedSteps,
+) -> Option<u64> {
+    let bytes = retained_bytes(key, anchor, steps)?.checked_add(
+        rows.checked_add(1)?
+            .checked_mul(std::mem::size_of::<Anchored>())?,
+    )?;
+    u64::try_from(bytes).ok()
 }
 
 fn retained_bytes(

@@ -145,11 +145,9 @@ impl ModelSimState {
         Arc::ptr_eq(&self.canonical_key, &other.canonical_key)
     }
 
-    /// Retained storage after the existing canonical key has been populated.
-    /// An empty lazy key cannot be admitted: a later consumer could grow it
-    /// through a clone sharing this memo.
+    /// Current storage, including room for the canonical key's control blocks.
+    /// The task memo must populate missing keys before its final admission.
     pub(super) fn retained_bytes(&self) -> Option<usize> {
-        let key = self.canonical_key.key.get()?;
         let bytes = std::mem::size_of::<Self>()
             .saturating_add(super::retained::model(&self.state))
             .saturating_add(self.anchor().map_or(0, |anchor| anchor.name.capacity()))
@@ -157,7 +155,12 @@ impl ModelSimState {
             .saturating_add(std::mem::size_of::<KeyMemo>())
             .saturating_add(std::mem::size_of::<StateKey>())
             .saturating_add(6 * std::mem::size_of::<usize>())
-            .saturating_add(key.as_bytes().len());
+            .saturating_add(
+                self.canonical_key
+                    .key
+                    .get()
+                    .map_or(0, |key| key.as_bytes().len()),
+            );
         (bytes != usize::MAX).then_some(bytes)
     }
 
