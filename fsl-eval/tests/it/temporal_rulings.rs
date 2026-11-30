@@ -1670,6 +1670,7 @@ fn a_clause_with_no_tick_reach_is_refused_before_anything_is_charged() {
         crate::temporal_trace::Fixture {
             text: String::new(),
             clause: fixture.clause,
+            source_clause: fixture.source_clause,
         },
         "filament.temporal.timestamped-event.finite-window/v1",
         json!({"kind": "timestamped_event", "timestamp_unit": "ms"}),

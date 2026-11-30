@@ -53,9 +53,13 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         panic!("the bounded event must remain a checked formula");
     };
     let context = monitor_context(claim, Some(&binding.reference)).unwrap();
-    let monitor =
-        fsl_eval::automaton::QualifiedBoundedMonitor::new(formula.formula(), &context, u64::MAX)
-            .unwrap();
+    let evaluator_formula = formula.formula().evaluator_view();
+    let monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
+        &evaluator_formula,
+        &context,
+        u64::MAX,
+    )
+    .unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
     let reading = system
         .state_predicates(

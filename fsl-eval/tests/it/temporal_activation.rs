@@ -243,7 +243,7 @@ impl Env {
     pub(crate) fn atom(&self, name: &str) -> u64 {
         let want = format!("holds({name})");
         self.fixture
-            .clause
+            .source_clause
             .formula()
             .nodes()
             .iter()

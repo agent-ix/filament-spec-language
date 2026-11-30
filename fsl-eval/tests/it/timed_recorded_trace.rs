@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use filament_exact::{Integer, Meter, Rational};
@@ -15,8 +16,8 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    check_clauses, CheckedTemporalClause, ClockConfiguration, FormulaNode, FormulaNodeId,
-    PackageDeclarations, TemporalProfile, SCALAR_LIMITS_UNLIMITED,
+    check_clauses, CheckedTemporalClause, ClockConfiguration, FormulaNode, PackageDeclarations,
+    TemporalProfile, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input};
@@ -161,7 +162,7 @@ fn a_timed_clause_over_a_record_trace_subject_is_checked_and_evaluated_pointwise
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause,
+            &clause.evaluator_view(),
             &trace,
             TemporalPosition::new(0),
             &mut letters,
@@ -231,7 +232,7 @@ fn timed_intervals_compare_rational_stamps_exactly() {
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause,
+            &clause.evaluator_view(),
             &trace,
             TemporalPosition::new(0),
             &mut letters,
@@ -268,7 +269,7 @@ fn a_later_stamp_completes_a_timed_window_without_through() {
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause,
+            &clause.evaluator_view(),
             &TimedTrace::new(stamps).unwrap(),
             TemporalPosition::new(0),
             &mut letters,
@@ -320,7 +321,7 @@ fn a_role_clock_clause_reads_its_bounds_in_its_binding_unit() {
         };
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate_timed_at(
-            &clause,
+            &clause.evaluator_view(),
             &TimedTrace::new(stamps).unwrap(),
             TemporalPosition::new(0),
             &mut letters,
