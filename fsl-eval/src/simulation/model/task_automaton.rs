@@ -872,7 +872,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 }
                 let constant = plan.task_set.tasks()[*left_task]
                     .deadline()
-                    .sub(&plan.task_set.tasks()[*right_task].deadline());
+                    .sub(plan.task_set.tasks()[*right_task].deadline());
                 for strict in [true, false] {
                     found.push(AutomatonDiagonal {
                         left: *left,
@@ -1431,7 +1431,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 );
                 // Absolute deadline is `now - d + D`, so the left job's is
                 // earlier exactly when `d_l - d_r > D_l - D_r`.
-                let constant = left_task.deadline().sub(&right_task.deadline());
+                let constant = left_task.deadline().sub(right_task.deadline());
                 let ties_to_left = left_task.name() < right_task.name();
                 Guard::conjunction(vec![ClockAtom {
                     left: right_clock,

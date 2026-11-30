@@ -1182,6 +1182,7 @@ fn granularity_label(granularity: filament_contract_model::RefinementGranularity
 
 /// A leaf's typed V2 term, built from its structural node references and
 /// literal spelling (FSpec FR-322 "Scalar literal values").
+#[implements("FSpec-FR-322-AC-36")]
 fn leaf_checked_term(
     leaf: &crate::check::node_key::LeafTerm,
 ) -> Result<filament_contract_model::CheckedTerm, RefinementV2EncodingError> {
@@ -1259,7 +1260,7 @@ fn leaf_checked_term(
                     })
                 })?;
             CheckedTerm::DependencyReference {
-                package: node.package.clone(),
+                package: node.package.as_ref().into(),
                 node,
             }
         }
@@ -4714,6 +4715,27 @@ mod tests {
             None,
             OriginalDeclarationKey::new("test", format!("Node{index}")),
         )
+    }
+
+    /// Dependency-reference terms retain the dependency identity in the V2 leaf.
+    #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-36")]
+    #[test]
+    fn dependency_reference_term_preserves_declared_identity() {
+        let key = node(7);
+        let term = leaf_checked_term(&crate::check::node_key::LeafTerm::DependencyReference {
+            node: crate::check::node_key::NodeRef::Admitted(key.clone()),
+        })
+        .expect("an admitted dependency node has a checked wire term");
+
+        let filament_contract_model::CheckedTerm::DependencyReference { package, node } = term
+        else {
+            panic!("dependency references must retain their wire variant");
+        };
+        assert_eq!(package.as_ref(), key.package());
+        assert_eq!(
+            node,
+            crate::check::wire_id::declared_id(&key).expect("declared key")
+        );
     }
 
     /// FR-359: a record conforms to the record it specializes and to no

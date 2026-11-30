@@ -752,7 +752,7 @@ fn correlation_group<'a>(
         panic!("Source published complete correlation provenance");
     };
     let occurrence = admitted
-        .graph()
+        .resolved_graph()
         .nodes
         .iter()
         .find(|node| node.node_id == *control)

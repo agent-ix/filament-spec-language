@@ -156,11 +156,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-5", "fsl_eval::hyper::closed::search_partner", 2),
     shared("S-5", "fsl_eval::hyper::copy_swap::CopySwapInputs", 3),
     shared("S-5", "fsl_eval::hyper::copy_swap::copy_symmetry", 1),
-    shared(
-        "S-5",
-        "fsl_eval::hyper::copy_swap::fairness_preserving_copy_group",
-        1,
-    ),
     shared("S-5", "fsl_eval::hyper::finite::FiniteFalseTuple", 5),
     shared("S-5", "fsl_eval::hyper::finite::FiniteQuantifier", 3),
     shared("S-5", "fsl_eval::hyper::finite::FiniteTrace", 3),
@@ -503,7 +498,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::product_action::ProductAction::to_bytes",
         1,
     ),
-    shared("S-12", "fsl_replay::product_action::Schedule::of", 14),
+    shared("S-12", "fsl_replay::product_action::Schedule::of", 19),
     shared(
         "S-12",
         "fsl_replay::product_action::Schedule::read_transition",

@@ -1146,20 +1146,19 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
         used: 0,
         limit: 128_000_000,
     };
-    let result = system
-        .weighted_steps_with_budget(
-            &start,
-            world.workload("Unit"),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut budget,
-            &Cancel::new(),
-        )
-        .unwrap_or_else(|error| {
-            panic!(
-                "the bounded refusal fits its identity budget: {error:?}; used {} of {}",
-                budget.used, budget.limit
-            )
-        });
+    let result = match system.weighted_steps_with_budget(
+        &start,
+        world.workload("Unit"),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &Cancel::new(),
+    ) {
+        Ok(result) => result,
+        Err(error) => panic!(
+            "the bounded refusal fits its identity budget: {error:?}; used {} of {}",
+            budget.used, budget.limit
+        ),
+    };
     let refusal = not_markov_of(result, "the large draw is not Markov");
 
     assert_eq!(refusal.post_states, 2048);

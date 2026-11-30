@@ -292,11 +292,11 @@ impl Lowering<'_> {
         let form = self.form(id)?.clone();
         Ok(match form {
             FormulaNode::Constant(value) => self.add(Node::Const(value == positive)),
-            FormulaNode::Holds { .. } => {
+            FormulaNode::Holds => {
                 let atom = self.atom(id)?;
                 self.add(Node::Lit { atom, positive })
             }
-            FormulaNode::Aggregate { .. } => {
+            FormulaNode::Aggregate => {
                 return Err(AutomatonError::Invariant {
                     invariant: "timed-claim-no-aggregate",
                 })
@@ -454,8 +454,8 @@ impl Lowering<'_> {
         let form = self.form(id)?.clone();
         Ok(match form {
             FormulaNode::Constant(value) => PastExpr::Const(value),
-            FormulaNode::Holds { .. } => PastExpr::Lit(self.atom(id)?),
-            FormulaNode::Aggregate { .. } => {
+            FormulaNode::Holds => PastExpr::Lit(self.atom(id)?),
+            FormulaNode::Aggregate => {
                 return Err(AutomatonError::Invariant {
                     invariant: "timed-claim-no-aggregate",
                 })
@@ -870,7 +870,7 @@ impl TimedClaim {
             .nodes()
             .iter()
             .enumerate()
-            .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+            .filter(|(_, node)| matches!(node, FormulaNode::Holds))
             .filter_map(|(index, _)| formula.node_id(index))
             .collect();
         let mut lowering = Lowering {

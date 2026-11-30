@@ -810,7 +810,7 @@ impl Instance {
         {
             bytes = bytes.saturating_add(thread_path_retained_bytes(path));
         }
-        for (message, _) in &self.next_deliveries {
+        for message in self.next_deliveries.keys() {
             bytes = bytes.saturating_add(message_occurrence_retained_bytes(message));
         }
         for (queue, entries) in &self.queues {
