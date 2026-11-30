@@ -17,11 +17,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, Meter, ObjectReference, WorkScope};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::probabilistic::key::{MeasureProductKey, RewardKey};
 use fsl_eval::probabilistic::{Accumulator, MeasureComparison, MeasurePayoff, MonitorState};
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSystem};
 use fsl_eval::simulation::EncodingRefusal;
-use fsl_foundation::IdentityLimits;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_measure_probability_document, ExactProbabilityCertificate, MeasureObjective,

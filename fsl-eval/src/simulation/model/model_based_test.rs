@@ -10,7 +10,7 @@ use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, IntegerInterval, Meter, NodeKey, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Setting;
 use fsl_semantics::check::{CallableFunction, TemporalClauseNode};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -2844,7 +2844,7 @@ fn contract_result(
                 let post_key = system
                     .state_key(
                         &states[index + 1],
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )?
                     .1;
                 let mut clause_holds = false;
@@ -2853,7 +2853,10 @@ fn contract_result(
                         continue;
                     }
                     let candidate_key = system
-                        .state_key(&candidate.post, fsl_foundation::IdentityLimits::default())?
+                        .state_key(
+                            &candidate.post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )?
                         .1;
                     clause_holds |= candidate_key == post_key;
                 }
@@ -3362,17 +3365,17 @@ fn shortest_partition_path(
                 }) => {
                     if !findings.is_empty() {
                         current
-                            .findings
-                            .push(crate::simulation::expansion::StateFindings {
-                                state: system
-                                    .state_key(
-                                        &current.state,
-                                        fsl_foundation::IdentityLimits::default(),
-                                    )?
-                                    .1,
-                                depth: current.depth,
-                                findings,
-                            });
+                        .findings
+                        .push(crate::simulation::expansion::StateFindings {
+                        state: system
+                            .state_key(
+                                &current.state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )?
+                            .1,
+                        depth: current.depth,
+                        findings,
+                    });
                     }
                     successors
                 }
@@ -3569,7 +3572,10 @@ fn build_partition_trace(
     if !final_findings.is_empty() {
         findings.push(crate::simulation::expansion::StateFindings {
             state: system
-                .state_key(&final_state, fsl_foundation::IdentityLimits::default())?
+                .state_key(
+                    &final_state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )?
                 .1,
             depth: steps.len(),
             findings: final_findings,
@@ -4253,8 +4259,10 @@ fn operation_reachability(
     let mut stopped = None;
     let mut candidate_stop = None;
     for initial in ordered_initial_states(system)? {
-        let (key, _) =
-            system.state_key(&initial.state, fsl_foundation::IdentityLimits::default())?;
+        let (key, _) = system.state_key(
+            &initial.state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )?;
         if visited.contains_key(&key) {
             continue;
         }
@@ -4320,8 +4328,10 @@ fn operation_reachability(
                 queue.clear();
                 break;
             }
-            let (key, _) =
-                system.state_key(&successor.state, fsl_foundation::IdentityLimits::default())?;
+            let (key, _) = system.state_key(
+                &successor.state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )?;
             let depth = current.steps.len().saturating_add(1);
             if visited.contains_key(&key) {
                 continue;

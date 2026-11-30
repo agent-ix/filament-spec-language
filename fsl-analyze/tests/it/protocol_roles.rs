@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_exact::{Cancel, Meter, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::location::ExpressionOwner;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{
     check_protocol, ProtocolCheckRequest, SubjectContext, SubjectIdentity,
 };
@@ -30,8 +32,6 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     node_occurrence, replay_protocol_trace, settle_protocol_check, CounterexampleKind, Execution,

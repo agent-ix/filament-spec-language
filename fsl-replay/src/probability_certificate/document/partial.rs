@@ -61,7 +61,7 @@ pub(super) fn explored_subject(
         item,
         limits,
         cancel,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         cyclic_dtmc,
         false,
         Some(&named),

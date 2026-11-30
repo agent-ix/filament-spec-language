@@ -13,10 +13,10 @@ use std::collections::BTreeSet;
 
 use filament_exact::{Identifier, Meter};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSimulationRequest};
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     CertificateRequest, ModelCheckItem, QualifiedName, ReplayRefusal, ReplayTargetMembers,

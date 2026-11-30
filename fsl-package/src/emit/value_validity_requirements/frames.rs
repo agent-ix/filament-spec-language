@@ -17,7 +17,7 @@ use filament_contract_model::{
     CheckedSourceMapEntry, CheckedSourceRef, CheckedTerm, PathConditionFrame, PathConditionFrameId,
 };
 use filament_exact::NodeKey;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{Capability, CheckedGraph, RequirementRecord};
 use ix_trace_rs::implements;

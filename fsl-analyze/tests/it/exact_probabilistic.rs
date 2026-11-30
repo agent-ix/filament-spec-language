@@ -248,8 +248,8 @@ fn the_statistical_gate_returns_each_exact_only_cause() {
 #[trace("TC-630", "FR-195-AC-8")]
 #[test]
 fn statistical_gate_precedence_precedes_claim_reduction_and_sampling() {
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalRefusal};
 
     let workload = World::new(&prob_world::link(
@@ -373,7 +373,8 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
 #[trace("TC-1163")]
 #[test]
 fn exact_probabilistic_requirement_records_keep_occurrence_and_evidence() {
-    use fsl_foundation::bound::{DomainKey, DomainKind};
+    use filament_semantic_value::bound::DomainKey;
+    use fsl_foundation::bound::DomainKind;
     use fsl_semantics::check::Capability;
     use fsl_semantics::check::RequirementRecord;
     use fsl_semantics::family::{ClaimEvidence, ClaimExtent};
@@ -3411,7 +3412,10 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         .expect("the W receiver is bound");
     let key_for = |state: &fsl_eval::simulation::model::ModelSimState| {
         let bytes = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("canonical W state")
             .0;
         fsl_replay::ProbabilityProductKey::for_model_state(Some(&binding.reference), &bytes)

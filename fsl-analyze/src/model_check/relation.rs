@@ -5,6 +5,7 @@
 
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
@@ -12,7 +13,6 @@ use fsl_eval::simulation::model::{
     ModelRelationTransition as RelationTransition, ModelRelationTuple, ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::{Expansion, ExpansionStop, Outcome, StateKey, TransitionSystem};
-use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
@@ -275,18 +275,19 @@ pub fn check_model_relation_input(
             system: &system,
             cancel,
         };
-        let graph = retain(
-            &relation_system,
-            request.limits.limits,
-            fsl_foundation::IdentityLimits::default(),
-            request.max_depth,
-            || cancel.poll() && cancel.cause().is_some(),
-        )
-        .map_err(|error| {
-            ModelRelationRefusal::Model(
-                error.model_refusal(fsl_foundation::IdentityLimits::default()),
+        let graph =
+            retain(
+                &relation_system,
+                request.limits.limits,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                request.max_depth,
+                || cancel.poll() && cancel.cause().is_some(),
             )
-        })?;
+            .map_err(|error| {
+                ModelRelationRefusal::Model(error.model_refusal(
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ))
+            })?;
         stats.states = stats
             .states
             .saturating_add(u64::try_from(graph.graph.states().len()).unwrap_or(u64::MAX));

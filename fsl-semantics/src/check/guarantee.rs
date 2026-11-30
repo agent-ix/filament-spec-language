@@ -26,11 +26,11 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{
     GuaranteeDeclarationForm, GuaranteeMeasureForm, GuaranteeMemberForm, GuaranteeSuppliesForm,
     NameForm, TypeFormHead,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Code, Span};
 
 use super::abstraction::{
@@ -624,7 +624,7 @@ impl CheckedImplementationGuarantee {
     /// has no previous operator, so none is named.
     pub fn fragment_operator(&self) -> Option<String> {
         use super::temporal_clause::{BinaryTemporal, CheckedInterval, UnaryTemporal};
-        use fsl_foundation::bound::TemporalUpper;
+        use filament_semantic_value::bound::TemporalUpper;
         let nodes = self.clause.formula.nodes();
         let mut under = vec![false; nodes.len()];
         for (index, node) in nodes.iter().enumerate() {

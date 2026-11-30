@@ -41,8 +41,8 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation, QualifiedName};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
 use fsl_semantics::check::{Capability, NodeTag};
 use fsl_semantics::model::object_environment::ObjectEnvironment;

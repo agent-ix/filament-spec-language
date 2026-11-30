@@ -229,8 +229,10 @@ pub fn run_with_replay_context(
 #[cfg(test)]
 mod tests {
     use filament_exact::{Integer, NodeKey, Origin, Role, Value};
-    use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::bound::DomainKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::bound::DomainKind;
+    use fsl_foundation::bound::FiniteBound;
     use std::collections::BTreeMap;
 
     use super::*;

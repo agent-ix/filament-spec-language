@@ -181,6 +181,7 @@ pub(crate) fn timed_certificate_scale(
 
 use filament_exact::{CancelCause, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::AutomatonError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{ClauseOutcome, ScheduledIdentity};
@@ -188,7 +189,6 @@ use fsl_eval::simulation::model::{NotMarkov, UndecidedSuccessor};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionStop, NotSimulated};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 pub use fsl_replay::ExactProbLimits;
 use fsl_replay::{ModelCheckLimit, ProbabilityProductKey};

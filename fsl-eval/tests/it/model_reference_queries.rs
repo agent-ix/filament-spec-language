@@ -549,7 +549,7 @@ fn package(scenario: &Scenario) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(scenario);
         declarations.models = vec![scenario.model.clone()];
@@ -584,7 +584,7 @@ fn package_with_size_function(scenario: &Scenario, maximum: u64) -> CheckedPacka
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(scenario);
         declarations.models = vec![scenario.model.clone()];
@@ -625,7 +625,7 @@ fn package_with_collection_function(scenario: &Scenario) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(scenario);
         declarations.models = vec![scenario.model.clone()];
@@ -657,7 +657,7 @@ fn package_with_instances_function(scenario: &Scenario) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types(scenario);
         declarations.models = vec![scenario.model.clone()];
@@ -1692,7 +1692,7 @@ fn package_with_unrelated_type(scenario: &Scenario) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.models = vec![scenario.model.clone()];
@@ -1945,7 +1945,7 @@ fn attribute_world_of(
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.models = vec![scenario.model.clone()];
@@ -2462,7 +2462,7 @@ fn all_instances_expression_target_declared_but_not_in_model_is_type_mismatch() 
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.models = vec![scenario.model.clone()];
@@ -4309,7 +4309,7 @@ fn a_refused_lookup_builds_a_record_at_the_lookup_expression() {
             let mut declarations = PackageDeclarations::new(
                 source.clone(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types(&scenario);
             declarations.models = vec![scenario.model.clone()];
@@ -4569,7 +4569,7 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types(&scenario);
             declarations.models = vec![scenario.model.clone()];

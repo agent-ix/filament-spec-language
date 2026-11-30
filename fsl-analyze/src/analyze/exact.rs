@@ -4364,7 +4364,7 @@ fn replay_produced_witness(
                         }
                         for (transition, post) in draw.successors {
                             if system
-                                .state_key(&post, fsl_foundation::IdentityLimits::default())
+                                .state_key(&post, filament_semantic_value::identity_limits::IdentityLimits::default())
                                 .ok()
                                 .map(|key| key.0)
                                 .as_ref()
@@ -4558,7 +4558,10 @@ fn finish_replay(
             };
             let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
                 system
-                    .state_key(state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .ok()
                     .map(|(_, key)| key)
             };
@@ -4894,7 +4897,7 @@ fn replay_timed_paths(
                                         && system
                                             .state_key(
                                                 &post,
-                                                fsl_foundation::IdentityLimits::default(),
+                                                filament_semantic_value::identity_limits::IdentityLimits::default(),
                                             )
                                             .ok()
                                             .and_then(|key| serde_json::from_slice(&key.0).ok())
@@ -5125,7 +5128,10 @@ fn timed_step_for(
                 // clocks also leaves the discrete state unchanged.
                 if first.is_none() && runs.is_none() {
                     let key = system
-                        .state_key(at.discrete(), fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            at.discrete(),
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|error| {
                             TimedStepFailure::Key(ProbabilityDocumentError::KeyEncoding(error))
                         })?
@@ -5148,7 +5154,10 @@ fn timed_step_for(
                         first.clone()
                     };
                     let key = system
-                        .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            post.discrete(),
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|error| {
                             TimedStepFailure::Key(ProbabilityDocumentError::KeyEncoding(error))
                         })?

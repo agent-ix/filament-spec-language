@@ -108,7 +108,7 @@ impl Encode for Product<'_> {
 pub(crate) fn model_product_key_with_budget(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
@@ -119,7 +119,7 @@ pub(crate) fn formula_product_key_with_budget(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
     monitor: Option<&fsl_eval::automaton::AutomatonStateKey>,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {

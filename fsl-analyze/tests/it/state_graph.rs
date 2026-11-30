@@ -67,9 +67,11 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
     };
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let system = system(&world, AB);
-    let sampler =
-        fsl_foundation::selection::DefinitionRef::new("filament", "filament.simulation.sampler/v1")
-            .expect("sampler");
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "filament",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("sampler");
     let memo = WalkMemo::new();
     let cancel = Cancel::new();
     for (seed, trace) in [(0, 0), (7, 3)] {
@@ -118,9 +120,11 @@ fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
         sample_model_walk, sample_model_walk_keyed, ModelWalkSettings, WalkMemo,
     };
     let world = config_world(REACHES_TWO, &[(0, 0)]);
-    let sampler =
-        fsl_foundation::selection::DefinitionRef::new("filament", "filament.simulation.sampler/v1")
-            .expect("sampler");
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "filament",
+        "filament.simulation.sampler/v1",
+    )
+    .expect("sampler");
     for result_units in [512, UNLIMITED.result_units] {
         let system = ModelSystem::new(
             world
@@ -184,7 +188,10 @@ pub(crate) fn reachable(
     let mut queue: VecDeque<ModelSimState> = system.initial().into();
     while let Some(state) = queue.pop_front() {
         let (bytes, _) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("encodes");
         let state_key = StateKey::from_canonical_bytes(bytes);
         if seen.contains_key(&state_key) {
@@ -792,7 +799,10 @@ fn positions(world: &World, keys: &[&str], path: &ModelPath) -> Vec<ModelSimStat
             .find(|(transition, state)| {
                 *transition == step.transition
                     && system
-                        .state_key(state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("encodes")
                         .0
                         .as_slice()
@@ -970,7 +980,10 @@ fn expected_steps(
                 let step = ModelStep {
                     transition: transition.clone(),
                     post_state: system
-                        .state_key(&current, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &current,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("encodes")
                         .0
                         .into(),
@@ -982,7 +995,10 @@ fn expected_steps(
         steps.push(ModelStep {
             transition,
             post_state: system
-                .state_key(&next, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &next,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("encodes")
                 .0
                 .into(),

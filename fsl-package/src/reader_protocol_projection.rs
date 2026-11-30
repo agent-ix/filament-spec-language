@@ -152,7 +152,7 @@ impl ReaderProtocolProjection {
     ) -> impl Iterator<
         Item = (
             &Location,
-            &fsl_foundation::source::provenance::OccurrenceKey,
+            &filament_semantic_value::provenance::OccurrenceKey,
         ),
     > {
         self.nodes
@@ -166,7 +166,7 @@ impl ReaderProtocolProjection {
     pub fn occurrence(
         &self,
         index: usize,
-    ) -> Option<&fsl_foundation::source::provenance::OccurrenceKey> {
+    ) -> Option<&filament_semantic_value::provenance::OccurrenceKey> {
         self.nodes
             .get(index)
             .and_then(|node| node.occurrence.as_ref())
@@ -426,7 +426,7 @@ impl ReaderProtocolProjection {
                             .key
                             .as_ref()
                             .ok_or_else(|| fault("captured-body-application-has-admitted-key"))?;
-                        let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+                        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
                             key.clone(),
                             filament_exact::Origin::new(
                                 filament_exact::Role::new(crate::checked_v2::role_spelling(
@@ -1765,7 +1765,7 @@ impl<'wire> BareWalker<'wire> {
             .occurrences
             .iter()
             .map(|occurrence| {
-                fsl_foundation::source::provenance::OccurrenceKey::new(
+                filament_semantic_value::provenance::OccurrenceKey::new(
                     node.clone(),
                     filament_exact::Origin::new(
                         filament_exact::Role::new(crate::checked_v2::role_spelling(
@@ -1999,7 +1999,7 @@ pub struct ReaderFunctionBody {
     /// `result_bound` of the body's clause item.
     pub semantic_type: Option<NodeKey>,
     /// Every occurrence of the body node, in the package's order.
-    pub occurrences: Vec<fsl_foundation::source::provenance::OccurrenceKey>,
+    pub occurrences: Vec<filament_semantic_value::provenance::OccurrenceKey>,
 }
 
 pub(crate) struct ReaderFunctionResultType {
@@ -2265,14 +2265,14 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         &self,
         id: &CheckedNodeId,
         node: &CheckedSemanticNodeV2,
-    ) -> Option<fsl_foundation::source::provenance::OccurrenceKey> {
+    ) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
         let mut expression = node.occurrences.iter().filter(|occurrence| {
             occurrence.role == filament_contract_model::CheckedOccurrenceRole::Expression
         });
         let (Some(only), None) = (expression.next(), expression.next()) else {
             return None;
         };
-        Some(fsl_foundation::source::provenance::OccurrenceKey::new(
+        Some(filament_semantic_value::provenance::OccurrenceKey::new(
             self.index.key(id).ok()?,
             filament_exact::Origin::new(
                 filament_exact::Role::new(crate::checked_v2::role_spelling(&only.role)),
@@ -5319,7 +5319,7 @@ struct ReaderProjectedNode {
     location: Option<Location>,
     children: Vec<usize>,
     /// The admitted occurrence bound to this particular walk position.
-    occurrence: Option<fsl_foundation::source::provenance::OccurrenceKey>,
+    occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     captured_body: bool,
     /// The shared key already rebuilt by the owning admitted index. A row
     /// can bind a repeated occurrence without rebuilding this structural key.

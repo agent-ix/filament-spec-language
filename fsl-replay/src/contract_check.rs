@@ -31,15 +31,15 @@ use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::{EffectiveId, Identifier, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::step_simulation::StepObligation;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::simulation::model::{
     ClauseOutcome, ContractClause, ContractClauseKind, DeclaredStates, ModelFinding, ModelSimState,
     ModelSystem, OperationCases,
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_forms::StateClauseKind;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{AbstractionKey, Capability, CheckedAbstractionRelation, OperationKey};
 use fsl_semantics::model::observation::DocumentRef;

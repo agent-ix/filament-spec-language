@@ -18,13 +18,13 @@ use super::syntax::{
     CaptureForm, ClockForm, DeclarationForm, ExpressionForm, FairnessConstraintForm,
     FairnessGranularity, FairnessKind, HorizonForm, IntervalForm, IntervalUpper, OperatorInterval,
     ParameterForm, PastWindowForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
-    TemporalNodeId, TemporalOperator, TemporalOperatorForm, TimedIntervalForm, TimedUpper,
-    UsingAlias,
+    TemporalOperatorForm, TimedIntervalForm, TimedUpper, UsingAlias,
 };
 use super::value::{
     declared_name, exact_value, expression, has_token, items, name_form, nodes_of, only,
     production_node, quantity_form, text, tokens_of, type_form, unexpected, Item,
 };
+use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 
 /// `temporal Name using p over (x: T) clock "c" activation { fairness*
 /// captures formula }` (FR-325 "Outputs").
@@ -228,7 +228,10 @@ pub(crate) fn formula_form(
     if build.nodes.is_empty() {
         return Err(unexpected(root));
     }
-    Ok(TemporalFormulaForm::new(build.nodes, TemporalNodeId(0)))
+    Ok(TemporalFormulaForm::new(
+        build.nodes,
+        TemporalNodeId::from_index(0),
+    ))
 }
 
 /// One CST node still to map, with the arena index of the operator node
@@ -267,7 +270,7 @@ impl<'c> Formula<'c> {
         if let Some(TemporalNodeForm::Operator(operator)) =
             parent.and_then(|parent| self.nodes.get_mut(parent))
         {
-            operator.operands.push(TemporalNodeId(index));
+            operator.operands.push(TemporalNodeId::from_index(index));
         }
         self.nodes.push(form);
         index

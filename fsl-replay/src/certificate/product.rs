@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, ScalarLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::PropertyAutomaton;
 use fsl_eval::fairness::{Analysis, Constraint, EdgeLabel, Graph, Identity, Outcome, Strength};
 use fsl_eval::hyper::{
@@ -16,7 +17,6 @@ use fsl_eval::simulation::model::{
     CheckedHyperLetters, ModelEvaluator, ModelRelationDescriptor, ModelSystem,
 };
 use fsl_eval::simulation::{StateKey, SymmetryGroup, TransitionSystem};
-use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, CopyGroup, HyperForm};
 use fsl_semantics::model::state::StateModel;
@@ -264,7 +264,7 @@ impl<'a> PackageHyperClosureRequest<'a> {
     /// Refuses unsupported forms or a malformed occurrence or subject-model join.
     pub fn new(
         package: &'a fsl_package::BarePackage<'_>,
-        occurrence: &fsl_foundation::source::provenance::OccurrenceKey,
+        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
         subjects: &'a [ModelSubject<'a>],
         meter: ScalarLimits,
         position_limit: u64,

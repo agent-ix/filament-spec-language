@@ -45,7 +45,7 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_cst::format::FormatRefusal;
 use fsl_foundation::diagnostic::{Code, Locus, RequestKind, StageFailure, Staged, Stopped};
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use fsl_foundation::{LocatedSpan, RequestIndex};
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -350,7 +350,7 @@ struct WireOccurrence {
 }
 
 impl WireLocus {
-    fn of(claim: &fsl_foundation::source::provenance::OccurrenceKey) -> Self {
+    fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
         Self {
             node: WireNode::of(claim.node()),
             occurrence: WireOccurrence {
@@ -368,7 +368,7 @@ impl WireLocus {
 ///
 /// When the node key has no wire spelling.
 pub fn claim_locus_wire(
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<serde_json::Value, serde_json::Error> {
     serde_json::to_value(WireLocus::of(claim))
 }
@@ -407,7 +407,7 @@ impl std::error::Error for CertificateIdentityWireError {}
 /// `u32::MAX`, or the JSON serialization error for an invalid node key.
 #[implements("FR-201-AC-87")]
 pub fn certificate_identity_wire(
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
     model: &str,
 ) -> Result<serde_json::Value, CertificateIdentityWireError> {
     #[derive(Serialize)]
@@ -2520,7 +2520,8 @@ impl From<&Locus> for OutcomeLocus {
                 end: region.end(),
             },
             Locus::Occurrence(location) => Self::Occurrence {
-                occurrence: OccurrenceKey::from(location).to_string(),
+                occurrence: fsl_foundation::source::provenance::occurrence_key(location)
+                    .to_string(),
             },
             Locus::Artifact { identity, pointer } => Self::Artifact {
                 identity: identity.clone(),
@@ -4108,9 +4109,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::OnceLock;
 
-    use fsl_foundation::{
-        selection::DefinitionRef, BackendId, Position, RequestIndex, SourceIdentity,
-    };
+    use filament_semantic_value::selection::DefinitionRef;
+    use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
     use ix_trace_rs::trace;
 
     use filament_exact::{Cancel, CancelCause, Identifier, ScalarLimits};
@@ -7033,7 +7033,7 @@ mod tests {
     #[trace("TC-3199", "TC-3203", "FR-286-AC-40")]
     #[test]
     fn extension_producer_carries_its_kind_and_the_defensive_producer_none() {
-        use fsl_foundation::selection::DefinitionRef;
+        use filament_semantic_value::selection::DefinitionRef;
         use fsl_semantics::library::extension::ExtensionRefusal;
 
         let refusal = CompileRefusal::Extension(ExtensionRefusal::MissingDependency {

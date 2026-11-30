@@ -3,11 +3,12 @@
 //! operators with an optional interval -- run on real complete-V1 source
 //! through `fsl_cst::parse` and `build_unit` (TC-835).
 
+use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 use fsl_forms::{
     build_unit, ActivationForm, AggregateComparison, AggregateKindForm, BuiltinType,
     DeclarationForm, FairnessGranularity, FairnessKind, IntervalForm, IntervalUpper,
     OperatorInterval, ParsedUnit, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
-    TemporalNodeId, TemporalOperator, TemporalOperatorForm, TypeFormHead,
+    TemporalOperatorForm, TypeFormHead,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;

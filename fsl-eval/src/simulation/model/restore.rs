@@ -9,8 +9,8 @@ use filament_exact::{
     UnionMember, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::relationship_extent::{RelationshipInstance, RelationshipPositions};
-use fsl_foundation::IdentityLimits;
 use fsl_semantics::model::state::{ModelState, StateObject};
 use quire_canonical::{Node, NodeRef};
 use std::collections::{BTreeMap, BTreeSet};

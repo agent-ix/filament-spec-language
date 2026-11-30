@@ -10,8 +10,9 @@ use super::long_run_certificate::{availability, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
 use filament_exact::{Cancel, CancelCause, WorkScope};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::claim_identity;
-use fsl_foundation::{IdentityLimits, Setting};
+use fsl_foundation::Setting;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     BoundedFairProbabilityPhase, CertificateRole, CyclicMdpProbabilityPhase,

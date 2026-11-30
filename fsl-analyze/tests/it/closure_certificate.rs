@@ -191,7 +191,10 @@ impl World {
         let mut queue: Vec<ModelSimState> = system.initial();
         while let Some(state) = queue.pop() {
             let (bytes, _) = system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("encodes");
             let state_key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
             if seen.iter().any(|(known, _)| known == &state_key) {
@@ -1756,7 +1759,7 @@ fn state_clause<'w>(world: &'w World, name: &str) -> &'w fsl_semantics::check::C
 
 /// The invariant root's translation of `clause` (FR-338).
 fn invariant_translation(clause: &fsl_semantics::check::CheckedStateClause) -> SafetyTranslation {
-    SafetyTranslation::state_invariant(fsl_foundation::source::provenance::OccurrenceKey::new(
+    SafetyTranslation::state_invariant(filament_semantic_value::provenance::OccurrenceKey::new(
         clause.identity(),
         clause.claim().clone(),
     ))
@@ -2197,7 +2200,7 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     let explored = retain(
         &product,
         limits.limits,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         None,
         || false,
     )

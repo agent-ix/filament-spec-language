@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::Integer;
+use filament_semantic_value::bound::DomainKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSimulationRequest;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
 use ix_trace_rs::implements;
 
 /// An initial state's document, as the identity reads it: the four source

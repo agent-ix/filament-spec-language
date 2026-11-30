@@ -3,9 +3,10 @@
 
 use alloc::{string::String, vec::Vec};
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{StageFailure, Staged},
-    source::provenance::{OccurrenceKey, SourceRegion},
+    source::provenance::SourceRegion,
 };
 
 use crate::{check_cancel, EntryBudget, InspectCause, InspectLimits, View};

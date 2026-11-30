@@ -135,7 +135,10 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             }
         }
         let (raw, state_key) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let pre_key = match monitor.as_ref() {
             Some(monitor) => {

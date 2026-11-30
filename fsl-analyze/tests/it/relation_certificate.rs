@@ -146,7 +146,10 @@ impl Fixture {
             .iter()
             .map(|state| {
                 system
-                    .state_key(state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("state key")
                     .1
             })
@@ -859,11 +862,17 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
             .filter(|(edge, candidate)| {
                 &edge.transition == transition
                     && system
-                        .state_key(candidate, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            candidate,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("post key")
                         .1
                         == system
-                            .state_key(post, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                post,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .expect("ordinary post key")
                             .1
             })

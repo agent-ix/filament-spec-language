@@ -24,6 +24,7 @@ use std::rc::Rc;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -37,7 +38,6 @@ use fsl_eval::simulation::{
     TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
     ClaimForm, Confidence, MeasureValue, OnEachRead, RecordedReading, SampledWitness,
@@ -332,7 +332,10 @@ fn block_key(
             .permute(canonical.0, &swap)
             .map_err(|_| fault("a-canonical-state-permutes"))?;
         let swapped = system
-            .state_key(&swapped, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &swapped,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| fault("a-permuted-state-has-a-key"))?;
         if swapped.0 == canonical.1 {
             return Ok(member.clone());
@@ -366,7 +369,10 @@ fn orbit_representatives(
             .ok_or_else(|| fault("a-test-starts-at-an-initial-state"))?;
         let key_of = |state: &ModelSimState| {
             system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map(|(key, _)| key)
                 .map_err(|_| fault("an-initial-state-has-a-key"))
         };
@@ -1444,7 +1450,7 @@ impl ModelWalk<'_, '_, '_> {
         let discrete = system
             .state_key(
                 walk.state.discrete(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| broken())?;
         let key = (walk.binding, discrete.0.to_vec());

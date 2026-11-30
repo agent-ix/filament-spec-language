@@ -428,7 +428,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         item: &ObligationIdentity,
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         cancel: &Cancel,
     ) -> Check {
         super::check_long_run_probability_certificate_with_identity(
@@ -479,7 +479,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Check {
         super::check_cyclic_mdp_probability_certificate_with_identity(
             &self.system,

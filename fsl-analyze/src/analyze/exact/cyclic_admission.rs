@@ -14,8 +14,8 @@
 //! cyclic-DTMC profile of the producer's reward admission.
 
 use filament_exact::{Cancel, ObjectReference, Rational};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExactProbabilityGraphError, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityKeyAdmission,

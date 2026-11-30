@@ -161,7 +161,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
         &bytes,
         limits(),
         &Cancel::new(),
-        fsl_foundation::IdentityLimits { input_bytes: 0 },
+        filament_semantic_value::identity_limits::IdentityLimits { input_bytes: 0 },
     );
     let Err(ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
         error,

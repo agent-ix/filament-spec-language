@@ -86,7 +86,10 @@ impl Run<'_, '_, '_> {
                 let (_, state_key) = self
                     .timed
                     .system()
-                    .state_key(&vertex.state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &vertex.state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(|_| Halt::Refusal(ZoneCheckRefusal::Fault("state-key")))?;
                 nodes.push(CertNode {
                     state_key,

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-013 O-07 and O-12: source provenance. The occurrence key
-//! (`node id`, `role`, `ordinal`), the source region (`RawSourceRef`, byte
+//! (`node id`, `role`, `ordinal`) is SV's
+//! `filament_semantic_value::provenance::OccurrenceKey` (FR-400). This
+//! module holds the source region (`RawSourceRef`, byte
 //! start, byte end) and the package source map that keys the one by the
 //! other -- exactly FR-322's `source_map` (`SourceMapEntry`: `node_id`,
 //! `role`, `ordinal`, `regions`).
 //!
 //! The map is keyed by the admitted structural node identity. A kernel
 //! [`filament_exact::Location`] resolves through the map by the same node and
-//! occurrence, with no digest conversion ([`OccurrenceKey::from`]).
+//! occurrence, with no digest conversion ([`occurrence_key`]).
 //!
 //! Admission of the wire's own map (every occurrence mapped, every region
 //! under a locked, current source, no overlap within one occurrence and
@@ -22,9 +24,10 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use hashbrown::HashMap;
 
-use filament_exact::{Location, NodeKey, Origin, Role};
+use filament_exact::{Location, NodeKey, Origin};
+use filament_semantic_value::provenance::OccurrenceKey;
 
-use super::node_table::{scoped, standalone, DebugTable, DebugWith, NodeKeyDebug};
+use super::node_table::{scoped, DebugTable, DebugWith, NodeKeyDebug};
 
 /// Why a provenance value could not be formed. Each condition a caller must
 /// tell apart is its own variant.
@@ -183,82 +186,20 @@ impl Ord for SourceRegion {
     }
 }
 
-/// ADR-013 O-07: an occurrence key, (node id, role, ordinal), exactly
-/// FR-322's `source_map` key. The node half is the admitted node id; the role
-/// and ordinal half is the kernel [`Origin`]. Equality and ordering are
-/// lexical over (node id, role, ordinal).
-///
-/// filament:canonical
-#[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct OccurrenceKey {
-    node: NodeKey,
-    origin: Origin,
-}
-
 /// The node is written through [`NodeKeyDebug`]: as its position in the
 /// enclosing [`scoped`] table, or as its complete identity on its own.
 impl DebugWith for OccurrenceKey {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
         f.debug_struct("OccurrenceKey")
-            .field("node", &NodeKeyDebug(&self.node, table))
-            .field("origin", &self.origin)
+            .field("node", &NodeKeyDebug(self.node(), table))
+            .field("origin", self.origin())
             .finish()
     }
 }
 
-impl fmt::Debug for OccurrenceKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        standalone(f, self)
-    }
-}
-
-impl OccurrenceKey {
-    /// Name an occurrence by structural node id, role and ordinal.
-    pub fn new(node: NodeKey, origin: Origin) -> Self {
-        Self { node, origin }
-    }
-
-    /// The `generated` occurrence of `node` at ordinal 0: the one
-    /// occurrence of a node the producer writes with no source construct of
-    /// its own, such as a `model_root` node (FSpec FR-322-AC-132).
-    pub fn generated(node: NodeKey) -> Self {
-        Self::new(node, Origin::new(Role::new("generated"), 0))
-    }
-
-    /// The `declaration` occurrence of `node` at ordinal 0, such as a
-    /// protocol clause node's (FSpec FR-368 "Claim and anchor").
-    pub fn declaration(node: NodeKey) -> Self {
-        Self::new(node, Origin::new(Role::new("declaration"), 0))
-    }
-
-    /// The occurrence's structural node id.
-    pub fn node(&self) -> &NodeKey {
-        &self.node
-    }
-
-    /// The occurrence's role and ordinal.
-    pub fn origin(&self) -> &Origin {
-        &self.origin
-    }
-}
-
 /// A checked location's admitted structural node and occurrence.
-impl From<&Location> for OccurrenceKey {
-    fn from(location: &Location) -> Self {
-        Self::new(location.node().clone(), location.occurrence().clone())
-    }
-}
-
-impl fmt::Display for OccurrenceKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "({}, {}, {})",
-            self.node,
-            self.origin.role(),
-            self.origin.ordinal()
-        )
-    }
+pub fn occurrence_key(location: &Location) -> OccurrenceKey {
+    OccurrenceKey::new(location.node().clone(), location.occurrence().clone())
 }
 
 /// Why a location did not resolve through a [`PackageSourceMap`]
@@ -305,9 +246,9 @@ impl DebugWith for PackageSourceMap {
                 for (_, occurrences) in nodes {
                     for (key, regions) in occurrences.values() {
                         let at = (
-                            NodeKeyDebug(&key.node, self.1),
-                            key.origin.role(),
-                            key.origin.ordinal(),
+                            NodeKeyDebug(key.node(), self.1),
+                            key.origin().role(),
+                            key.origin().ordinal(),
                         );
                         map.entry(&at, regions);
                     }
@@ -342,9 +283,9 @@ impl PackageSourceMap {
                 return Err(InvalidProvenance::NoRegion(key));
             }
             match map
-                .entry(key.node.clone())
+                .entry(key.node().clone())
                 .or_default()
-                .entry(key.origin.clone())
+                .entry(key.origin().clone())
             {
                 Entry::Occupied(_) => return Err(InvalidProvenance::DuplicateOccurrence(key)),
                 Entry::Vacant(vacant) => {
@@ -359,8 +300,8 @@ impl PackageSourceMap {
     /// `None` when the package maps no such occurrence.
     pub fn regions(&self, key: &OccurrenceKey) -> Option<&[SourceRegion]> {
         self.entries
-            .get(&key.node)?
-            .get(&key.origin)
+            .get(key.node())?
+            .get(key.origin())
             .map(|(_, regions)| &**regions)
     }
 
@@ -381,12 +322,12 @@ impl PackageSourceMap {
     /// tag whose node the package does not map, and one whose node it maps
     /// at no such role and ordinal.
     pub fn resolve(&self, location: &Location) -> Result<&[SourceRegion], UnresolvedOccurrence> {
-        let key = OccurrenceKey::from(location);
+        let key = occurrence_key(location);
         if let Some(regions) = self.regions(&key) {
             return Ok(regions);
         }
-        if self.occurrences(&key.node).next().is_none() {
-            Err(UnresolvedOccurrence::UnknownNode(key.node))
+        if self.occurrences(&key.node()).next().is_none() {
+            Err(UnresolvedOccurrence::UnknownNode(key.node().clone()))
         } else {
             Err(UnresolvedOccurrence::UnknownOccurrence(key))
         }
@@ -397,7 +338,7 @@ impl PackageSourceMap {
 mod tests {
     use alloc::string::ToString;
     use alloc::{vec, vec::Vec};
-    use filament_exact::PathSegment;
+    use filament_exact::{PathSegment, Role};
     use ix_trace_rs::trace;
 
     use super::*;

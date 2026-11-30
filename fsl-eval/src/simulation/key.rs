@@ -7,8 +7,9 @@
 //! contains is the `TransitionSystem` implementer's concern (FSpec FR-181's
 //! typed canonical form, in a real caller).
 
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::LimitExceeded;
-use fsl_foundation::{IdentityLimits, Setting};
+use fsl_foundation::Setting;
 use quire_canonical::{Encode, Limits};
 
 use crate::simulation::model::encode::{Canonicalizer, Enc};

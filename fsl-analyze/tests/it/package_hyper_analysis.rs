@@ -42,7 +42,7 @@ fn universal_parity(bound: u64, expected: &str) {
         )
         .expect("supply joins");
     let selected = bare.claim_name("Equal").expect("named hyper claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("structural claim key"),
         filament_exact::Origin::new(

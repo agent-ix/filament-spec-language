@@ -6,9 +6,9 @@
 
 use filament_contract_model::{CheckedApplicationOperation, ExecutionPoint, ExecutionPointName};
 use filament_exact::Identifier;
+use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_forms::StateClauseKind;
-use fsl_foundation::bound::{TemporalInterval, TemporalUpper};
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::value::{AcceptedPoint, FairnessTarget, Member, TypeArgumentAlias};
 
 use super::golden::float_add_of;

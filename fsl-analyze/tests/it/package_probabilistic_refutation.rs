@@ -480,7 +480,10 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         .expect("an eventuality has a claim bound");
     let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .ok()
             .map(|(_, key)| key)
     };
@@ -595,7 +598,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         .expect("the handoff supply joins");
     let selected = fsl_package::AnalysisView::claim_name(&bare, "TooLikely")
         .expect("the package names its probabilistic claim");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         bare.node_key(&selected.declaration)
             .expect("the claim has a structural key"),
         filament_exact::Origin::new(

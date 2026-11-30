@@ -647,7 +647,8 @@ fn compile_and_map(
                 .iter()
                 .map(|clause| map::ClauseFact {
                     name: clause.name().to_owned(),
-                    obligation: (clause.kind() == fsl_forms::StateClauseKind::Invariant)
+                    obligation: (clause.kind()
+                        == filament_semantic_value::temporal::StateClauseKind::Invariant)
                         .then(|| clause.identity()),
                     construct: "state/state_clause",
                     bounded: !clause.population_bounds().is_empty(),

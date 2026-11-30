@@ -292,7 +292,7 @@ fn subject(
     let binding = claim_binding(system, claim)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
     let workload = claim_workload(system, claim)?;
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let control = super::super::reward::RewardControl::new(cancel);
     let mut event = None;
     let mut failures = Vec::new();
@@ -930,7 +930,7 @@ pub(super) fn scheduled_choices(
         &mut BTreeMap<ProbabilityProductKey, Vec<fsl_eval::simulation::model::ScheduledIdentity>>,
     >,
 ) -> Result<Option<BTreeMap<ProbabilityProductKey, usize>>, ProbabilityDocumentError> {
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let mut wanted = BTreeMap::new();
     for (key, action) in rows {
         super::super::reward::visit(cancel, meter)?;
@@ -1058,7 +1058,7 @@ pub(super) fn randomized_scheduled_choices(
         reference,
         rows,
     } = evidence;
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let mut wanted = BTreeMap::new();
     for (key, distribution) in rows {
         super::super::reward::visit(cancel, meter)?;
@@ -1195,7 +1195,7 @@ pub(super) fn enabled_schedules(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<BTreeMap<ProbabilityProductKey, Vec<crate::Schedule>>, ProbabilityDocumentError> {
-    let identity = fsl_foundation::IdentityLimits::default();
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let key_of = |state: &ModelSimState,
                   meter: &mut filament_exact::Meter,
                   storage: &mut u64|

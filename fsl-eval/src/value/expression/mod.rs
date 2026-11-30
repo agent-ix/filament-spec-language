@@ -2360,7 +2360,7 @@ pub(super) fn bind_clause<'a>(
 fn resolve_quantifier<'g>(
     graph: &'g fsl_semantics::check::CheckedGraph,
     clause: &'g fsl_semantics::check::CheckedStateClause,
-    quantifier: &fsl_foundation::source::provenance::OccurrenceKey,
+    quantifier: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Option<(
     Vec<fsl_semantics::check::CheckedNode<'g>>,
     fsl_semantics::check::CheckedNode<'g>,
@@ -3626,7 +3626,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![identity_function()];
             declarations
@@ -3731,7 +3731,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![FunctionDeclaration::new(
                 "flip",
@@ -3855,7 +3855,7 @@ mod tests {
                 let mut declarations = PackageDeclarations::new(
                     fsl_semantics::check::fixture_source(),
                     "fixture".to_owned(),
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
                 declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
                     [crate::test_ids::declared_type()],
@@ -3923,7 +3923,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.functions = vec![identity_function()];
             declarations

@@ -5,8 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, Origin, Role};
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, Code, RequestIndex, SourceIdentity};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

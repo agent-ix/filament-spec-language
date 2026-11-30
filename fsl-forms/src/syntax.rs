@@ -17,6 +17,8 @@ use std::ops::ControlFlow;
 
 use filament_exact::{CollectionKind, Integer};
 pub(super) use filament_semantic_value::absence::AbsenceMode;
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use filament_semantic_value::temporal::{StateClauseKind, TemporalNodeId, TemporalOperator};
 use fsl_foundation::{Span, Spanned};
 use ix_trace_rs::implements;
 
@@ -3094,25 +3096,6 @@ pub struct UnitForm {
     pub offset: Option<ExactNumberForm>,
 }
 
-/// A [`StateClauseForm`]'s kind (FR-102 "Outputs"): read from the leading
-/// token alone, `invariant` gives [`Self::Invariant`], `constraint` gives
-/// [`Self::Constraint`], `pre` gives
-/// [`Self::Precondition`] and `post` gives [`Self::Postcondition`]. An
-/// invariant's `at current` observation is carried as this kind itself: the
-/// grammar admits no other observation for an invariant, so no separate
-/// observation member is added.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum StateClauseKind {
-    /// `invariant N using p on M::T at current { e }`.
-    Invariant,
-    /// `constraint N using p on M::T at current { e }` (FR-102, FR-158).
-    Constraint,
-    /// `pre N using p on M::T::op { e }`.
-    Precondition,
-    /// `post N using p on M::T::op { e }`.
-    Postcondition,
-}
-
 /// `invariant N using p on M::T at current { e }`, `constraint N using p on
 /// M::T at current { e }`, `pre N using p on M::T::op { e }` or `post N using
 /// p on M::T::op { e }` (FR-102 "Outputs",
@@ -3299,74 +3282,6 @@ pub struct ScopedAnchorForm {
     /// `await` for a site of the `run` tree, the `compensate` template for
     /// a template's `for` and `commit` references.
     pub owner: usize,
-}
-
-/// The kind of static protocol node a [`ProtocolNodeDeclaration`] names, or
-/// a [`ScopedAnchorForm`] resolves to (FR-113 Inputs and its wrong-kind
-/// table). Each variant's [`Self::label`] is the construct's own keyword,
-/// the word FR-113's refusals name a target's kind by.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProtocolNodeKind {
-    /// A `send` event node.
-    Send,
-    /// A `receive` event node.
-    Receive,
-    /// An `attempt` event node.
-    Attempt,
-    /// An `effect` event node.
-    Effect,
-    /// An `event` event node.
-    Event,
-    /// A bare `commit` node inside a control tree.
-    Commit,
-    /// The protocol's `finish` node.
-    Finish,
-    /// A top-level `compensate` template.
-    CompensateTemplate,
-    /// A `sequence` structural control.
-    Sequence,
-    /// A `choice` structural control.
-    Choice,
-    /// A `parallel` structural control.
-    Parallel,
-    /// A `repeat` structural control.
-    Repeat,
-    /// A `branch` of a `parallel`.
-    Branch,
-    /// A `case` of a `choice`.
-    Case,
-    /// An `await` structural control.
-    Await,
-    /// A `check` control.
-    Check,
-    /// A `fence` control.
-    Fence,
-}
-
-impl ProtocolNodeKind {
-    /// The construct's own keyword (FR-113's refusals name a target's kind
-    /// by this word).
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Send => "send",
-            Self::Receive => "receive",
-            Self::Attempt => "attempt",
-            Self::Effect => "effect",
-            Self::Event => "event",
-            Self::Commit => "commit",
-            Self::Finish => "finish",
-            Self::CompensateTemplate => "compensate",
-            Self::Sequence => "sequence",
-            Self::Choice => "choice",
-            Self::Parallel => "parallel",
-            Self::Repeat => "repeat",
-            Self::Branch => "branch",
-            Self::Case => "case",
-            Self::Await => "await",
-            Self::Check => "check",
-            Self::Fence => "fence",
-        }
-    }
 }
 
 /// One static protocol node a scope declares directly (FR-113 Inputs: "for
@@ -3759,7 +3674,7 @@ pub struct AttemptForm {
     pub contracts: Vec<DeclaredName>,
     /// The `ordering o` memory order with the span of its text, when
     /// written (FR-220).
-    pub ordering: Option<Spanned<crate::protocol_control::AccessOrdering>>,
+    pub ordering: Option<Spanned<filament_semantic_value::protocol::AccessOrdering>>,
     /// True when this operation reference belongs to a side-effect-free
     /// `recommend` control rather than an `attempt`.
     pub recommendation: bool,
@@ -3864,37 +3779,6 @@ impl ProtocolDeclarationForm {
     }
 }
 
-/// A temporal operator: a connective or a unary or binary temporal operator
-/// of a `temporal` clause's formula (FR-325). Closed: S3 matches it
-/// exhaustively.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TemporalOperator {
-    /// `not`.
-    Not,
-    /// `and`.
-    And,
-    /// `or`.
-    Or,
-    /// `implies`.
-    Implies,
-    /// `eventually`.
-    Eventually,
-    /// `always`.
-    Always,
-    /// `once`.
-    Once,
-    /// `historically`.
-    Historically,
-    /// `until`.
-    Until,
-    /// `release`.
-    Release,
-    /// `since`.
-    Since,
-    /// `triggered`.
-    Triggered,
-}
-
 /// The upper bound of an [`IntervalForm`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IntervalUpper {
@@ -3962,25 +3846,6 @@ impl OperatorInterval {
             Self::Steps(interval) => interval.span,
             Self::Timed(interval) => interval.span,
         }
-    }
-}
-
-/// The index of one node of a [`TemporalFormulaForm`] arena. Minted only by
-/// the arena that holds the node.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct TemporalNodeId(pub(crate) usize);
-
-impl TemporalNodeId {
-    /// The node's position in its arena.
-    pub fn index(self) -> usize {
-        self.0
-    }
-
-    /// The id of the node at arena `index` of a formula a checked package
-    /// carries (FR-940): the package form of a clause names its operators
-    /// by the arena position the source form gives them.
-    pub const fn from_index(index: usize) -> Self {
-        Self(index)
     }
 }
 
@@ -4204,7 +4069,7 @@ impl TemporalFormulaForm {
 
     /// The node `id` names, or `None` when `id` is not this arena's.
     pub fn node(&self, id: TemporalNodeId) -> Option<&TemporalNodeForm> {
-        self.nodes.get(id.0)
+        self.nodes.get(id.index())
     }
 
     /// Every node, in arena order.
@@ -4218,7 +4083,7 @@ impl TemporalFormulaForm {
         self.nodes
             .iter()
             .enumerate()
-            .map(|(index, node)| (TemporalNodeId(index), node))
+            .map(|(index, node)| (TemporalNodeId::from_index(index), node))
     }
 }
 

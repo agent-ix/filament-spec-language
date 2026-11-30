@@ -1330,7 +1330,10 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     let idle = HyperStep::Model(ModelStep {
         transition,
         post_state: system
-            .state_key(&next, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &next,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a key")
             .0
             .into(),

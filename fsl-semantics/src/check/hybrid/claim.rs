@@ -8,12 +8,13 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Identifier, Integer, Rational};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 use fsl_forms::{
     ActivationForm, ExprNode, ExpressionForm, FairnessConstraintForm, OperatorInterval,
-    QuantityForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm, TemporalNodeId,
-    TemporalOperator, TimedUpper, TypeFormHead,
+    QuantityForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm, TimedUpper,
+    TypeFormHead,
 };
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
 use super::callee::{kind_of, Callees};
@@ -41,7 +42,7 @@ pub struct HybridClaimDeclaration {
     /// The span of the whole declaration.
     pub span: Span,
     /// The unit's profile selection the `using` alias names.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
 }
 
 /// What the claims are checked against.
@@ -166,7 +167,7 @@ fn check_claim(
     let model_index = *inputs.index.get(&model_name.name)?;
     let model = inputs.models.get(model_index.get())?;
 
-    let profile = match TemporalProfile::from_identity(&declaration.selection.identity) {
+    let profile = match TemporalProfile::from_identity(&declaration.selection.selection.identity) {
         Some(profile) => profile,
         None => {
             stops.push(cause(HybridCause::NotTemporalProfile {

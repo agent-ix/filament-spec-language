@@ -4,11 +4,12 @@
 //! `reaches` expressions — run on real complete-V1 source through
 //! `fsl_cst::parse` and `build_unit` (TC-456, TC-457).
 
+use filament_semantic_value::{protocol::ProtocolNodeKind, temporal::StateClauseKind};
 use fsl_forms::{
     build_unit, AnchorSite, BinderForm, BinderKind, BuiltinType, DeclarationForm, ExprNode,
     ExprRef, ExpressionSpans, OperationBodyForm, ParsedUnit, ProtocolConstructKind,
-    ProtocolDeclarationForm, ProtocolNodeDeclaration, ProtocolNodeKind, ScopedAnchorForm, SpanId,
-    StateClauseForm, StateClauseKind, TypeFormHead,
+    ProtocolDeclarationForm, ProtocolNodeDeclaration, ScopedAnchorForm, SpanId, StateClauseForm,
+    TypeFormHead,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;

@@ -97,7 +97,10 @@ impl Initial {
                     .canonicalise(&start, symmetry)
                     .map_err(Keying::Stop)?;
                 let (key, _) = system
-                    .state_key(&state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(|refused| Keying::Refused(refused.into()))?;
                 keys.push(key.clone());
                 if retain_starts {
@@ -476,9 +479,10 @@ impl Exploration<'_, '_, '_> {
                 Ok(canonical) => canonical,
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             };
-            let (key, _) = self
-                .system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())?;
+            let (key, _) = self.system.state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )?;
             successors.push((order, key, transition, state, permutation));
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));

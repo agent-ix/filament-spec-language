@@ -3,9 +3,10 @@
 //! to SG-3 on real complete-V1 source through `fsl_cst::parse` and
 //! `build_unit` (TC-590 step 1 and 2's syntax half).
 
+use filament_semantic_value::temporal::TemporalOperator;
 use fsl_forms::{
     build_unit, DeclarationForm, ExpressionForm, FairnessKind, StateGraphClaimForm,
-    StateGraphClaimKind, StateGraphPredicateForm, TemporalOperator,
+    StateGraphClaimKind, StateGraphPredicateForm,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;

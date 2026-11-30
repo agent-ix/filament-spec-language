@@ -68,7 +68,7 @@ mod tests {
                 )
                 .unwrap();
                 PathGuard::new(
-                    fsl_foundation::source::provenance::OccurrenceKey::new(
+                    filament_semantic_value::provenance::OccurrenceKey::new(
                         node,
                         Origin::new(Role::new("expression"), 0),
                     ),
@@ -84,7 +84,7 @@ mod tests {
                     index as u64,
                 )
                 .unwrap();
-                fsl_foundation::source::provenance::OccurrenceKey::new(
+                filament_semantic_value::provenance::OccurrenceKey::new(
                     node,
                     Origin::new(Role::new("claim"), 0),
                 )

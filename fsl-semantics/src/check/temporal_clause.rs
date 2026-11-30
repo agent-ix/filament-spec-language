@@ -57,6 +57,7 @@ use filament_contract_model::{
 };
 use filament_exact::NodeKey;
 use filament_exact::{Integer, Rational, ValueType};
+use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper, TimedInterval};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation, PropertyForm,
@@ -64,17 +65,16 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::selection::DefinitionRef;
+use filament_semantic_value::temporal::{TemporalNodeId, TemporalOperator};
 use fsl_forms::{
     ActivationForm, FairnessConstraintForm, FairnessGranularity as FormGranularity,
     FairnessKind as FormKind, IntervalForm, IntervalUpper, OperatorInterval, ParameterForm,
-    TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm, TemporalNodeId, TemporalOperator,
+    TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
 };
-use fsl_foundation::bound::{
-    DomainKey, DomainKind, IntervalKey, TemporalInterval, TemporalUpper, TimedInterval,
-    TimedIntervalKey,
-};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{IntervalKey, TimedIntervalKey};
 use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, Staged};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::{Setting, Span};
@@ -884,7 +884,7 @@ impl CheckedTemporalClause {
     /// temporal operator preserves the positions of an infinite trace, so an
     /// unbounded `once` or `historically` is not named.
     pub fn position_counting_operator(&self) -> Option<String> {
-        use fsl_foundation::bound::TemporalUpper;
+        use filament_semantic_value::bound::TemporalUpper;
 
         self.operators.iter().find_map(|operator| {
             let interval = match &operator.interval {
@@ -1037,9 +1037,11 @@ impl CheckedTemporalClause {
     /// finite step interval.
     pub fn interval_key(&self, node: TemporalNodeId) -> Option<IntervalKey> {
         match self.interval_of(node)? {
-            CheckedInterval::Steps(interval) => {
-                interval.key(self.profile_ref.clone(), self.clock_binding.clone())
-            }
+            CheckedInterval::Steps(interval) => fsl_foundation::bound::IntervalKey::of(
+                interval,
+                self.profile_ref.clone(),
+                self.clock_binding.clone(),
+            ),
             CheckedInterval::Timed(_) => None,
         }
     }
@@ -1049,9 +1051,11 @@ impl CheckedTemporalClause {
     /// (FR-234-AC-2); `None` when `node` carries no timed interval.
     pub fn timed_interval_key(&self, node: TemporalNodeId) -> Option<TimedIntervalKey> {
         match self.interval_of(node)? {
-            CheckedInterval::Timed(interval) => {
-                Some(interval.key(self.profile_ref.clone(), self.clock_binding.clone()))
-            }
+            CheckedInterval::Timed(interval) => Some(fsl_foundation::bound::TimedIntervalKey::new(
+                interval.clone(),
+                self.profile_ref.clone(),
+                self.clock_binding.clone(),
+            )),
             CheckedInterval::Steps(_) => None,
         }
     }

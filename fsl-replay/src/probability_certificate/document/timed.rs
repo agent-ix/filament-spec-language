@@ -1297,13 +1297,13 @@ fn enumerate_region_mean_time(
                 let Some((step, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -1436,7 +1436,7 @@ fn mean_region_key(
     let (discrete_bytes, _) = system
         .state_key(
             state.timed.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     let discrete: JsonValue =
@@ -2022,7 +2022,9 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
             .flatten()
     };
     let timed_operator =
-        |occurrence: usize, kind: DeadlineKind, interval: &fsl_foundation::bound::TimedInterval| {
+        |occurrence: usize,
+         kind: DeadlineKind,
+         interval: &filament_semantic_value::bound::TimedInterval| {
             let lower = time_units(interval.lower(), scale)?;
             let upper = time_units(interval.upper()?, scale)?;
             Some(TimedOperatorState {
@@ -3052,13 +3054,13 @@ fn enumerate_digital_deadline(
                 let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -3476,13 +3478,13 @@ fn enumerate_region_deadline(
                 let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -3872,7 +3874,7 @@ fn region_key(
     let (discrete_bytes, _) = system
         .state_key(
             state.timed.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     let discrete: JsonValue =
@@ -4010,7 +4012,7 @@ fn digital_key(
     let (discrete_bytes, _) = system
         .state_key(
             state.timed.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     let discrete: JsonValue =
@@ -4868,13 +4870,13 @@ fn digital_fire_chain(
                 let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -5784,14 +5786,14 @@ fn digital_enabled_actions(
                             && system
                                 .state_key(
                                     timed_post.discrete(),
-                                    fsl_foundation::IdentityLimits::default(),
+                                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                                 )
                                 .ok()
                                 .zip(
                                     system
                                         .state_key(
                                             discrete_post,
-                                            fsl_foundation::IdentityLimits::default(),
+                                            filament_semantic_value::identity_limits::IdentityLimits::default(),
                                         )
                                         .ok(),
                                 )

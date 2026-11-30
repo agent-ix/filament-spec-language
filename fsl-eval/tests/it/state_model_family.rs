@@ -215,7 +215,7 @@ fn declarations_over(
         declarations.source.clone(),
         "fixture".to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .expect("main's dispatch bridge links the declared query");
     let offset = declarations.functions.len();

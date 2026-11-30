@@ -143,7 +143,7 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
     let raw = system
         .state_key(
             &system.initial()[0],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()
         .0;

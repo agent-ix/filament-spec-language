@@ -125,7 +125,10 @@ pub fn replay_protocol_assumption_witness(
     let Some(mut concrete) = systems.concrete.initial().into_iter().find(|state| {
         systems
             .concrete
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .is_ok_and(|(_, key)| key == witness.path.concrete_initial)
     }) else {
         return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
@@ -159,7 +162,10 @@ pub fn replay_protocol_assumption_witness(
     let mut paired_keys = vec![(
         systems
             .concrete
-            .state_key(&concrete, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &concrete,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| fault("assumption-replay-concrete-state-has-a-key"))?
             .1,
         protocol
@@ -179,7 +185,10 @@ pub fn replay_protocol_assumption_witness(
         paired_keys.push((
             systems
                 .concrete
-                .state_key(&concrete, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &concrete,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("assumption-replay-concrete-state-has-a-key"))?
                 .1,
             protocol
@@ -200,7 +209,10 @@ pub fn replay_protocol_assumption_witness(
                 enabled == transition
                     && systems
                         .concrete
-                        .state_key(next, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            next,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .is_ok_and(|(_, key)| key == step.concrete_post)
             }) else {
                 return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
@@ -210,7 +222,10 @@ pub fn replay_protocol_assumption_witness(
             concrete = next;
         } else if systems
             .concrete
-            .state_key(&concrete, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &concrete,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_or(true, |(_, key)| key != step.concrete_post)
         {
             return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
@@ -272,7 +287,10 @@ pub fn replay_protocol_assumption_witness(
         paired_keys.push((
             systems
                 .concrete
-                .state_key(&concrete, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &concrete,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("assumption-replay-concrete-state-has-a-key"))?
                 .1,
             protocol
@@ -1428,10 +1446,10 @@ fn settle_positions(
                         .iter()
                         .find_map(ModelFinding::undefined_contract)
                     {
-                        let Ok((bytes, _)) = systems
-                            .concrete
-                            .state_key(&last.state, fsl_foundation::IdentityLimits::default())
-                        else {
+                        let Ok((bytes, _)) = systems.concrete.state_key(
+                            &last.state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        ) else {
                             return Err(fault("concrete-state-encodes"));
                         };
                         found = Found::Undefined(Box::new(UndefinedEvaluation::of_contract(
