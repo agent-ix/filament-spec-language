@@ -1582,13 +1582,21 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-877-AC-10")]
     fn check_working_bytes(&self, extra: u64) -> Step<()> {
-        if self.symbolic_elapsed
-            && self
-                .working_bytes
-                .get()
-                .checked_add(extra)
-                .is_none_or(|bytes| bytes > self.max_working_bytes)
+        if self
+            .working_bytes
+            .get()
+            .checked_add(extra)
+            .is_none_or(|bytes| bytes > self.max_working_bytes)
         {
+            // FR-421 and FR-204 "Admission": a product with no finite size
+            // stops `incomplete` at `max_states`; the symbolic route keeps
+            // its certificate byte limit.
+            if !self.symbolic_elapsed {
+                return Err(Self::stopped(
+                    ModelCheckLimit::ExactProbMaxStates,
+                    self.max_states,
+                ));
+            }
             return Err(ProductRefusal::Stopped(ProductStop::Limit {
                 limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                 value: self.max_working_bytes,
@@ -2627,21 +2635,19 @@ impl<'c> Builder<'_, '_, 'c> {
                 self.max_states,
             ));
         }
-        if self.symbolic_elapsed {
-            let bytes = u64::try_from(key.model.len())
-                .unwrap_or(u64::MAX)
-                .saturating_add(key.certificate_state.as_ref().map_or(0, |key| {
-                    u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX)
-                }));
-            self.largest_key_bytes = self.largest_key_bytes.max(bytes);
-            // Canonical keys occur in the node, index and pending frontier.
-            let reserved = bytes
-                .saturating_mul(3)
-                .saturating_add(u64::try_from(std::mem::size_of::<Node>()).unwrap_or(u64::MAX));
-            self.check_working_bytes(reserved)?;
-            self.working_bytes
-                .set(self.working_bytes.get().saturating_add(reserved));
-        }
+        let bytes = u64::try_from(key.model.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(key.certificate_state.as_ref().map_or(0, |key| {
+                u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX)
+            }));
+        self.largest_key_bytes = self.largest_key_bytes.max(bytes);
+        // Canonical keys occur in the node, index and pending frontier.
+        let reserved = bytes
+            .saturating_mul(3)
+            .saturating_add(u64::try_from(std::mem::size_of::<Node>()).unwrap_or(u64::MAX));
+        self.check_working_bytes(reserved)?;
+        self.working_bytes
+            .set(self.working_bytes.get().saturating_add(reserved));
         self.pending_keys.insert(key.clone());
         Ok(())
     }
@@ -2927,12 +2933,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     self.max_transitions,
                 ));
             }
-            if self.symbolic_elapsed {
-                let reserved = self.edge_working_bytes();
-                self.check_working_bytes(reserved)?;
-                self.working_bytes
-                    .set(self.working_bytes.get().saturating_add(reserved));
-            }
+            let reserved = self.edge_working_bytes();
+            self.check_working_bytes(reserved)?;
+            self.working_bytes
+                .set(self.working_bytes.get().saturating_add(reserved));
             let zero_delay = edge.zero_delay;
             let step = edge.target.trace_step.clone().or(edge.step);
             let to = self.intern(edge.target, Some(at), step, self.nodes[at].initial)?;

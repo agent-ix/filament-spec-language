@@ -6221,12 +6221,15 @@ mod time_window_exact {
         );
     }
 
-    /// FR-204 "Admission" (prose, no AC id): a weighted fraction whose sums
-    /// grow on a zero-delay cycle of positive reward has no finite product
-    /// and stops `incomplete` at the request's `max_states`. Here `finish`
+    /// FR-204-AC-37 (last clause) and FR-204 "Admission": a weighted fraction
+    /// whose sums grow on a zero-delay cycle of positive reward has no finite
+    /// product and stops `incomplete` at the request's `max_states`; here under
+    /// every scheduler with the default limits, where the neighbouring test
+    /// uses the workload route with `max_states` 64. Here `finish`
     /// stays enabled after it fires (`phase >= 1` to 2): the typed limit
-    /// cause, no record, no exhaustion of memory.
-    #[trace("TC-639")]
+    /// cause, no exact value, witness or certificate, and no exhaustion of
+    /// memory.
+    #[trace("TC-639", "FR-204-AC-37")]
     #[test]
     fn a_zero_delay_positive_reward_loop_stops_at_max_states() {
         let world = raced(
@@ -6238,16 +6241,18 @@ mod time_window_exact {
             &format!("{FRACTION_5} <= 0.58"),
         );
         let record = settle(&world);
-        assert!(record.terminal().is_none(), "no record: {record:#?}");
-        let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
-            panic!("a typed stop: {record:#?}");
-        };
-        let cause = disposed
-            .diagnostic
-            .as_ref()
-            .map(|diagnostic| diagnostic.code.cause().to_owned())
-            .unwrap_or_default();
-        assert!(cause.contains("max_states"), "{cause}: {record:#?}");
+        let stopped = TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxStates,
+            value: 10_000_000,
+            required: None,
+        });
+        assert_eq!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(&stopped),
+            "{record:#?}"
+        );
+        assert!(record.exact_probabilistic.is_none(), "{record:#?}");
+        assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
     }
 
     #[trace("TC-639", "FR-204-AC-32")]
