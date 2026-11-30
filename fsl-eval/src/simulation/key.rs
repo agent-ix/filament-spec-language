@@ -10,6 +10,7 @@
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::{IdentityLimits, Setting};
 use quire_canonical::{Encode, Limits};
+use std::sync::Arc;
 
 use crate::simulation::model::encode::{Canonicalizer, Enc};
 
@@ -22,24 +23,24 @@ const DRAW_LIMITS: Limits = Limits::new(u64::MAX);
 /// state, through `quire-canonical`. Two states are the same state to the
 /// engine exactly when their full key bytes are equal (FR-101).
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct StateKey(Vec<u8>);
+pub struct StateKey(Arc<[u8]>);
 
 impl StateKey {
     /// The wrapped canonical key bytes.
     pub fn as_bytes(&self) -> &[u8] {
-        &self.0
+        self.0.as_ref()
     }
 
     /// Construct a key from bytes already encoded as RFC 8785 JCS.
     pub fn from_canonical_bytes(bytes: Vec<u8>) -> Self {
-        Self(bytes)
+        Self(bytes.into())
     }
 
     /// Lowercase hexadecimal form of the complete canonical key bytes.
     pub fn hex(&self) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut out = String::with_capacity(self.0.len().saturating_mul(2));
-        for byte in &self.0 {
+        for byte in self.0.iter() {
             out.push(char::from(HEX[usize::from(byte >> 4)]));
             out.push(char::from(HEX[usize::from(byte & 0x0f)]));
         }
@@ -50,6 +51,13 @@ impl StateKey {
 impl From<Vec<u8>> for StateKey {
     fn from(bytes: Vec<u8>) -> Self {
         Self::from_canonical_bytes(bytes)
+    }
+}
+
+#[cfg(test)]
+impl StateKey {
+    fn shares_bytes_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -119,7 +127,7 @@ pub(crate) fn canonical_state_key(
     identity: IdentityLimits,
 ) -> Result<StateKey, EncodingRefusal> {
     quire_canonical::to_vec(value, Limits::new(identity.input_bytes))
-        .map(StateKey)
+        .map(StateKey::from_canonical_bytes)
         .map_err(|error| EncodingRefusal::of(&error, identity))
 }
 
@@ -132,7 +140,7 @@ pub(crate) fn canonical_state_key_of(
 ) -> Result<StateKey, EncodingRefusal> {
     canonical
         .to_vec(value, Limits::new(identity.input_bytes))
-        .map(StateKey)
+        .map(StateKey::from_canonical_bytes)
         .map_err(|error| EncodingRefusal::of(&error, identity))
 }
 
@@ -169,6 +177,17 @@ mod tests {
     use quire_canonical::{Encode, Sink, Writer};
 
     use super::*;
+
+    /// FR-126-AC-32: cloning a retained state key shares its canonical byte
+    /// storage instead of copying a graph-sized key.
+    #[test]
+    #[trace("FR-126-AC-32")]
+    fn cloned_state_keys_share_canonical_bytes() {
+        let key = StateKey::from_canonical_bytes(vec![1, 2, 3]);
+        let clone = key.clone();
+        assert!(key.shares_bytes_with(&clone));
+        assert_eq!(key.as_bytes(), clone.as_bytes());
+    }
 
     /// A recursive list `[1, [2, [3, ...]]]` `depth` levels deep, written as
     /// events from a counter, never as a nested value.

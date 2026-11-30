@@ -560,11 +560,13 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     fn reconstruction(
         &self,
         state: &Self::State,
+        model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error>;
 
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
+        model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError>;
 
     /// The subject's expansion of `state`, its steps held to their
@@ -667,23 +669,24 @@ fn retained<'l, S: LiveSubject>(
 }
 
 impl<'a> LiveSubject for ModelSystem<'a> {
-    type Reconstruction = Vec<u8>;
+    type Reconstruction = ();
 
+    #[implements("FR-126-AC-32")]
     fn reconstruction(
         &self,
-        state: &ModelSimState,
+        _state: &ModelSimState,
+        _model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        quire_canonical::to_vec(
-            &self.key(state),
-            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
-        )
+        Ok(())
     }
 
+    #[implements("FR-126-AC-32")]
     fn restore_reconstruction(
         &self,
-        reconstruction: &Self::Reconstruction,
+        _reconstruction: &Self::Reconstruction,
+        model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError> {
-        self.restore_state_key_for_reconstruction(reconstruction, IdentityLimits::default())
+        self.restore_state_key_for_reconstruction(model_key.as_bytes(), IdentityLimits::default())
             .map_err(|error| StateRebuildError::Restore(error.to_string()))
     }
 
@@ -781,6 +784,7 @@ where
     fn reconstruction(
         &self,
         state: &Self::State,
+        _model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
         Ok(state.clone())
     }
@@ -788,6 +792,7 @@ where
     fn restore_reconstruction(
         &self,
         reconstruction: &Self::Reconstruction,
+        _model_key: &StateKey,
     ) -> Result<Self::State, StateRebuildError> {
         Ok(reconstruction.clone())
     }
@@ -2261,24 +2266,28 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
 impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
     type Reconstruction = LStateReconstruction<S::Reconstruction>;
 
+    #[implements("FR-126-AC-32")]
     fn reconstruction(
         &self,
         state: &Self::State,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
         Ok(LStateReconstruction {
-            model: self.system.reconstruction(&state.model)?,
+            model: self.system.reconstruction(&state.model, &state.model_key)?,
             model_key: state.model_key.clone(),
             property: state.property.clone(),
             depth: state.depth,
         })
     }
 
+    #[implements("FR-126-AC-32")]
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
     ) -> Result<Self::State, StateRebuildError> {
         Ok(LState {
-            model: self.system.restore_reconstruction(&reconstruction.model)?,
+            model: self
+                .system
+                .restore_reconstruction(&reconstruction.model, &reconstruction.model_key)?,
             model_key: reconstruction.model_key.clone(),
             property: reconstruction.property.clone(),
             depth: reconstruction.depth,
