@@ -237,6 +237,11 @@ impl ExploredStateGraph {
         self.transitions.len()
     }
 
+    /// Distinct transition identities referenced by retained edges or parent links.
+    pub fn transitions(&self) -> &[ModelTransition] {
+        &self.transitions
+    }
+
     /// The target permutation, or identity when symmetry is trivial.
     pub fn permutation(&self, edge: &GraphEdge) -> Permutation {
         edge.permutation
