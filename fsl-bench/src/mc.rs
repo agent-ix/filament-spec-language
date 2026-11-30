@@ -51,6 +51,9 @@ type Reads = Result<
 
 use crate::world::{Model, Operation, World, WorldError, BOOLEAN};
 
+/// Solved assignments and their enumerated reference forms, measured per expansion.
+pub mod frame_candidates;
+
 /// Why an axis did not run: the generator and a layer disagree.
 #[derive(Debug)]
 pub struct AxisError(pub String);
@@ -566,6 +569,39 @@ pub fn observation(unrelated: usize, parser: &ParserContext) -> Result<World, Ax
 /// [`AxisError`] when the item is not decided `Holds`.
 pub fn run_observation(world: &World) -> Result<Work, AxisError> {
     run_frame_candidates(world)
+}
+
+/// The model system and one state for repeated observation measurements.
+/// System construction and its first catalog-backed observation happen
+/// before Criterion starts timing the repeated state observations.
+#[implements("NFR-141-AC-10")]
+pub fn observation_case(
+    world: &World,
+) -> Result<(ModelSystem<'_>, fsl_semantics::model::state::ModelState), AxisError> {
+    let system = ModelSystem::new(world.simulation())
+        .map_err(|failure| fail("ModelSystem::new", failure))?;
+    let initial = system
+        .initial_states()
+        .first()
+        .ok_or_else(|| fail("initial state", "none"))?
+        .clone();
+    let anchor = initial
+        .anchor()
+        .cloned()
+        .ok_or_else(|| fail("initial anchor", "none"))?;
+    let mut state = initial.state().clone();
+    // The package grows with R, but the measured state remains the one Cell.
+    // Omit the unrelated empty populations from the snapshot-derived state.
+    state
+        .populations
+        .retain(|population, _| population == &world.population);
+    let system = system
+        .with_initial_states([(state.clone(), anchor)])
+        .map_err(|failure| fail("ModelSystem::with_initial_states", failure))?;
+    system
+        .observe(&state)
+        .map_err(|failure| fail("observation", failure))?;
+    Ok((system, state))
 }
 
 /// `branches` parallel attempts of `inc` on one `Cell` whose `v` counts to

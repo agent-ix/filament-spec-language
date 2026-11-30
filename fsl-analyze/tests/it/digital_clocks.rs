@@ -1634,9 +1634,40 @@ fn long_run_weighting_guards_keep_typed_unsupported_and_deciding_engine() {
             ..
         }
     ));
+    assert_en5_not_yet(&world, &[("DelayLongRun", "FR-186-AC-15 / FSpec FR-407")]);
+}
+
+/// A timed long-run fraction weighted by a reward under every scheduler, whose
+/// walk reaches no undefined read, is a claim form EN-5 does not yet decide:
+/// `unsupported_construct/not-yet-implemented`, never a timed form shape cause.
+#[trace("FR-203-AC-22")]
+#[test]
+fn a_timed_reward_weighted_every_scheduler_long_run_is_not_yet_decided() {
+    let claims = "probabilistic CostLongRun using ev on M over (c: M::Call) under every scheduler on origin \
+         { long_run_fraction holds(c.late) weighted by cost <= 0.5 }\n";
+    let world = retx(GUARD, true, "reward cost on M::Call::send = 1;\n", claims);
+    assert!(matches!(
+        &world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("CostLongRun")
+            .expect("the reward-weighted claim checks")
+            .form,
+        ProbForm::LongRunFraction {
+            weight: Some(Weighting::Reward(_)),
+            ..
+        }
+    ));
+    assert_en5_not_yet(&world, &[("CostLongRun", "FR-203-AC-22")]);
+}
+
+/// Each named claim settles EN-5's `unsupported_construct/not-yet-implemented`
+/// disposition with no terminal, value or witness.
+fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
+    let model = world.package.graph().probabilistic_model();
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
-    let rows = [("DelayLongRun", "FR-186-AC-15 / FSpec FR-407")];
-    for (name, ownership) in rows {
+    for &(name, ownership) in rows {
         let claim = model.claim(name).expect("the guarded claim checks");
         let item = exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),

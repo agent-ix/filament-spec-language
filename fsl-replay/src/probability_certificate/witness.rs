@@ -495,6 +495,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn replay_probabilistic_witness_impl(
     probabilistic: &fsl_semantics::check::CheckedProbabilisticModel,
     system: &ModelSystem<'_>,
@@ -518,6 +519,13 @@ fn replay_probabilistic_witness_impl(
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
+        if super::document::is_elapsed_quantile_claim(claim)
+            && super::document::is_timed_witness_claim(system, claim)
+        {
+            return super::document::replay_elapsed_subsystem(
+                system, claim, witness, limits, cancel, work,
+            );
+        }
         // A time-window measure's subsystem is its timed-product document.
         if super::document::is_window_claim(claim)
             && super::document::is_timed_witness_claim(system, claim)

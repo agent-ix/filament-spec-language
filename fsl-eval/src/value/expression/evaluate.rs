@@ -5334,7 +5334,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .find(|attribute| attribute.stands_for(field))
             .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
         let slot = objects
-            .objects()
             .attribute(types, admitted_reference, field)
             .ok_or_else(refuse)?;
         let witnesses: Vec<&OutOfRange> = objects.witnesses(types, reference, field).collect();
