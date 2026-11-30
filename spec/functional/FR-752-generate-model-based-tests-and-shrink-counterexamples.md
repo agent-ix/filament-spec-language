@@ -202,13 +202,13 @@ pub fn run_model_based_test(
   under the retained draw context SHALL fail replay.
 - Domain-wide initial-state consumers, including partition search,
   operation coverage and value-cut search, SHALL admit lazy initial-state
-  recipes under `simulation.max_states` before materializing each distinct
+  recipes under `explore.states` before materializing each distinct
   root. An incomplete initial closure SHALL give `undetermined` coverage,
   never a fabricated initial-state ordinal or an `unreachable` assertion.
   A model with no declared operations needs no operation-coverage closure.
   If retaining a counterexample's FR-364 initial ordinal needs a closure
   that exceeds this limit, the run SHALL settle `incomplete` with
-  `limit-reached{limit: max_states, value, setting: simulation.max_states}`.
+  `limit-reached{limit: max_states, value, setting: explore.states}`.
 - Every expansion made by a model-based-test run, including reachability
   exploration, SHALL use the request's `ExpansionLimits.max_candidates` as a
   local per-expansion ceiling. When a candidate's charge would exceed that
@@ -341,7 +341,7 @@ pub fn run_model_based_test(
 | FR-752-AC-20 | A precondition clause over two initial states, one whose case expansion exceeds `expansion.max_candidates` and one within it whose precondition evaluates undefined, settles `refuted`; with the undefined state absent the run settles `incomplete` naming `expansion.max_candidates`. | Test |
 | FR-752-AC-21 | AC-3's direct run, written as a result and strictly read by `read_model_based_test_result` under `max_input_bytes` and `max_working_bytes` bounds, returns the record form with label `native-model-based-test-result/1`, `result` `tested`, no `status`, `evidence`, `verdict`, `domain` or `counterexample` member and `cases.generated` at most 50, and writing the read value again gives the same canonical bytes. The reader returns the command-error form for AC-11's `max_cases` 0 refusal (`native-run-result/2`), refuses a `native-run-result/2` clause-run document, and refuses the label for `read_native_run_result` as an unsupported format naming `native-model-based-test-result/1`. It refuses a record member given as a JSON array (`cases` as `[...]` in declared order), an unknown member `x`, a removed always-written member (`cases`) and a removed nullable member (`provenance.max_value_bits`), each naming `model_based_test` and that member, and an input over `max_input_bytes` or a working size over `max_working_bytes`. | Test (TC-2102) |
 
-| FR-752-AC-22 | Over a no-initial model with 10000 supplied object keys, one `Int[0,1]` field per object, no operations and a holding invariant, the real model-based-test entry runs one case with `simulation.max_states` 1 and returns `tested` without materializing the `2^10000` initial product. Its sampled trace replays and shrinks from the retained root; substituting another valid domain member without its draw context refuses replay. For the four-state AC-12 domain with a declared operation disabled at every root, initial budgets 0, 1 and 3 materialize exactly that many domain-wide roots and report the operation `undetermined` at `states`; budget 4 materializes four roots and reports it `unreachable`. A failing case whose global initial ordinal cannot be established within the initial budget settles `incomplete` naming `simulation.max_states`, with no retained counterexample. | Test (TC-3018) |
+| FR-752-AC-22 | Over a no-initial model with 10000 supplied object keys, one `Int[0,1]` field per object, no operations and a holding invariant, the real model-based-test entry runs one case with `explore.states` 1 and returns `tested` without materializing the `2^10000` initial product. Its sampled trace replays and shrinks from the retained root; substituting another valid domain member without its draw context refuses replay. For the four-state AC-12 domain with a declared operation disabled at every root, initial budgets 0, 1 and 3 materialize exactly that many domain-wide roots and report the operation `undetermined` at `states`; budget 4 materializes four roots and reports it `unreachable`. A failing case whose global initial ordinal cannot be established within the initial budget settles `incomplete` naming `explore.states`, with no retained counterexample. | Test (TC-3018) |
 
 ## Dependencies
 
