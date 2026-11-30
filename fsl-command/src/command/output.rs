@@ -590,6 +590,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 Some("unsupported-selection")
             }
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::AnalyzeEmission(cause) => cause.cause(),
             RunCause::Spine(failure) => failure.refusal.cause(),
             RunCause::Replay(failure) => {
                 if replay_unknown_edition_details(&failure.refusal).is_some() {
