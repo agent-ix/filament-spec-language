@@ -76,6 +76,11 @@ pub struct ProducedStep {
     pub elapsed: Rational,
     /// The post-state.
     pub to: ProbStateId,
+    /// The position, among [`ProbProduct::outgoing`] of the source state, of
+    /// the edge the step takes; of one that runs an operation, where a merged
+    /// `FreeDelays` step has one. Edges that differ only in the operation they
+    /// run are told apart by this alone.
+    pub edge: usize,
     /// The step's rewards, in ascending name order.
     pub rewards: Vec<(Identifier, Value)>,
 }
@@ -348,7 +353,7 @@ pub fn action_steps(
     if let ProductAction::FreeDelays(rows) = action {
         for row in rows {
             let mut offered = false;
-            for edge in edges.iter().filter(|edge| {
+            for (position, edge) in edges.iter().enumerate().filter(|(_, edge)| {
                 matches!(&edge.choice, ProductAction::FreeDelays(body)
                     if matches!(body.as_slice(), [only] if only == row))
             }) {
@@ -359,13 +364,19 @@ pub fn action_steps(
                         && same_rewards(&step.rewards, &edge.rewards)
                 });
                 match merged {
-                    Some(step) => step.probability = step.probability.add(&edge.probability),
+                    Some(step) => {
+                        step.probability = step.probability.add(&edge.probability);
+                        if edges.get(step.edge).is_some_and(|own| own.action.is_none()) {
+                            step.edge = position;
+                        }
+                    }
                     None => steps.push(ProducedStep {
                         action: action.clone(),
                         draw: None,
                         probability: edge.probability.clone(),
                         elapsed: edge.elapsed.clone(),
                         to: edge.to,
+                        edge: position,
                         rewards: edge.rewards.clone(),
                     }),
                 }
@@ -379,13 +390,15 @@ pub fn action_steps(
         steps.extend(
             edges
                 .iter()
-                .filter(|edge| dtmc || same_action(&edge.choice, action))
-                .map(|edge| ProducedStep {
+                .enumerate()
+                .filter(|(_, edge)| dtmc || same_action(&edge.choice, action))
+                .map(|(position, edge)| ProducedStep {
                     action: edge.choice.clone(),
                     draw: edge.draw.clone(),
                     probability: edge.probability.clone(),
                     elapsed: edge.elapsed.clone(),
                     to: edge.to,
+                    edge: position,
                     rewards: edge.rewards.clone(),
                 }),
         );
@@ -573,13 +586,19 @@ fn native_steps(
     steps
         .try_reserve_exact(count)
         .map_err(|_| WitnessError::InvalidState)?;
-    for edge in product.outgoing(state).iter().filter(selected) {
+    for (position, edge) in product
+        .outgoing(state)
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| selected(edge))
+    {
         steps.push(ProducedStep {
             action: edge.choice.clone(),
             draw: edge.draw.clone(),
             probability: edge.probability.clone(),
             elapsed: edge.elapsed.clone(),
             to: edge.to,
+            edge: position,
             rewards: edge.rewards.clone(),
         });
         control(WitnessWork::MaterializedStep)?;

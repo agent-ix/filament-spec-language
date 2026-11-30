@@ -7173,12 +7173,21 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
                 .collect()
         })
         .collect();
+    // A workload draws the order of tied identities, and the checker's graph
+    // adds the orders that meet in one key. Such orders are separate runs,
+    // listed as paths with the same keys; the run below checks what tells
+    // them apart.
+    let workload = matches!(
+        claim.scheduler,
+        fsl_semantics::check::ProbScheduler::Workload(_)
+    );
     let Some((kept, mass)) = price_witness_paths(
         &graph,
         &scheduler,
         failing,
         &threshold,
         &sequences,
+        &|left, right| workload && run::apart(&witness.paths[left], &witness.paths[right]),
         limits.max_rational_bits,
         cancel,
     )?
@@ -7256,10 +7265,15 @@ fn timed_scheduler_choices(
     Ok(chosen)
 }
 
+/// Whether the paths at two indices, which visit the same keys, are two runs
+/// with no execution in common.
+type Apart<'a> = dyn Fn(usize, usize) -> bool + 'a;
+
 /// The paths of a witness that the checker graph validates, and their mass.
 ///
 /// `sequences` holds each witness path as the keys it visits after the initial
-/// state. The witness selects the scheduler; the mass is the checker graph's
+/// state. Two paths with the same keys are one run listed twice unless `apart`
+/// says otherwise. The witness selects the scheduler; the mass is the checker graph's
 /// own probability of the failing outcome under that memoryless choice (states
 /// no path visits take their first choice), so a step the graph does not have
 /// contributes nothing and a cycle under the choice is refused. The reported
@@ -7273,6 +7287,7 @@ fn price_witness_paths(
     failing: bool,
     threshold: &Rational,
     sequences: &[Vec<ProbabilityProductKey>],
+    apart: &Apart<'_>,
     max_rational_bits: u64,
     cancel: &Cancel,
 ) -> Result<Option<(Vec<usize>, Rational)>, super::super::ProbabilityWitnessError> {
@@ -7281,6 +7296,7 @@ fn price_witness_paths(
         scheduler,
         &Payoff::Deadline { failing, threshold },
         sequences,
+        apart,
         max_rational_bits,
         cancel,
     )
@@ -7353,6 +7369,7 @@ fn price_paths(
     scheduler: &BTreeMap<ProbabilityProductKey, usize>,
     payoff: &Payoff<'_>,
     sequences: &[Vec<ProbabilityProductKey>],
+    apart: &Apart<'_>,
     max_rational_bits: u64,
     cancel: &Cancel,
 ) -> Result<Option<(Vec<usize>, Rational)>, super::super::ProbabilityWitnessError> {
@@ -7511,28 +7528,31 @@ fn price_paths(
     let solve = |paths: &[usize]| -> Result<PathSolution, Error> {
         let mut used: BTreeMap<ProbabilityProductKey, BTreeSet<ProbabilityProductKey>> =
             BTreeMap::new();
-        let mut seen = BTreeSet::new();
+        let mut seen: BTreeMap<&[ProbabilityProductKey], Vec<usize>> = BTreeMap::new();
         for index in paths {
             let path = &sequences[*index];
             poll(cancel).map_err(cancelled)?;
             let mut at = graph.initial.clone();
-            let mut sequence = Vec::with_capacity(path.len());
             for step in path {
                 let state = graph.states.get(&at).ok_or(Error::Refused)?;
                 if state.terminal.is_some() {
                     return Err(Error::Refused);
                 }
                 used.entry(at.clone()).or_default().insert(step.clone());
-                sequence.push(step.clone());
                 at = step.clone();
             }
             let end = graph.states.get(&at).ok_or(Error::Refused)?;
             if !payoff.ends(&at, end.terminal) {
                 return Ok(None);
             }
-            if !seen.insert(sequence) {
-                return Ok(None);
+            let listed = seen.entry(path).or_default();
+            for other in listed.iter() {
+                poll(cancel).map_err(cancelled)?;
+                if !apart(*other, *index) {
+                    return Ok(None);
+                }
             }
+            listed.push(*index);
         }
         let mut chosen = scheduler.clone();
         if matches!(payoff, Payoff::Deadline { .. }) {
@@ -7764,6 +7784,7 @@ mod witness_pricing_tests {
             &BTreeMap::new(),
             &payoff,
             sequences,
+            &|_, _| false,
             4096,
             &Cancel::new(),
         )
@@ -7842,6 +7863,7 @@ mod witness_pricing_tests {
             false,
             &threshold,
             sequences,
+            &|_, _| false,
             4096,
             &Cancel::new(),
         )
