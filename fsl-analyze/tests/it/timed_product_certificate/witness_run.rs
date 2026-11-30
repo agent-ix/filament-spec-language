@@ -313,8 +313,9 @@ fn an_idle_tail_replays_and_its_delays_are_checked() {
         steps(idle).any(|step| matches!(step.choice, ProductAction::IdleObserve)),
         "{idle:#?}"
     );
+    type Pick = fn(&ProductAction) -> bool;
     type Break = fn(&mut ProbabilityWitnessStep);
-    let breaks: [(fn(&ProductAction) -> bool, Break); 3] = [
+    let breaks: [(Pick, Break); 3] = [
         (
             |choice| matches!(choice, ProductAction::EnterIdleDelay),
             |step| step.elapsed = ratio(0, 1),
