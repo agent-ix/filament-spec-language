@@ -85,4 +85,5 @@ mod tool_failure;
 mod undeclared_variant_case_message;
 mod value_family_end_to_end;
 mod vault_world;
+mod wire_probability_certificate;
 mod witness_entry_name;

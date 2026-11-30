@@ -210,7 +210,7 @@ impl ModelSystem<'_> {
                     factors.push(Factor {
                         stage: stage_index,
                         population,
-                        object,
+                        object: object.to_string(),
                         cardinality,
                     });
                     combinations = combinations.saturating_mul(cardinality);
@@ -279,14 +279,16 @@ impl ModelSystem<'_> {
             let base = &self.initial_base[plan.base_index];
             let mut overrides = encode::InitialOverrides::new();
             for (factor, value) in plan.factors.iter().zip(&values) {
-                if let Some(object) = base
+                if base
                     .state()
                     .populations
                     .get(&factor.population)
-                    .and_then(|objects| objects.get(&factor.object))
+                    .is_some_and(|objects| objects.contains_key(factor.object.as_str()))
                 {
                     overrides
-                        .entry(object as *const _ as usize)
+                        .entry(factor.population.clone())
+                        .or_default()
+                        .entry(factor.object.clone())
                         .or_default()
                         .insert(
                             self.initial_stages[factor.stage].field.clone(),
@@ -311,11 +313,7 @@ impl ModelSystem<'_> {
             }
             let mut state = base.state().clone();
             for (factor, value) in plan.factors.iter().zip(values) {
-                if let Some(object) = state
-                    .populations
-                    .get_mut(&factor.population)
-                    .and_then(|objects| objects.get_mut(&factor.object))
-                {
+                if let Some(object) = state.object_mut(&factor.population, &factor.object) {
                     object
                         .fields
                         .insert(self.initial_stages[factor.stage].field.clone(), value);
@@ -403,7 +401,8 @@ impl ModelSystem<'_> {
                 let objects = base.state().populations.get(&class.population);
                 let mut sorted = Vec::with_capacity(class.keys.len());
                 for key in &class.keys {
-                    let Some(original) = objects.and_then(|objects| objects.get(key)) else {
+                    let Some(original) = objects.and_then(|objects| objects.get(key.as_str()))
+                    else {
                         sorted.push((Vec::new(), key));
                         continue;
                     };
@@ -411,6 +410,7 @@ impl ModelSystem<'_> {
                         &encode::initial_object_enc(
                             &self.model,
                             original,
+                            (&class.population, key),
                             self.typing(),
                             &placeholder,
                             overrides,
@@ -768,7 +768,7 @@ impl ModelSystem<'_> {
     ) -> Result<Vec<ModelState>, ExpansionStop> {
         let mut references = Vec::new();
         for objects in visible.populations.values() {
-            for (key, object) in objects {
+            for (key, object) in objects.iter() {
                 references.push(
                     self.object_reference(&object.type_identity, key)
                         .map_err(|_| stop(BROKEN))?,
@@ -780,7 +780,7 @@ impl ModelSystem<'_> {
             let object = visible
                 .populations
                 .get(population)
-                .and_then(|objects| objects.get(key))
+                .and_then(|objects| objects.get(key.as_str()))
                 .ok_or_else(|| stop(BROKEN))?;
             let declared = self
                 .fields
@@ -811,9 +811,7 @@ impl ModelSystem<'_> {
                 slots.iter().zip(&domains).zip(&digits)
             {
                 let object = state
-                    .populations
-                    .get_mut(population)
-                    .and_then(|objects| objects.get_mut(key))
+                    .object_mut(population, key)
                     .ok_or_else(|| stop(BROKEN))?;
                 // With an optional field, digit 0 is the absent value.
                 let index = if *optional {
@@ -838,9 +836,7 @@ impl ModelSystem<'_> {
                 // ordinary reference value expected by callers.
                 for (population, key, field) in slots {
                     let Some(value) = state
-                        .populations
-                        .get_mut(population)
-                        .and_then(|objects| objects.get_mut(key))
+                        .object_mut(population, key)
                         .and_then(|object| object.fields.get_mut(field))
                     else {
                         continue;

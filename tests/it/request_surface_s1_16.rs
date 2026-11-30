@@ -2200,12 +2200,31 @@ fn an_initial_cross_evaluation_over_a_handoff_directory_returns_the_source_recor
     }
 }
 
+/// FR-267 "Run identity wire": `document`, a clause run over the handoff
+/// [`compile_handoff`] writes, names that package and the claim it drove.
+fn assert_names_handoff_run(document: &Value) {
+    assert_eq!(
+        document["package_id"]["name"], "test:s1-16:unit.native",
+        "{document}"
+    );
+    assert!(document["package_id"]["lock"].is_object(), "{document}");
+    assert_eq!(
+        document["claim"]["node"]["package"], "test:s1-16:unit.native",
+        "{document}"
+    );
+    assert_eq!(
+        document["claim"]["occurrence"],
+        json!({"role": "claim", "ordinal": 0}),
+        "{document}"
+    );
+}
+
 /// FR-931 "Cross-evaluation" (package route): a request the source route
 /// answers with its clause report, a sample its record type refuses, is
 /// answered with the same report, byte-equal and with the same exit code,
 /// over the handoff `{"directory": D}`.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
 fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
     let unit = lasso_unit();
     let directory = tempfile::tempdir().unwrap();
@@ -2222,6 +2241,7 @@ fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
     );
     assert_eq!(code, source_code, "{from_package}\n{from_source}");
     assert_eq!(from_package, from_source);
+    assert_names_handoff_run(&from_package);
 }
 
 /// FR-931 "Cross-evaluation" (package route): an `initial` snapshot with an
@@ -3453,6 +3473,7 @@ fn package_clause_selection_outcomes(
             assert_eq!(actual, expected, "{clause}");
             fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&actual.1).unwrap())
                 .expect("the result reads through the native result reader");
+            assert_names_handoff_run(&actual.1);
             if clause["selection"]["temporal"]["trace"]
                 .get("model")
                 .is_some()
@@ -3504,7 +3525,7 @@ fn package_clause_selection_outcomes(
 /// FR-1039 Outputs: finite observations and distinct lasso slots have the
 /// source outcome, including undefined conditions, with no source file available.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
 fn package_clause_selections_snapshot_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -3533,7 +3554,7 @@ fn package_clause_selections_snapshot_results_match_source() {
 /// FR-1039 Outputs: model behaviours are re-executed over the package world;
 /// a terminal state's true and undefined conditions retain the source outcomes.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
 fn package_clause_selections_model_results_match_source() {
     for (body, objects, expected) in [
         ("holds(c.versionNumber <= 2)", SelectionObjects::Present, 0),
@@ -3559,7 +3580,7 @@ fn package_clause_selections_model_results_match_source() {
 /// FR-1039 Outputs: timed snapshots use exact intervals, finite completeness
 /// and the lasso period, authenticating the same selected clock occurrence.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
 fn package_clause_selections_timed_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -4103,7 +4124,13 @@ fn package_clause_selections_timed_samples_match_source() {
 /// Actual shared atoms preserve support positions and caller whitespace; a
 /// differing spelling selects the checked canonical label on both routes.
 #[test]
-#[trace("TC-1295", "FR-501-AC-31", "FR-1039-AC-10", "FR-283-AC-18")]
+#[trace(
+    "TC-1295",
+    "FR-501-AC-31",
+    "FR-1039-AC-10",
+    "FR-283-AC-18",
+    "FR-267-AC-42"
+)]
 fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes() {
     let fixture = include_str!("../corpus/temporal/timestamped-window.native");
     let clocks = json!({"sensor": {"kind": "timestamped_event", "timestamp_unit": "ms"}});
@@ -4445,6 +4472,46 @@ fn package_window_adapter_controls(
         full.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
     ));
+    // FR-267 "Run identity wire": both library producers over the admitted
+    // package bind it, and the claim they drove.
+    let bound = full.binding.as_deref().expect("the sampled run binds");
+    assert_eq!(&bound.package_id.name[..], "test:s1-16:unit.native");
+    assert_eq!(bound.claim.as_ref().map(|claim| claim.node()), Some(&key));
+    let input = fsl_replay::PackageModelCheckInput::from(model.input());
+    let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+    let over = replay::OverObject {
+        population: "P".to_owned(),
+        key: "k".to_owned(),
+    };
+    for (name, driven) in [
+        ("StampedPulse", Some((&source_clause, &key))),
+        ("NoSuchClause", None),
+    ] {
+        let report = replay::run_package_snapshots(&replay::PackageSnapshotRequest {
+            sources: &sources,
+            progress_capacity: limits.progress.covered_positions,
+            package: &bare,
+            input: &input,
+            name,
+            clause: driven,
+            packages: &packages,
+            model_limits: limits.model,
+            snapshots: &snapshots,
+            observation_limits: Default::default(),
+            accounting,
+            trace: &trace,
+            over: &over,
+            ledger: None,
+            emit: replay::PackageLimits::default().emit(),
+        })
+        .expect("the snapshot route reports");
+        let bound = report.binding.as_deref().expect("the snapshot run binds");
+        assert_eq!(&bound.package_id.name[..], "test:s1-16:unit.native");
+        assert_eq!(
+            bound.claim.as_ref().map(|claim| claim.node()),
+            driven.map(|(_, key)| key)
+        );
+    }
     let window = full.finite_window.as_ref().unwrap();
     assert_eq!(
         window.support,

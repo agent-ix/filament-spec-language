@@ -3,6 +3,8 @@
 //! written in place, for a memory model that keeps a shared location's value
 //! apart from the model state.
 
+use ix_trace_rs::implements;
+
 use super::walk::{absent_rows, rows_of, Row};
 use super::{ModelSimState, ModelSystem};
 use crate::simulation::expansion::ExpansionStop;
@@ -36,20 +38,16 @@ impl ModelSimState {
         self.state()
             .populations
             .get(&cell.population)?
-            .get(&cell.key)?
+            .get(cell.key.as_str())?
             .fields
             .get(&cell.field)
     }
 
     /// This state with `cell` holding `value`; an absent object is left
     /// absent, and `None` leaves the field absent.
+    #[implements("FR-101-AC-2")]
     pub(crate) fn set_cell(&mut self, cell: &Cell, value: Option<Value>) {
-        let Some(object) = self
-            .state_mut()
-            .populations
-            .get_mut(&cell.population)
-            .and_then(|objects| objects.get_mut(&cell.key))
-        else {
+        let Some(object) = self.state_mut().object_mut(&cell.population, &cell.key) else {
             return;
         };
         match value {

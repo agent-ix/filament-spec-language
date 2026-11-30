@@ -2641,7 +2641,7 @@ fn the_tp3_item_table_is_the_constructors_table() {
         limits.max_monitor_atoms,
         limits.max_monitor_states,
     )
-        .expect("tabulates");
+    .expect("tabulates");
     let over = MonitorTable::over(
         evaluator_clause.formula(),
         evaluator_clause.profile(),

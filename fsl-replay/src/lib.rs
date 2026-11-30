@@ -129,6 +129,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 pub mod planner;
 mod probability_certificate;
+mod probability_certificate_wire;
 mod product_action;
 mod proof_result;
 pub mod protocol_analysis;
@@ -461,16 +462,17 @@ pub use refinement::{
     CandidateFairState, CandidateFairStep, CandidateLivenessError, CandidateStep, ConcreteStep,
     EvalFailure, FieldMapping, HiddenSlot, HistoryValues, LivenessHalf, MappedState,
     MappingExpression, MappingFailure, MappingRowRef, MappingTarget, MappingUndetermined,
-    ObjectKey, ObjectMapping, ObservationField, ObservationLabel, PackageRefinement,
-    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep, PopulationMapping,
-    ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
-    ProtocolCandidate, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
-    ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
-    ProtocolTrace, RefinementFailure, RefinementOutcome, RefinementPosition, RefinementRead,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
-    RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, StateIndex, StepArgument,
-    StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken,
-    TerminalSuccessDirection, Undetermined, UnsteppedConstruct,
+    ObjectKey, ObjectMapping, ObservationField, ObservationLabel, OpenArgumentRows,
+    PackageRefinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
+    PopulationMapping, ProtocolAssumptionFairness, ProtocolAssumptionReason,
+    ProtocolAssumptionWitness, ProtocolCandidate, ProtocolPathNode, ProtocolPathRef,
+    ProtocolRelationError, ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps,
+    ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure, RefinementOutcome,
+    RefinementPosition, RefinementRead, RefinementSystems, RefinementWitness,
+    RefinementWitnessError, RefinementWorld, RequiredTemporalFairness, SafetyOutcome,
+    SafetyUndecided, StateIndex, StepArgument, StepMapping, StepRejection, StepResult, StepVerdict,
+    StepViewRefusal, SubjectRefusal, Taken, TerminalSuccessDirection, Undetermined,
+    UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -558,6 +560,9 @@ pub use probability_certificate::{
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
 pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
+pub use probability_certificate_wire::{
+    check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,
+};
 pub use product_action::{
     FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer, NotMixedRace,
     ProductAction, ProductActionError, ProductActionRefusal, Schedule,
@@ -628,8 +633,8 @@ pub use spine::{
     read_native_run_result_bounded, temporal_disposition_json, write_clause_run_result,
     CallLocation, CallLocusRecord, CallOrigin, ClauseDisposition, ClauseRunRecord, ClauseRunReport,
     ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents, NativeRunLimits, NativeRunOutcome,
-    NativeRunReadError, NativeRunResult, NativeRunResultError, RefusalLocus, RunSpan, SourceRef,
-    TemporalRecord,
+    NativeRunReadError, NativeRunResult, NativeRunResultError, RefusalLocus, RunBinding, RunSpan,
+    SourceRef, TemporalRecord,
 };
 // The input refusal a `ReplayRefusal::Input` and a value-parity
 // `ValueParityResult::RefusedInput` carry.

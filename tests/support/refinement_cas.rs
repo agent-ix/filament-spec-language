@@ -14,6 +14,8 @@
     reason = "each test binary uses the part of the fixture it needs"
 )]
 
+use std::sync::Arc;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -1008,13 +1010,13 @@ pub fn spec_state(value: i64) -> ModelState {
     ModelState {
         populations: BTreeMap::from([(
             key(SPEC, "counters"),
-            BTreeMap::from([(
-                "c".to_owned(),
-                StateObject {
+            Arc::new(BTreeMap::from([(
+                Arc::<str>::from("c"),
+                Arc::new(StateObject {
                     type_identity: key(SPEC, "Counter"),
                     fields: BTreeMap::from([(key(SPEC, "Counter/value"), integer(value))]),
-                },
-            )]),
+                }),
+            )])),
         )]),
         extents: Vec::new(),
     }
@@ -1027,9 +1029,9 @@ pub fn cas_state(value: i64, tmp_a: i64, busy_a: bool, tmp_b: i64, busy_b: bool)
     ModelState {
         populations: BTreeMap::from([(
             key(CAS, "counters"),
-            BTreeMap::from([(
-                "c".to_owned(),
-                StateObject {
+            Arc::new(BTreeMap::from([(
+                Arc::<str>::from("c"),
+                Arc::new(StateObject {
                     type_identity: key(CAS, "Counter"),
                     fields: BTreeMap::from([
                         field("value", integer(value)),
@@ -1038,8 +1040,8 @@ pub fn cas_state(value: i64, tmp_a: i64, busy_a: bool, tmp_b: i64, busy_b: bool)
                         field("tmpB", integer(tmp_b)),
                         field("busyB", Value::Boolean(busy_b)),
                     ]),
-                },
-            )]),
+                }),
+            )])),
         )]),
         extents: Vec::new(),
     }

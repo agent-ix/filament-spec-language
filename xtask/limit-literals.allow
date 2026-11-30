@@ -38,7 +38,11 @@ fsl-eval/src/simulation/protocol.rs	u64::MAX argument	2	baseline 2 at QSL-3573: 
 fsl-eval/src/simulation/protocol/access.rs	u64::MAX argument	3	baseline 3 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-eval/src/simulation/protocol/fairness.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-eval/src/simulation/protocol/identity.rs	u64::MAX argument	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-eval/src/simulation/protocol/ra.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-eval/src/simulation/protocol/ra.rs	u64::MAX argument	2	QSL-3839: `canonical` (line 281) serializes materialized map keys for deterministic byte ordering; `retained_component_bytes` (line 1653) measures the already-materialized component's encoded size. Both are encoding ceilings, not work limits
+fsl-eval/src/simulation/protocol/memory.rs	u64::MAX argument	1	QSL-3839: the default retained-size estimate serializes the already-materialized component only to count its encoded bytes; the value is an encoding ceiling, not an analysis budget
+fsl-eval/src/simulation/protocol/tso.rs	u64::MAX argument	1	QSL-3839: retained-size accounting serializes the already-materialized TSO component only to measure encoded bytes; the value is an encoding ceiling, not an analysis budget
+fsl-package/src/emit/model_correspondence.rs	u64::MAX argument	1	QSL-3839: canonical bytes order the checked node identities before deterministic emission; the identities are already admitted and the limit does not bound model work
+fsl-semantics/src/check/temporal_clause.rs	unbounded()	1	QSL-3839: an absent authored upper endpoint is represented as a semantically open temporal interval; replacing it with a finite bound changes the checked claim
 fsl-eval/src/simulation/protocol/steps.rs	u64::MAX argument	6	baseline 6 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-eval/src/simulation/sampled/world.rs	UNLIMITED	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-eval/src/smt/hyper.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above

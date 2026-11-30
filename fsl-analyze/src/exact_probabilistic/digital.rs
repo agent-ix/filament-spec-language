@@ -1211,6 +1211,7 @@ fn monitor_decided(monitor: Option<&MonitorState>) -> bool {
             phase,
             MeasurePhase::Complete | MeasurePhase::Censored | MeasurePhase::Unactivated
         ),
+        Some(MonitorState::Fraction { remaining }) => *remaining == 0,
         _ => false,
     }
 }
@@ -1269,6 +1270,9 @@ struct Enabled<'local> {
 
 struct Resolution {
     successors: Vec<DState>,
+    /// A window measure's weight of the resolved step, from the draw's
+    /// rewards.
+    step_weight: Option<Rational>,
 }
 
 struct Node {
@@ -1992,8 +1996,8 @@ impl<'c> Builder<'_, '_, 'c> {
         // clock slot, with its own monitor and accumulator members.
         let window_key = match (&self.form, &state.window) {
             (Form::Window(window), Some(control)) => {
-                if self.subdivisions != 1 || !state.tied.is_empty() {
-                    return Err(fault("a-window-key-is-digital-and-untied").into());
+                if self.subdivisions != 1 {
+                    return Err(fault("a-window-key-is-digital").into());
                 }
                 let horizon = self.bound_units(&window.horizon)?;
                 let (monitor, accumulator) =
@@ -2743,7 +2747,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The target reached from node `at` by `reached` after the letters of
     /// the discrete steps listed in `landed` (model states, in order).
-    #[implements("FR-204-AC-21", "FR-204-AC-28", "FR-204-AC-40")]
+    #[implements("FR-204-AC-21", "FR-204-AC-28", "FR-204-AC-31", "FR-204-AC-40")]
     #[implements("FR-877-AC-10", "FR-877-AC-12")]
     fn arrive(
         &mut self,
@@ -2962,11 +2966,15 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-204-AC-31")]
     fn resolve(&mut self, at: usize, resolution: &Resolution) -> Step<Vec<Planned>> {
         let mut planned = Vec::new();
         for post in &resolution.successors {
             self.admit_edge(planned.len())?;
             let model = post.model.clone();
+            if let Some(weight) = &resolution.step_weight {
+                self.step_weights = Some(vec![weight.clone()]);
+            }
             let target = self.arrive(at, post.clone(), &[model], None, &planned, |_| false)?;
             super::observe_edge_construction();
             planned.push(Planned {
@@ -3820,22 +3828,34 @@ impl<'c> Builder<'_, '_, 'c> {
             // nonterminal delay is only the start of the tied chain.
             let mut probe = start.clone();
             let letters = self.delay_letters(&self.nodes[at].truths);
-            let monitor = self.control_after(self.nodes[at].key.monitor, &mut probe, &letters)?;
-            if matches!(
-                monitor,
-                Some(
-                    MonitorState::Deadline {
-                        phase: DeadlinePhase::Accept | DeadlinePhase::Reject,
-                        ..
-                    } | MonitorState::TimedFormula {
-                        root: TimedOperatorState {
+            // A window measure the delay alone decides ends there: no
+            // identity fires (FR-204 "Time-window measures").
+            let decided_by_delay = if matches!(self.form, Form::Window(_)) {
+                let source = self.nodes[at].state.clone();
+                monitor_decided(
+                    self.window_after(&source, &mut probe, &letters, None)?
+                        .as_ref(),
+                )
+            } else {
+                let monitor =
+                    self.control_after(self.nodes[at].key.monitor, &mut probe, &letters)?;
+                matches!(
+                    monitor,
+                    Some(
+                        MonitorState::Deadline {
                             phase: DeadlinePhase::Accept | DeadlinePhase::Reject,
                             ..
-                        },
-                        ..
-                    }
+                        } | MonitorState::TimedFormula {
+                            root: TimedOperatorState {
+                                phase: DeadlinePhase::Accept | DeadlinePhase::Reject,
+                                ..
+                            },
+                            ..
+                        }
+                    )
                 )
-            ) {
+            };
+            if decided_by_delay {
                 let terminal =
                     self.arrive(at, start.clone(), &[], Some(&delayed), planned, |_| false)?;
                 super::observe_edge_construction();
@@ -3987,6 +4007,16 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(Some(reached))
     }
 
+    /// The weight of the position a step with `rewards` leaves under a
+    /// window measure; `None` for every other form.
+    #[implements("FR-204-AC-31")]
+    fn window_weight(&self, rewards: &[(Identifier, Value)]) -> Step<Option<Rational>> {
+        match &self.form {
+            Form::Window(window) => window.step_reward(rewards).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     #[implements("FR-204-AC-3", "FR-204-AC-18", "FR-204-AC-19")]
     fn picked_edges_scaled(
         &mut self,
@@ -4019,6 +4049,9 @@ impl<'c> Builder<'_, '_, 'c> {
                     window: state.window.clone(),
                 };
                 reached.tied = self.still_enabled(&reached, rest)?;
+                if let Some(weight) = self.window_weight(&draw.rewards)? {
+                    self.step_weights = Some(vec![weight]);
+                }
                 let target = self.arrive(
                     at,
                     reached,
@@ -4129,7 +4162,10 @@ impl<'c> Builder<'_, '_, 'c> {
                 key,
                 state: state.clone(),
                 truths: self.nodes[at].truths.clone(),
-                resolution: Some(Resolution { successors }),
+                resolution: Some(Resolution {
+                    successors,
+                    step_weight: self.window_weight(&draw.rewards)?,
+                }),
                 trace_step: None,
             };
             super::observe_edge_construction();

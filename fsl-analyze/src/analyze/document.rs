@@ -2150,6 +2150,8 @@ fn generated_operation_contract_occurrences(
 mod composition_item;
 mod held_identity;
 mod package_run;
+#[cfg(feature = "test-support")]
+pub use package_run::simulation_extents;
 pub(crate) mod package_value;
 
 pub use composition_item::{ComponentOwner, CompositionClaim};

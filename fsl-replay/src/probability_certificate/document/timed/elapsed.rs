@@ -227,6 +227,7 @@ pub(super) fn check(
         &activated,
         super::super::super::TerminalOrder::Topological,
         cancel,
+        &mut super::super::super::GraphWork::default(),
     )
     .map_err(ProbabilityDocumentError::Graph)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
@@ -334,6 +335,7 @@ pub(super) fn check_event(
         &activated,
         super::super::super::TerminalOrder::Topological,
         cancel,
+        &mut super::super::super::GraphWork::default(),
     )
     .map_err(ProbabilityDocumentError::Graph)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
@@ -575,6 +577,7 @@ pub(super) fn replay(
         route,
         grid: scale,
         bound: time_units(&query.within, scale).ok_or_else(unsupported)?,
+        window_horizon: None,
         steps: None,
     };
     if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)

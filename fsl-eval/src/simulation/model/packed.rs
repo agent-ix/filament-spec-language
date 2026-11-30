@@ -206,7 +206,7 @@ impl PackedLayout {
         for population in &self.populations {
             let members = state.populations.get(&population.key)?;
             for object in &population.objects {
-                let Some(value) = members.get(&object.key) else {
+                let Some(value) = members.get(object.key.as_str()) else {
                     writer.write_bit(false);
                     writer.write_zeroes(usize::from(object.type_bits) + object.payload_bits);
                     continue;
@@ -245,7 +245,12 @@ impl PackedLayout {
             }
             if members
                 .keys()
-                .any(|key| !population.objects.iter().any(|object| object.key == *key))
+                .any(|key| {
+                    !population
+                        .objects
+                        .iter()
+                        .any(|object| object.key.as_str() == key.as_ref())
+                })
             {
                 return None;
             }
@@ -286,14 +291,14 @@ impl PackedLayout {
                 }
                 reader.skip(object.payload_bits.checked_sub(reader.bit_index - start)?)?;
                 members.insert(
-                    object.key.clone(),
-                    StateObject {
+                    Arc::<str>::from(object.key.as_str()),
+                    Arc::new(StateObject {
                         type_identity: variant.identity.clone(),
                         fields,
-                    },
+                    }),
                 );
             }
-            populations.insert(population.key.clone(), members);
+            populations.insert(population.key.clone(), Arc::new(members));
         }
         (reader.bit_index == self.bit_len).then_some(ModelState {
             populations,
@@ -530,13 +535,13 @@ mod tests {
         ModelState {
             populations: BTreeMap::from([(
                 declaration("population"),
-                BTreeMap::from([(
-                    "member".to_owned(),
-                    StateObject {
+                Arc::new(BTreeMap::from([(
+                    Arc::<str>::from("member"),
+                    Arc::new(StateObject {
                         type_identity: declaration("object-type"),
                         fields: BTreeMap::from([(declaration("field"), value)]),
-                    },
-                )]),
+                    }),
+                )])),
             )]),
             extents: Vec::new(),
         }

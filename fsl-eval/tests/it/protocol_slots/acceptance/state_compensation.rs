@@ -36,6 +36,17 @@ fn is_workspace_source_file(path: &std::path::Path, workspace_root: &std::path::
         })
 }
 
+/// Whether `text` names the item `ident` itself: an occurrence not joined to a
+/// longer identifier, so `PopulationStateView` does not name `StateView`.
+fn names_identifier(text: &str, ident: &str) -> bool {
+    let is_ident = |c: char| c == '_' || c.is_alphanumeric();
+    text.match_indices(ident).any(|(start, _)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + ident.len()..].chars().next();
+        !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+    })
+}
+
 fn run(
     package: &CheckedPackage,
     owner: &str,
@@ -555,6 +566,15 @@ fn the_retired_state_module_and_its_exports_do_not_exist() {
         !is_workspace_source_file(&nested_test, &nested_root),
         "a test path outside the workspace's src directories is not scanned"
     );
+    assert!(names_identifier(
+        "use crate::state::StateView;",
+        "StateView"
+    ));
+    assert!(names_identifier(
+        "fn f(view: StateView<'_>) {}",
+        "StateView"
+    ));
+    assert!(!names_identifier("PopulationStateView<'a>", "StateView"));
     let mut stack = vec![root.clone()];
     let mut scanned = 0_usize;
     while let Some(dir) = stack.pop() {
@@ -570,7 +590,7 @@ fn the_retired_state_module_and_its_exports_do_not_exist() {
                 scanned += 1;
                 for retired in ["StateView", "EvaluationReport"] {
                     assert!(
-                        !text.contains(retired),
+                        !names_identifier(&text, retired),
                         "{} names {retired}",
                         path.display()
                     );

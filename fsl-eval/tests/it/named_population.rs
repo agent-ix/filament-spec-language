@@ -992,9 +992,8 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         panic!("one larger clause")
     };
     let formula = clause.clause().formula();
-    let non_holds = filament_checked::model::temporal::FormulaNodeId::from_arena_index(
-        formula.root().index(),
-    );
+    let non_holds =
+        filament_checked::model::temporal::FormulaNodeId::from_arena_index(formula.root().index());
     assert!(!matches!(
         formula.nodes()[non_holds.index()],
         FormulaNode::Holds { .. }

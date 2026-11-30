@@ -14,6 +14,8 @@
     reason = "each test binary uses the part of the fixture it needs"
 )]
 
+use std::sync::Arc;
+
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
@@ -989,26 +991,31 @@ impl<'u> World<'u> {
         ModelState {
             populations: BTreeMap::from([(
                 ring_queue::key(package, self.unit.population),
-                objects
-                    .iter()
-                    .map(|(key, fields)| {
-                        (
-                            (*key).to_owned(),
-                            StateObject {
-                                type_identity: ring_queue::key(package, owner),
-                                fields: fields
-                                    .iter()
-                                    .map(|(name, value)| {
-                                        (
-                                            ring_queue::key(package, &format!("{owner}/{name}")),
-                                            value.clone(),
-                                        )
-                                    })
-                                    .collect(),
-                            },
-                        )
-                    })
-                    .collect(),
+                Arc::new(
+                    objects
+                        .iter()
+                        .map(|(key, fields)| {
+                            (
+                                Arc::<str>::from(*key),
+                                Arc::new(StateObject {
+                                    type_identity: ring_queue::key(package, owner),
+                                    fields: fields
+                                        .iter()
+                                        .map(|(name, value)| {
+                                            (
+                                                ring_queue::key(
+                                                    package,
+                                                    &format!("{owner}/{name}"),
+                                                ),
+                                                value.clone(),
+                                            )
+                                        })
+                                        .collect(),
+                                }),
+                            )
+                        })
+                        .collect(),
+                ),
             )]),
             extents: Vec::new(),
         }

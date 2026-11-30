@@ -673,6 +673,56 @@ impl<'p> BarePackage<'p> {
         wire_graph(self.package).ok()?.key(node).ok()
     }
 
+    /// The object declaration key the identity rows select for the node
+    /// `node` (FR-531); `None` when the rows hold no object identity for it.
+    #[must_use]
+    pub fn object_declaration_key(
+        &self,
+        node: &CheckedNodeId,
+    ) -> Option<filament_checked::key::DeclarationKey> {
+        let row = self
+            .identities()?
+            .declaration_rows()
+            .find(|row| row.structural_node == *node)?;
+        if !matches!(
+            &row.exact_identity,
+            filament_contract_model::SelectedExactIdentity::Object(_)
+        ) {
+            return None;
+        }
+        Some(filament_checked::key::DeclarationKey {
+            package: row.selected_document.to_string(),
+            node: row.original_identity.to_string(),
+        })
+    }
+
+    /// The context node and operation name stored in the
+    /// `operation_anchor` node `node`; `None` for any other stored shape.
+    #[must_use]
+    pub fn operation_anchor(&self, node: &CheckedNodeId) -> Option<(&CheckedNodeId, String)> {
+        use filament_contract_model::{CheckedLiteralValue, CheckedTerm};
+        let CheckedTerm::OperationAnchorBody(body) = self.package.term(node)? else {
+            return None;
+        };
+        let CheckedTerm::Binding { value: context, .. } = &body.members[0] else {
+            return None;
+        };
+        let CheckedTerm::Reference { target: context } = context.as_ref() else {
+            return None;
+        };
+        let CheckedTerm::Binding { value, .. } = &body.members[1] else {
+            return None;
+        };
+        let value = match value.as_ref() {
+            CheckedTerm::Reference { target } => self.package.term(target)?,
+            value => value,
+        };
+        let CheckedLiteralValue::Text(name) = value.literal_read()?.value else {
+            return None;
+        };
+        Some((context, name.to_string()))
+    }
+
     /// The requirement items owned by the unique function named `function`,
     /// in admitted package order, with each original request index (FR-531,
     /// FR-395). The rows and value-validity facts are projected from the

@@ -3086,7 +3086,7 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
             assert_eq!(
                 state.populations[&counters()]
                     .keys()
-                    .map(String::as_str)
+                    .map(|key| key.as_ref())
                     .collect::<Vec<_>>(),
                 ["c1", "c2"]
             );

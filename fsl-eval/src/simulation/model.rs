@@ -1356,13 +1356,13 @@ fn admitted_types(
             if !universes.contains_key(population) {
                 continue;
             }
-            for (key, object) in objects {
+            for (key, object) in objects.iter() {
                 let universe = model
                     .object_reference(&object.type_identity, key)?
                     .universe()
                     .clone();
                 records
-                    .entry((universe, key.clone()))
+                    .entry((universe, key.to_string()))
                     .or_default()
                     .insert((population.clone(), object.type_identity.clone()));
             }
@@ -2038,13 +2038,16 @@ impl<'a> ModelSystem<'a> {
                 let Some(keys) = universes.get(population) else {
                     continue;
                 };
-                if let Some(key) = objects.keys().find(|key| !keys.contains(key)) {
+                if let Some(key) = objects
+                    .keys()
+                    .find(|key| !keys.iter().any(|held| held.as_str() == key.as_ref()))
+                {
                     return Err(refused(
                         Code::InvalidRuntimeInput,
                         "invalid-value",
                         &[
                             ("population", population.node.clone()),
-                            ("object", key.clone()),
+                            ("object", key.to_string()),
                         ],
                     ));
                 }
@@ -5535,6 +5538,7 @@ fn clock_count_stages(
 
 /// `state` under each of the combinations `stage` ranges over its holders, the
 /// first holder varying slowest, produced one at a time.
+#[implements("FR-126-AC-26")]
 fn ranged<'s>(
     state: ModelSimState,
     stage: &'s InitialStage,
@@ -5547,7 +5551,7 @@ fn ranged<'s>(
             objects
                 .iter()
                 .filter(|(_, object)| object.type_identity == stage.type_key)
-                .map(move |(key, _)| (population.clone(), key.clone()))
+                .map(move |(key, _)| (population.clone(), key.to_string()))
         })
         .collect();
     if holders.is_empty() {
@@ -5563,12 +5567,7 @@ fn ranged<'s>(
         let current = digits.take()?;
         let mut held = state.clone();
         for ((population, key), digit) in holders.iter().zip(&current) {
-            if let Some(object) = held
-                .state_mut()
-                .populations
-                .get_mut(population)
-                .and_then(|objects| objects.get_mut(key))
-            {
+            if let Some(object) = held.state_mut().object_mut(population, key) {
                 object
                     .fields
                     .insert(stage.field.clone(), stage.values.nth(*digit)?);
@@ -5643,17 +5642,17 @@ mod tests {
         let objects = (0..40)
             .map(|index| {
                 (
-                    format!("o{index:02}"),
-                    fsl_semantics::model::state::StateObject {
+                    std::sync::Arc::<str>::from(format!("o{index:02}")),
+                    std::sync::Arc::new(fsl_semantics::model::state::StateObject {
                         type_identity: thing.clone(),
                         fields: BTreeMap::new(),
-                    },
+                    }),
                 )
             })
             .collect();
         let base = vec![ModelSimState::anchored(
             ModelState {
-                populations: BTreeMap::from([(population.clone(), objects)]),
+                populations: BTreeMap::from([(population.clone(), std::sync::Arc::new(objects))]),
                 extents: Vec::new(),
             },
             SelectedAnchor {
