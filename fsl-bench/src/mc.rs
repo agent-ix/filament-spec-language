@@ -287,6 +287,7 @@ pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError
             deadlock_freedom: false,
             max_depth: None,
             limits,
+            workers: 1,
             seed: None,
             retained: None,
         },
