@@ -29,6 +29,7 @@ use fsl_semantics::check::{
     CheckedHyperClause, CheckedStateGraphClaim, CheckedTemporalClause, TemporalClauseNode,
 };
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 
 /// The `claim` occurrence of a checked clause `node`: its node id and claim
 /// origin (ADR-013 O-07).
@@ -140,6 +141,7 @@ impl ClauseIdentity {
     ///
     /// [`ClauseRootRefusal`] when `package` does not declare `clause`, or the
     /// lookup does not find the clause's root.
+    #[implements("FR-337-AC-5")]
     pub fn resolve_in(
         package: &CheckedPackage,
         read: &CheckedPackageV2,
@@ -352,6 +354,7 @@ impl StateGraphIdentity {
     ///
     /// [`ClauseRootRefusal`] when `claim` carries no occurrence, or the lookup
     /// does not find the claim's triple.
+    #[implements("FR-410-AC-3")]
     pub fn resolve_in(
         read: &CheckedPackageV2,
         claim: &CheckedStateGraphClaim,
@@ -441,6 +444,7 @@ impl HyperIdentity {
     ///
     /// [`ClauseRootRefusal`] when `package` does not assemble the clause, or
     /// `read` does not hold its claim root.
+    #[implements("FR-488-AC-14")]
     pub fn resolve_in(
         package: &CheckedPackage,
         read: &CheckedPackageV2,
