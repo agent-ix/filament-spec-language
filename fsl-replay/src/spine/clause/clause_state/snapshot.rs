@@ -388,6 +388,7 @@ impl<'a> ClauseState<'a> {
     /// violation, its decisive record.
     pub(super) fn snapshot_finite_report(&self, meter: &mut Meter) -> ClauseRunReport {
         let finish = |disposition: ClauseDisposition, meter: &Meter| ClauseRunReport {
+            binding: None,
             basis: match &disposition {
                 ClauseDisposition::Temporal(verdict) => verdict.basis(),
                 _ => SettlementBasis::Unavailable,

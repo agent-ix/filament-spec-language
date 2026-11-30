@@ -1056,6 +1056,20 @@ pub(super) struct ClauseRunDocument {
     pub disposition: Disposition,
     pub usage: Usage,
     pub basis: SettlementBasis,
+    /// FR-267 "Run identity wire": the compiled package's `{name, lock}`.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub package_id: Option<filament_contract_model::ContractSourceV1>,
+    /// FR-267 "Run identity wire": the driven claim's `{node, occurrence}`.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub claim: Option<crate::outcome::WireLocus>,
     #[serde(
         default,
         deserialize_with = "present",
