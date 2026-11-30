@@ -746,10 +746,18 @@ struct WireDocument {
     identity: WireIdentity,
     objective: WireObjective,
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conditional: Option<WireConditional>,
     values: Vec<WireValue>,
     ranking: Vec<WireRank>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     policy: Option<Vec<WirePolicy>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireConditional {
+    mode: String,
 }
 
 fn poll(cancel: &Cancel) -> Result<(), ProbabilityDocumentError> {
@@ -1114,6 +1122,7 @@ impl quire_canonical::Reservation for CancellableReadReservation<'_> {
 
 #[allow(clippy::too_many_arguments)]
 #[ix_trace_rs::string_edge]
+#[implements("FR-921-AC-16")]
 fn read_document_profile(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -1286,7 +1295,24 @@ fn read_document_profile(
             .as_ref()
             .is_some_and(|timed| timed.form == "elapsed-quantile");
     let timed_fair_profile = timed_fair_profile && !wire.objective.fairness.is_empty();
-    if (wire.kind != "exact" && !upper_kind)
+    let vacuous_kind = wire.kind == "conditional"
+        && wire.conditional.as_ref().is_some_and(|conditional| {
+            conditional.mode == "vacuous"
+                && wire.values.is_empty()
+                && wire.ranking.is_empty()
+                && wire.objective.targets.is_empty()
+                && wire
+                    .objective
+                    .timed
+                    .as_ref()
+                    .is_some_and(|timed| timed.form == "elapsed-quantile")
+        });
+    if wire.kind == "conditional" && !vacuous_kind
+        || wire.kind != "conditional" && wire.conditional.is_some()
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("conditional"));
+    }
+    if wire.kind != "exact" && !upper_kind && !vacuous_kind
         || if cyclic_mdp {
             !matches!(
                 wire.objective.profile.as_str(),
@@ -1350,6 +1376,15 @@ fn read_document_profile(
         return Err(ProbabilityDocumentError::Malformed);
     }
     let timed = wire.objective.timed.map(read_timed_objective).transpose()?;
+    if timed
+        .as_ref()
+        .is_some_and(|objective| objective.form == TimedProbabilityForm::ElapsedQuantile)
+        && wire.values.is_empty()
+        && wire.ranking.is_empty()
+        && !vacuous_kind
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("kind"));
+    }
     let extended_timed_value_profile = timed
         .as_ref()
         .is_some_and(|objective| objective.form == TimedProbabilityForm::ExpectedElapsed);
@@ -1533,6 +1568,7 @@ pub fn write_value_bounds_measure_certificate(
 }
 
 /// Write the single RFC 8785 representation admitted by the profile reader.
+#[implements("FR-877-AC-6", "FR-921-AC-16")]
 pub fn write_probability_certificate(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
