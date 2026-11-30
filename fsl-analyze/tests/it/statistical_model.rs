@@ -6221,6 +6221,35 @@ mod time_window_exact {
         );
     }
 
+    /// FR-204 "Admission" (prose, no AC id): a weighted fraction whose sums
+    /// grow on a zero-delay cycle of positive reward has no finite product
+    /// and stops `incomplete` at the request's `max_states`. Here `finish`
+    /// stays enabled after it fires (`phase >= 1` to 2): the typed limit
+    /// cause, no record, no exhaustion of memory.
+    #[trace("TC-639")]
+    #[test]
+    fn a_zero_delay_positive_reward_loop_stops_at_max_states() {
+        let world = raced(
+            "0 ms: 1",
+            ("finish", &["phase"]),
+            "self.phase >= 1",
+            "self.phase = 2",
+            1,
+            &format!("{FRACTION_5} <= 0.58"),
+        );
+        let record = settle(&world);
+        assert!(record.terminal().is_none(), "no record: {record:#?}");
+        let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
+            panic!("a typed stop: {record:#?}");
+        };
+        let cause = disposed
+            .diagnostic
+            .as_ref()
+            .map(|diagnostic| diagnostic.code.cause().to_owned())
+            .unwrap_or_default();
+        assert!(cause.contains("max_states"), "{cause}: {record:#?}");
+    }
+
     #[trace("TC-639", "FR-204-AC-32")]
     #[test]
     fn every_scheduler_decides_a_leaky_tie() {
