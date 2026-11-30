@@ -16,11 +16,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
+use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
 use fsl_semantics::check::{
-    AccessOrdering, CaptureOwner, ChannelDelivery, ChannelOverflow, CheckedActivation, CheckedBody,
-    CheckedCommit, CheckedJoinPolicy, CheckedLifetime, CheckedOrdering, CheckedOutstanding,
-    CheckedProtocol, CheckedTerminalMember, ControlStep, EdgeKind, LossSelector, Port,
-    ProtocolNodeId,
+    AccessOrdering, CaptureOwner, CheckedActivation, CheckedBody, CheckedCommit, CheckedJoinPolicy,
+    CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember,
+    ControlStep, EdgeKind, Port, ProtocolNodeId,
 };
 
 use super::{Capacities, ProtocolRefusal, Unsupported};
@@ -840,19 +840,22 @@ impl<'a> Program<'a> {
 
         let mut channels = Vec::with_capacity(protocol.channels.len());
         for channel in &protocol.channels {
+            let capacity_value = fsl_semantics::evaluator::channel_capacity(&channel.capacity);
             let capacity = capacities
-                .resolve(&channel.capacity)
+                .resolve(&capacity_value)
                 .map_err(ProtocolRefusal::Capacity)?;
+            let overflow = fsl_semantics::evaluator::channel_overflow(channel.overflow);
+            let delivery = fsl_semantics::evaluator::channel_delivery(channel.delivery);
             channels.push(Channel {
                 name: format!("{}::{}", protocol.name, channel.name),
                 // A capacity past the address space admits every queue a run
                 // can hold.
                 capacity: usize::try_from(capacity).unwrap_or(usize::MAX),
-                overflow: channel.overflow,
-                delivery: channel.delivery,
+                overflow,
+                delivery,
                 send_ordered: channel.ordering == CheckedOrdering::Unordered
                     && matches!(
-                        channel.overflow,
+                        overflow,
                         ChannelOverflow::Loss(LossSelector::Head | LossSelector::Tail)
                     ),
                 key: match &channel.ordering {

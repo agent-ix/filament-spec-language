@@ -8,12 +8,14 @@ use std::collections::BTreeMap;
 
 use filament_eval::CallFailure;
 use filament_exact::{Meter, NodeKey};
+use filament_semantic_value::protocol::{
+    ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
+};
 use fsl_foundation::MemoryModelName;
 use fsl_package::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolNodeId, QueueCapacity,
 };
-use fsl_semantics::check::{ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector};
 
 use super::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use crate::simulation::model::{ModelCheckInput, ModelEvaluator, OperationRef, ProtocolDefinition};

@@ -52,6 +52,7 @@ use std::rc::Rc;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::bound::{DomainKey, DomainKind};
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{CheckedActivation, CheckedProtocol};
@@ -1940,8 +1941,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         .channels
                         .get(queue.channel)
                         .is_some_and(|channel| {
-                            channel.delivery
-                                == fsl_semantics::check::ChannelDelivery::ExactlyOncePremise
+                            channel.delivery == ChannelDelivery::ExactlyOncePremise
                         })
             })
         })

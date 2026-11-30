@@ -1,6 +1,55 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free evaluator projections shared with downstream evaluator crates.
 
+/// Project an authored channel delivery premise into its source-free
+/// evaluator value.
+pub fn channel_delivery(
+    delivery: fsl_forms::ChannelDelivery,
+) -> filament_semantic_value::protocol::ChannelDelivery {
+    use filament_semantic_value::protocol::ChannelDelivery as EvaluatorDelivery;
+
+    match delivery {
+        fsl_forms::ChannelDelivery::Unknown => EvaluatorDelivery::Unknown,
+        fsl_forms::ChannelDelivery::AtMostOnce => EvaluatorDelivery::AtMostOnce,
+        fsl_forms::ChannelDelivery::AtLeastOnce => EvaluatorDelivery::AtLeastOnce,
+        fsl_forms::ChannelDelivery::ExactlyOncePremise => EvaluatorDelivery::ExactlyOncePremise,
+        fsl_forms::ChannelDelivery::Between { lower, upper } => {
+            EvaluatorDelivery::Between { lower, upper }
+        }
+    }
+}
+
+/// Project an authored channel overflow premise into its source-free
+/// evaluator value.
+pub fn channel_overflow(
+    overflow: fsl_forms::ChannelOverflow,
+) -> filament_semantic_value::protocol::ChannelOverflow {
+    use filament_semantic_value::protocol::{ChannelOverflow as EvaluatorOverflow, LossSelector};
+
+    match overflow {
+        fsl_forms::ChannelOverflow::Reject => EvaluatorOverflow::Reject,
+        fsl_forms::ChannelOverflow::Block => EvaluatorOverflow::Block,
+        fsl_forms::ChannelOverflow::Loss(selector) => EvaluatorOverflow::Loss(match selector {
+            fsl_forms::LossSelector::Head => LossSelector::Head,
+            fsl_forms::LossSelector::Tail => LossSelector::Tail,
+            fsl_forms::LossSelector::New => LossSelector::New,
+        }),
+    }
+}
+
+/// Project an authored channel capacity premise into its source-free
+/// evaluator value.
+pub fn channel_capacity(
+    capacity: &fsl_forms::ChannelCapacity,
+) -> filament_semantic_value::protocol::ChannelCapacity {
+    use filament_semantic_value::protocol::ChannelCapacity as EvaluatorCapacity;
+
+    match capacity {
+        fsl_forms::ChannelCapacity::Literal(value) => EvaluatorCapacity::Literal(*value),
+        fsl_forms::ChannelCapacity::Symbolic(name) => EvaluatorCapacity::Symbolic(name.clone()),
+    }
+}
+
 /// Project FSL's closed temporal profile enum to the provider evaluator enum.
 pub fn temporal_profile(
     profile: crate::check::TemporalProfile,

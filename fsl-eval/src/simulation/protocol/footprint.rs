@@ -79,9 +79,9 @@
 
 use std::collections::BTreeSet;
 
+use filament_semantic_value::protocol::ChannelOverflow;
 use fsl_semantics::check::{
-    AccessClass, ChannelOverflow, CheckedJoinPolicy, CheckedOutstanding, ControlStep,
-    ProtocolNodeId,
+    AccessClass, CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId,
 };
 
 use filament_checked::model::temporal::FormulaNodeId;
