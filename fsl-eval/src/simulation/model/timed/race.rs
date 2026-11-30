@@ -338,10 +338,24 @@ pub fn sample_timed_from(
                 };
             }
             let open = window_end.as_ref().is_some_and(|end| stamp < *end);
-            if open
-                && admit_timed_operation(system, || system.is_quiescent(state.discrete()))??
-            {
-                break SampleEnd::DenseIdleTail;
+<<<<<<< HEAD
+            if open {
+                let quiescent = admit_timed_operation(system, || {
+                    system.is_quiescent(state.discrete())
+                })?
+                .map_err(TimedRaceStop::Timed)?;
+                if quiescent {
+                    break SampleEnd::DenseIdleTail;
+                }
+=======
+            if open {
+                let quiescent =
+                    admit_timed_operation(system, || system.is_quiescent(state.discrete()))?
+                        .map_err(TimedRaceStop::Timed)?;
+                if quiescent {
+                    break SampleEnd::DenseIdleTail;
+                }
+>>>>>>> 6d70f2687a (Handle model correspondence in timed order keys)
             }
             break SampleEnd::Complete;
         }
