@@ -215,6 +215,7 @@ impl Keyed {
     }
 
     #[implements("FR-204-AC-30", "FR-204-AC-38")]
+    #[ix_trace_rs::string_edge]
     fn steps_phase(&self) -> Option<Phase> {
         let [kind, count, status] = self.monitor.as_ref()?.as_array()?.as_slice() else {
             return None;
@@ -327,6 +328,7 @@ fn schedules(
 
 /// What `step` states it does, when its choice, action, transition, draw,
 /// delay and post-key tail agree with each other as one product edge does.
+#[ix_trace_rs::string_edge]
 fn operations(
     subject: &RunSubject<'_, '_, '_>,
     step: &super::super::super::ProbabilityWitnessStep,

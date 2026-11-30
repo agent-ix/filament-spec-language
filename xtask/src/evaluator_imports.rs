@@ -77,6 +77,7 @@ struct ImportVisitor {
 
 impl ImportVisitor {
     #[implements("FR-400-AC-2")]
+    #[ix_trace_rs::string_edge]
     fn record(&mut self, span: Span, path: &[String]) {
         let is_checker_path = path
             .first()

@@ -749,7 +749,7 @@ fn run_selected_clause(
             declaring
                 .graph()
                 .evaluator_functions()
-                .callable_by_identity(&identity)
+                .callable_by_identity(identity)
                 .is_some()
         });
     let is_value = value_package.is_some();
