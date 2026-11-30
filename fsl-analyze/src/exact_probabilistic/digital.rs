@@ -2246,6 +2246,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-196-AC-6", "FR-196-AC-10", "FR-922-AC-5")]
     #[implements("FR-877-AC-9", "FR-877-AC-10")]
+    #[implements("FR-204-AC-35")]
     fn certificate_key(
         &self,
         state: &DState,
@@ -2375,7 +2376,11 @@ impl<'c> Builder<'_, '_, 'c> {
             Tail::IdleDelayed => DigitalTail::IdleDelayed,
             Tail::IdleEntry => DigitalTail::IdleEntry,
         };
-        if self.subdivisions != 1 && !self.lattice_elapsed && !state.tied.is_empty() {
+        if self.subdivisions != 1
+            && !self.lattice_elapsed
+            && !matches!(self.form, Form::WindowFormula { .. })
+            && !state.tied.is_empty()
+        {
             return Err(fault("a-region-key-has-no-tie-decision-state").into());
         }
         let key = if self.subdivisions == 1 {
@@ -2427,7 +2432,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 tail,
                 monitor,
                 accumulator: None,
-                pending: if self.lattice_elapsed {
+                pending: if self.lattice_elapsed || matches!(self.form, Form::WindowFormula { .. })
+                {
                     self.tied_pending(&state.tied)?
                 } else {
                     None

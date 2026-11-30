@@ -3303,6 +3303,7 @@ fn enumerate_digital_deadline(
                 storage,
                 &mut reached,
                 &mut pending,
+                &|state| digital_key(system, timed, binding, state, &caps, key_scale, deadline),
             )?;
             edges = edges.saturating_add(admitted_edges);
             if choices.is_empty() {
@@ -3509,6 +3510,7 @@ fn enumerate_digital_deadline(
                 storage,
                 &mut reached,
                 &mut pending,
+                &|state| digital_key(system, timed, binding, state, &caps, key_scale, deadline),
             )?;
             edges = edges.saturating_add(admitted_edges);
             race = Some(choice);
@@ -4072,6 +4074,120 @@ fn enumerate_region_deadline(
             )?;
             continue;
         }
+        if !current.tied.is_empty() {
+            let (choices, admitted_edges) = digital_tie_choices(
+                system,
+                timed,
+                claim,
+                watch,
+                binding,
+                &current,
+                &caps,
+                key_scale,
+                deadline,
+                limits,
+                cancel,
+                meter,
+                storage,
+                &mut reached,
+                &mut pending,
+                &|state| {
+                    region_key(
+                        system,
+                        timed,
+                        binding,
+                        state,
+                        &caps,
+                        base_scale,
+                        subdivisions,
+                        key_scale,
+                        deadline,
+                    )
+                },
+            )?;
+            edges = edges.saturating_add(admitted_edges);
+            if choices.is_empty() {
+                return Err(ProbabilityDocumentError::Malformed);
+            }
+            insert_checker_state(
+                key,
+                CheckerState {
+                    terminal: None,
+                    choices,
+                },
+                &mut states,
+                storage,
+                limits,
+            )?;
+            continue;
+        }
+        if matches!(watch, Watch::Residual { .. })
+            && matches!(claim.scheduler, fsl_semantics::check::ProbScheduler::Every)
+        {
+            let actions = digital_enabled_actions(system, timed, &current.timed, claim, cancel)?;
+            let race = region_given_race(
+                system,
+                timed,
+                claim,
+                watch,
+                binding,
+                &current,
+                &actions,
+                &caps,
+                base_scale,
+                subdivisions,
+                key_scale,
+                deadline,
+                limits,
+                cancel,
+                meter,
+                storage,
+                &mut reached,
+                &mut pending,
+            )?;
+            let mut choices = Vec::new();
+            if let Some(race) = race.filter(|choice| !choice.is_empty()) {
+                edges = edges.saturating_add(race.len() as u64);
+                choices.push(race);
+            } else if let Some((delayed_key, delayed)) = next_region_delay(
+                system,
+                timed,
+                watch,
+                binding,
+                &current,
+                &caps,
+                base_scale,
+                subdivisions,
+                key_scale,
+                deadline,
+                cancel,
+            )? {
+                admit_region_state(
+                    delayed_key.clone(),
+                    delayed,
+                    &mut reached,
+                    &mut pending,
+                    limits,
+                    storage,
+                )?;
+                choices.push(vec![ProbabilityEdge {
+                    target: delayed_key,
+                    probability: one(),
+                }]);
+                edges = edges.saturating_add(1);
+            }
+            insert_checker_state(
+                key,
+                CheckerState {
+                    terminal: choices.is_empty().then_some(false),
+                    choices,
+                },
+                &mut states,
+                storage,
+                limits,
+            )?;
+            continue;
+        }
         let mut choices = Vec::new();
         if let Some((delayed_key, delayed)) = next_region_delay(
             system,
@@ -4600,6 +4716,8 @@ fn quantized_clocks(
     clippy::too_many_arguments,
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
+#[implements("FR-204-AC-21")]
+#[implements("FR-204-AC-35")]
 fn region_key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -4697,7 +4815,8 @@ fn region_key(
             tail: state.tail,
             monitor: Some(json!(["window", member])),
             accumulator: None,
-            pending: None,
+            pending: tied_pending_member(system, &state.tied)
+                .map_err(ProbabilityDocumentError::Graph)?,
             corner: None,
         }
         .encode()
@@ -5274,6 +5393,149 @@ fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rati
         })
 }
 
+/// The every-scheduler race over given draws for a nested-window region
+/// state. Each identity's delay is conditioned on that identity remaining
+/// enabled after the draw; the least draw fires, with ties retained for the
+/// scheduler's next choice.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-29")]
+fn region_given_race(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    watch: &Watch<'_>,
+    binding: Option<&filament_exact::ObjectReference>,
+    current: &RegionState,
+    actions: &[fsl_eval::simulation::model::Action],
+    caps: &[u64],
+    base_scale: u64,
+    subdivisions: u64,
+    scale: u64,
+    deadline: u64,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+    reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
+    pending: &mut VecDeque<ProbabilityProductKey>,
+) -> Result<Option<Vec<ProbabilityEdge>>, ProbabilityDocumentError> {
+    if actions.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let mut racers: Vec<GivenRacer> = Vec::new();
+    for action in actions {
+        charge_work(meter, cancel, 1)?;
+        let support = discrete_delay(system, &action.identity.operation)
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        let mut outcomes = Vec::new();
+        for (delay, probability) in support {
+            poll(cancel)?;
+            let ticks = time_units(&delay, scale).ok_or(ProbabilityDocumentError::Unsupported)?;
+            let Some(delayed) = region_state_after_delay(
+                system, timed, watch, binding, current, caps, scale, deadline, ticks, cancel,
+            )?
+            else {
+                continue;
+            };
+            if digital_enabled_actions(system, timed, &delayed.timed, claim, cancel)?
+                .iter()
+                .any(|candidate| candidate.identity == action.identity)
+            {
+                outcomes.push((ticks, probability, delayed));
+            }
+        }
+        let outcomes = condition_on_window(outcomes, |_, _| Ok(true))?;
+        if !outcomes.is_empty() {
+            racers.push((action.identity.clone(), outcomes));
+        }
+    }
+    if racers.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let race = digital_conditioned_race(
+        None,
+        system,
+        timed,
+        claim,
+        watch,
+        binding,
+        &racers,
+        caps,
+        scale,
+        deadline,
+        limits,
+        cancel,
+        meter,
+        storage,
+        reached,
+        pending,
+        &|state| {
+            region_key(
+                system,
+                timed,
+                binding,
+                state,
+                caps,
+                base_scale,
+                subdivisions,
+                scale,
+                deadline,
+            )
+        },
+    )?;
+    Ok(Some(race.0))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-204-AC-21")]
+fn region_state_after_delay(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    watch: &Watch<'_>,
+    binding: Option<&filament_exact::ObjectReference>,
+    current: &RegionState,
+    caps: &[u64],
+    scale: u64,
+    deadline: u64,
+    ticks: u64,
+    cancel: &Cancel,
+) -> Result<Option<RegionState>, ProbabilityDocumentError> {
+    let delta = rational_units(1, scale)?;
+    let mut state = current.clone();
+    for _ in 0..ticks {
+        poll(cancel)?;
+        let Some(delayed) = timed
+            .delay(&state.timed, &delta)
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        else {
+            return Ok(None);
+        };
+        let elapsed = state
+            .elapsed
+            .saturating_add(1)
+            .min(deadline.saturating_add(1));
+        let clocks = quantized_clocks(&delayed, caps, scale)?;
+        let delayed = TimedState::new(delayed.discrete().clone(), ClockValuation::new(clocks));
+        let (phase, elapsed) = watch.delay(
+            system,
+            binding,
+            delayed.discrete(),
+            state.phase.clone(),
+            elapsed,
+            deadline,
+            cancel,
+        )?;
+        state = RegionState {
+            timed: delayed,
+            elapsed,
+            phase,
+            tail: DigitalTail::Running,
+            tied: Vec::new(),
+        };
+    }
+    Ok(Some(state))
+}
+
 /// The drawn delays of one given identity at `current`, each with its
 /// probability conditioned on the identity's window and the state the delay
 /// reaches. Empty when no drawn delay lies in the window.
@@ -5413,6 +5675,8 @@ type GivenRacer = (
     fsl_eval::simulation::model::ScheduledIdentity,
     Vec<(u64, Rational, RegionState)>,
 );
+type ProductKeyFn<'a> =
+    dyn Fn(&RegionState) -> Result<ProbabilityProductKey, ProbabilityDocumentError> + 'a;
 
 /// The one choice of a race among two or more given identities under every
 /// scheduler (FR-204 "The every-scheduler race"): every combination of the
@@ -5440,6 +5704,7 @@ fn digital_conditioned_race(
     storage: &mut u64,
     reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
     pending: &mut VecDeque<ProbabilityProductKey>,
+    key_of: &ProductKeyFn<'_>,
 ) -> Result<(Vec<ProbabilityEdge>, u64), ProbabilityDocumentError> {
     let mut choice: Vec<ProbabilityEdge> = Vec::new();
     let mut edges = 0_u64;
@@ -5451,7 +5716,7 @@ fn digital_conditioned_race(
                    storage: &mut u64,
                    positive: bool|
      -> Result<(), ProbabilityDocumentError> {
-        let target = digital_key(system, timed, binding, &state, caps, scale, deadline)?;
+        let target = key_of(&state)?;
         if positive {
             if let Some(targets) = positive_targets.as_deref_mut() {
                 targets.insert(target.clone());
@@ -5624,6 +5889,7 @@ fn digital_tie_choices(
     storage: &mut u64,
     reached: &mut BTreeMap<ProbabilityProductKey, RegionState>,
     pending: &mut VecDeque<ProbabilityProductKey>,
+    key_of: &ProductKeyFn<'_>,
 ) -> Result<(Vec<Vec<ProbabilityEdge>>, u64), ProbabilityDocumentError> {
     let enabled_at = |state: &RegionState| -> Result<Vec<_>, ProbabilityDocumentError> {
         Ok(
@@ -5673,7 +5939,7 @@ fn digital_tie_choices(
                     .cloned()
                     .collect();
             }
-            let target = digital_key(system, timed, binding, &state, caps, scale, deadline)?;
+            let target = key_of(&state)?;
             admit_region_state(target.clone(), state, reached, pending, limits, storage)?;
             if let Some(edge) = choice.iter_mut().find(|edge| edge.target == target) {
                 edge.probability = edge.probability.add(&probability);

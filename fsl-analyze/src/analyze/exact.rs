@@ -860,13 +860,16 @@ fn run_timed(
         Ok(region) => region,
         Err(stop) => return settled(&stop_issue(stop), subject),
     };
-    // FR-204 "Time-window measures", pending QSL-3683: only the digital
-    // product under a workload with every delay given is decided here.
-    if window
-        && (region
-            || !matches!(claim.scheduler, ProbScheduler::Workload(_))
-            || !crate::exact_probabilistic::every_delay_given(&system, claim))
-    {
+    // FR-204 "Time-window measures": a region-routed window over given
+    // delays uses the every-scheduler race; the digital route remains limited
+    // to a workload with every delay given.
+    let every_delay_given = crate::exact_probabilistic::every_delay_given(&system, claim);
+    let window_route_admitted = if region {
+        matches!(claim.scheduler, ProbScheduler::Every) && every_delay_given
+    } else {
+        matches!(claim.scheduler, ProbScheduler::Workload(_)) && every_delay_given
+    };
+    if window && !window_route_admitted {
         return not_yet();
     }
     let route = if region {

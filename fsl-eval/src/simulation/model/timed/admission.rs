@@ -389,13 +389,15 @@ pub enum RouteChoice {
 /// `cause` sends to it. This declares capabilities; producer and checker
 /// separately construct and validate their products. A strict claim is built
 /// for every form it has a route for (the grid walk). A reachable time-lock is
-/// built for the deadline event, and a single window not opening at zero or a
-/// nested window (FR-196's window monitor, QSL-3324) only over free delays;
-/// none under a workload scheduler (QSL-3495 6.4). Free-delay elapsed
+/// built for the deadline event, and a single window not opening at zero only
+/// over free delays. A nested window (FR-196's window monitor, QSL-3324) is
+/// built over free or given delays, but never under a workload scheduler
+/// (QSL-3495 6.4). Free-delay elapsed
 /// quantiles use the symbolic region quotient, including later activation and
 /// source time-locks. Workload and fairness capabilities remain distinct. A
 /// claim named and not built stays `incomplete`.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
+#[implements("FR-204-AC-21")]
 pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bool {
     match cause {
         RegionCause::Strict => true,
@@ -409,8 +411,12 @@ pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bo
                     && matches!(conditions.delays, DelayClass::Free)
                     && !conditions.fairness)
         }
-        RegionCause::SingleWindow | RegionCause::NestedWindow => {
+        RegionCause::SingleWindow => {
             matches!(conditions.delays, DelayClass::Free) && !conditions.workload
+        }
+        RegionCause::NestedWindow => {
+            matches!(conditions.delays, DelayClass::Free | DelayClass::Given)
+                && !conditions.workload
         }
         RegionCause::LaterPosition | RegionCause::OtherElapsed => {
             conditions.elapsed_quantile
@@ -619,7 +625,12 @@ mod tests {
     /// a time-lock, another formula, another elapsed measure). Every other
     /// second cause (mixed delays, fairness, an unweighted fraction, a delay
     /// weight, a later position) takes its own outcome.
-    #[trace("FSpec-FR-421-AC-10", "FSpec-FR-421-AC-13", "FR-921-AC-5")]
+    #[trace(
+        "FSpec-FR-421-AC-10",
+        "FSpec-FR-421-AC-13",
+        "FR-921-AC-5",
+        "FR-204-AC-21"
+    )]
     #[test]
     fn strictness_is_read_after_every_other_cause() {
         let strict = |conditions: RouteConditions| RouteConditions {
@@ -668,8 +679,9 @@ mod tests {
                 Region(RegionCause::Strict)
             );
         }
-        // QSL-3324: a nested window is no grid-walk form; strict, it keeps its
-        // own cause under either delay class, built over free delays only.
+        // QSL-3324 / QSL-3845: a nested window is not a grid-walk form. Its
+        // region monitor is built for every scheduler over free or given
+        // delays, while workload and single-window given cases remain out.
         for delays in [DelayClass::Given, DelayClass::Free] {
             assert_eq!(
                 en5_admission(strict(closed(delays, F::NestedWindow, Origin))),
@@ -677,19 +689,31 @@ mod tests {
             );
         }
         let never = || -> Result<bool, ()> { Ok(false) };
+        for delays in [DelayClass::Free, DelayClass::Given] {
+            assert_eq!(
+                en5_route(closed(delays, F::NestedWindow, Origin), never),
+                Ok(RouteChoice::Region)
+            );
+        }
+        for delays in [DelayClass::Free, DelayClass::Given] {
+            assert_eq!(
+                en5_route(
+                    RouteConditions {
+                        workload: true,
+                        ..closed(delays, F::NestedWindow, Origin)
+                    },
+                    never
+                ),
+                Ok(RouteChoice::NotBuilt(RegionCause::NestedWindow))
+            );
+        }
         assert_eq!(
-            en5_route(
-                strict(closed(DelayClass::Free, F::NestedWindow, Origin)),
-                never
-            ),
-            Ok(RouteChoice::Region)
+            en5_route(closed(DelayClass::Given, F::SingleWindow, Origin), never),
+            Ok(RouteChoice::NotBuilt(RegionCause::SingleWindow))
         );
         assert_eq!(
-            en5_route(
-                strict(closed(DelayClass::Given, F::NestedWindow, Origin)),
-                never
-            ),
-            Ok(RouteChoice::NotBuilt(RegionCause::NestedWindow))
+            en5_route(closed(DelayClass::Mixed, F::NestedWindow, Origin), never),
+            Ok(RouteChoice::NotBuilt(RegionCause::MixedDelays))
         );
         assert_eq!(
             en5_admission(strict(closed(
