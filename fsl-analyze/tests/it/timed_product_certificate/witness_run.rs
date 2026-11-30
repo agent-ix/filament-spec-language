@@ -202,20 +202,33 @@ fn steps(witness: &ProbabilisticCounterexample) -> impl Iterator<Item = &Probabi
 }
 
 fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
-    if name == "reply" {
-        eprintln!("reply diagnostic: {:?}", steps(witness).filter_map(|step| step.action.as_ref().map(|action| action.operation.clone())).collect::<Vec<_>>());
-        eprintln!("choice diagnostic: {:?}", steps(witness).map(|step| step.choice.clone()).collect::<Vec<_>>());
-    }
     steps(witness).any(|step| {
-        step.action
+        let action_matches = step
+            .action
             .as_ref()
-            .is_some_and(|action| action.operation.contains(&format!("/Call/{name}\"")))
+            .is_some_and(|action| action.operation.contains(&format!("/Call/{name}\"")));
+        let scheduled = match &step.choice {
+            ProductAction::Identity(schedule)
+            | ProductAction::WorkloadResolve { schedule, .. } => Some(schedule),
+            _ => None,
+        };
+        let choice_matches = scheduled
+            .and_then(|schedule| serde_json::from_slice::<serde_json::Value>(schedule.as_bytes()).ok())
+            .and_then(|schedule| schedule.get(0).cloned())
+            .and_then(|operation| operation.get("node").and_then(serde_json::Value::as_str).map(str::to_owned))
+            .is_some_and(|operation| operation.ends_with(&format!("/Call/{name}")));
+        action_matches || choice_matches
     })
 }
 
 fn operation_count(witness: &ProbabilisticCounterexample) -> usize {
     steps(witness)
-        .filter(|step| step.action.is_some())
+        .filter(|step| {
+            matches!(
+                &step.choice,
+                ProductAction::Identity(_) | ProductAction::WorkloadResolve { .. }
+            )
+        })
         .count()
 }
 
