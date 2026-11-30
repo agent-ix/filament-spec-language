@@ -3450,7 +3450,7 @@ pub(super) fn decisive_over(
     };
     let position = atom.position.index();
     let source_atom = source_formula_node_id(atom.atom);
-    let named = fsl_eval::value::HoldsAtom::of_source(node, source_atom)
+    let named = fsl_eval::value::HoldsAtom::of_source(node, atom.atom)
         .ok_or_else(|| fault("decisive-atom-is-a-formula-use"))?;
     let evaluation = run
         .package

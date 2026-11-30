@@ -521,8 +521,9 @@ pub(super) fn progressed(
             }
         },
     };
+    let evaluator_clause = clause.evaluator_view();
     match TimestampedTrace::admit_progressed(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(clause),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),
         trace.iter().map(super::observation_identity).collect(),
         assertion,
         meter,
@@ -661,7 +662,7 @@ pub(super) fn run(
                 })?;
             let observed = fsl_eval::temporal::evaluate_package_positions_decisive(
                 context.evaluator,
-                context.clause,
+                &context.evaluator_clause,
                 context.key,
                 positions,
                 shape,
