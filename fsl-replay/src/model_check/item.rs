@@ -317,13 +317,12 @@ impl ModelCheckItem<'_> {
                     subject.simulation.source_package(),
                     subject.simulation.admitted_package(),
                 ) {
-                    (Some(package), _) => ClauseIdentity::resolve(
+                    (Some(package), _) => ClauseIdentity::resolve_for_run(
+                        &subject.simulation,
                         package,
-                        subject.simulation.packages,
                         clause,
                         temporal_clock_selections,
                         cancel,
-                        subject.simulation.emit,
                     )?,
                     (None, Some(admitted)) => ClauseIdentity::of_admitted(
                         &fsl_package::BarePackage::new(admitted),

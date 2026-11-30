@@ -32,7 +32,7 @@ use fsl_semantics::check::wire_id::{WireGraph, WireIdError};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage, LibraryRefusal};
 
 use crate::checked::{CheckedPackage, EmitLimits};
-use crate::emit::{emit_checked, Emission, EmitRefusal};
+use crate::emit::{emit_checked, Emission, EmitRefusal, TemporalClockSelection};
 use filament_exact::{NodeKey, Origin, Role};
 
 mod clause_root;
@@ -519,6 +519,18 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
     WireGraph::with_operand_rows(&ids, &graph.operand_rows)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static STRICT_READ_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many strict I2 reads ([`read_checked_package_v2_at`]) this thread has
+/// started.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn strict_read_count() -> usize {
+    STRICT_READ_COUNT.with(std::cell::Cell::get)
+}
+
 #[cfg(test)]
 thread_local! {
     static WIRE_GRAPH_BUILD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -846,6 +858,8 @@ pub(crate) fn read_checked_package_v2_at(
     limits: V2ReadLimits,
     evidence: &CheckedPackageEvidence,
 ) -> V2ReadOutcome {
+    #[cfg(any(test, feature = "test-support"))]
+    STRICT_READ_COUNT.with(|count| count.set(count.get() + 1));
     if bytes.len() > limits.artifact_bytes {
         // No locus: the byte ceiling refuses before the artifact is decoded.
         return Err(StageFailure::Limit(LimitExceeded::new(
@@ -1285,6 +1299,64 @@ pub fn read_evaluation_emission<'package>(
         reader_nodes,
         identity: admitted_identity,
     })
+}
+
+/// A run's strict read of a source package's own emission, borrowed by a later
+/// lookup in place of emitting and reading that package a second time. Only
+/// [`Self::new`] makes one, from the read itself, so the admitted package is
+/// always paired with the package that emitted it.
+#[derive(Clone, Copy)]
+pub struct SourceRead<'a> {
+    source: &'a CheckedPackage,
+    admitted: &'a CheckedPackageV2,
+    emitted_bytes: usize,
+    selections: &'a [TemporalClockSelection],
+    limits: V2ReadLimits,
+}
+
+impl<'a> SourceRead<'a> {
+    /// The borrow of `read`, whose bytes were emitted under `selections`.
+    pub fn new(
+        read: &'a AdmittedPackageRead<'_>,
+        selections: &'a [TemporalClockSelection],
+    ) -> Self {
+        Self {
+            source: read.source(),
+            admitted: read.admitted(),
+            emitted_bytes: read.canonical_bytes().len(),
+            selections,
+            limits: read.effective_limits(),
+        }
+    }
+
+    /// The admitted package.
+    pub fn admitted(&self) -> &'a CheckedPackageV2 {
+        self.admitted
+    }
+
+    /// The admitted package, when emitting `package` under `selections` and
+    /// `emit` and reading those bytes back would repeat this read: the same
+    /// package and clock selections, bytes within `emit.output_bytes` and the
+    /// same `i2.*` limits. The native-join storage ceiling is not compared,
+    /// since a node lookup performs no native join. `None` otherwise, and the
+    /// caller reads its own, so each of its limits still applies.
+    pub fn admitted_for(
+        &self,
+        package: &CheckedPackage,
+        selections: &[TemporalClockSelection],
+        emit: EmitLimits,
+    ) -> Option<&'a CheckedPackageV2> {
+        let asked = V2ReadLimits {
+            storage: self.limits.storage,
+            ..emit.read_limits()
+        };
+        let fits = u64::try_from(self.emitted_bytes).is_ok_and(|bytes| bytes <= emit.output_bytes);
+        (std::ptr::eq(self.source, package)
+            && self.selections == selections
+            && self.limits == asked
+            && fits)
+            .then_some(self.admitted)
+    }
 }
 
 /// A successful I2 read retained with the package that emitted its bytes.

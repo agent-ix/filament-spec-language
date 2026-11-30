@@ -680,7 +680,9 @@ pub(crate) fn analyze_bound<'a>(
     admission.map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     check_provision(package, provision)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Provision(failure)))?;
-    let shared = read.as_ref().map(crate::provider::Shared::of);
+    let shared = read
+        .as_ref()
+        .map(|read| crate::provider::Shared::of(read, &selections));
     let own = match &read {
         Some(read) => super::DocumentGraphs::of_bytes(read.emission().package().bytes()),
         None => Err(super::GraphUnavailable::of_not_admitted(own_refusal)),
@@ -725,6 +727,13 @@ pub(crate) fn analyze_bound<'a>(
             )));
         }
     }
+    // The run's own items borrow that one read for their root lookups
+    // (FR-940 "A refused read of the compiled package").
+    let mut own_run = super::RunInput {
+        package,
+        model: analysis.model.clone(),
+    };
+    own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()
         .map(|(index, package)| (*index, super::RunInput::source(package)))
@@ -733,7 +742,7 @@ pub(crate) fn analyze_bound<'a>(
         .iter()
         .map(|item| match component_runs.get(&item.item.request_index) {
             Some(component) => work(component, binding, provision, item, engines, limits, None),
-            None => work(analysis, binding, provision, item, engines, limits, shared),
+            None => work(&own_run, binding, provision, item, engines, limits, shared),
         })
         .collect::<Vec<_>>();
     let requirements = items
@@ -981,7 +990,7 @@ fn probability_work<'a>(
 fn checked_v2_package(
     shared: Option<crate::provider::Shared<'_>>,
 ) -> Option<Box<filament_contract_model::CheckedPackageV2>> {
-    shared.map(|shared| Box::new(shared.admitted.clone()))
+    shared.map(|shared| Box::new(shared.read.admitted().clone()))
 }
 
 /// The role of `protocol` named `name`. Only a role of that protocol

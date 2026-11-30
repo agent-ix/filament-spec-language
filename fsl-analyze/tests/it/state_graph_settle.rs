@@ -27,12 +27,13 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     settle_state_graph, AppliedReduction, CertificateLocus, CertificateRule, Certification,
-    DisagreementCause, Execution, GraphEvidence, GraphReplayResult, GraphReplaySettlement,
-    GraphWitness, HyperIdentity, IncompleteCause, InconclusiveCause, ModelCheckLimit,
-    ModelCheckLimits, ModelPath, OpenCause, ProofBasis, ReachedLimit, ResultLabel, RunEnd,
-    SettlementBasis, StateGraphCertificate, StateGraphIdentity, StateGraphInstanceOutcome,
-    StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm, StateGraphRecord, TerminalValue,
-    Truth, Verdict, WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
+    ClauseIdentity, ClauseRootRefusal, DisagreementCause, Execution, GraphEvidence,
+    GraphReplayResult, GraphReplaySettlement, GraphWitness, HyperIdentity, IncompleteCause,
+    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath, OpenCause, ProofBasis,
+    ReachedLimit, ResultLabel, RunEnd, SettlementBasis, StateGraphCertificate, StateGraphIdentity,
+    StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome, StateGraphPropertyForm,
+    StateGraphRecord, TerminalValue, Truth, Verdict, WitnessPath, WitnessSource,
+    DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -350,6 +351,103 @@ fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
         hyper_readback.is_ok(),
         "an explicit selection resolves the hyper whole-package read-back: {hyper_readback:?}"
     );
+}
+
+/// The identity a lookup finds on a held strict read of the package's own
+/// emission is the one the lookup finds on its own read-back, for a temporal
+/// clause, a state-graph claim and a hyper clause. A run lends its read only
+/// for the same package, clock selections and limits: otherwise the lookup
+/// reads back and a caller `i2.*` bound still refuses, and a cancelled handle
+/// stops either path.
+#[trace("TC-1079", "FR-337-AC-5", "FR-410-AC-3", "FR-488-AC-14")]
+#[test]
+fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
+    let world = crate::graph_world::temporal_config_world();
+    let claim = world.claim("ReachesTwo");
+    let package = &world.package;
+    let temporal = package.graph().temporal_clauses()[0].clause();
+    let hyper = &package.graph().hyper_clauses()[0];
+    let mut selections = crate::fill::tcb_01_event_position_selection(package);
+    for quantifier in hyper.quantifiers() {
+        let mut selection = fsl_package::TemporalClockSelection::new(
+            package.graph().source().clone(),
+            hyper.span(),
+            fsl_package::ClockConfiguration::EventPosition {
+                sequence_authority: "test-hyper-events".into(),
+            },
+        );
+        selection.trace = Some(quantifier.variable.as_str().into());
+        selections.push(selection);
+    }
+    let emit = EmitLimits::fixture();
+    let emission = fsl_package::emit_checked_with_temporal_selections(package, &selections, emit)
+        .expect("the package emits");
+    let read = fsl_package::read_evaluation_emission(
+        package,
+        &emission,
+        fsl_semantics::library::LibraryName::new(package.graph().package_name())
+            .expect("the package name is a library name"),
+        world.packages(),
+        emit.read_limits(),
+        emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the emission reads back");
+    let cancel = Cancel::new();
+
+    let clause_read_back = ClauseIdentity::resolve(
+        package,
+        world.packages(),
+        temporal,
+        &selections,
+        &cancel,
+        emit,
+    )
+    .expect("the temporal clause resolves");
+    assert_eq!(
+        ClauseIdentity::resolve_in(package, read.admitted(), temporal),
+        Ok(clause_read_back.clone())
+    );
+    assert_eq!(
+        StateGraphIdentity::resolve_in(read.admitted(), claim),
+        StateGraphIdentity::resolve(package, world.packages(), claim, &selections, &cancel, emit,)
+    );
+    assert_eq!(
+        HyperIdentity::resolve_in(package, read.admitted(), hyper),
+        HyperIdentity::resolve(package, world.packages(), hyper, &selections, &cancel, emit,)
+    );
+
+    let held = fsl_package::SourceRead::new(&read, &selections);
+    assert!(held.admitted_for(package, &selections, emit).is_some());
+    assert!(held.admitted_for(package, &[], emit).is_none());
+    let size = emission.package().bytes().len();
+    let under = EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
+        artifact_bytes: size - 1,
+        ..emit.read_limits()
+    });
+    assert!(held.admitted_for(package, &selections, under).is_none());
+
+    let mut subject = world.subject(&["a"], UNLIMITED);
+    subject.simulation.input.source_read = Some(held);
+    let resolve = |simulation: &_, cancel: &Cancel| {
+        ClauseIdentity::resolve_for_run(simulation, package, temporal, &selections, cancel)
+    };
+    subject.simulation.emit = emit;
+    let reads = fsl_package::test_support::strict_read_count();
+    assert_eq!(resolve(&subject.simulation, &cancel), Ok(clause_read_back));
+    assert_eq!(fsl_package::test_support::strict_read_count(), reads);
+    let cancelled = Cancel::new();
+    cancelled.cancel(CancelCause::Requested);
+    assert!(matches!(
+        resolve(&subject.simulation, &cancelled),
+        Err(ClauseRootRefusal::Cancelled(_))
+    ));
+    subject.simulation.emit = under;
+    assert!(matches!(
+        resolve(&subject.simulation, &cancel),
+        Err(ClauseRootRefusal::Limit(limit))
+            if limit.setting() == fsl_foundation::Setting::I2InputBytes
+    ));
 }
 
 /// FR-169-AC-17 (TC-594 step 7): the state-graph engine's reduced outcomes

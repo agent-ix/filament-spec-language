@@ -49,6 +49,8 @@ tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c86
 filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "6be9052c4b965e9d28889c81a79b4ac251e551bb" }
 
 [dev-dependencies]
+# QSL-3829: the analyze route's peak heap per emitted package byte.
+allocation-counter = "0.8.1"
 # FSpec State keys of a counterexample are decoded to read the state.
 base64 = "0.22"
 filament-observation = { workspace = true }

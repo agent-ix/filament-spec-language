@@ -696,7 +696,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         .temporal_clause
         .as_ref()
         .expect("the temporal clause checks");
-    ClauseIdentity::resolve(
+    let temporal_identity = ClauseIdentity::resolve(
         world.package(),
         subject.simulation.packages,
         temporal_clause,
@@ -706,7 +706,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     )
     .expect("the temporal source identity bypasses unsupported I2 function literals");
 
-    HyperIdentity::resolve(
+    let hyper_identity = HyperIdentity::resolve(
         world.package(),
         &world.packages,
         world.clause(),
@@ -715,6 +715,29 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         fsl_package::EmitLimits::fixture(),
     )
     .expect("HyperIdentity::resolve preserves the checked source occurrence");
+
+    // A held read resolves the same identities without being consulted: it
+    // is another unit's, which holds no temporal clause and another hyper
+    // clause.
+    let other = World::build(&["v"], false, FORALL_EXISTS, &SECURE);
+    let emit = fsl_package::EmitLimits::fixture();
+    let read = fsl_package::read_evaluation_package(
+        other.package(),
+        fsl_semantics::library::LibraryName::new(other.package().graph().package_name())
+            .expect("the package name is a library name"),
+        &other.packages,
+        emit.read_limits(),
+        emit,
+    )
+    .expect("the other unit reads back");
+    assert_eq!(
+        ClauseIdentity::resolve_in(world.package(), read.admitted(), temporal_clause),
+        Ok(temporal_identity)
+    );
+    assert_eq!(
+        HyperIdentity::resolve_in(world.package(), read.admitted(), world.clause()),
+        Ok(hyper_identity)
+    );
 }
 
 /// The TP-4 closure replay fixtures (FR-338-AC-24, FR-338-AC-25).

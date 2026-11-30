@@ -1329,17 +1329,21 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
 /// needs the admitted package or its bytes.
 #[derive(Clone, Copy)]
 pub(crate) struct Shared<'r> {
-    /// The package as the strict reader admitted it.
-    pub(crate) admitted: &'r filament_contract_model::CheckedPackageV2,
+    /// The package as the strict reader admitted it, with what it was read
+    /// from and under.
+    pub(crate) read: fsl_package::SourceRead<'r>,
     /// The bytes that were read.
     pub(crate) emitted: &'r EmittedPackage,
 }
 
 impl<'r> Shared<'r> {
-    /// The borrow of `read`.
-    pub(crate) fn of(read: &'r fsl_package::AdmittedPackageRead<'_>) -> Self {
+    /// The borrow of `read`, whose bytes were emitted under `selections`.
+    pub(crate) fn of(
+        read: &'r fsl_package::AdmittedPackageRead<'_>,
+        selections: &'r [fsl_package::TemporalClockSelection],
+    ) -> Self {
         Self {
-            admitted: read.admitted(),
+            read: fsl_package::SourceRead::new(read, selections),
             emitted: read.emission().package(),
         }
     }

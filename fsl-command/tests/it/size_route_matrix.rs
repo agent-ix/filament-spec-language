@@ -296,12 +296,18 @@ fn counter_model_with_one_thousand_enums() -> Vec<u8> {
 }
 
 fn counter_model_with_one_thousand_links(redefines: bool) -> Vec<u8> {
+    counter_model_with_links(1_000, redefines)
+}
+
+/// The Counter model with a `Link0000`..`Link{links}` supertype chain, each
+/// link redefining its parent's `query` operation when `redefines`.
+fn counter_model_with_links(links: u64, redefines: bool) -> Vec<u8> {
     let mut model: Value = serde_json::from_slice(include_bytes!(
         "../fixtures/cli-contract/counter.semantic-ir.json"
     ))
     .expect("counter model fixture is JSON");
     let types = model["types"].as_array_mut().expect("types");
-    for index in 0_u64..=1_000 {
+    for index in 0..=links {
         let name = format!("Link{index:04}");
         let identity = format!("ix://test/counter/{name}");
         let generated = |suffix: &str| {
@@ -552,6 +558,89 @@ fn analyze_admits_the_thousand_link_redefinition_model_at_the_request_byte_bound
     let model = counter_model_with_one_thousand_links(true);
     let path = analyze_request_with_model(directory.path(), &analyze_source(""), &model);
     assert_analyze_request_exact_and_one_byte_over(&path);
+}
+
+/// The peak heap of one admitted analyze run over the `links`-link
+/// redefinition model, and the bytes of the package that unit emits.
+fn redefinition_analyze_heap(links: u64) -> (u64, u64) {
+    let directory = tempfile::tempdir().expect("analyze workspace");
+    let model = counter_model_with_links(links, true);
+    let source = analyze_source("");
+    let compile = compile_request_with_semantic_model(
+        directory.path(),
+        &source,
+        &serde_json::from_slice(&model).expect("model is JSON"),
+    );
+    let emit = [(Setting::EmitOutputBytes, 1_073_741_824)]
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let package_bytes = command::compile_outcome_with_limits_and_overrides(
+        &compile,
+        RunLimits::default(),
+        &RequestOverrides {
+            limits: Some(&emit),
+            ..RequestOverrides::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("the unit compiles: {:?}", error.cause))
+    .package_bytes()
+    .len();
+    let path = analyze_request_with_model(directory.path(), &source, &model);
+    let request_bytes = usize::try_from(std::fs::metadata(&path).expect("request metadata").len())
+        .expect("request size fits usize");
+    let mut result = None;
+    let heap = allocation_counter::measure(|| {
+        result = Some(analyze_with_request_bound(&path, request_bytes));
+    });
+    let result = result
+        .expect("the run happened")
+        .expect("the request is admitted");
+    assert_eq!(
+        result.value.as_value()["items"][0]["record"]["result"],
+        "proved"
+    );
+    (
+        heap.bytes_max,
+        u64::try_from(package_bytes).expect("package size fits u64"),
+    )
+}
+
+/// An analyze run holds one strict read of its emitted package, so each
+/// added package byte costs a bounded number of peak heap bytes. A second
+/// strict read (about 9.7 more) fails this bound. It is the 1,000-link cell's
+/// memory shape at a size that fits a shared host.
+#[trace("TC-3242", "FR-620-AC-15")]
+#[test]
+fn analyze_peak_heap_per_added_package_byte_holds_one_strict_read() {
+    let (small_peak, small_package) = redefinition_analyze_heap(100);
+    let (large_peak, large_package) = redefinition_analyze_heap(200);
+    let per_byte = (large_peak - small_peak) as f64 / (large_package - small_package) as f64;
+    eprintln!(
+        "QSL3829 links=100 peak={small_peak} package={small_package} \
+         links=200 peak={large_peak} package={large_package} per_byte={per_byte:.2}"
+    );
+    assert!(
+        per_byte <= 14.0,
+        "{per_byte:.2} peak heap bytes per added package byte"
+    );
+}
+
+/// A source analyze run of one temporal-clause item strictly reads its own
+/// package once: the item's clause identity comes from that read.
+#[test]
+fn analyze_reads_its_own_package_strictly_once() {
+    let directory = tempfile::tempdir().expect("analyze workspace");
+    let path = analyze_request(directory.path(), &analyze_source(""));
+    let request_bytes = usize::try_from(std::fs::metadata(&path).expect("request metadata").len())
+        .expect("request size fits usize");
+    let before = fsl_package::test_support::strict_read_count();
+    let result = analyze_with_request_bound(&path, request_bytes).expect("the request is admitted");
+    let reads = fsl_package::test_support::strict_read_count() - before;
+    assert_eq!(
+        result.value.as_value()["items"][0]["record"]["result"],
+        "proved"
+    );
+    assert_eq!(reads, 1, "strict reads of the run's package");
 }
 
 /// Analyze admits an unbounded sequence field carrying exactly 100,000
