@@ -451,7 +451,7 @@ impl ClauseLetters<'_, '_> {
 
     /// Evaluate a clause's captures at an activation and return their typed
     /// values for the following `holds` reads.
-    #[implements("FR-1000-AC-8", "FR-1000-AC-9")]
+    #[implements("FR-1000-AC-5")]
     pub(super) fn captures_with_values(
         &self,
         instance: &ModelInstance,
@@ -721,7 +721,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     ///
     /// As [`Self::atom`]; [`AtomStop::Fault`] also when the clause has no
     /// guard.
-    #[implements("FR-1000-AC-8", "FR-1000-AC-9")]
+    #[implements("FR-1000-AC-5")]
     fn activation(
         &self,
         instance: &ModelInstance,

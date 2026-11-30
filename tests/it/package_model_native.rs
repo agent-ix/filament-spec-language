@@ -669,12 +669,8 @@ fn source_model_undefined_writes_guard_and_capture_loci() {
 /// guards, captures and the checked-package guard route.
 #[test]
 #[trace(
-    "TC-2957",
-    "FR-1000-AC-8",
-    "FR-1000-AC-9",
-    "FR-125-AC-18",
-    "FR-337",
-    "FR-860"
+    "TC-2835",
+    "FR-1000-AC-5"
 )]
 fn temporal_model_reference_literals_work_in_guards_and_captures() {
     const A: &str = "Config::ConfigVersion#\"a\"";

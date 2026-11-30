@@ -809,7 +809,7 @@ pub fn evaluate_activation_guard(
 /// [`evaluate_activation_guard`] with the model subject's FR-1000 literal
 /// decisions. Temporal guards share the clause's admitted reference bindings
 /// with its formula atoms and capture initializers.
-#[implements("FR-1000-AC-8", "FR-1000-AC-9")]
+#[implements("FR-1000-AC-5")]
 pub(crate) fn evaluate_activation_guard_with_reference_bindings(
     package: &CheckedPackage,
     guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
@@ -1005,7 +1005,7 @@ pub fn evaluate_capture(
 }
 
 /// [`evaluate_capture`] with the model subject's FR-1000 literal decisions.
-#[implements("FR-1000-AC-8", "FR-1000-AC-9")]
+#[implements("FR-1000-AC-5")]
 pub(crate) fn evaluate_capture_with_reference_bindings(
     package: &CheckedPackage,
     capture: &(impl fsl_semantics::check::StatePredicate + ?Sized),
