@@ -8,13 +8,14 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
 };
+use ix_trace_rs::implements;
 use quire_canonical::{Document, Node, NodeRef, ReadError};
 
 /// A complete raw checked-package document, without an admission claim.
 ///
 /// The package is read as one JSON document, but only what replay reads
-/// outside admission stays in memory: the `name`, `lock` and
-/// `temporal_bindings` members and the facts of each `function` node.
+/// outside admission stays in memory: the `name`, `contract_version`, `lock`
+/// and `temporal_bindings` members and the facts of each `function` node.
 /// Original bytes are retained unchanged so native admission still sees
 /// noncanonical numbers and spellings.
 #[derive(Clone)]
@@ -74,6 +75,20 @@ impl ReplayPackage {
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// The checked package's identity and document-type contract version,
+    /// read from its original document.
+    #[implements("FR-404-AC-2", "FR-404-AC-5")]
+    pub(crate) fn package_id(&self) -> Result<crate::PackageId, ReplayRequestRefusal> {
+        let root = self.document.root();
+        let identity = string(required(root, "name", "/package")?, "/package/name")?.to_owned();
+        let version = string(
+            required(root, "contract_version", "/package")?,
+            "/package/contract_version",
+        )?
+        .to_owned();
+        Ok(crate::PackageId::from_package_members(identity, version))
     }
 
     /// Admit the complete original document using caller-supplied genuine
@@ -639,7 +654,7 @@ fn retained_members(full: &Document, input_len: usize) -> Result<Document, ReadE
         return quire_canonical::read(b"null", u64::MAX);
     }
     let mut bytes = vec![b'{'];
-    for key in ["lock", "name", "temporal_bindings"] {
+    for key in ["contract_version", "lock", "name", "temporal_bindings"] {
         let Some(value) = member(root, key) else {
             continue;
         };

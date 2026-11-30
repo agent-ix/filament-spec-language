@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-204-AC-36: the checker replays a timed witness path from the delays it
+//! FR-204-AC-38: thechecker replays a timed witness path from the delays it
 //! states, so a delay the post-keys do not hold is no evidence.
 //!
 //! `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
@@ -92,7 +92,7 @@ fn assert_no_evidence(record: &AnalyzeRecord) {
 
 /// The honest region witness waits for delays off the grid of whole
 /// milliseconds, each inside its post-key's region, and replays.
-#[trace("FR-204-AC-36")]
+#[trace("FR-204-AC-38")]
 #[test]
 fn a_region_witness_with_an_off_grid_midpoint_delay_replays() {
     let record = settle(&strict(), "Claim");
@@ -109,7 +109,7 @@ fn a_region_witness_with_an_off_grid_midpoint_delay_replays() {
 /// `first` needs `x < 1 ms`: a first delay of one and a half milliseconds
 /// leaves the region its post-key names, and a delay of zero never entered it.
 /// The graph prices post-keys alone, so every one of these reaches the run.
-#[trace("FR-204-AC-36")]
+#[trace("FR-204-AC-38")]
 #[test]
 fn a_realised_delay_that_leaves_its_region_fails_replay() {
     let world = strict();
@@ -123,7 +123,7 @@ fn a_realised_delay_that_leaves_its_region_fails_replay() {
 
 /// On digital clocks a stated delay off by a millionth is no value the
 /// post-key holds, and one off by a whole millisecond is another value.
-#[trace("FR-204-AC-36")]
+#[trace("FR-204-AC-38")]
 #[test]
 fn a_tampered_stated_delay_is_refused_on_digital_clocks() {
     let world = closed();
@@ -141,7 +141,7 @@ fn a_tampered_stated_delay_is_refused_on_digital_clocks() {
 /// measure clock before it. `third` may follow after any positive delay, so
 /// the measure can be below 3 ms on every run and the claim is refuted; with no
 /// delay after activation the guard of `third` does not hold.
-#[trace("FR-204-AC-36")]
+#[trace("FR-204-AC-38")]
 #[test]
 fn an_elapsed_region_witness_replays_through_an_inactive_clock() {
     let world = two_steps_with(

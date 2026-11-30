@@ -378,6 +378,24 @@ fn build_world_document_with_header(
     extras: bool,
     enum_mode: bool,
 ) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    build_world_document_checked(
+        document,
+        clauses,
+        header,
+        extras,
+        enum_mode,
+        CheckMode::Linked,
+    )
+}
+
+fn build_world_document_checked(
+    document: Vec<u8>,
+    clauses: &str,
+    header: &str,
+    extras: bool,
+    enum_mode: bool,
+    mode: CheckMode,
+) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let packages = package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{header}\
@@ -416,7 +434,7 @@ fn build_world_document_with_header(
     )
     .expect("the unit assembles");
     let graph = declarations.check(
-        CheckMode::Linked,
+        mode,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )?;

@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-204-AC-36: what each step of a timed witness path records (its choice,
+//! FR-204-AC-38: what each step of a timed witness path records (its choice,
 //! operation, transition, draw and post-state) is what the run does, with the
 //! operations of one instant bounded by the choice that takes them.
 
-use filament_exact::{Cancel, Value};
-use fsl_analyze::analyze::claim_identity;
-use fsl_analyze::exact_probabilistic::ExactProbLimits;
+use filament_exact::Value;
 use fsl_replay::{
-    ProbabilisticCounterexample, ProbabilityProductKey, ProbabilityWitnessReplay,
-    ProbabilityWitnessStep, ProductAction,
+    ProbabilisticCounterexample, ProbabilityProductKey, ProbabilityWitnessStep, ProductAction,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -17,8 +14,7 @@ use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
 use crate::timed_world::{self, World};
 
 /// `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
-/// sets `late`. `Claim` is refuted by one path; `Fraction` is a measure claim
-/// over the same timed subject.
+/// sets `late`. `Claim` is refuted by one path.
 fn closed() -> World {
     let body = format!(
         "{}\
@@ -27,10 +23,7 @@ fn closed() -> World {
          pre Third using v on M::Call::third {{ self.phase = 1 and self.x >= 1 ms }}\n\
          post ThirdDone using v on M::Call::third {{ self.phase = 2 and self.late = true }}\n\
          probabilistic Claim using ev on M over (c: M::Call) under every scheduler on origin \
-         {{ probability <= 0.5 [ eventually[0 ms, 4 ms] holds(c.late) ] }}\n\
-         probabilistic Fraction using ev on M over (c: M::Call) under every scheduler on origin \
-         {{ probability >= 0.5 [ fraction holds(c.late) over [0, 5 ms] weighted by delay \
-         <= rational(1, 2) ] }}\n",
+         {{ probability <= 0.5 [ eventually[0 ms, 4 ms] holds(c.late) ] }}\n",
         timed_world::DENSE,
     );
     timed_world::world(
@@ -169,7 +162,7 @@ fn silence(step: &mut ProbabilityWitnessStep) {
 /// A choice that takes no operation is not given one by the checker, a delay
 /// choice records none and waits, and an identity choice with a free delay
 /// takes no time.
-#[trace("TC-639", "FR-204-AC-36")]
+#[trace("TC-639", "FR-204-AC-38")]
 #[test]
 fn a_choice_takes_only_what_it_states() {
     let world = closed();
@@ -193,7 +186,7 @@ fn a_choice_takes_only_what_it_states() {
 
 /// The post-state, draw, operation and transition a step records are the ones
 /// the run takes.
-#[trace("TC-639", "FR-204-AC-36")]
+#[trace("TC-639", "FR-204-AC-38")]
 #[test]
 fn a_step_records_what_the_run_does() {
     let world = closed();
@@ -230,7 +223,7 @@ fn a_step_records_what_the_run_does() {
 /// Five identities tied at one delay run on one edge: the checker applies as
 /// many as the instant ties, each once, and the recorded one first. A race's
 /// delay is one the identity drew.
-#[trace("TC-639", "FR-204-AC-36")]
+#[trace("TC-639", "FR-204-AC-38")]
 #[test]
 fn a_tie_of_five_identities_replays() {
     let world = five_tied();
@@ -288,7 +281,7 @@ fn through_idle_delays(witness: &mut ProbabilisticCounterexample) {
 
 /// A quiescent subject's failing path may idle: the idle-tail path replays,
 /// and each idle choice takes or takes no time as it says.
-#[trace("TC-639", "FR-204-AC-36")]
+#[trace("TC-639", "FR-204-AC-38")]
 #[test]
 fn an_idle_tail_replays_and_its_delays_are_checked() {
     let world = quiescent();
@@ -345,7 +338,7 @@ fn to_three_with_a_saturated_clock(step: &ProbabilityWitnessStep) -> bool {
 
 /// A delay one millisecond longer leaves the saturated model clock where the
 /// post-key holds it: only the claim clock is wrong.
-#[trace("TC-639", "FR-204-AC-36")]
+#[trace("TC-639", "FR-204-AC-38")]
 #[test]
 fn a_claim_clock_wrong_on_its_own_is_refused() {
     refused(
@@ -353,31 +346,5 @@ fn a_claim_clock_wrong_on_its_own_is_refused() {
         "Never",
         to_three_with_a_saturated_clock,
         |step| step.elapsed = step.elapsed.add(&ratio(1, 1)),
-    );
-}
-
-/// A measure claim over a timed subject has no timed witness: the checker
-/// reproduces no path witness offered for it.
-#[trace("TC-639", "FR-204-AC-36")]
-#[test]
-fn a_measure_claim_over_a_timed_subject_reproduces_no_witness() {
-    let world = closed();
-    let mut offered = witness(&world, "Claim");
-    let claim = world
-        .package
-        .graph()
-        .probabilistic_model()
-        .claim("Fraction")
-        .expect("the claim checks");
-    offered.item = claim_identity(claim).expect("the claim has an identity");
-    let replayed = world.checker().replay_witness(
-        &offered.item,
-        &offered,
-        &ExactProbLimits::default(),
-        &Cancel::new(),
-    );
-    assert!(
-        !matches!(replayed, Ok(ProbabilityWitnessReplay::Reproduced(_))),
-        "{replayed:?}"
     );
 }

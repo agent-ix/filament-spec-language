@@ -19,6 +19,7 @@ pub use stage::{
 
 pub use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{CatalogCoded, Category};
+use ix_trace_rs::implements;
 
 /// Native processing phase; successful syntax does not imply later execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,10 +185,13 @@ pub enum Code {
     /// FSpec FR-415, FR-416: a timed model, clock binding or timed interval
     /// that breaks the rule its cause names.
     InvalidTimedModel,
+    /// The replay facade exhausted its process-unique run-token space.
+    RunTokenExhausted,
 }
 
 impl Code {
     /// Stable code spelling, independent of the diagnostic message.
+    #[implements("FR-404-AC-11")]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::IoError => "io-error",
@@ -239,10 +243,12 @@ impl Code {
             Self::UnimplementedCapability => "unimplemented_capability",
             Self::InvalidProbabilisticModel => "invalid_probabilistic_model",
             Self::InvalidTimedModel => "invalid_timed_model",
+            Self::RunTokenExhausted => "run-token-exhausted",
         }
     }
 
     /// Complete code vocabulary for enumeration and compatibility checks.
+    #[implements("FR-404-AC-11")]
     pub fn all() -> &'static [Self] {
         &[
             Self::IoError,
@@ -294,6 +300,7 @@ impl Code {
             Self::UnimplementedCapability,
             Self::InvalidProbabilisticModel,
             Self::InvalidTimedModel,
+            Self::RunTokenExhausted,
         ]
     }
 
@@ -703,7 +710,7 @@ pub const RESERVATION_SIZE_OVERFLOW: CatalogCode =
 /// codes (`unsupported_construct`, `unknown_required_feature`,
 /// `unsupported_projection`) and the incomplete `resource_exhausted` that
 /// this table files under `Refusal`.
-const CATALOG_CATEGORIES: [(&str, Category); 50] = [
+const CATALOG_CATEGORIES: [(&str, Category); 51] = [
     ("invalid_syntax", Category::Refusal),
     ("unsupported_construct", Category::Refusal),
     ("unknown_language", Category::Refusal),
@@ -753,6 +760,7 @@ const CATALOG_CATEGORIES: [(&str, Category); 50] = [
     ("extraction-requires-run", Category::Refusal),
     ("extraction-package-conflict", Category::Refusal),
     ("extraction-clause-count", Category::Refusal),
+    ("run-token-exhausted", Category::Refusal),
     ("runtime_invariant", Category::InternalFailure),
 ];
 
@@ -785,6 +793,7 @@ pub fn exit_category_of(code: &CatalogCode) -> Option<Category> {
 
 /// The refusal-record category of the catalog code spelled `code`
 /// ([`category_of`]); `None` for a spelling the catalog does not define.
+#[implements("FR-404-AC-11")]
 pub fn catalog_category(code: &str) -> Option<Category> {
     CATALOG_CATEGORIES
         .iter()

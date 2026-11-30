@@ -1394,7 +1394,6 @@ pub fn replay_with_cancel(
 
 /// [`replay_with_cancel`] with explicit clock configurations for checked
 /// temporal clauses.
-#[deny(clippy::wildcard_enum_match_arm)]
 pub fn replay_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -1468,6 +1467,8 @@ impl ParseCallCounter for CallerParseCallCounter<'_> {
     }
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
     temporal_selections: &[fsl_package::TemporalClockSelection],

@@ -28,7 +28,9 @@ fn assert_violation(finding: &Value, trace: u64, position: u64) {
             .is_some_and(|name| name.ends_with("AtMostTwo")),
         "{finding}"
     );
-    assert!(finding["self"].to_string().contains("\"a\""), "{finding}");
+    // FSpec FR-181's reference: the identity of counter `a` is 61.
+    assert_eq!(finding["self"]["type"], "reference", "{finding}");
+    assert_eq!(finding["self"]["identity"], "61", "{finding}");
     assert_eq!(
         finding["trace"].to_string().trim_matches('"'),
         trace.to_string()

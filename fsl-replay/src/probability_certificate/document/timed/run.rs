@@ -583,7 +583,7 @@ fn follow(
 /// post-states its steps record. A delay the invariants or an operation's
 /// guard do not admit, one that leaves the clocks outside what a post-key
 /// holds, or a step that records something else, is not.
-#[implements("FR-204-AC-36")]
+#[implements("FR-204-AC-38")]
 pub(super) fn paths_run(
     subject: &RunSubject<'_, '_, '_>,
     witness: &super::super::super::ProbabilisticCounterexample,
