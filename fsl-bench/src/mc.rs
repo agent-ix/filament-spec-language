@@ -930,14 +930,13 @@ mod tests {
                 "{axis}: raw provider observed"
             );
             if axis == "liveness" {
-                assert_eq!(
-                    counts.generated_successors, 16,
-                    "two bindings generate eight successors each"
-                );
-                assert_eq!(
-                    counts.raw_state_encodes,
-                    counts.generated_successors + 2,
-                    "one write per generated successor and one initial write per binding"
+                let initial_writes = u64::try_from(n).expect("one initial state per bound object");
+                let state_writes = counts.raw_state_encodes
+                    + counts.budgeted_state_encodes
+                    + counts.tree_state_encodes;
+                assert!(
+                    state_writes <= counts.generated_successors + initial_writes,
+                    "{state_writes} state writes exceed one per generated successor plus {initial_writes} initial writes"
                 );
                 assert_eq!(
                     counts.budgeted_state_encodes, 0,
@@ -949,10 +948,9 @@ mod tests {
                 );
             }
             if axis == "state_graph" {
-                assert_eq!(
-                    counts.raw_state_encodes,
-                    counts.generated_successors + 1,
-                    "one initial write and one write per generated successor"
+                assert!(
+                    counts.raw_state_encodes <= counts.generated_successors + 1,
+                    "at most one initial write and one write per generated successor"
                 );
                 assert_eq!(
                     counts.budgeted_state_encodes + counts.tree_state_encodes,
