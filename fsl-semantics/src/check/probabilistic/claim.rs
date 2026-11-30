@@ -2693,13 +2693,19 @@ impl Pass<'_, '_> {
                                 // A clock read left in the data part has no admitted
                                 // claim predicate form, including a population read
                                 // whose object type only the value checker resolves.
-                                if let CheckCause::Temporal(cause) = refusal.cause.as_ref()
-                                    && let TemporalCause::ClockReadOutsideConstraint { span } =
-                                        cause.as_ref()
-                                {
+                                let read = match refusal.cause.as_ref() {
+                                    CheckCause::Temporal(cause) => match cause.as_ref() {
+                                        TemporalCause::ClockReadOutsideConstraint { span } => {
+                                            Some(*span)
+                                        }
+                                        _ => None,
+                                    },
+                                    _ => None,
+                                };
+                                if let Some(span) = read {
                                     refusal.cause = Box::new(CheckCause::TimedNotChecked {
                                         construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
-                                        span: *span,
+                                        span,
                                     });
                                 }
                                 refusal
