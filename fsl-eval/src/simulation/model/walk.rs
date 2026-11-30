@@ -388,8 +388,8 @@ impl Walk<'_, '_> {
 pub(super) struct Selected<'c> {
     pub(super) preconditions: Vec<&'c ClauseInfo>,
     pub(super) postconditions: Vec<&'c ClauseInfo>,
-    pub(super) operation_preconditions: Vec<&'c fsl_semantics::check::CheckedOperationClause>,
-    pub(super) operation_postconditions: Vec<&'c fsl_semantics::check::CheckedOperationClause>,
+    pub(super) operation_preconditions: Vec<&'c fsl_semantics::source::CheckedOperationClause>,
+    pub(super) operation_postconditions: Vec<&'c fsl_semantics::source::CheckedOperationClause>,
 }
 
 /// A contract finding with the keys its position among its siblings follows:

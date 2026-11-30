@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::selection::DefinitionRef;
@@ -52,7 +53,7 @@ use fsl_replay::{
 use fsl_semantics::check::{
     Bound as CheckedBound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
     CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler,
-    TemporalProfile, Weighting, Workload,
+    TemporalProfile, Weighting,
 };
 use ix_trace_rs::implements;
 
@@ -319,7 +320,7 @@ fn check_statistical_inner(
 #[implements("FR-191-AC-8")]
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    package: &'s CheckedPackage,
+    _package: &'s CheckedPackage,
     claim: &'c CheckedProbabilisticClaim,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
@@ -329,9 +330,9 @@ fn open<'s, 'a, 'c>(
     let ProbScheduler::Workload(name) = &claim.scheduler else {
         return Err(fault("a-statistical-claim-is-under-a-workload"));
     };
-    let workload = package
-        .graph()
-        .probabilistic_model()
+    let workload = system
+        .input()
+        .probabilistic
         .workload(name)
         .ok_or_else(|| fault("claim-workload-is-declared"))?;
     let timed_system = if TemporalProfile::from_identity(claim.profile.identity())
@@ -701,15 +702,28 @@ fn compile<'c>(
     formula: &'c CheckedTemporalFormula,
     profile: TemporalProfile,
 ) -> Result<Compiled<'c>, SampleHalt> {
-    let automaton = translate_body(formula.formula(), profile, DEFAULT_MAX_AUTOMATON_STATES)
-        .map_err(automaton_halt)?;
+    let evaluator_formula = formula.formula().evaluator_view();
+    let evaluator_profile = fsl_semantics::evaluator::temporal_profile(profile);
+    let automaton = translate_body(
+        &evaluator_formula,
+        evaluator_profile,
+        DEFAULT_MAX_AUTOMATON_STATES,
+    )
+    .map_err(automaton_halt)?;
     let reads = automaton
         .atoms()
         .iter()
         .map(|atom| {
             formula
                 .condition(atom.index())
-                .map(|predicate| (UndefinedLocus::Atom(*atom), predicate))
+                .map(|predicate| {
+                    (
+                        UndefinedLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
+                        predicate,
+                    )
+                })
                 .ok_or_else(broken)
         })
         .collect::<Result<_, _>>()?;

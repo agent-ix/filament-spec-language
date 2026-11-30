@@ -57,6 +57,7 @@ pub(super) fn hyper_item<'a>(
             Mode::Bounded,
             manifest::BACKEND_ID,
             move |cancel: &Cancel| {
+                let evaluator_clause = clause.evaluator_view();
                 let simulation = ModelSimulationRequest {
                     input: input.clone(),
                     packages: binding.packages,
@@ -96,11 +97,15 @@ pub(super) fn hyper_item<'a>(
                         None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                     }
                 }
-                let letters = match CheckedHyperLetters::new(package, clause, systems.clone()) {
+                let letters = match CheckedHyperLetters::for_evaluator(
+                    input.evaluator,
+                    &evaluator_clause,
+                    systems.clone(),
+                ) {
                     Ok(letters) => letters,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
-                let matcher = CheckedStepMatch::new(package, clause);
+                let matcher = CheckedStepMatch::for_evaluator(input.evaluator, &evaluator_clause);
                 // An HP-5 clause is decided by its own engine: lasso-and-product
                 // closure, or closed finite executions under the event-position
                 // profile (FR-173).
@@ -118,6 +123,7 @@ pub(super) fn hyper_item<'a>(
                     return single(
                         package,
                         clause,
+                        &evaluator_clause,
                         alone,
                         system,
                         &letters,
@@ -132,6 +138,7 @@ pub(super) fn hyper_item<'a>(
                 let outcome = match check_hyper(
                     HyperCheckRequest {
                         clause,
+                        evaluator_clause: &evaluator_clause,
                         subjects: clause
                             .aliases()
                             .iter()
@@ -193,6 +200,7 @@ pub(super) fn hyper_item<'a>(
                         replay_hyper_trace_tuple(
                             &HyperReplay {
                                 clause,
+                                evaluator_clause: evaluator_clause.clone(),
                                 systems: systems.clone(),
                                 instance: &instance,
                                 letters: &letters,
@@ -229,6 +237,7 @@ struct SingleControl<'a> {
 fn single(
     package: &fsl_package::CheckedPackage,
     clause: &fsl_semantics::check::CheckedHyperClause,
+    evaluator_clause: &filament_checked::model::hyper::CheckedHyperClause,
     simulation: ModelSimulationRequest<'_>,
     system: &ModelSystem<'_>,
     letters: &CheckedHyperLetters<'_, '_>,
@@ -251,6 +260,7 @@ fn single(
     let run = match crate::model_check::check_single_existential(
         crate::model_check::SingleExistentialRequest {
             clause,
+            evaluator_clause,
             subject,
             letters,
             limits: budgets,

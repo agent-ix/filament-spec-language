@@ -21,6 +21,7 @@ fn ratio(n: i64, d: i64) -> Rational {
 
 struct Plan {
     fixture: crate::timed_trace::Fixture,
+    evaluator_clause: filament_checked::model::temporal::CheckedTemporalClause,
     uncertainty: Rational,
     width_bits: u32,
     max_gap: u64,
@@ -29,8 +30,11 @@ struct Plan {
 
 impl Plan {
     fn new(body: &str, uncertainty: Rational) -> Self {
+        let fixture = timed(body);
+        let evaluator_clause = fixture.clause.evaluator_view();
         Self {
-            fixture: timed(body),
+            fixture,
+            evaluator_clause,
             uncertainty,
             width_bits: 20,
             max_gap: 100_000,
@@ -82,8 +86,8 @@ impl Plan {
             }
         }
         TickMonitorReference::new(TickMonitorSpec {
-            formula: self.fixture.clause.formula(),
-            activation: self.fixture.clause.activation(),
+            formula: self.evaluator_clause.formula(),
+            activation: self.evaluator_clause.activation(),
             bounds,
             uncertainty: self.uncertainty.clone(),
             width_bits: self.width_bits,

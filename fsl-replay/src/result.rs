@@ -1061,7 +1061,12 @@ impl ObservedTemporalResult {
                 Some(actual_locus),
             ) => {
                 actual.at == expected_position
-                    && *locus == fsl_eval::temporal::ObservedLocus::Atom(actual_locus)
+                    && *locus
+                        == fsl_eval::temporal::ObservedLocus::Atom(
+                            filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                                actual_locus.index(),
+                            ),
+                        )
                     && actual.cause == *cause
             }
             _ => false,

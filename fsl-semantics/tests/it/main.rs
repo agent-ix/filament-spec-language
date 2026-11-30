@@ -28,6 +28,7 @@ mod bare_native_members;
 #[cfg(feature = "test-support")]
 mod business_meanings;
 mod check_mode;
+mod checked_term_privacy;
 #[cfg(feature = "test-support")]
 mod checker_rulings;
 mod child_composite;

@@ -11,10 +11,11 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::{
-    ArithmeticOp, CaptureIndex, CheckCause, CheckedFunctionRef, CheckedGraph, CheckedHybridClaim,
-    CheckedHybridModel, CompareOp, HybridActivation, HybridCause, HybridClock, HybridFormula,
-    HybridHorizon, HybridInterval, HybridTerm, ModeIndex, PackageDeclarations, ResetConstraint,
-    SemanticCheckRefusal, TemporalProfile, TransitionIndex, VariableClass, VariableIndex,
+    ArithmeticOp, CaptureIndex, CheckCause, CheckedFunctionRef, CheckedHybridClaim,
+    CheckedHybridModel, CompareOp, FslCheckedGraph, HybridActivation, HybridCause, HybridClock,
+    HybridFormula, HybridHorizon, HybridInterval, HybridTerm, ModeIndex, PackageDeclarations,
+    ResetConstraint, SemanticCheckRefusal, TemporalProfile, TransitionIndex, VariableClass,
+    VariableIndex,
 };
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
@@ -83,7 +84,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
 }
 
 /// The checked graph, or every refusal with the source text it names.
-fn check(declarations: &str) -> Result<CheckedGraph, Refusals> {
+fn check(declarations: &str) -> Result<FslCheckedGraph, Refusals> {
     let (text, package) = assemble(declarations);
     let regions = package.regions();
     package

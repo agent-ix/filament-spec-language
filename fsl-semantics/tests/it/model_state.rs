@@ -57,7 +57,7 @@ fn field(name: &str) -> DeclarationKey {
 
 struct Fixture {
     model: StateModel,
-    graph: fsl_semantics::check::CheckedGraph,
+    graph: fsl_semantics::CheckedGraph,
     packages: fsl_semantics::model::intake::PackageInput,
     header: serde_json::Value,
 }

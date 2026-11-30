@@ -21,6 +21,7 @@
 //! (`ReplayedLetters::activation`) is exercised once, over FR-315-AC-58's
 //! hand-built package and its production letters.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Charge, ChargePoint, Incomplete, LimitKind, Meter};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, Atoms, ModelCheckRefusal, ModelCheckRequest, Por};
@@ -37,7 +38,6 @@ use fsl_replay::{
     ModelTraceValue, ReachedLimit, ReplayLimits, SmtEncodingLimits, TemporalCounterexample,
     TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -226,7 +226,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
             reads: Vec::new(),
         };
         let outcome = evaluate(
-            node.clause(),
+            &node.clause().evaluator_view(),
             trace,
             &mut recorded,
             &mut Meter::new(UNLIMITED),
@@ -968,7 +968,13 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
     let letters = system
         .clause_letters(node)
         .expect("the production letters build");
-    let automaton = translate(node.clause(), 1 << 20).expect("the clause translates");
+    let evaluator_clause = node.clause().evaluator_view();
+    let automaton = translate(&evaluator_clause, 1 << 20).expect("the clause translates");
+    let source_atoms: Vec<_> = automaton
+        .atoms()
+        .iter()
+        .map(|atom| fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()))
+        .collect();
     let instance = ModelInstance {
         population: por_world.domain.key(por_world.domain.population),
         key: "c".to_owned(),
@@ -977,7 +983,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         &system,
         Some(Atoms {
             letters: &letters,
-            nodes: automaton.atoms(),
+            nodes: &source_atoms,
             guarded: true,
         }),
         std::slice::from_ref(&instance),

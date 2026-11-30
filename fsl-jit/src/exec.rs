@@ -24,8 +24,8 @@ use filament_exact::Meter;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::stop::Stop;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::CheckedGraph;
 
 use crate::kernel::{self, Halt as KernelHalt, KernelState};
 use crate::translate::Op;

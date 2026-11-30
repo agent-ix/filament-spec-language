@@ -1282,9 +1282,10 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     // One system per trace variable's own model.
     let seams = world.seams();
     let systems = seams.per_trace();
-    let letters = CheckedHyperLetters::new(&world.package, &world.clause, systems.clone())
-        .expect("the clause letters admit the subject");
-    let matcher = CheckedStepMatch::new(&world.package, &world.clause);
+    let letters =
+        CheckedHyperLetters::new(&world.package, &world.evaluator_clause, systems.clone())
+            .expect("the clause letters admit the subject");
+    let matcher = CheckedStepMatch::new(&world.package, &world.evaluator_clause);
     let instance = [
         ParameterBinding {
             parameter: "v".to_owned(),
@@ -1304,6 +1305,7 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     let cancel = Cancel::new();
     let replay = HyperReplay {
         clause: &world.clause,
+        evaluator_clause: world.evaluator_clause.clone(),
         systems,
         instance: &instance,
         letters: &letters,

@@ -17,11 +17,10 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
-use fsl_semantics::check::{
-    AdmittedImport, CheckedGraph, PackageDeclarations, SemanticCheckRefusal,
-};
+use fsl_semantics::check::{AdmittedImport, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 pub(crate) const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\

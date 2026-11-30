@@ -28,12 +28,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use filament_checked::model::temporal::{
+    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
+};
 use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_semantics::check::{
-    Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
-};
 
 use super::input::TemporalTrace;
 use super::letters::{AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause};
