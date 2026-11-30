@@ -733,7 +733,7 @@ impl CheckedHyperClause {
         let (body, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
         // FR-173 over the package facts, as S3 classifies them: the forms with
         // a fairness set, a `match` block or `align skip` have no package form
-        // read yet, so only HP-1, HP-3 and HP-5 are rebuilt.
+        // read yet, so only HP-2, HP-3 and HP-5 are rebuilt.
         if quantifiers.iter().any(|q| !q.fairness.is_empty()) {
             return Err(Shape);
         }
@@ -827,6 +827,13 @@ impl CheckedHyperClause {
             body: form.normal_body,
         };
         let fairness_spans = vec![Vec::new(); quantifiers.len()];
+        // FR-174 detects swaps among the universal variables of a form with
+        // no existential one, as S3 does: any other form has none.
+        let copy_group = if hyper_form == HyperForm::Universal {
+            form.copy_group
+        } else {
+            CopyGroup::default()
+        };
         Ok(Self {
             name: form.name,
             span: form.span,
@@ -842,7 +849,7 @@ impl CheckedHyperClause {
             operators,
             body,
             form: Some(hyper_form),
-            copy_group: form.copy_group,
+            copy_group,
             claim: TemporalClaim::new(domains, true, true),
             identity,
             atom_slots: form.atom_slots,
