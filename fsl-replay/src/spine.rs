@@ -50,6 +50,7 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::refusal::MemberPath;
+use ix_trace_rs::implements;
 
 mod clocks;
 mod lifecycle;
@@ -510,6 +511,7 @@ impl CompileRefusal {
     /// This refusal's message with a reached limit's advice rendered for
     /// `request` (FR-255-AC-2), keeping the library prefix of a dependency
     /// chain. Every other refusal renders as its `Display`.
+    #[implements("FR-255-AC-2")]
     pub fn render_for(&self, request: fsl_foundation::diagnostic::RequestKind) -> String {
         match self {
             Self::Limit(limit) => limit.render(request).to_string(),
