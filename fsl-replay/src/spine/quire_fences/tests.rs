@@ -125,9 +125,13 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
     let repeated = run(&invalid, CheckLimits::default(), &Cancel::new()).expect("same report");
     assert_eq!(report, repeated);
     assert_eq!(report.fences.len(), 6);
-    assert!(report.fences[..2]
-        .iter()
-        .all(|fence| fence.diagnostics.is_empty()));
+    assert!(
+        report.fences[..2]
+            .iter()
+            .all(|fence| fence.diagnostics.is_empty()),
+        "valid fences had unexpected diagnostics: {:#?}",
+        &report.fences[..2]
+    );
     let errors = report.fences[2..]
         .iter()
         .map(|fence| {
@@ -169,10 +173,20 @@ fn enumeration_references_are_checked_against_the_bundle() {
     let entries = inventory(account(&source_clauses, false), Some(tier()));
     let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
     assert_eq!(report.fences.len(), 3);
-    assert!(report.fences[..2]
-        .iter()
-        .all(|fence| fence.diagnostics.is_empty()));
-    let diagnostic = &report.fences[2].diagnostics[0].diagnostic;
+    assert!(
+        report.fences[..2]
+            .iter()
+            .all(|fence| fence.diagnostics.is_empty()),
+        "valid account fences had unexpected diagnostics: {:#?}",
+        &report.fences[..2]
+    );
+    let Some(diagnostic) = report.fences[2].diagnostics.first() else {
+        panic!(
+            "expected a refused enumeration reference: {:#?}",
+            report.fences[2]
+        );
+    };
+    let diagnostic = &diagnostic.diagnostic;
     assert_eq!(diagnostic.code(), "unsupported_construct");
     assert_eq!(diagnostic.cause(), Some("declaration-form"));
 }
@@ -191,7 +205,10 @@ fn multiline_refusal_maps_through_lf_and_crlf_source_maps() {
         .expect("source map check");
         let diagnostic = &report.fences[0].diagnostics[0].diagnostic;
         let Some(crate::OutcomeLocus::Located { file, span }) = diagnostic.locus() else {
-            panic!("expected original artifact coordinates");
+            panic!(
+                "expected original artifact coordinates, got: {:#?}",
+                report.fences[0]
+            );
         };
         assert_eq!(file, "spec/functional/account.md");
         assert_eq!(
@@ -259,12 +276,15 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
         CheckLimits::default(),
         &Cancel::new(),
     );
-    assert!(matches!(
-        extraction,
-        Err(fsl_foundation::diagnostic::StageFailure::Refused(
-            QuireFenceCheckCause::Extraction(_)
-        ))
-    ));
+    assert!(
+        matches!(
+            &extraction,
+            Err(fsl_foundation::diagnostic::StageFailure::Refused(
+                QuireFenceCheckCause::Extraction(_)
+            ))
+        ),
+        "duplicate Quire extraction did not refuse the inventory: {extraction:#?}"
+    );
 
     let mut duplicate = account(&clauses(), false);
     duplicate.path = "spec/functional/duplicate.md".to_owned();
