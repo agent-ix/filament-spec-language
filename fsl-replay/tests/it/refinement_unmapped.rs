@@ -295,7 +295,10 @@ fn a_reference_field_lifts_to_the_declared_type_among_two_rows() {
             "cell_first {cell_first}"
         );
         let cells = &mapped.visible.populations[&key(QUEUE, "cells")];
-        assert_eq!(cells.keys().collect::<Vec<_>>(), ["r"]);
+        assert_eq!(
+            cells.keys().map(|key| key.as_ref()).collect::<Vec<_>>(),
+            ["r"]
+        );
     }
 }
 

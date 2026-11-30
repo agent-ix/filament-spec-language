@@ -81,6 +81,7 @@ fn the_slots_map_to_the_items_of_one_queue() {
     assert_eq!(
         mapped.visible.populations[&key(QUEUE, "queues")]
             .keys()
+            .map(|key| key.as_ref())
             .collect::<Vec<_>>(),
         ["r"]
     );

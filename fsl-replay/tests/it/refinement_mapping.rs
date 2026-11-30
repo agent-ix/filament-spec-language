@@ -83,7 +83,10 @@ fn the_image_object_keeps_its_key_and_takes_the_mapped_type() {
     )
     .expect("the state maps");
     let objects = &mapped.visible.populations[&key(SPEC, "counters")];
-    assert_eq!(objects.keys().collect::<Vec<_>>(), ["c"]);
+    assert_eq!(
+        objects.keys().map(|key| key.as_ref()).collect::<Vec<_>>(),
+        ["c"]
+    );
     assert_eq!(objects["c"].type_identity, key(SPEC, "Counter"));
     assert_eq!(mapped.visible.populations.len(), 1);
 }
