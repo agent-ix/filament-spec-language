@@ -1690,10 +1690,14 @@ fn elapsed_region_shared_successor_preserves_last_constant_mean_infimum() {
             let doc = document(&record);
             assert_eq!(doc["objective"]["timed"]["route"], "region");
             assert_eq!(doc["objective"]["timed"]["form"], "expected-elapsed");
-            assert_eq!(doc["objective"]["timed"]["scale"], "1");
+            assert_eq!(
+                doc["objective"]["timed"]["scale"], "3",
+                "the mean objective retains LCD 1 times the three fractional-rank subdivisions"
+            );
             for row in doc["values"].as_array().expect("values") {
                 let product = key(row);
                 assert_eq!(product[4][1][0], "boundary-region");
+                assert_eq!(product[4][1][3], "1", "boundary keys retain the plain LCD");
                 let clocks = product[4][1][4].as_array().expect("model clocks");
                 assert_eq!(
                     clocks.iter().find(|clock| clock[0][1] == "x").expect("x")[2],
