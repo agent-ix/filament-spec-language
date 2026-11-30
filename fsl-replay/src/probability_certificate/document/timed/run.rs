@@ -416,9 +416,16 @@ fn operations(
                 Operations::Recorded
             })
         }
-        ProductAction::WorkloadResolve { delay, .. } => {
-            (workload && running && instant && *delay == 0 && step.action.is_some())
-                .then_some(Operations::Recorded)
+        ProductAction::WorkloadResolve { schedule, delay } => {
+            (workload
+                && running
+                && instant
+                && *delay == 0
+                && step
+                    .action
+                    .as_ref()
+                    .is_some_and(|action| schedules(system, schedule, action)))
+            .then_some(Operations::Recorded)
         }
         ProductAction::FreeDelays(rows) => {
             let [row] = rows.as_slice() else {
@@ -787,6 +794,59 @@ fn apply(
                     }
                     let mut taken = from.taken.clone();
                     taken.push(action.identity.clone());
+                    let steps = from
+                        .steps
+                        .as_ref()
+                        .map(|phase| {
+                            steps_phase(
+                                subject,
+                                phase,
+                                target.discrete(),
+                                &from.elapsed,
+                                true,
+                                cancel,
+                            )
+                        })
+                        .transpose()?;
+                    reached.push(Taking {
+                        state: target.clone(),
+                        discrete: discrete.clone(),
+                        taken,
+                        elapsed: from.elapsed.clone(),
+                        steps,
+                    });
+                }
+            }
+        }
+    }
+    // A clocked guard can make a transition absent from the discrete action
+    // listing while it remains enabled at this exact valuation. The timed
+    // system independently supplies the selected transition and post-state.
+    if reached.is_empty() && first {
+        if let (Some(action), Some(transition)) = (&step.action, &step.transition) {
+            let allowed = match operations {
+                Operations::None => false,
+                Operations::Recorded | Operations::Race => match &step.choice {
+                    crate::ProductAction::Identity(schedule)
+                    | crate::ProductAction::WorkloadResolve { schedule, .. } => {
+                        schedules(system, schedule, action)
+                    }
+                    _ => false,
+                },
+                Operations::Tied(tied) => tied
+                    .iter()
+                    .any(|schedule| schedules(system, schedule, action)),
+            };
+            if allowed {
+                for (operation, target, discrete) in &clocked {
+                    if operation.operation() != action.operation
+                        || operation.receiver() != &action.receiver
+                        || operation.transition() != transition
+                    {
+                        continue;
+                    }
+                    let mut taken = from.taken.clone();
+                    taken.push(action.clone());
                     let steps = from
                         .steps
                         .as_ref()
