@@ -224,7 +224,10 @@ fn discrete_of(
 ) -> Result<JsonValue, ProbabilityDocumentError> {
     charge_work(meter, cancel, 1)?;
     let (bytes, _) = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     serde_json::from_slice(&bytes).map_err(|_| ProbabilityDocumentError::Malformed)
 }
