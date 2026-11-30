@@ -97,11 +97,11 @@ pub(super) fn build<'s, 'a>(
     if matches!(claim.form, ProbForm::LongRunFraction { .. })
         && matches!(built, ProbBuild::Built(_))
     {
-        return Err(ProductRefusal::TimedFormShape {
+        return Err({ eprintln!("ZZSHAPE site 1"); ProductRefusal::TimedFormShape {
             span: claim.span,
             claim: claim.occurrence().cloned(),
             member: claim.timed_form_member_path(),
-        });
+        } });
     }
     Ok(built)
 }
@@ -146,11 +146,11 @@ fn configured<'s, 'a, 'c>(
     let region = decided.unwrap_or_else(|| region_route(&timed, claim));
     let symbolic_elapsed = symbolic_elapsed_claim(system, claim);
     if symbolic_elapsed && timed.carries_clocks() {
-        return Err(ProductRefusal::TimedFormShape {
+        return Err({ eprintln!("ZZSHAPE site 2"); ProductRefusal::TimedFormShape {
             span: claim.span,
             claim: claim.occurrence().cloned(),
             member: claim.timed_form_member_path(),
-        });
+        } });
     }
     let lattice_elapsed = symbolic_elapsed && super::route::every_delay_given(system, claim);
     let (base_scale, subdivisions) = scale_of(system, &timed, &form, region)?;
@@ -582,11 +582,11 @@ fn window_reward(
         ValueType::Quantity(unit) => {
             let node = unit
                 .declared_key()
-                .ok_or_else(|| ProductRefusal::TimedFormShape {
+                .ok_or_else(|| { eprintln!("ZZSHAPE site 3"); ProductRefusal::TimedFormShape {
                     span: claim.span,
                     claim: claim.occurrence().cloned(),
                     member: claim.timed_form_member_path(),
-                })?;
+                } })?;
             json!([
                 "declared",
                 fsl_foundation::node_wire::node_key_to_json(node)
@@ -612,16 +612,16 @@ impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
     #[implements("FR-498-AC-3")]
     fn of(claim: &'c CheckedProbabilisticClaim) -> Result<Self, ProductRefusal> {
-        let shape = || ProductRefusal::TimedFormShape {
+        let shape = || { eprintln!("ZZSHAPE site 4"); ProductRefusal::TimedFormShape {
             span: claim.span,
             claim: claim.occurrence().cloned(),
             member: claim.timed_form_member_path(),
-        };
-        let shape_at = |chain: &[usize]| ProductRefusal::TimedFormShape {
+        } };
+        let shape_at = |chain: &[usize]| { eprintln!("ZZSHAPE site 5"); ProductRefusal::TimedFormShape {
             span: claim.span,
             claim: claim.occurrence().cloned(),
             member: claim.formula_member_path(chain),
-        };
+        } };
         if let Some(window) = window_form(claim) {
             return Ok(Self::Window(Box::new(window)));
         }
@@ -1768,11 +1768,11 @@ impl<'c> Builder<'_, '_, 'c> {
                         continue;
                     }
                     if self.symbolic_elapsed && !step.carries().is_empty() {
-                        return Err(ProductRefusal::TimedFormShape {
+                        return Err({ eprintln!("ZZSHAPE site 6"); ProductRefusal::TimedFormShape {
                             span: self.claim.span,
                             claim: self.claim.occurrence().cloned(),
                             member: self.claim.timed_form_member_path(),
-                        }
+                        } }
                         .into());
                     }
                     let reset = step.reset(&valuation);
@@ -1865,11 +1865,11 @@ impl<'c> Builder<'_, '_, 'c> {
                     .iter()
                     .any(|place| !self.timed.live(place, &state.model)))
         {
-            return Err(ProductRefusal::TimedFormShape {
+            return Err({ eprintln!("ZZSHAPE site 7"); ProductRefusal::TimedFormShape {
                 span: self.claim.span,
                 claim: self.claim.occurrence().cloned(),
                 member: self.claim.timed_form_member_path(),
-            }
+            } }
             .into());
         }
         let certificate_state = self.certificate_key(state, binding, monitor, pending.as_ref())?;
