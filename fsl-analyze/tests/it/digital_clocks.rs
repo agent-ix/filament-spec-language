@@ -1856,7 +1856,6 @@ fn unsupported_nested_timed_shapes_carry_the_nested_formula_member_path() {
 /// asserted before is the minimum when the state is read at every instant.
 #[trace("TC-1288", "FR-498-AC-8", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324 B7: the product values pass; the verdicts wait on the checker's window reader and the window refutation witness"]
 fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     let claim = |name: &str, bound: &str| {
         format!(
@@ -2717,7 +2716,6 @@ fn verdict(record: &fsl_analyze::analyze::AnalyzeRecord) -> String {
 ///   every whole millisecond up to 6).
 #[trace("TC-639", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324 B7: the product values pass; the verdicts wait on the checker's window reader and the window refutation witness"]
 fn nested_retx_windows_take_their_pointwise_extrema() {
     let eventually_always = "eventually[0 ms, 4 ms] always[1 ms, 1 ms] holds(c.late)";
     let always_eventually = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
@@ -2788,7 +2786,6 @@ fn gap(claims: &str) -> World {
 ///   strictly inside `(0, 1)`). `<= 0.5` and `>= 0.5` are both refuted.
 #[trace("TC-639", "FR-204-AC-26")]
 #[test]
-#[ignore = "QSL-3324 B7: the product values pass; the verdicts wait on the checker's window reader and the window refutation witness"]
 fn gapped_windows_take_their_dense_extrema_over_regions() {
     let offsets = "always[0 ms, 4 ms] always[2 ms, 2 ms] holds(false)";
     let retx_world = retx(

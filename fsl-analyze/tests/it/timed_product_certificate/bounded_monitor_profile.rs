@@ -962,7 +962,6 @@ fn ticket_step(guard: &str, delay: &str, claims: &[(&str, &str, &str)]) -> World
 /// `SingleWindow` admits them (QSL-3495).
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a single window above 0 waits on the FR-196 window monitor (B7); incomplete until then"]
 fn a_delay_without_a_step_is_not_a_predicate_position() {
     let world = ticket_step(
         " and self.x >= 3 ms",
@@ -988,7 +987,6 @@ fn a_delay_without_a_step_is_not_a_predicate_position() {
 /// position 0: value 0.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn a_nested_target_time_with_no_position_is_false() {
     let world = ticket_step(
         " and self.x >= 3 ms",
@@ -1071,7 +1069,6 @@ fn low_and_high(prefix: &str, low: &str, high: &str, formula: &str) -> String {
 /// 9999/10000`.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: a single window above 0 waits on the FR-196 window monitor (B7); incomplete until then"]
 fn lower_bound_eventually_and_until_are_met_by_a_delivery_by_four_ms() {
     let claims = low_and_high(
         "LowerEventually",
@@ -1114,7 +1111,6 @@ fn lower_bound_eventually_and_until_are_met_by_a_delivery_by_four_ms() {
 /// `1 - (1/10)^5 = 99999/100000`.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3324: the FR-196 window monitor is not wired (B7); nested windows settle incomplete until then"]
 fn non_punctual_nested_always_reads_the_next_attempt_in_its_window() {
     let claims = low_and_high(
         "NestedWindow",
