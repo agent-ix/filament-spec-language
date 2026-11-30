@@ -491,12 +491,12 @@ fn instance_tuples(
     if subjects.iter().any(|subject| !subject.has_initial_state()) {
         return Err(NoClaimInstances::NoInitialState);
     }
-    if let Some(conflict) = subjects
+    if let Some(conflict) = parameters
         .iter()
-        .find_map(|subject| subject.identity_conflict())
+        .find_map(|(_, object, system)| system.identity_conflict(object))
     {
         return Err(NoClaimInstances::NotSimulated(
-            fsl_eval::simulation::NotSimulated::ConflictingIdentity(Box::new(conflict.clone())),
+            fsl_eval::simulation::NotSimulated::ConflictingIdentity(Box::new(conflict)),
         ));
     }
     let mut tuples = vec![Vec::new()];

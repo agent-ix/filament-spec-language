@@ -13,6 +13,7 @@ use fsl_eval::simulation::model::{
     TimedSystem,
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
+use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::check::{
     CheckedStateGraphClaim, CheckedStatePredicate, PredicateRole, StateGraphForm,
 };
@@ -32,6 +33,7 @@ use crate::model_check::replay::{
 };
 use crate::model_check::replay::{ModelTraceSubject, TimedReplay};
 use crate::model_check::state_graph::{GraphEvidence, ModelPath, TrapClosure, WitnessPath};
+use crate::model_check::subject_identity::SubjectIdentity;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, Verdict};
 use crate::witness::ReplaySource;
@@ -96,7 +98,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         return Err(ReplayRefusal::WrongModelGraphSource);
     };
     let envelope = envelope.as_ref();
-    if request.obligation_identity() != envelope.obligation_identity() {
+    if request.obligation_identity() != envelope.claim_triple() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",
         });
@@ -197,6 +199,11 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
     if claim.is_some() {
+        admit_subject_part(
+            envelope.subject_obligation(),
+            envelope.occurrence_key(),
+            &simulation,
+        )?;
         admit_graph_reading(
             !simulation.input.time_sources.is_empty(),
             subject.timed.as_ref(),
@@ -343,7 +350,7 @@ pub fn replay_model_graph_from_package(
         return Err(ReplayRefusal::WrongModelGraphSource);
     };
     let envelope = envelope.as_ref();
-    if request.obligation_identity() != envelope.obligation_identity() {
+    if request.obligation_identity() != envelope.claim_triple() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "obligation_identity",
         });
@@ -435,6 +442,11 @@ pub fn replay_model_graph_from_package(
         emit: caller.spine.package.emit().with_read(caller.spine.imports),
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+    admit_subject_part(
+        envelope.subject_obligation(),
+        envelope.occurrence_key(),
+        &simulation,
+    )?;
     admit_graph_reading(
         !input.input().time_sources.is_empty(),
         subject.timed.as_ref(),
@@ -511,6 +523,25 @@ pub fn replay_model_graph_from_package(
 }
 
 pub(super) type Position = (ModelSimState, StateKey);
+
+/// A state-graph envelope's subject part names the claim's occurrence and the
+/// subject the replay rebuilds, so evidence over one subject is never read as
+/// evidence over another.
+#[implements("FR-170-AC-11")]
+fn admit_subject_part(
+    part: &ItemObligation<SubjectIdentity>,
+    occurrence: &fsl_foundation::source::provenance::OccurrenceKey,
+    simulation: &ModelSimulationRequest<'_>,
+) -> Result<(), ReplayRefusal> {
+    if part.kind != ObligationKind::StateGraphAuthored(occurrence.clone())
+        || !part.subject.is_replayed_by(simulation)
+    {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "obligation_identity",
+        });
+    }
+    Ok(())
+}
 
 /// FR-170 "Timed subject": the reading a state-graph claim is replayed with,
 /// from source and from package bytes. A timed subject is read with its
