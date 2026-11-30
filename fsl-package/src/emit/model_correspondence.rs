@@ -92,7 +92,7 @@ pub(super) fn append(
         meter.section(|section| {
             for entry in view.declarations() {
                 let built = members.len();
-                append_preimage(&mut members, &entry.preimage)?;
+                append_preimage(&mut members, &entry.to_entry().preimage)?;
                 for member in &members[built..] {
                     section.push(&MemberRow(member))?;
                 }

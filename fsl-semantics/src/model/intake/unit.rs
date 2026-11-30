@@ -687,16 +687,16 @@ fn selected_exact_rows(
 
     for entry in view.declarations() {
         charge_selected_row_inspection(meter)?;
-        if !entry.visible {
+        if !entry.visible() {
             continue;
         }
-        if let Some(owner) = &entry.preimage.owner_effective_type {
+        if let Some(owner) = entry.owner_effective_type() {
             declarations_by_owner
-                .entry(owner.clone())
+                .entry(owner)
                 .or_insert_with(Vec::new)
                 .push(entry);
         } else {
-            type_identities.insert(entry.preimage.original.clone(), entry.preimage.identity());
+            type_identities.insert(entry.original().clone(), entry.effective_id());
         }
     }
 
@@ -802,7 +802,7 @@ fn selected_exact_rows(
             continue;
         };
         for entry in owner_declarations {
-            let Some(field) = field_records.get(&entry.preimage.original) else {
+            let Some(field) = field_records.get(entry.original()) else {
                 continue;
             };
             let Some(name) = originals

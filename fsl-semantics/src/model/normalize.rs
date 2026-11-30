@@ -113,6 +113,7 @@ use crate::model::key::{
     EffectiveDeclarationPreimage, EffectiveId, Fact, RuleRef, RULE_INHERIT, RULE_QUALIFY,
     RULE_REDEFINE, RULE_SUBSET,
 };
+use crate::model::view_declarations::Declarations;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{length_amount, Cancel, Presence};
 use fsl_foundation::diagnostic::{Code, JsonPointer};
@@ -602,8 +603,8 @@ impl EffectiveView {
     }
 
     /// Every effective declaration, ascending by [`EffectiveId`].
-    pub fn declarations(&self) -> &[ViewEntry] {
-        &self.body.declarations
+    pub fn declarations(&self) -> Declarations<'_> {
+        Declarations::from(&self.body.declarations)
     }
 
     /// Every top-level declaration's effective identity, keyed by its
@@ -680,19 +681,19 @@ impl EffectiveView {
     /// identity — TC-195 N10's `unsorted-view` mutation, "refused by the
     /// semantic check" over an already-constructed view (PR #140 F5).
     pub fn validate_order(&self) -> Result<(), ModelRefusal> {
-        for pair in self.body.declarations.windows(2) {
-            if pair[0].effective_id > pair[1].effective_id {
+        let mut previous: Option<EffectiveId> = None;
+        for declaration in self.declarations() {
+            let at = declaration.effective_id();
+            if previous.as_ref().is_some_and(|previous| *previous > at) {
                 return Err(ModelRefusal {
                     code: Code::InvalidModelBinding,
-                    cause: ModelRefusalCause::UnsortedView {
-                        at: pair[1].effective_id.clone(),
-                    },
                     detail: format!(
-                        "view declarations are not sorted ascending by effective identity at {:?}",
-                        pair[1].effective_id
+                        "view declarations are not sorted ascending by effective identity at {at:?}"
                     ),
+                    cause: ModelRefusalCause::UnsortedView { at },
                 });
             }
+            previous = Some(at);
         }
         Ok(())
     }
@@ -4668,7 +4669,7 @@ mod tests {
         assert_eq!(
             refusal.cause,
             ModelRefusalCause::UnsortedView {
-                at: view.declarations()[1].effective_id.clone(),
+                at: view.declarations().get(1).expect("two entries").effective_id(),
             }
         );
         assert_eq!(refusal.code, Code::InvalidModelBinding);
@@ -5400,17 +5401,17 @@ mod tests {
         let facts: usize = view
             .declarations()
             .iter()
-            .map(|entry| entry.preimage.derivation.len())
+            .map(|entry| entry.derivation().len())
             .sum();
         assert_eq!(facts, 2_661);
-        let by_id: HashMap<EffectiveId, &ViewEntry> = view
+        let by_id: HashMap<EffectiveId, ViewEntry> = view
             .declarations()
             .iter()
-            .map(|entry| (entry.effective_id.clone(), entry))
+            .map(|entry| (entry.effective_id(), entry.to_entry()))
             .collect();
         let root = DeclarationKey::fixture("model.C000");
         let mut inherited = 0;
-        for entry in view.declarations() {
+        for entry in view.declarations().to_vec() {
             let Some(owner) = entry.preimage.owner_effective_type.as_ref() else {
                 continue;
             };

@@ -153,11 +153,11 @@ pub fn resolve_systems(
         .declarations()
         .iter()
         .find(|entry| {
-            entry.visible
-                && entry.preimage.original == resolved.key
-                && entry.preimage.owner_effective_type == owner
+            entry.visible()
+                && *entry.original() == resolved.key
+                && entry.owner_effective_type() == owner
         })
-        .map(|entry| entry.effective_id.clone())
+        .map(|entry| entry.effective_id())
         .ok_or_else(|| unresolved(name, 1, "the view holds no effective declaration for it"))?;
     Ok(ResolvedSystemsElement {
         kind: resolved.kind,
