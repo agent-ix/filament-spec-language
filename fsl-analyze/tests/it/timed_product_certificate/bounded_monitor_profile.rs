@@ -765,7 +765,7 @@ fn qsl_3324_interim_guard_holds_a_strict_nested_window_off_the_grid_walk() {
 /// The public builder reads no admission table, so it refuses the nested
 /// window itself, strict or closed: a grid product of the claim above would
 /// give its caller the value 1 for a true value of 0 (QSL-3820 builds it).
-#[trace("FR-921-AC-5")]
+/// No acceptance criterion states this refusal, so the test carries no tag.
 #[test]
 fn the_public_builder_refuses_a_nested_window() {
     let formula = "always[0 ms, 0 ms] eventually[2 ms, 2 ms] holds(not c.late)";
@@ -783,7 +783,8 @@ fn the_public_builder_refuses_a_nested_window() {
 /// The certificate main emitted for the claim above before the guard, value 1
 /// for a true value of 0, which the checker then accepted. The checker's graph
 /// reads the nested monitor inside delays too, so only its route reading
-/// refuses it.
+/// refuses it. The certificate states 1/1 at every state, the initial one
+/// included.
 #[trace("FR-921-AC-5")]
 #[test]
 fn the_checker_refuses_the_false_nested_window_certificate() {
@@ -794,6 +795,25 @@ fn the_checker_refuses_the_false_nested_window_certificate() {
         "../../../../testdata/timed/false_nested_window_certificate.json"
     ))
     .expect("a JSON document");
+    let values = certificate["values"].as_array().expect("the values");
+    let one = serde_json::json!({ "denominator": "1", "numerator": "1" });
+    assert!(
+        !values.is_empty() && values.iter().all(|entry| entry["value"] == one),
+        "the false certificate states 1/1: {values:?}"
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Low")
+        .expect("the claim checks");
+    let route = world
+        .checker()
+        .timed_certificate_route(claim, limits(), &Cancel::new());
+    assert!(
+        matches!(route, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+        "{route:?}"
+    );
     let checked = check(&world, "Low", &certificate);
     assert!(
         matches!(checked, Err(ProbabilityDocumentError::ObjectiveMismatch)),
