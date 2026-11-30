@@ -542,16 +542,17 @@ fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
 
     let lx = load("Lx", "X", "relaxed");
     let sy = store("Sy", "Y");
-    let cases: Vec<(String, &str, &[(&str, &str)])> = vec![
+    let no_shapes: &[(&str, &str)] = &[];
+    let cases = [
         (
             format!("{} {sy}", rmw("W", "X", "relaxed", "Write")),
             "W",
-            &[],
+            no_shapes,
         ),
         (
             format!("{lx} {}", rmw("W", "Y", "relaxed", "Write")),
             "W",
-            &[],
+            no_shapes,
         ),
         (
             format!("{lx} {} {sy}", rmw("W", "Z", "acquire", "Write")),
@@ -571,7 +572,7 @@ fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
         (
             format!("{} {}", rmw("F", "X", "relaxed", "Keep"), store("Sx", "X")),
             "F",
-            &[],
+            no_shapes,
         ),
     ];
     for (body, node, expected) in cases {
