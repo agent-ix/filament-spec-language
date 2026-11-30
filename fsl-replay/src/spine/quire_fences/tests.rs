@@ -172,7 +172,7 @@ fn enumeration_references_are_checked_against_the_bundle() {
     ));
     source_clauses.push((
         "unsupported_filter_query",
-        "filter(x in sequence[Accounts::tier::Gold]: true) = sequence[Accounts::tier::Gold]",
+        "let tiers: Sequence<Accounts::tier>[1, 1] = sequence[Accounts::tier::Gold] in filter(x in tiers: true) = tiers",
     ));
     let entries = inventory(account(&source_clauses, false), Some(tier()));
     let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
