@@ -1370,6 +1370,42 @@ fn liveness_names_a_missing_universe_before_a_conflict() {
     check_route(Route::LivenessOrder, &[CONFLICT_NO_UNIVERSE]);
 }
 
+/// FR-621-AC-24: a refuted state-graph item names its instance at top level,
+/// the same binding its record holds, and a proved item names none.
+#[trace("TC-3219", "FR-621-AC-24")]
+#[test]
+fn a_state_graph_item_names_its_instance_beside_the_record() {
+    let case = &INSTANCES[0];
+    let probes = case.probes();
+    let claims: String = probes
+        .iter()
+        .map(|(i, p)| Route::StateGraph.claim(&format!("C{i}"), case.over, p))
+        .collect();
+    let items = probes
+        .iter()
+        .map(|(i, _)| Route::StateGraph.item(&format!("C{i}")))
+        .collect();
+    let document = case
+        .analyze(&Route::StateGraph.unit(&claims), items)
+        .document();
+    let (mut refuted, mut proved) = (0, 0);
+    for at in 0..probes.len() {
+        let item = &document["items"][at];
+        if item["record"]["result"] == "refuted" {
+            refuted += 1;
+            assert_eq!(item["instance"]["type"], "instance", "{item}");
+            assert_eq!(item["instance"]["parameter"], "x", "{item}");
+            assert!(item["instance"]["key"]["identity"].is_string(), "{item}");
+            assert_eq!(item["instance"], item["record"]["instance"], "{item}");
+        } else {
+            proved += 1;
+            assert_eq!(item["record"]["result"], "proved", "{item}");
+            assert!(item.get("instance").is_none(), "{item}");
+        }
+    }
+    assert!(refuted > 0 && proved > 0, "{document}");
+}
+
 #[trace("TC-520", "FR-125-AC-8", "FR-125-AC-10", "FR-125-AC-14")]
 #[test]
 fn state_graph_ranges_over_the_admitted_keys() {

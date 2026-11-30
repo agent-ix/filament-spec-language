@@ -5870,7 +5870,7 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
 
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
-#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-29")]
+#[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 fn item_document(written: Value, members: ItemMembers) -> Value {
     let ItemMembers {
         claim_name,
@@ -5960,6 +5960,7 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         item.insert("counterexample".to_owned(), counterexample);
     }
     for member in [
+        "instance",
         "obligations",
         "closure",
         "global",
