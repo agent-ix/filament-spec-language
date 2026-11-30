@@ -1010,7 +1010,7 @@ impl HandoffSupply<'_> {
     }
 }
 
-#[implements("FR-110-AC-16")]
+#[implements("FR-110-AC-16", "FR-531-AC-63")]
 fn admission_replay_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> ReplayRefusal {
     match refusal.reader_failure.as_deref() {
         Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
