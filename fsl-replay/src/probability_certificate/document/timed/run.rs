@@ -661,7 +661,7 @@ fn timed_steps_key(
         StepsPhase::Active { count, .. }
         | StepsPhase::Complete { count, .. }
         | StepsPhase::Censored { count, .. } => {
-            let above = Rational::from_integer(Integer::from(count)) > watch.threshold;
+            let above = Rational::from_integer(Integer::from(*count)) > watch.threshold;
             (
                 true,
                 if above {
