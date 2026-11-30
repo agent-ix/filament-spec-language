@@ -566,8 +566,14 @@ fn the_retired_state_module_and_its_exports_do_not_exist() {
         !is_workspace_source_file(&nested_test, &nested_root),
         "a test path outside the workspace's src directories is not scanned"
     );
-    assert!(names_identifier("use crate::state::StateView;", "StateView"));
-    assert!(names_identifier("fn f(view: StateView<'_>) {}", "StateView"));
+    assert!(names_identifier(
+        "use crate::state::StateView;",
+        "StateView"
+    ));
+    assert!(names_identifier(
+        "fn f(view: StateView<'_>) {}",
+        "StateView"
+    ));
     assert!(!names_identifier("PopulationStateView<'a>", "StateView"));
     let mut stack = vec![root.clone()];
     let mut scanned = 0_usize;
