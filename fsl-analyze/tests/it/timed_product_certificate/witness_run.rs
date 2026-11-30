@@ -201,6 +201,29 @@ fn steps(witness: &ProbabilisticCounterexample) -> impl Iterator<Item = &Probabi
     witness.paths.iter().flat_map(|path| path.steps.iter())
 }
 
+fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
+    steps(witness).any(|step| {
+        step.action
+            .as_ref()
+            .is_some_and(|action| action.operation.ends_with(&format!("/{name}")))
+    })
+}
+
+fn measure_key(key: &fsl_replay::ProbabilityProductKey) -> (u64, String) {
+    let value: serde_json::Value =
+        serde_json::from_slice(key.as_bytes()).expect("a canonical product key");
+    let count = value[6][2]
+        .as_str()
+        .expect("a step-count accumulator")
+        .parse()
+        .expect("an integer step count");
+    let phase = value[5][2]
+        .as_str()
+        .expect("a measure monitor phase")
+        .to_owned();
+    (count, phase)
+}
+
 /// Tamper the first step of every path that `pick` selects, and assert that no
 /// refutation is reported.
 #[track_caller]

@@ -2559,6 +2559,7 @@ fn a_cycle_state_identity_names_the_bound_instance_by_key_alone() {
                 },
                 key: key.to_owned(),
             }),
+            activation_binding: None,
             model: b"state".to_vec(),
             monitor: None,
             accumulator: None,
