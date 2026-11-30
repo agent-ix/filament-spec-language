@@ -1206,6 +1206,7 @@ fn check_with_context(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     cx.reward = document.reward.is_some();
+    let before_named = cx.storage;
     if offer.side == Some(SubsystemBoundKind::Lower) && offer.role == CertificateRole::Claim {
         if document.values.len() > cx.limits.states {
             return Err(ProbabilityDocumentError::Limit {
@@ -1235,19 +1236,34 @@ fn check_with_context(
     let captured = offer
         .side
         .map(|_| super::super::cyclic::CapturedStates::default());
-    let (graph, objective, bound, reward, event) =
-        subject(system, claims, item, &mut cx, captured.as_ref())?;
-    let mut targets = document.targets.iter();
-    let mut target_match = true;
-    for (key, state) in &graph.states {
-        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
-        if state.terminal == Some(true) && targets.next() != Some(key) {
-            target_match = false;
+    let first = subject(system, claims, item, &mut cx, captured.as_ref())?;
+    let mut target_match = targets_match(&first.0, &document.targets, &mut cx)?;
+    let mut found = Some(first);
+    // A reward `lower` whose targets the named states do not reach is checked
+    // over its whole product when that fits `max_states`, an omitted successor
+    // taking the base's least value 0 (FR-1042-AC-19).
+    if !target_match && cx.reward && cx.expanded.take().is_some() {
+        // The named graph is dropped before the whole product is built, so the
+        // restored working storage count matches what is held. The work meter
+        // only accumulates, and the work the named attempt spent stays
+        // charged. The reward route captures no model states, so nothing else
+        // is charged twice.
+        found = None;
+        cx.storage = before_named;
+        match subject(system, claims, item, &mut cx, captured.as_ref()) {
+            Ok(whole) => {
+                target_match = targets_match(&whole.0, &document.targets, &mut cx)?;
+                found = Some(whole);
+            }
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                ..
+            }) => return Err(ProbabilityDocumentError::ObjectiveMismatch),
+            Err(error) => return Err(error),
         }
     }
-    if targets.next().is_some() {
-        target_match = false;
-    }
+    let (graph, objective, bound, reward, event) =
+        found.ok_or(ProbabilityDocumentError::Malformed)?;
     if document.optimization != objective
         || document.event != event
         || !target_match
@@ -1481,6 +1497,23 @@ fn check_with_context(
         accepted.document = Some(bytes.into());
     }
     Ok(result)
+}
+
+/// Whether the graph's terminal target states are exactly `targets`, in order.
+fn targets_match(
+    graph: &CheckerGraph,
+    targets: &[ProbabilityProductKey],
+    cx: &mut Context<'_, '_>,
+) -> Result<bool, ProbabilityDocumentError> {
+    let mut targets = targets.iter();
+    let mut matched = true;
+    for (key, state) in &graph.states {
+        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+        if state.terminal == Some(true) && targets.next() != Some(key) {
+            matched = false;
+        }
+    }
+    Ok(matched && targets.next().is_none())
 }
 
 /// The offered `ranking` covers exactly the named states of a partial lower,
