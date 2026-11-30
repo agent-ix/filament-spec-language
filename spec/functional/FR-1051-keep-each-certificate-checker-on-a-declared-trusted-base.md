@@ -301,8 +301,7 @@ not caught by mutation; the false-claim corpus is the evidence against them.
   `digital_key_clocks`) are removed by QSL-3656, after QSL-3489 and
   QSL-3324; the region key builder left P-2 with QSL-3495. The EN-5 part of S-1 is removed by
   QSL-3654. Every other S, P and O row is removed later,
-  each group by its own dated ticket. S-2 is removed by QSL-3324, outside
-  the block.
+  each group by its own dated ticket.
 - S-1: the first QSL-3501 group deletes no S-1 entry. The EN-5 checker keeps
   naming `QualifiedBoundedMonitor` (`::new`, `::for_observations`,
   `::supports`), `QualifiedBoundedError`, `BoundedState`, `StateContext`,
@@ -337,8 +336,7 @@ item a row already records raises the count and fails the check (AC-23).
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
 | S-1 | Shared semantics | `fsl_eval::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety, bounded and qualified bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure, hyper-replay and EN-5 checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. AC-15 keeps CE-7 from permitting them again | QSL-3501 |
-| S-2 | Shared semantics | `fsl_eval::probabilistic` (`advance_nested_timed_deadline`) | The nested timed deadline step of `fsl-analyze` digital stepping and the timed-product checker; FR-921 item 7 already forbids it | QSL-3324 |
-| S-3 | Shared semantics | `fsl_eval::probabilistic`, `fsl_eval::probabilistic::key` (everything outside S-2) | The measure and monitor step: measure plans, payoffs, accumulators, monitor and deadline state, measure and reward keys | QSL-3501 |
+| S-3 | Shared semantics | `fsl_eval::probabilistic`, `fsl_eval::probabilistic::key` | The measure and monitor step: measure plans, payoffs, accumulators, monitor and deadline state, measure and reward keys | QSL-3501 |
 | S-4 | Shared semantics | `fsl_eval::fairness` | The fairness graph analysis, used by the zone, SCC, refinement and counterexample-replay checkers and by `fsl-analyze` | QSL-3501 |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-3501 |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-3501 |
@@ -571,11 +569,12 @@ its 27 entries, with their counts. The
 restructuring that removes S-1 and S-3 to S-14, P-6 to P-14, O-2 to O-6, O-8
 and O-9 (QSL-3501, in row groups; see "Removal order and call-site counts"),
 the removal of P-2's timed items, of P-6's and P-12's post-spec growth
-(QSL-3751) and of S-15 (QSL-3656) and the separate
-timed monitor that removes S-2 (QSL-3324) are not yet built; the
+(QSL-3751) and of S-15 (QSL-3656) are not yet built; S-2 is removed:
+the timed-product checker reads nested windows with its own FR-196 window
+monitor (QSL-3324); the
 locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
 removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds; seeds QSL-3324 and QSL-3445 commit after
-the producer fixes they need (S-2 and QSL-3445), or land as expected-fail
+the producer fixes they need (the window monitor and QSL-3445), or land as expected-fail
 with the ticket named, and QSL-3468 has no seed unless one is added (the
 reason is recorded in QSL-3550).
 

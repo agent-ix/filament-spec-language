@@ -413,17 +413,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         ],
     ),
     row(
-        "S-2",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::probabilistic", &[]),
-            (
-                "advance_nested_timed_deadline",
-                &["fsl_eval::probabilistic::advance_nested_timed_deadline"],
-            ),
-        ],
-    ),
-    row(
         "S-3",
         Rule::SharedSemantics,
         &[

@@ -18,14 +18,6 @@
 //! of the key (0 for none). It is never saturated: once past its upper end
 //! the obligation is a constant.
 
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "QSL-3324 B7 reads the window key in document/key.rs and wires the monitor into timed.rs"
-    )
-)]
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
@@ -82,6 +74,7 @@ pub(super) struct Span {
 
 impl Span {
     /// `[from, to]`.
+    #[cfg(test)]
     pub(super) fn closed(from: u64, to: u64) -> Self {
         Self {
             from,
@@ -321,14 +314,16 @@ impl Clause {
         }
     }
 
-    fn horizon(&self) -> u64 {
+    /// FR-196's `H` of the whole formula, in base units.
+    pub(super) fn horizon(&self) -> u64 {
         self.horizon_of(self.top)
     }
 }
 
 /// A pending obligation: its kind, occurrence and clock, with a `mark` the
-/// monitor carries and never reads (the word tests keep the start time).
-#[derive(Clone, Debug)]
+/// monitor carries and never reads (the word tests keep the start time, the
+/// grid walk the elapsed time in grid ticks).
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Due<M> {
     pub(super) kind: OpKind,
     pub(super) occurrence: u64,
@@ -338,7 +333,7 @@ pub(super) struct Due<M> {
 }
 
 /// What is still owed (FR-196 "Residual").
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Owed<M> {
     Met,
     Broken,
@@ -501,17 +496,6 @@ fn renumber<M: Clone>(model: &mut [ClockPlace], owed: &Owed<M>) -> Owed<M> {
 pub(super) fn settle_form<M: Clone>(model: &mut [ClockPlace], owed: &Owed<M>) -> Owed<M> {
     let tidied = tidy(owed);
     tidy(&renumber(model, &tidied))
-}
-
-/// The number of clocks a state holds: the model clocks plus one for each
-/// distinct obligation (FR-922's clock count).
-pub(super) fn clocks_held<M: Clone>(model_clocks: usize, owed: &Owed<M>) -> usize {
-    let distinct: BTreeSet<Vec<u8>> = owed
-        .dues()
-        .into_iter()
-        .map(|due| write_member(&Owed::Wait(due.clone())).1)
-        .collect();
-    model_clocks + distinct.len()
 }
 
 // --- Reading positions ----------------------------------------------------
@@ -708,6 +692,9 @@ pub(super) enum WindowKeyError {
     SameConnectiveInside,
     OutOfOrder,
     RanksWithGap,
+    /// The product key around the member is not a region key with a
+    /// `["window",residual]` monitor and no claim clock.
+    NotAWindowKey,
 }
 
 fn number<N: std::str::FromStr>(value: &Value) -> Result<N, WindowKeyError> {
@@ -812,6 +799,194 @@ pub(super) fn read_window_member(
         }
     }
     Ok(owed)
+}
+
+/// Read the `["window",residual]` member of a document's product key for
+/// the claim `clause`: the fraction ranks of the key's model clocks, then
+/// [`read_window_member`] over them. A window claim's key is a region key
+/// whose monitor is the window member and which carries no claim clock: the
+/// obligations hold every clock the claim adds (FR-920 "Keys").
+pub(super) fn read_window_key(clause: &Clause, key: &[u8]) -> Result<Owed<()>, WindowKeyError> {
+    let shape = WindowKeyError::NotAWindowKey;
+    let root: Value = serde_json::from_slice(key).map_err(|_| shape)?;
+    let monitor = root.get(5).and_then(Value::as_array).ok_or(shape)?;
+    let [tag, residual] = monitor.as_slice() else {
+        return Err(shape);
+    };
+    if tag.as_str() != Some("window") {
+        return Err(shape);
+    }
+    let region = root.get(4).and_then(|model| model.get(1)).ok_or(shape)?;
+    if region.get(0).and_then(Value::as_str) != Some("region")
+        || !region.get(5).is_some_and(Value::is_null)
+    {
+        return Err(shape);
+    }
+    let mut model_ranks = Vec::new();
+    for clock in region.get(4).and_then(Value::as_array).ok_or(shape)? {
+        let fraction = clock.get(3).ok_or(shape)?;
+        model_ranks.push(number::<u32>(fraction)?);
+    }
+    read_window_member(clause, residual, &model_ranks)
+}
+
+// --- The grid walk ---------------------------------------------------------
+//
+// The region route walks time in ticks of `1 / subdivisions` of a base unit
+// (FR-922's interim walk). On it an obligation's mark is its elapsed time in
+// ticks. Its whole units and whether it has a fraction follow from the mark
+// alone, so the monitor reads and expires on marks; only the key ranks the
+// obligations' fractions together with the model clocks'.
+
+/// The places of the model clocks `model`, each `(value, cap)` in ticks, and
+/// the residual with every obligation placed from its mark: the fraction
+/// ranks are taken over the live model clocks and the obligations together,
+/// an obligation past its window is its constant, and the result is in normal
+/// form. The model places keep `model`'s order.
+pub(super) fn grid_place(
+    clause: &Clause,
+    subdivisions: u64,
+    model: &[(u64, u64)],
+    owed: &Owed<u64>,
+) -> (Vec<ClockPlace>, Owed<u64>) {
+    let (mut places, rank) = joint_places(subdivisions, model, owed);
+    let owed = elapse(clause, &mut places, owed, &mut |due| {
+        (due.mark / subdivisions, rank(due.mark % subdivisions))
+    });
+    (places, owed)
+}
+
+/// The key's reading of a walked residual (FR-920 "Keys"): the model clock
+/// places and every obligation re-ranked with them, in normal form. Nothing
+/// expires here; the walk expired each obligation as time passed it.
+pub(super) fn grid_key(
+    subdivisions: u64,
+    model: &[(u64, u64)],
+    owed: &Owed<u64>,
+) -> (Vec<ClockPlace>, Owed<u64>) {
+    let (mut places, rank) = joint_places(subdivisions, model, owed);
+    let ranked = owed.each_due(&mut |due| {
+        Owed::Wait(Due {
+            whole: due.mark / subdivisions,
+            rank: rank(due.mark % subdivisions),
+            ..due.clone()
+        })
+    });
+    let owed = settle_form(&mut places, &ranked);
+    (places, owed)
+}
+
+/// The model places and the rank of a tick fraction, over the live model
+/// clocks and the obligations' marks together.
+fn joint_places(
+    subdivisions: u64,
+    model: &[(u64, u64)],
+    owed: &Owed<u64>,
+) -> (Vec<ClockPlace>, impl Fn(u64) -> u32) {
+    let mut fractions: Vec<u64> = model
+        .iter()
+        .filter(|(value, cap)| value < cap)
+        .map(|(value, _)| value % subdivisions)
+        .chain(owed.dues().iter().map(|due| due.mark % subdivisions))
+        .filter(|fraction| *fraction > 0)
+        .collect();
+    fractions.sort_unstable();
+    fractions.dedup();
+    let rank = move |fraction: u64| -> u32 {
+        fractions
+            .iter()
+            .position(|held| *held == fraction)
+            .map_or(0, |at| u32::try_from(at + 1).unwrap_or(u32::MAX))
+    };
+    let places: Vec<ClockPlace> = model
+        .iter()
+        .map(|(value, cap)| {
+            if value >= cap {
+                ClockPlace::Saturated
+            } else if value % subdivisions == 0 {
+                ClockPlace::Integer(value / subdivisions)
+            } else {
+                ClockPlace::Open {
+                    integer: value / subdivisions,
+                    class: rank(value % subdivisions),
+                }
+            }
+        })
+        .collect();
+    (places, rank)
+}
+
+/// The residual at position zero of the grid walk.
+pub(super) fn grid_origin(
+    clause: &Clause,
+    subdivisions: u64,
+    truth: &dyn Fn(usize) -> bool,
+) -> Owed<u64> {
+    let owed = at_origin(clause, &mut [], truth, &0);
+    grid_place(clause, subdivisions, &[], &owed).1
+}
+
+/// The residual after a position with predicate values `truth`.
+pub(super) fn grid_read(
+    clause: &Clause,
+    subdivisions: u64,
+    owed: &Owed<u64>,
+    truth: &dyn Fn(usize) -> bool,
+) -> Owed<u64> {
+    let read = at_position(clause, &mut [], owed, truth, &0);
+    grid_place(clause, subdivisions, &[], &read).1
+}
+
+/// The residual one tick later: every obligation clock advances, none is
+/// read (a delay is not a position), and each past its window expires.
+pub(super) fn grid_tick(clause: &Clause, subdivisions: u64, owed: &Owed<u64>) -> Owed<u64> {
+    let later = remark(owed, &|mark| mark.saturating_add(1));
+    grid_place(clause, subdivisions, &[], &later).1
+}
+
+/// The residual with every mark replaced by `change` of it.
+pub(super) fn remark(owed: &Owed<u64>, change: &dyn Fn(u64) -> u64) -> Owed<u64> {
+    owed.each_due(&mut |due| {
+        Owed::Wait(Due {
+            mark: change(due.mark),
+            ..due.clone()
+        })
+    })
+}
+
+/// The marks of the pending obligations.
+pub(super) fn marks(owed: &Owed<u64>) -> Vec<u64> {
+    owed.dues().iter().map(|due| due.mark).collect()
+}
+
+/// The number of distinct fractional parts, zero included, among the live
+/// model clocks `model` and the obligations. The walk represents a state's
+/// region only while this is below `subdivisions`.
+pub(super) fn grid_classes(subdivisions: u64, model: &[(u64, u64)], owed: &Owed<u64>) -> usize {
+    let held: BTreeSet<u64> = model
+        .iter()
+        .filter(|(value, cap)| value < cap)
+        .map(|(value, _)| value % subdivisions)
+        .chain(owed.dues().iter().map(|due| due.mark % subdivisions))
+        .collect();
+    held.len()
+}
+
+/// The residual without its marks.
+pub(super) fn forget<M: Clone>(owed: &Owed<M>) -> Owed<()> {
+    match owed {
+        Owed::Met => Owed::Met,
+        Owed::Broken => Owed::Broken,
+        Owed::Wait(due) => Owed::Wait(Due {
+            kind: due.kind,
+            occurrence: due.occurrence,
+            whole: due.whole,
+            rank: due.rank,
+            mark: (),
+        }),
+        Owed::All(items) => Owed::All(items.iter().map(forget).collect()),
+        Owed::Any(items) => Owed::Any(items.iter().map(forget).collect()),
+    }
 }
 
 // --- The idle tail --------------------------------------------------------
@@ -1237,6 +1412,7 @@ mod tests {
                 WindowKeyError::SameConnectiveInside => "nested connective",
                 WindowKeyError::OutOfOrder => "order",
                 WindowKeyError::RanksWithGap => "class gap",
+                WindowKeyError::NotAWindowKey => "key",
             };
             assert_eq!(
                 reason,
@@ -1438,10 +1614,138 @@ mod tests {
         }
     }
 
-    /// FR-922: an `always[0, 4] eventually[2, 2]` residual at position 0
-    /// holds two obligation clocks beside the model's one.
+    /// FR-204's `Step`, `always[0 ms, 0 ms] eventually[2 ms, 2 ms]
+    /// holds(not c.late)`, on a grid of three ticks a unit: only position 0
+    /// is stamped 0, and no position is stamped 2 (the step is at 3), so the
+    /// value is 0. Walked tick by tick with no read inside the delay, the
+    /// residual rejects once the `eventually` clock passes 2; a reading of
+    /// the 2 ms instant (`late` false there) would wrongly accept.
+    #[trace("FR-204-AC-21")]
     #[test]
-    fn the_checker_counts_the_obligation_clocks() {
+    fn the_grid_walk_reads_no_position_inside_a_delay() {
+        let clause = Clause::new(&Written::Always(
+            Span::closed(0, 0),
+            Box::new(Written::Eventually(
+                Span::closed(2, 2),
+                Box::new(Written::Not(Box::new(Written::Predicate {
+                    index: 0,
+                    reads_clock: false,
+                }))),
+            )),
+        ));
+        let late = |value: bool| move |_: usize| value;
+        let origin = grid_origin(&clause, 3, &late(false));
+        assert_eq!(
+            write_member(&origin).1,
+            br#"["and",["always","0","0","0"],["eventually","1","0","0"]]"#.to_vec()
+        );
+        let mut owed = origin.clone();
+        for _ in 0..6 {
+            owed = grid_tick(&clause, 3, &owed);
+        }
+        assert_eq!(
+            write_member(&owed).1,
+            br#"["eventually","1","2","0"]"#.to_vec(),
+            "at 2 ms the obligation is pending, and the delay read nothing"
+        );
+        assert_eq!(
+            grid_read(&clause, 3, &owed, &late(false)).settled(),
+            Some(true),
+            "a position at 2 ms with `late` false would meet it"
+        );
+        let past = grid_tick(&clause, 3, &owed);
+        assert_eq!(past.settled(), Some(false), "past 2 ms it rejects");
+        // The step at 3 ms reads `late` true: still rejected.
+        let mut at_step = past;
+        for _ in 0..2 {
+            at_step = grid_tick(&clause, 3, &at_step);
+        }
+        assert_eq!(
+            grid_read(&clause, 3, &at_step, &late(true)).settled(),
+            Some(false)
+        );
+    }
+
+    /// FR-920 "Keys": obligation fractions rank together with the model
+    /// clocks'. On a grid of three ticks, a model clock at 2/3 and an
+    /// `eventually` obligation at 1/3: the obligation holds class 1 and the
+    /// model clock class 2; a saturated clock has none.
+    #[trace("FR-196-AC-19")]
+    #[test]
+    fn the_grid_walk_ranks_obligation_and_model_fractions_together() {
+        let clause = Clause::new(&Written::Eventually(
+            Span::closed(1, 2),
+            Box::new(Written::Predicate {
+                index: 0,
+                reads_clock: false,
+            }),
+        ));
+        let origin = grid_origin(&clause, 3, &|_| false);
+        let later = grid_tick(&clause, 3, &origin);
+        let (places, owed) = grid_place(&clause, 3, &[(2, 7), (9, 7)], &later);
+        assert_eq!(
+            places,
+            vec![
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2
+                },
+                ClockPlace::Saturated
+            ]
+        );
+        assert_eq!(
+            write_member(&owed).1,
+            br#"["eventually","0","0","1"]"#.to_vec()
+        );
+        assert_eq!(grid_classes(3, &[(2, 7), (9, 7)], &owed), 2);
+    }
+
+    fn window_key(model_class: u32, claim: bool, monitor: Value) -> Vec<u8> {
+        let place = if model_class == 0 {
+            ClockPlace::Integer(0)
+        } else {
+            ClockPlace::Open {
+                integer: 0,
+                class: model_class,
+            }
+        };
+        crate::RegionKey {
+            binding: None,
+            discrete: serde_json::json!([]),
+            unit: serde_json::json!(["unit", "ms"]),
+            scale: 1,
+            clocks: vec![crate::RegionClock {
+                identity: serde_json::json!(["Step", "x", ["s", "object"]]),
+                cap: 4,
+                place,
+            }],
+            claim_clocks: if claim {
+                vec![crate::ClaimClock::Deadline {
+                    limit: 2,
+                    place: ClockPlace::Integer(0),
+                }]
+            } else {
+                Vec::new()
+            },
+            tail: crate::DigitalTail::Running,
+            monitor: Some(monitor),
+            accumulator: None,
+            pending: None,
+            corner: None,
+        }
+        .encode()
+        .expect("the shared encoder writes it")
+        .as_bytes()
+        .to_vec()
+    }
+
+    /// The checker reads a document's window key itself: the model clock
+    /// classes and the obligation classes together must be `1..=K`, which the
+    /// shared region key encoder does not check under a window monitor
+    /// (FND-010). Each tampered member breaks one rule and is refused.
+    #[trace("FR-196-AC-19")]
+    #[test]
+    fn the_checker_refuses_tampered_window_keys() {
         let clause = Clause::new(&Written::Always(
             Span::closed(0, 4),
             Box::new(Written::Eventually(
@@ -1452,8 +1756,78 @@ mod tests {
                 }),
             )),
         ));
-        let mut model = vec![ClockPlace::Integer(0)];
-        let owed = at_origin(&clause, &mut model, &|_| false, &());
-        assert_eq!(clocks_held(1, &owed), 3);
+        let window = |member: Value| serde_json::json!(["window", member]);
+        let ok = window(serde_json::json!(["and", ["always", "0", "1", "1"], ["eventually", "1", "0", "1"]]));
+        assert!(read_window_key(&clause, &window_key(2, false, ok.clone())).is_ok());
+        let refused = |model: u32, claim: bool, monitor: Value| {
+            read_window_key(&clause, &window_key(model, claim, monitor.clone()))
+                .err()
+                .unwrap_or_else(|| panic!("accepted {monitor}"))
+        };
+        // Joint classes {1, 3}: the model clock holds 3 over an obligation 1.
+        assert_eq!(
+            refused(3, false, ok.clone()),
+            WindowKeyError::RanksWithGap
+        );
+        // Classes {2} alone: no class 1.
+        assert_eq!(
+            refused(
+                0,
+                false,
+                window(serde_json::json!(["eventually", "1", "0", "2"]))
+            ),
+            WindowKeyError::RanksWithGap
+        );
+        assert_eq!(
+            refused(
+                2,
+                false,
+                window(serde_json::json!(["and", ["eventually", "1", "0", "1"], ["always", "0", "1", "1"]]))
+            ),
+            WindowKeyError::OutOfOrder
+        );
+        assert_eq!(
+            refused(
+                2,
+                false,
+                window(serde_json::json!(["and", ["always", "0", "1", "1"], ["always", "0", "1", "1"]]))
+            ),
+            WindowKeyError::OutOfOrder,
+            "a repeated operand"
+        );
+        assert_eq!(
+            refused(
+                2,
+                false,
+                window(serde_json::json!(["and", ["accept"], ["eventually", "1", "0", "1"]]))
+            ),
+            WindowKeyError::ConstantInsideConnective
+        );
+        assert_eq!(
+            refused(
+                2,
+                false,
+                window(serde_json::json!(["and", ["eventually", "0", "1", "1"], ["eventually", "1", "0", "1"]]))
+            ),
+            WindowKeyError::WrongKind,
+            "occurrence 0 is an always"
+        );
+        assert_eq!(
+            refused(
+                0,
+                false,
+                window(serde_json::json!(["eventually", "1", "2", "1"]))
+            ),
+            WindowKeyError::PastItsWindow
+        );
+        assert_eq!(
+            refused(0, true, window(serde_json::json!(["accept"]))),
+            WindowKeyError::NotAWindowKey,
+            "a window key carries no claim clock"
+        );
+        assert_eq!(
+            refused(0, false, serde_json::json!(["deadline", "eventually", "pending"])),
+            WindowKeyError::NotAWindowKey
+        );
     }
 }

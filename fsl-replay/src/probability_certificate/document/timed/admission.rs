@@ -155,7 +155,7 @@ fn claimed_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
             return match single_event(formula) {
                 Some((form, SingleEvent::Always)) => (form, !upper(bound)),
                 Some((form, SingleEvent::Eventual)) => (form, upper(bound)),
-                None if dual_nested(formula) => (ClaimForm::NestedWindow, false),
+                None if nested_window(formula) => (ClaimForm::NestedWindow, false),
                 None if steps_only(formula) => (ClaimForm::DiscreteStepMeasure, false),
                 None => (ClaimForm::OtherFormula, false),
             };
@@ -285,31 +285,28 @@ fn steps_only(formula: &CheckedTemporalFormula) -> bool {
     counted
 }
 
-/// QSL-3324: `eventually[I] always[J] P` or `always[I] eventually[J] P`,
-/// both intervals timed. The grid walk reads such a monitor inside delays,
-/// so the table gives it no certificate route over a strict subject.
+/// A timed `eventually` or `always` with an upper end whose operand is
+/// another such operator, nested to any depth over one `holds` atom: the
+/// nested windows FR-196's window monitor reads (QSL-3324).
 #[implements("FR-921-AC-5")]
-fn dual_nested(formula: &CheckedTemporalFormula) -> bool {
+fn nested_window(formula: &CheckedTemporalFormula) -> bool {
     let checked = formula.formula();
-    let operator_at = |index: usize| {
-        let Some(FormulaNode::Unary {
-            operator,
-            interval: Some(CheckedInterval::Timed(_)),
-            operand,
-        }) = checked.nodes().get(index)
-        else {
-            return None;
-        };
-        Some((operator, operand.index()))
-    };
-    let Some((root, operand)) = operator_at(checked.root().index()) else {
-        return false;
-    };
-    matches!(
-        (root, operator_at(operand).map(|(inner, _)| inner)),
-        (UnaryTemporal::Eventually, Some(UnaryTemporal::Always))
-            | (UnaryTemporal::Always, Some(UnaryTemporal::Eventually))
-    )
+    let mut at = checked.root().index();
+    let mut depth = 0_usize;
+    loop {
+        match checked.nodes().get(at) {
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                interval: Some(CheckedInterval::Timed(interval)),
+                operand,
+            }) if interval.upper().is_some() => {
+                depth += 1;
+                at = operand.index();
+            }
+            Some(FormulaNode::Holds { .. }) => return depth >= 2,
+            _ => return false,
+        }
+    }
 }
 
 /// The integer grid of one model's region partition: constants are
