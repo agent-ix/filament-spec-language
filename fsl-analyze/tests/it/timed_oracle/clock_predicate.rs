@@ -397,28 +397,30 @@ fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
         refused_at(&linked_document(), &body(&mean(predicate)), read);
     }
 
-    let own_scalar = body(&mean("c.x + 1 ms >= 2 ms"));
-    let refusals = timed_world::try_refusals(&linked_document(), PROFILES, &own_scalar)
-        .expect_err("an own clock cannot be read as a scalar");
-    let [refusal] = refusals.as_slice() else {
-        panic!("one scalar misuse refusal: {refusals:?}");
-    };
-    assert_eq!(
-        (refusal.cause.code(), refusal.cause.cause()),
-        (
-            fsl_foundation::diagnostic::Code::InvalidTimedModel,
-            Some("clock-read-outside-constraint")
-        ),
-        "{refusal:?}"
-    );
-    let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
-        panic!("an own-clock scalar misuse is a timed-model error: {refusal:?}");
-    };
-    let TemporalCause::ClockReadOutsideConstraint { span } = cause.as_ref() else {
-        panic!("the specific own-clock scalar cause is retained: {cause:?}");
-    };
-    let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &own_scalar);
-    assert_eq!(&unit[span.start..span.end], "c.x");
+    for predicate in ["c.x + 1 ms >= 2 ms", "c.x >= 1 ms and c.x + 1 ms >= 2 ms"] {
+        let own_scalar = body(&mean(predicate));
+        let refusals = timed_world::try_refusals(&linked_document(), PROFILES, &own_scalar)
+            .expect_err("an own clock cannot be read as a scalar");
+        let [refusal] = refusals.as_slice() else {
+            panic!("one scalar misuse refusal: {refusals:?}");
+        };
+        assert_eq!(
+            (refusal.cause.code(), refusal.cause.cause()),
+            (
+                fsl_foundation::diagnostic::Code::InvalidTimedModel,
+                Some("clock-read-outside-constraint")
+            ),
+            "{refusal:?}"
+        );
+        let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
+            panic!("an own-clock scalar misuse is a timed-model error: {refusal:?}");
+        };
+        let TemporalCause::ClockReadOutsideConstraint { span } = cause.as_ref() else {
+            panic!("the specific own-clock scalar cause is retained: {cause:?}");
+        };
+        let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &own_scalar);
+        assert_eq!(&unit[span.start..span.end], "c.x");
+    }
 }
 
 /// FSpec TC-353 PF-34: no package route reads a `clock_predicate` yet, so a
