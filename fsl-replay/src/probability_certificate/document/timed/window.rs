@@ -645,7 +645,19 @@ pub(super) fn after_delay<M: Clone>(
     let next = CheckerRegion::from_places(&caps, &places)?
         .successor()
         .places();
-    let mut new_model = next[..model.len()].to_vec();
+    // FR-920 "Keys": a model clock past its largest constant `cap - 1` is
+    // saturated whatever its fraction; the region's successor passes through
+    // the open interval below the cap first.
+    let mut new_model: Vec<ClockPlace> = next[..model.len()]
+        .iter()
+        .zip(model_caps)
+        .map(|(place, cap)| match place {
+            ClockPlace::Open { integer, .. } if integer.saturating_add(1) >= *cap => {
+                ClockPlace::Saturated
+            }
+            other => *other,
+        })
+        .collect();
     let owed = elapse(clause, &mut new_model, owed, &mut |due| {
         let cap = clause
             .interval(due.occurrence)
