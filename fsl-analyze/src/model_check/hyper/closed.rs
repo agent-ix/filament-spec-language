@@ -116,7 +116,7 @@ impl Run<'_, '_> {
             // What this instance ended with, `None` while it holds.
             let mut ended = None;
             let inputs = ClosedInputs {
-                clause: source_clause,
+                clause: evaluator_clause,
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
@@ -232,7 +232,8 @@ impl Run<'_, '_> {
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let selected = self.symmetric || self.request.reductions.constraint.is_some();
         totals.depth = depth;
-        let clause = self.request.clause;
+        let source_clause = self.request.clause;
+        let evaluator_clause = self.request.evaluator_clause;
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let mut matched = false;
         let mut reductions = Vec::new();
@@ -240,7 +241,7 @@ impl Run<'_, '_> {
         for instance in instances {
             let cut = totals.boundary;
             let inputs = ClosedInputs {
-                clause,
+                clause: evaluator_clause,
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
@@ -293,7 +294,7 @@ impl Run<'_, '_> {
         if let Some(outcome) = combined(fold, &totals)? {
             return Ok(outcome);
         }
-        if !clause.mu_universal().is_empty() && !matched {
+        if !source_clause.mu_universal().is_empty() && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),
@@ -587,7 +588,7 @@ impl Run<'_, '_> {
         totals: &Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let inputs = ClosedInputs {
-            clause: self.request.clause,
+            clause: self.request.evaluator_clause,
             instance,
             letters: self.request.letters,
             matcher: self.request.matcher,
@@ -644,9 +645,10 @@ impl Run<'_, '_> {
             let execution = tuple
                 .get(*component)
                 .ok_or_else(|| fault("an-undefined-component-is-traced"))?;
-            let key = closed_found_state_key(system, self.request.clause, execution, &found)
-                .map_err(ModelCheckRefusal::Encoding)?
-                .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
+            let key =
+                closed_found_state_key(system, self.request.evaluator_clause, execution, &found)
+                    .map_err(ModelCheckRefusal::Encoding)?
+                    .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
             state_keys.push(key);
             named.push(
                 variables

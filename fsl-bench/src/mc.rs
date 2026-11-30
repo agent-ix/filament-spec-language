@@ -27,6 +27,7 @@ use std::num::NonZeroUsize;
 use fsl_cst::ParserContext;
 use ix_trace_rs::implements;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
@@ -42,7 +43,6 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalOutcome};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
-use fsl_semantics::check::FormulaNodeId;
 
 type Reads = Result<
     BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
@@ -431,6 +431,61 @@ pub fn run_liveness(world: &World) -> Result<(Work, u64), AxisError> {
         },
     )?;
     model_work(&outcome, letters.evaluations())
+}
+
+/// Run a two-atom safety or liveness clause while collecting engine-owned
+/// counters for one focused measurement.
+#[cfg(feature = "engine-probe")]
+pub fn run_engine_probe(
+    axis: &str,
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<fsl_analyze::model_check::ModelCheckProbeSnapshot, AxisError> {
+    use fsl_analyze::model_check::{
+        check_model_with_probe_counters, ModelCheckProbe, ModelCheckRequest,
+    };
+
+    let top = values.saturating_sub(1);
+    let declarations = match axis {
+        "safety" => format!(
+            "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+             {{ always (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
+        ),
+        "liveness" => format!(
+            "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+             {{ fair weak each M::Cell::step; always eventually (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
+        ),
+        _ => return Err(fail("engine probe axis", axis)),
+    };
+    let world = World::build_with_context(&ring(objects, values, false, &declarations), parser)?;
+    let clause = first_clause(&world)?;
+    let letters = FieldLetters::new(&world, "Cell", "v", |_| true);
+    let item = ModelCheckItem::Clause {
+        clause,
+        letters: &letters,
+    };
+    let probe = ModelCheckProbe::default();
+    let outcome = check_model_with_probe_counters(
+        ModelCheckRequest {
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: world.subject(),
+            item,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: Default::default(),
+        },
+        &Cancel::new(),
+        &probe,
+    )
+    .map_err(|refusal| fail("check_model engine probe", refusal))?;
+    if !matches!(&outcome, ModelCheckOutcome::Holds { .. }) {
+        return Err(fail("check_model engine probe outcome", outcome));
+    }
+    Ok(probe.snapshot())
 }
 
 /// One object whose operation `scramble` writes `fields` fields `f0 ..` each

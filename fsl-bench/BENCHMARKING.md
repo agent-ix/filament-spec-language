@@ -234,6 +234,14 @@ mc-marginal <axis> <small sizes> -- <large sizes>` runs the small input and
 then the large one in one process and prints the peak RSS the large run added
 per state it added; peak RSS is monotone, so the pair must ascend.
 
+The QSL-1911 engine probe is a separate, untimed diagnostic. Run
+`cargo run --locked -j 4 -p fsl-bench --features engine-probe --bin
+fsl-bench-probe -- mc-engine-probe <safety|liveness> <objects> <values>` to
+report engine-observed atom evaluations per admitted product state and raw
+liveness expansions per distinct model key. It uses two atoms and reports the
+raw counts and denominators alongside those ratios; `n/a` means the
+denominator was zero.
+
 Peak RSS prints a number on Linux (`VmHWM`) and macOS (`getrusage(RUSAGE_SELF)`
 through nix's safe API). Darwin reports `ru_maxrss` in bytes; the probe converts
 it to KiB. Compare runs on the same OS, and treat macOS measurements made with
