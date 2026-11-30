@@ -10,11 +10,13 @@
 //! node. The source function's `FunctionCall` charge is accounted separately.
 
 use filament_eval::FamilyOutcome;
+use filament_eval::CallFailure;
 use filament_exact::{
     ChargePoint, Integer, LimitKind, Meter, Outcome, Rational, ScalarLimits, Value,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::loss::ValueLoss;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
@@ -503,6 +505,45 @@ fn a_decimal_literal_takes_only_a_decimal_expected_type_it_is_a_member_of() {
         ),
         ("ill_typed".to_owned(), Some("type-mismatch".to_owned()))
     );
+}
+
+/// TC-185 D19: the maximal-scale boundary value has no source literal that
+/// binds it; a runtime value of that kind is rejected at parameter admission.
+#[trace("FSpec-FR-140-AC-5", "FSpec-TC-185")]
+#[test]
+fn d19_maximum_scale_boundary_has_no_source_or_call_form() {
+    let ty = "Decimal[0, 10; 4294967295, 4294967295; exact]";
+    let zero = compile(&format!(
+        "function f using v(): {ty} pure {{ decimal(0, 0) }}\n"
+    ));
+    assert!(zero.is_ok(), "zero is a member: {:?}", zero.err());
+
+    let nonzero = compile(&format!(
+        "function f using v(): {ty} pure {{ decimal(1, 0) }}\n"
+    ));
+    assert_eq!(
+        nonzero
+            .err()
+            .and_then(|refusals| refusals.first().map(|refusal| (
+                refusal.cause.code().as_str().to_owned(),
+                refusal.cause.cause().map(str::to_owned),
+            ))),
+        Some(("ill_typed".to_owned(), Some("type-mismatch".to_owned())))
+    );
+
+    let package = compile(&format!(
+        "function f using v(value: {ty}): {ty} pure {{ value }}\n"
+    ))
+    .expect("the parameter type itself is admitted");
+    assert!(matches!(
+        package.call(
+            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            vec![Value::Decimal(filament_exact::Decimal::new(int(1), 0))],
+            &ObjectEnvironment::default(),
+            &mut Meter::new(UNLIMITED),
+        ),
+        Err(CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 }))
+    ));
 }
 
 const P: &str =

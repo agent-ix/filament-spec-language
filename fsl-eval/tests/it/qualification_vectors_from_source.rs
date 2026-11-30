@@ -4929,11 +4929,10 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc185,
         "D19",
-        Status::NotRun {
-            reason: "no source form binds the boundary value: its literal is refused at type \
-                checking and a passed value is refused as the wrong value kind",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/decimal_source_forms.rs":
+            d19_maximum_scale_boundary_has_no_source_or_call_form
+        )]),
     ),
     (
         TestCase::Tc185,
@@ -5002,11 +5001,7 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc186,
         "T09",
-        Status::Partial {
-            evidence: CROSS_DECLARATION_ROWS,
-            remainder: "a change of enum owner is not run",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(CROSS_DECLARATION_ROWS),
     ),
     (
         TestCase::Tc186,
