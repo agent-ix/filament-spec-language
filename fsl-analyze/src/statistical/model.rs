@@ -579,7 +579,7 @@ impl<'c> Reading<'c> {
                 timed_horizon,
                 ..
             } => WorkerReading::Formula {
-                formula: *formula,
+                formula,
                 profile: *profile,
                 horizon: *horizon,
                 timed_horizon: timed_horizon.clone(),
@@ -602,11 +602,11 @@ impl<'c> Reading<'c> {
                 },
             },
             Self::Fraction { fraction, event } => WorkerReading::Fraction {
-                fraction: *fraction,
+                fraction,
                 event: event.clone(),
             },
             Self::LongRun { predicate, weight } => WorkerReading::LongRun {
-                predicate: *predicate,
+                predicate,
                 weight: *weight,
             },
         }
@@ -1104,9 +1104,9 @@ impl Shared<'_, '_, '_> {
         let system = self.system;
         let generator = &mut self.generator;
         let step = system
-            .with_probability_admission(|| generator.step(&cursor.position, at))
+            .with_probability_admission(|| generator.step(&cursor.position, at).map_err(Box::new))
             .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?;
-        let (position, taken) = step?;
+        let (position, taken) = step.map_err(|stop| *stop)?;
         cursor.position = position;
         cursor.steps.push(taken);
         Ok(())

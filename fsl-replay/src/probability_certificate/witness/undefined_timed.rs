@@ -137,8 +137,10 @@ pub(super) fn replay(
             current.discrete(),
             witness,
             binding.as_ref().map(|binding| &binding.reference),
-            &elapsed_total,
-            elapsed_phase.as_deref(),
+            &Elapsed {
+                total: &elapsed_total,
+                measure_phase: elapsed_phase.as_deref(),
+            },
             cancel,
         )? {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -386,14 +388,20 @@ fn untimed_key(
     ))
 }
 
+/// The time accumulated before one read.
+struct Elapsed<'a> {
+    total: &'a Rational,
+    /// The elapsed measure's phase, for a measure over elapsed time.
+    measure_phase: Option<&'a str>,
+}
+
 fn source_claim_undecided(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     state: &ModelSimState,
     witness: &ProbabilityUndefinedWitness,
     binding: Option<&filament_exact::ObjectReference>,
-    elapsed: &Rational,
-    elapsed_measure_phase: Option<&str>,
+    elapsed: &Elapsed<'_>,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
     if claim.bounded_measure() {
@@ -402,9 +410,10 @@ fn source_claim_undecided(
             // and accumulator for this pre-read state.
             return Ok(true);
         }
-        return Ok(matches!(elapsed_measure_phase, Some("inactive" | "active")));
+        return Ok(matches!(elapsed.measure_phase, Some("inactive" | "active")));
     }
     if let Some((first, second, operator, interval)) = timed_formula(claim, witness)? {
+        let elapsed = elapsed.total;
         if elapsed < interval.lower() || (elapsed == interval.lower() && !interval.lower_closed()) {
             return Ok(true);
         }
@@ -516,18 +525,18 @@ enum TimedOperator {
     Until,
 }
 
+/// A timed formula's operands, operator and interval.
+type TimedFormula<'a> = (
+    Option<&'a fsl_semantics::check::CheckedPredicate>,
+    Option<&'a fsl_semantics::check::CheckedPredicate>,
+    TimedOperator,
+    &'a TimedInterval,
+);
+
 fn timed_formula<'a>(
     claim: &'a CheckedProbabilisticClaim,
     witness: &ProbabilityUndefinedWitness,
-) -> Result<
-    Option<(
-        Option<&'a fsl_semantics::check::CheckedPredicate>,
-        Option<&'a fsl_semantics::check::CheckedPredicate>,
-        TimedOperator,
-        &'a TimedInterval,
-    )>,
-    ProbabilityWitnessError,
-> {
+) -> Result<Option<TimedFormula<'a>>, ProbabilityWitnessError> {
     let ProbForm::Probability {
         event:
             Event::Formula {
