@@ -14,7 +14,8 @@ fn require_routes_reads_the_real_registrations_by_routes_table_id() {
     crate::fair_mdp::mutation::cyclic_mdp_fair_certificate_rejects_each_single_mutation();
     crate::bounded::mutation::finite_horizon_measure_certificate_rejects_each_single_mutation();
     crate::value_bounds::mutation::value_bounds_certificate_rejects_each_single_mutation();
-    crate::timed_product::mutation::timed_product_deadline_certificate_rejects_each_single_mutation();
+    crate::timed_product::mutation::timed_product_deadline_certificate_rejects_each_single_mutation(
+    );
     crate::timed_product::mutation::timed_product_window_certificate_rejects_each_single_mutation();
     let registered = registered_routes();
     let registered = || registered.iter().map(String::as_str);
