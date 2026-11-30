@@ -728,7 +728,19 @@ fn implicit_reference_upcast_keeps_its_target_and_argument_through_the_strict_re
     let argument = parameter("a");
     let receiver = parameter("self");
     assert_eq!(body["arguments"][0]["target"], argument["node_id"]);
-    assert_ne!(argument["semantic_type"], body["result_type"]);
+    assert_ne!(
+        argument["semantic_type"],
+        body["result_type"],
+        "reference graph: {:#?}",
+        graph_nodes(&package)
+            .iter()
+            .filter(|node| {
+                node["node_tag"] == "model"
+                    || node["semantic_form"] == "reference"
+                    || node["semantic_form"] == "parameter"
+            })
+            .collect::<Vec<_>>()
+    );
     assert_eq!(body["result_type"], receiver["semantic_type"]);
     let dispatch = graph_nodes(&package)
         .iter()
