@@ -541,6 +541,7 @@ fn probability_refuted_from_source() {
 
 /// The path set emitted by `fsl analyze` is the same source-backed witness
 /// that `fsl-replay` independently accepts against the checked package.
+#[trace("FR-202-AC-9", "FR-286-AC-14")]
 #[test]
 fn probabilistic_witness_replays() {
     let document = run(
@@ -549,7 +550,7 @@ fn probabilistic_witness_replays() {
         json!([{"claim": "TooLikely", "probabilistic": {"evidence": "exact"}}]),
     );
     let emitted = document["items"][0]["counterexample"].clone();
-    assert_eq!(emitted["type"], "probabilistic", "{emitted}");
+    assert!(emitted.get("type").is_none(), "{emitted}");
     assert_eq!(emitted["evidence"]["type"], "path-set", "{emitted}");
 
     let world = World::new(&prob_world::link(TOO_LIKELY));

@@ -1082,7 +1082,7 @@ pub(super) fn sampled_undefined_wire(
 
 /// A `binding` member (FSpec FR-410): the typed reference, or `null`.
 #[implements("FR-267-AC-32")]
-pub(super) fn binding_wire(
+pub(crate) fn binding_wire(
     binding: Option<&ObjectReference>,
 ) -> Result<Json, CounterexampleWireError> {
     binding.map_or(Ok(Json::Null), typed_reference)
@@ -2257,15 +2257,12 @@ fn probabilistic_wire_using(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut written = json!({
-        "type": "probabilistic",
         "initial_state": 0,
         "binding": witness.binding.as_ref().map(typed_reference).transpose()?,
+        "instance": witness.instance.as_ref().map(typed_reference).transpose()?,
         "bound": bound,
         "evidence": {"type": "path-set", "paths": paths},
     });
-    if let Some(instance) = &witness.instance {
-        written["instance"] = typed_reference(instance)?;
-    }
     if let Some(subsystem) = &witness.subsystem {
         if !witness.paths.is_empty() {
             return Err(Unspelled("mixed probabilistic evidence"));
