@@ -890,9 +890,11 @@ fn a_two_universal_run_certifies_the_admitted_instance_alone() {
 /// FR-163: a certificate member's key is the component state keys with the
 /// automaton state key, and the engine writes it from a state it rebuilt
 /// after releasing it. Over the one lamp `l`, which only stutters, the
-/// two-universal product pairs the same state with itself, and the
-/// single-existential product has no universal component and one witness
-/// member over `l`. The checker derives its own keys and accepts both.
+/// two-universal product pairs the same state with itself, the
+/// forall-exists product has one universal component and a witness set of
+/// one member, and the single-existential product has the one component;
+/// every component is that same state. The checker derives its own keys and
+/// accepts each.
 #[trace("TC-645", "FR-163-AC-1")]
 #[test]
 fn a_certificate_member_of_a_released_state_keeps_its_key() {
@@ -945,26 +947,43 @@ fn a_certificate_member_of_a_released_state_keeps_its_key() {
     }
     accepted(&package, certificate);
 
+    let lamp = pairs[0]["states"][0].clone();
+
+    let forall_exists = "hyper H using t0 over behaviours (v: M::Thing) \
+         forall trace a of M exists trace b of M { always holds((v = v) @ a) }\n";
+    let package = checked(&held, forall_exists);
+    let outcome = run_universal(&held, &package, listed).expect("the run is not refused");
+    let HyperOutcome::Holds { certificates, .. } = outcome else {
+        panic!("the lamp is its own partner: {outcome:?}");
+    };
+    let [certificate] = certificates.as_slice() else {
+        panic!("one instance: {certificates:?}");
+    };
+    let partnered = members(certificate);
+    assert!(!partnered.is_empty());
+    for member in &partnered {
+        assert_eq!(member["states"], json!([lamp]), "{member}");
+        let set = member["witness_set"].as_array().expect("a witness set");
+        let [witness] = set.as_slice() else {
+            panic!("one witness member: {member}");
+        };
+        assert_eq!(witness["states"], json!([lamp]), "{member}");
+        assert!(witness["automaton_state"].is_string(), "{member}");
+    }
+    accepted(&package, certificate);
+
     let package = checked(&held, &exists("Thing", &always(GUARD)));
     let run = run_single(&held, &package, listed).expect("the run is not refused");
     let [decided] = run.instances.as_slice() else {
         panic!("one instance: {}", run.instances.len());
     };
     let certificate = decided.certificate.as_ref().expect("a certificate");
-    let witnessed = members(certificate);
-    assert!(!witnessed.is_empty());
-    for member in &witnessed {
-        assert_eq!(member["states"], json!([]), "{member}");
-        let set = member["witness_set"].as_array().expect("a witness set");
-        let [witness] = set.as_slice() else {
-            panic!("one witness member: {member}");
-        };
-        assert_eq!(
-            witness["states"].as_array().map(Vec::len),
-            Some(1),
-            "{member}"
-        );
-        assert!(witness["automaton_state"].is_string(), "{member}");
+    let single = members(certificate);
+    assert!(!single.is_empty());
+    for member in &single {
+        assert_eq!(member["states"], json!([lamp]), "{member}");
+        assert!(member["automaton_state"].is_string(), "{member}");
+        assert!(member.get("witness_set").is_none(), "{member}");
     }
     accepted(&package, certificate);
 }
