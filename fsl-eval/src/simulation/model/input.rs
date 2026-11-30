@@ -42,7 +42,7 @@ use fsl_semantics::source::{CheckedBody, CheckedNode, CheckedProtocolNodeKeys};
 use fsl_semantics::StatePredicate;
 // Remaining evaluator families are migrated in their own batches; their FSL
 // source adapters stay checker-owned until those projections are wired.
-use fsl_semantics::check::{
+use fsl_semantics::source::{
     CheckedProbabilisticModel as SourceProbabilisticModel, CheckedProtocol, CheckedStateClause,
     CheckedTerminalPredicate, EnumBinding, ModelTimeSource, Reward, TimedModel,
     VariantTypeDeclaration, Written,
@@ -267,7 +267,7 @@ impl<'a> ModelCheckInput<'a> {
                         )
                     }),
                     observation: clause.observation(),
-                    invariant: clause.kind() == fsl_semantics::check::StateClauseKind::Invariant,
+                    invariant: clause.kind() == fsl_semantics::source::StateClauseKind::Invariant,
                 })
                 .collect(),
             terminals: fsl_package::resolve_terminals(package).map(|terminals| {
@@ -333,8 +333,8 @@ impl<'a> ModelCheckInput<'a> {
 
     /// FR-411 "Deadlock-freedom verdict join": each declared terminal's node
     /// key, by its model's selection identity, on either route.
-    pub fn terminal_keys(&self) -> fsl_semantics::check::TerminalKeys {
-        fsl_semantics::check::TerminalKeys::of(
+    pub fn terminal_keys(&self) -> fsl_semantics::source::TerminalKeys {
+        fsl_semantics::source::TerminalKeys::of(
             self.terminals
                 .as_ref()
                 .map(Vec::as_slice)
@@ -439,7 +439,7 @@ pub enum PendingPackageForm {
     /// The selected domain packages declare an operation assembly does not
     /// type (FR-120 "Operations").
     #[error("the selected domain packages' operations are not typed: {0:?}")]
-    Operations(fsl_semantics::check::AssemblyRefusal),
+    Operations(fsl_semantics::source::AssemblyRefusal),
     /// The package's source-object rows do not describe source packages the
     /// `probabilistic` nodes join to (FSL FR-740 "Source objects"), at the
     /// row's node.
@@ -456,7 +456,7 @@ pub enum PendingPackageForm {
     /// The package's random parameters and workloads do not rebuild against
     /// the selected domain packages (FSL FR-740).
     #[error("the package's probabilistic model does not rebuild: {0}")]
-    Probabilistic(fsl_semantics::check::PackageProbabilisticRefusal),
+    Probabilistic(fsl_semantics::source::PackageProbabilisticRefusal),
 }
 
 /// Why the package route built no package form of a temporal clause (FR-940).
@@ -467,7 +467,7 @@ pub enum PendingClauseForm {
     Read(fsl_package::BareClauseRefusal),
     /// The facts read do not rebuild the clause.
     #[error("the package form of the clause was not built: {0}")]
-    Build(fsl_semantics::check::PackageClauseRefusal),
+    Build(fsl_semantics::source::PackageClauseRefusal),
 }
 
 impl PendingClauseForm {
@@ -909,7 +909,7 @@ impl<'p> PackageModelInput<'p> {
         position_limit: u64,
     ) -> Result<
         (
-            fsl_semantics::check::CheckedTemporalClause,
+            fsl_semantics::source::CheckedTemporalClause,
             CheckedTemporalClause,
         ),
         PendingClauseForm,
@@ -931,7 +931,7 @@ impl<'p> PackageModelInput<'p> {
                 },
             ))
         };
-        if form.profile != fsl_semantics::check::TemporalProfile::InfiniteTrace {
+        if form.profile != fsl_semantics::source::TemporalProfile::InfiniteTrace {
             return Err(pending("profile")?);
         }
         if !form.captures.is_empty() {
@@ -940,7 +940,7 @@ impl<'p> PackageModelInput<'p> {
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
-        let source = fsl_semantics::check::CheckedTemporalClause::of_package_form(
+        let source = fsl_semantics::source::CheckedTemporalClause::of_package_form(
             form,
             self.world.types(),
             position_limit,
@@ -980,7 +980,7 @@ impl<'p> PackageModelInput<'p> {
         position_limit: u64,
     ) -> Result<
         (
-            fsl_semantics::check::CheckedTemporalClause,
+            fsl_semantics::source::CheckedTemporalClause,
             CheckedTemporalClause,
         ),
         PendingClauseForm,
@@ -992,7 +992,7 @@ impl<'p> PackageModelInput<'p> {
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
-        let source = fsl_semantics::check::CheckedTemporalClause::of_package_run_form(
+        let source = fsl_semantics::source::CheckedTemporalClause::of_package_run_form(
             form,
             self.world.types(),
             position_limit,
@@ -1024,7 +1024,7 @@ impl<'p> PackageModelInput<'p> {
             .hyper_clause_form(claim)
             .map_err(PendingClauseForm::Read)?;
         form.bind_populations(&self.model);
-        fsl_semantics::check::CheckedHyperClause::of_package_form(
+        fsl_semantics::source::CheckedHyperClause::of_package_form(
             form,
             self.world.types(),
             position_limit,
@@ -1041,7 +1041,7 @@ impl<'p> PackageModelInput<'p> {
         position_limit: u64,
     ) -> Result<
         (
-            fsl_semantics::check::CheckedHyperClause,
+            fsl_semantics::source::CheckedHyperClause,
             filament_checked::model::hyper::CheckedHyperClause,
             fsl_semantics::source::HyperClauseMetadata,
         ),
@@ -1052,7 +1052,7 @@ impl<'p> PackageModelInput<'p> {
             .hyper_clause_form(claim)
             .map_err(PendingClauseForm::Read)?;
         form.bind_populations(&self.model);
-        let clause = fsl_semantics::check::CheckedHyperClause::of_package_form(
+        let clause = fsl_semantics::source::CheckedHyperClause::of_package_form(
             form,
             self.world.types(),
             position_limit,
@@ -1078,14 +1078,14 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
         position_limit: u64,
-    ) -> Result<fsl_semantics::check::CheckedStateGraphClaim, PendingClauseForm> {
+    ) -> Result<fsl_semantics::source::CheckedStateGraphClaim, PendingClauseForm> {
         let form = if self.time_sources.is_empty() {
             self.package.state_graph_claim_form(claim)
         } else {
             self.package.direct_dense_state_graph_form(claim)
         }
         .map_err(PendingClauseForm::Read)?;
-        fsl_semantics::check::CheckedStateGraphClaim::of_package_form(
+        fsl_semantics::source::CheckedStateGraphClaim::of_package_form(
             form,
             self.world.types(),
             position_limit,
@@ -1299,7 +1299,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn package_state_graph_form(
         &self,
         _claim: &fsl_foundation::source::provenance::OccurrenceKey,
-    ) -> Option<fsl_semantics::check::PackageStateGraphForm> {
+    ) -> Option<fsl_semantics::source::PackageStateGraphForm> {
         None
     }
     /// FR-940: evaluate one HP-1 tuple at its admitted claim occurrence.
@@ -1576,7 +1576,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn evaluate_state_graph_predicate(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -1596,7 +1596,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         model: &StateModel,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal>;
 
     /// [`Self::evaluate_state_graph_predicate`] for an instance whose key
@@ -1613,7 +1613,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -2033,8 +2033,8 @@ impl ModelEvaluator for CheckedPackage {
             .iter()
             .find(|found| found.occurrence() == Some(claim))
             .ok_or_else(|| InternalFault::new("FR-940", "probability-claim-resolves"))?;
-        let fsl_semantics::check::ProbForm::Reach {
-            target: fsl_semantics::check::ReachTarget::Eventually(predicate),
+        let fsl_semantics::source::ProbForm::Reach {
+            target: fsl_semantics::source::ReachTarget::Eventually(predicate),
             ..
         } = &found.form
         else {
@@ -2308,7 +2308,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         model: &StateModel,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal> {
         let body =
             source_predicate(self, claim, role).map_err(|_| FootprintRefusal::Unresolved {
@@ -2329,7 +2329,7 @@ impl ModelEvaluator for CheckedPackage {
     fn evaluate_state_graph_predicate(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -2343,7 +2343,7 @@ impl ModelEvaluator for CheckedPackage {
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -2648,7 +2648,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn package_state_graph_form(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-    ) -> Option<fsl_semantics::check::PackageStateGraphForm> {
+    ) -> Option<fsl_semantics::source::PackageStateGraphForm> {
         self.state_graph_claim_form(claim).ok()
     }
 
@@ -3012,7 +3012,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         model: &StateModel,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal> {
         let unresolved = || FootprintRefusal::Unresolved {
             what: "state-graph predicate",
@@ -3034,7 +3034,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn evaluate_state_graph_predicate(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -3053,7 +3053,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -3553,7 +3553,7 @@ fn package_footprint(
         model,
         &clauses,
         reference_literals,
-        fsl_semantics::check::footprint::PackageOperation {
+        fsl_semantics::source::footprint::PackageOperation {
             receiver_type,
             declaring,
             operation,
@@ -3568,9 +3568,9 @@ fn package_footprint(
 fn source_predicate<'p>(
     package: &'p CheckedPackage,
     claim: &fsl_foundation::source::provenance::OccurrenceKey,
-    role: fsl_semantics::check::PredicateRole,
-) -> Result<&'p fsl_semantics::check::CheckedPredicateBody, InternalFault> {
-    use fsl_semantics::check::{CheckedStatePredicate, PredicateRole, StateGraphForm};
+    role: fsl_semantics::source::PredicateRole,
+) -> Result<&'p fsl_semantics::source::CheckedPredicateBody, InternalFault> {
+    use fsl_semantics::source::{CheckedStatePredicate, PredicateRole, StateGraphForm};
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);
     let claim = package
         .graph()

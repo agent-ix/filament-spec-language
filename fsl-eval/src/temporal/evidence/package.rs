@@ -721,10 +721,9 @@ impl<'p> EvidencePackage<'p> {
 /// profile is named too: the evaluator refuses it as the in-process route
 /// does (`not-finite-window-profile`).
 fn finite_window_profile(identity: &str) -> Option<TemporalProfile> {
-    fsl_semantics::check::TemporalProfile::ALL
+    filament_checked::model::temporal::TemporalProfile::ALL
         .into_iter()
         .find(|profile| profile.identity() == identity)
-        .map(fsl_semantics::evaluator::temporal_profile)
 }
 
 /// The atom indices of the instance-bound atoms (FR-532 "Atom index"), given

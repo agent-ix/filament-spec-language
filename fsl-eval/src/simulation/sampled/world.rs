@@ -16,10 +16,10 @@ use filament_checked::model::task::Workload;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
+use fsl_semantics::PackageDeclarations;
 use serde_json::{json, Value as Json};
 
 use crate::simulation::model::{

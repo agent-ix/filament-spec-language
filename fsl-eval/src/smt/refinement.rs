@@ -39,10 +39,10 @@ use std::rc::Rc;
 
 use filament_exact::NodeKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
+use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::source::{
     CheckedRefinement, CheckedRow, CheckedStateClause, StepClass, StepTarget,
 };
-use fsl_semantics::model::clause_observation::Observation;
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};

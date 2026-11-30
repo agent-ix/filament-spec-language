@@ -47,7 +47,7 @@ use crate::simulation::key;
 use crate::value::PostTarget;
 use crate::value::{Provenance, WrittenCollection};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_semantics::check::CollectionWrite;
+use fsl_semantics::source::CollectionWrite;
 
 /// The most values a result domain may hold and still be put in canonical
 /// order; a larger one stops the expansion.
@@ -802,7 +802,7 @@ struct Run<'w, 's, 'a> {
     transition: &'w ModelTransition,
     transition_bytes: &'w [u8],
     postconditions: &'w [&'w ClauseInfo],
-    operation_postconditions: &'w [&'w fsl_semantics::check::CheckedOperationClause],
+    operation_postconditions: &'w [&'w fsl_semantics::source::CheckedOperationClause],
     /// The footprint the clauses are held to, when the expansion enforces
     /// footprints.
     footprint: Option<&'w Footprint>,

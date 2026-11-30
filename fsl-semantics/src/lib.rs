@@ -21,6 +21,7 @@
 //! depend on this crate, never the other way.
 
 pub mod check;
+pub use check::{clock_reference_target, PackageDeclarations};
 pub use check::{
     CheckedBody, CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph,
 };

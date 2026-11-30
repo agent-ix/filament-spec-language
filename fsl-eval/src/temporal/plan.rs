@@ -355,9 +355,9 @@ impl Plan {
 
 #[cfg(test)]
 mod tests {
+    use filament_checked::model::temporal::CheckedInterval;
     use filament_exact::{Integer, Rational};
     use fsl_foundation::bound::{TemporalInterval, TemporalUpper, TimedInterval};
-    use fsl_semantics::check::CheckedInterval;
 
     use super::Window;
 

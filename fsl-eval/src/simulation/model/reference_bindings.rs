@@ -8,10 +8,10 @@ use filament_checked::node::NodeKind;
 use filament_exact::{EffectiveId, ObjectReference};
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{
+use fsl_semantics::model::state::{StateModel, StatePopulation};
+use fsl_semantics::source::{
     CheckedLifetime, CheckedNode, FormulaNode, FormulaNodeId, TemporalClauseNode,
 };
-use fsl_semantics::model::state::{StateModel, StatePopulation};
 use fsl_semantics::CheckedGraph;
 
 use super::ModelSimState;
@@ -245,7 +245,7 @@ impl ReferenceBindings {
             for body in &slots.bodies {
                 collect_literals(graph, body.body.root(), &mut literals);
                 if protocol.controls.control(body.node).is_some_and(|control| {
-                    control.kind == fsl_semantics::check::ProtocolNodeKind::Check
+                    control.kind == fsl_semantics::source::ProtocolNodeKind::Check
                 }) {
                     collect_literals(graph, body.body.root(), &mut barred);
                 }

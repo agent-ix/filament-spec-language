@@ -319,13 +319,13 @@ pub struct PlaceConstraint {
     bound: Rational,
 }
 
-fn evaluator_clock_op(op: fsl_semantics::check::ClockOp) -> ClockOp {
+fn evaluator_clock_op(op: fsl_semantics::source::ClockOp) -> ClockOp {
     match op {
-        fsl_semantics::check::ClockOp::Less => ClockOp::Less,
-        fsl_semantics::check::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
-        fsl_semantics::check::ClockOp::Equal => ClockOp::Equal,
-        fsl_semantics::check::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
-        fsl_semantics::check::ClockOp::Greater => ClockOp::Greater,
+        fsl_semantics::source::ClockOp::Less => ClockOp::Less,
+        fsl_semantics::source::ClockOp::LessOrEqual => ClockOp::LessOrEqual,
+        fsl_semantics::source::ClockOp::Equal => ClockOp::Equal,
+        fsl_semantics::source::ClockOp::GreaterOrEqual => ClockOp::GreaterOrEqual,
+        fsl_semantics::source::ClockOp::Greater => ClockOp::Greater,
     }
 }
 
@@ -1831,7 +1831,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn applying(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::check::StateAlternative],
+        alternatives: &[fsl_semantics::source::StateAlternative],
         context: EffectiveId,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Vec<ObjectReference>, TimedStop> {
@@ -1850,7 +1850,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     fn holding(
         &self,
         state: &ModelSimState,
-        alternatives: &[fsl_semantics::check::StateAlternative],
+        alternatives: &[fsl_semantics::source::StateAlternative],
         context: EffectiveId,
         site: &dyn Fn() -> TimedSite,
     ) -> Result<Holding, TimedStop> {
@@ -3506,7 +3506,7 @@ impl TimedBehaviour {
     pub fn clause_reading(
         &self,
         system: &TimedSystem<'_, '_>,
-        profile: fsl_semantics::check::TemporalProfile,
+        profile: fsl_semantics::source::TemporalProfile,
     ) -> Result<BehaviourReading, MoveRefusal> {
         let len = u64::try_from(self.positions.len()).unwrap_or(u64::MAX);
         if profile.is_bounded() {
@@ -3515,7 +3515,7 @@ impl TimedBehaviour {
             ));
         }
         let timed = self.timed_trace(system, true)?;
-        if profile == fsl_semantics::check::TemporalProfile::Timed {
+        if profile == fsl_semantics::source::TemporalProfile::Timed {
             return Ok(BehaviourReading::Timed(Box::new(timed)));
         }
         Ok(BehaviourReading::Untimed(

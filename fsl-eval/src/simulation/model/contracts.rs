@@ -268,7 +268,7 @@ pub(super) enum Conjunction {
 /// retaining authored positions and each clause's operation-scoped origin.
 pub(super) fn operation_conjunction(
     walk: &Walk<'_, '_>,
-    clauses: &[&fsl_semantics::check::CheckedOperationClause],
+    clauses: &[&fsl_semantics::source::CheckedOperationClause],
     observations: &fsl_semantics::model::observation::OperationContractObservations,
     mut combined: Conjunction,
 ) -> Result<Conjunction, ExpansionStop> {

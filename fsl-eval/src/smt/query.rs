@@ -19,14 +19,14 @@
 use std::collections::HashSet;
 use std::ops::Not;
 
-use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package::PackageTerminalDeclaration;
-use fsl_semantics::check::{
-    Activation, CheckedNode, CheckedTemporalClause, TemporalClauseNode, TemporalProfile,
-};
 use fsl_semantics::model::clause_observation::Observation;
+use fsl_semantics::source::{
+    Activation, CheckedNode, CheckedTemporalClause, FormulaNodeId, TemporalClauseNode,
+    TemporalProfile,
+};
 
 use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind};
 use crate::model_subject::ModelSubject;
@@ -337,9 +337,19 @@ pub fn encode_smt_query(
                 Activation::Each { .. } => closure_shape(&evaluator_clause)
                     .filter(|(kind, _, _)| matches!(kind, BoundedKind::Eventually)),
             };
-            bounded = Some(shape.ok_or(Refusal::ItemForm {
-                form: "a TP-2 clause other than a bounded `always` or `eventually` of one state predicate",
-            })?);
+            bounded = Some(
+                shape
+                    .map(|(kind, upper, atom)| {
+                        (
+                            kind,
+                            upper,
+                            FormulaNodeId::from_arena_index(atom.index()),
+                        )
+                    })
+                    .ok_or(Refusal::ItemForm {
+                        form: "a TP-2 clause other than a bounded `always` or `eventually` of one state predicate",
+                    })?,
+            );
         }
         // A TP-1, TP-3 or deadlock-freedom item binds infinite-trace; only a
         // TP-2 item binds false-extension (FR-315 "Internal faults").
@@ -540,7 +550,9 @@ pub fn encode_smt_query(
             let evaluator_clause = clause.evaluator_view();
             match (bounded, invariant_atom(&evaluator_clause)) {
                 (Some((shape, upper, atom)), _) => Property::Bounded(shape, upper, atom),
-                (None, Some(atom)) => Property::Invariant(atom),
+                (None, Some(atom)) => {
+                    Property::Invariant(FormulaNodeId::from_arena_index(atom.index()))
+                }
                 (None, None) => return Err(fault("an item with no property")),
             }
         }
@@ -846,7 +858,11 @@ impl Query<'_, '_> {
                     letter.push(self.guard(instance, position)?.0);
                 }
                 for atom in table.atoms() {
-                    letter.push(self.letter_atom(*atom, instance, position)?);
+                    letter.push(self.letter_atom(
+                        FormulaNodeId::from_arena_index(atom.index()),
+                        instance,
+                        position,
+                    )?);
                 }
                 for step in table.moves() {
                     let reads = if table.end_letter() == Some(step.letter) {
@@ -1035,7 +1051,14 @@ impl Query<'_, '_> {
                             disjuncts.push(self.live(position, defined.not()));
                         }
                         for atom in table.atoms() {
-                            let failure = self.atom(*atom, instance, position)?.1.not();
+                            let failure = self
+                                .atom(
+                                    FormulaNodeId::from_arena_index(atom.index()),
+                                    instance,
+                                    position,
+                                )?
+                                .1
+                                .not();
                             disjuncts.push(self.live(position, failure));
                         }
                     }

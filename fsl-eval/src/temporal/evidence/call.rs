@@ -2376,7 +2376,7 @@ mod tests {
     use crate::temporal::outcome::TemporalRefusal;
     use crate::temporal::position::{PositionRefusal, TemporalPosition};
     use crate::temporal::window::WindowRefusal;
-    use fsl_semantics::check::TemporalProfile;
+    use filament_checked::model::temporal::TemporalProfile;
 
     fn invariant_of(failure: &filament_eval::CallFailure) -> String {
         format!("{failure:?}")

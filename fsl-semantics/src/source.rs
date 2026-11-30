@@ -8,19 +8,25 @@
 pub use crate::check::footprint;
 pub use crate::check::NodeId;
 pub use crate::check::{operation_text, OperationKey};
+pub use crate::check::{Activation, ClockOp, ProtocolNodeKind, StateClauseKind, TemporalProfile};
 pub use crate::check::{
     AggregateComparison, AggregateKind, AggregateWindow, ApplicationTerm, AssemblyRefusal,
-    BodyTerm, CaptureOwner, CheckedActivation, CheckedAggregate, CheckedAggregateConditionsRef,
-    CheckedBody, CheckedCommit, CheckedExpression, CheckedHyperClause, CheckedJoinPolicy,
-    CheckedLifetime, CheckedLoopProof, CheckedModelRelation, CheckedNode, CheckedOrdering,
-    CheckedOutstanding, CheckedProtocol, CheckedProtocolNodeKeys, CheckedScheduling,
-    CheckedStateClause, CheckedStateGraphClaim, CheckedTemporalClause, CheckedTerminalMember,
+    BinaryTemporal, BodyTerm, Bound, CaptureOwner, CaptureSite, CheckedActivation,
+    CheckedAggregate, CheckedAggregateConditionsRef, CheckedBody, CheckedCommit, CheckedExpression,
+    CheckedFormula, CheckedHyperClause, CheckedInterval, CheckedJoinPolicy, CheckedLifetime,
+    CheckedLoopProof, CheckedModelRelation, CheckedNode, CheckedOperationClause, CheckedOrdering,
+    CheckedOutstanding, CheckedPredicateBody, CheckedProbabilisticModel, CheckedProtocol,
+    CheckedProtocolNodeKeys, CheckedRefinement, CheckedRow, CheckedScheduling, CheckedStateClause,
+    CheckedStateGraphClaim, CheckedStatePredicate, CheckedTemporalClause, CheckedTerminalMember,
     CheckedTerminalPredicate, CheckedTimedPredicate, ClockConstraint, ClockId, CollectionWrite,
-    ControlStep, ConvexPart, EdgeKind, ElementBinding, EnumBinding, ModelTimeSource, Operator,
-    PlaceStep, Port, PredicateRole, ProtocolNodeId, QuantifiedFamily, ReadReward, Reward, Scope,
-    SlotRef, StatePredicate, TemporalClauseNode, TimeSourceKind, TimedModel, TimedPropertyForm,
-    Urgency, VariantTypeDeclaration, Written,
+    ControlStep, ConvexPart, EdgeKind, ElementBinding, EnumBinding, FormulaNode, FormulaNodeId,
+    ModelTimeSource, Operator, PackageStateGraphForm, PlaceStep, Port, PredicateRole, ProbForm,
+    ProtocolNodeId, QuantifiedFamily, ReachTarget, ReadReward, Reward, Scope, SlotRef,
+    StateAlternative, StateGraphForm, StatePredicate, StepClass, StepTarget, TemporalClauseNode,
+    TerminalKeys, TimeSourceKind, TimedModel, TimedPropertyForm, UnaryTemporal, Urgency,
+    VariantTypeDeclaration, Written,
 };
+pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
 
 /// Source-owned metadata paired with a provider hyper-clause projection.
 #[derive(Clone, Debug)]

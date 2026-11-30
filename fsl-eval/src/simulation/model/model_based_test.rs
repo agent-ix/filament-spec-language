@@ -4083,9 +4083,9 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         meter: &mut Meter,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         let capture_position = match self.node.clause().capture_site() {
-            fsl_semantics::check::CaptureSite::Origin => 0,
-            fsl_semantics::check::CaptureSite::Never
-            | fsl_semantics::check::CaptureSite::Activations => position.index(),
+            fsl_semantics::source::CaptureSite::Origin => 0,
+            fsl_semantics::source::CaptureSite::Never
+            | fsl_semantics::source::CaptureSite::Activations => position.index(),
         };
         let captures = self
             .capture_values

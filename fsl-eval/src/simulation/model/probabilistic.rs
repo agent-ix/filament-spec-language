@@ -319,7 +319,7 @@ impl Tables {
     /// The tables of `model`.
     pub(super) fn of(
         model: &CheckedProbabilisticModel,
-        source_model: Option<&fsl_semantics::check::CheckedProbabilisticModel>,
+        source_model: Option<&fsl_semantics::source::CheckedProbabilisticModel>,
         read_rewards: Option<&PackageRewards>,
     ) -> Result<Self, AdmissionFailure> {
         let mut random: BTreeMap<(EffectiveId, String), Vec<RandomSupport>> = BTreeMap::new();
@@ -425,7 +425,7 @@ impl<'m> DeclaredReward<'m> {
     /// refuses at the same one on either.
     fn order(
         model: &'m CheckedProbabilisticModel,
-        source_model: Option<&'m fsl_semantics::check::CheckedProbabilisticModel>,
+        source_model: Option<&'m fsl_semantics::source::CheckedProbabilisticModel>,
         read: Option<&'m PackageRewards>,
     ) -> Vec<RewardSlot> {
         let source_rewards = source_model.map_or(0, |source| source.rewards().len());
@@ -452,7 +452,7 @@ impl<'m> DeclaredReward<'m> {
     fn at(
         slot: RewardSlot,
         model: &'m CheckedProbabilisticModel,
-        source_model: Option<&'m fsl_semantics::check::CheckedProbabilisticModel>,
+        source_model: Option<&'m fsl_semantics::source::CheckedProbabilisticModel>,
         read: Option<&'m PackageRewards>,
     ) -> Option<Self> {
         match slot {
