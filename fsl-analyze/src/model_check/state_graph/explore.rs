@@ -501,7 +501,7 @@ impl Exploration<'_, '_, '_> {
             let fresh = |transition: &ModelTransition| {
                 successors
                     .iter()
-                    .find(|(_, _, candidate, _, _)| *candidate == transition)
+                    .find(|(_, _, candidate, _, _)| *candidate == *transition)
                     .is_some_and(|(_, key, _, _, _)| !known.contains_key(key))
             };
             match por.ample(&state, &enabled, &fresh) {
