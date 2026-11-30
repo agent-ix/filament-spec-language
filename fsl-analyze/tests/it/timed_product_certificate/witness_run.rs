@@ -209,6 +209,12 @@ fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
     })
 }
 
+fn operation_count(witness: &ProbabilisticCounterexample) -> usize {
+    steps(witness)
+        .filter(|step| step.action.is_some())
+        .count()
+}
+
 #[derive(Debug, Eq, PartialEq)]
 enum StepCountKey {
     Exact(u64),
@@ -570,7 +576,7 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
         measure_key(scheduler_terminal),
         (StepCountKey::AboveBound, "complete".to_owned())
     );
-    assert_eq!(steps(&scheduler_min).count(), 3);
+    assert_eq!(operation_count(&scheduler_min), 3);
 
     let (scheduler_boundary, scheduler_max_value) =
         refuted_probability(&world, "SchedulerMax", false);
@@ -591,7 +597,7 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
     assert_eq!(workload_min_value, ratio(1, 2));
     assert!(has_operation(&workload_min, "retry"));
     assert!(has_operation(&workload_min, "reply"));
-    assert_eq!(steps(&workload_min).count(), 3);
+    assert_eq!(operation_count(&workload_min), 3);
     let workload_terminal = workload_min
         .paths
         .iter()
