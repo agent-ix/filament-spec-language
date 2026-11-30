@@ -2488,7 +2488,6 @@ fn graph_witness(
 
 /// FSpec FR-393's spelling of the state-graph `evidence` of the instance
 /// bound to `over` (the claim's `over` parameter `parameter`), with
-/// `sampled` the witnesses phase 0 found per initial state (FR-628), and
 /// `claim` the claim occurrence, the `locus` of an `undefined` arm's
 /// expression (FR-628 "Evidence encoding").
 ///
@@ -2500,12 +2499,11 @@ pub fn graph_evidence_wire(
     form: crate::model_check::state_graph::StateGraphPropertyForm,
     parameter: Option<&str>,
     over: Option<&ObjectReference>,
-    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     let instance = serde_json::to_value(super::StateGraphInstance::new(parameter, over)?)
         .map_err(|_| CounterexampleWireError::Unspelled("evidence instance"))?;
-    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+    graph_evidence_wire_with_instance(evidence, form, instance, claim)
 }
 
 /// FSpec FR-393's spelling of HP-5 evidence, whose `instance` names every
@@ -2521,7 +2519,6 @@ pub fn graph_evidence_wire_for_parameters(
     evidence: &crate::model_check::state_graph::GraphEvidence,
     form: crate::model_check::state_graph::StateGraphPropertyForm,
     parameters: &[(&str, &ObjectReference)],
-    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     let one = |parameter, over| {
@@ -2543,14 +2540,13 @@ pub fn graph_evidence_wire_for_parameters(
                 .collect::<Result<Vec<_>, CounterexampleWireError>>()?,
         ),
     };
-    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+    graph_evidence_wire_with_instance(evidence, form, instance, claim)
 }
 
 fn graph_evidence_wire_with_instance(
     evidence: &crate::model_check::state_graph::GraphEvidence,
     form: crate::model_check::state_graph::StateGraphPropertyForm,
     instance: Json,
-    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
@@ -2564,22 +2560,6 @@ fn graph_evidence_wire_with_instance(
                     .map(|(path, source)| graph_witness(path, source))
                     .collect::<Result<Vec<_>, _>>()?,
             );
-            if !sampled.is_empty() {
-                written["sampled"] = Json::Array(
-                    sampled
-                        .iter()
-                        .map(|found| match found {
-                            Some(found) => graph_witness(
-                                &crate::model_check::state_graph::WitnessPath::Path(
-                                    found.path.clone(),
-                                ),
-                                &found.source,
-                            ),
-                            None => Ok(Json::Null),
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                );
-            }
         }
         GraphEvidence::Trap { stem, .. } => {
             written["arm"] = json!("trap");

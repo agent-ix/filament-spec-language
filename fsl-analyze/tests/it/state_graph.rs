@@ -2923,7 +2923,6 @@ fn graph_evidence_states_match_the_provider_schema() {
         fsl_replay::StateGraphPropertyForm::Possible,
         None,
         None,
-        &[],
         claim.occurrence(),
     )
     .expect("the evidence is spelled");

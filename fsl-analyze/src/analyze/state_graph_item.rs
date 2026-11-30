@@ -261,7 +261,6 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             property,
             parameter,
             instance.over.as_ref(),
-            &instance.sampled,
             claim.occurrence(),
         )
     });
@@ -572,7 +571,6 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                     property_form(read.claim.form()),
                     read.claim.over().map(|over| over.name.as_str()),
                     over.as_ref(),
-                    &[],
                     Some(&occurrence),
                 )
             })
@@ -1415,7 +1413,6 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                     property_form(read.claim.form()),
                     read.claim.over().map(|over| over.name.as_str()),
                     over.as_ref(),
-                    &[],
                     Some(&occurrence),
                 )
             })

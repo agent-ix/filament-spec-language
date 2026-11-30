@@ -2317,7 +2317,6 @@ fn graph_evidence_over_an_object_reference_validates() {
         StateGraphPropertyForm::Possible,
         Some("c"),
         Some(bound),
-        &[],
         claim,
     )
     .expect("the evidence spells");
@@ -2325,7 +2324,6 @@ fn graph_evidence_over_an_object_reference_validates() {
         &evidence,
         StateGraphPropertyForm::Possible,
         &[("c", bound), ("d", bound)],
-        &[],
         claim,
     )
     .expect("the evidence spells");

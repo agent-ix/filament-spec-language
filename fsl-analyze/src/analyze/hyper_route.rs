@@ -324,7 +324,6 @@ fn single(
                 evidence,
                 StateGraphPropertyForm::Possible,
                 &bindings,
-                &[],
                 clause.assembled_occurrence(),
             ) {
                 Ok(wire) => Some(wire),
