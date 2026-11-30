@@ -85,7 +85,7 @@ fn refuse(code: Code, pointer: &str, cause: &'static str, reason: impl Into<Stri
 /// # Errors
 ///
 /// A refusal at the member's pointer, or the compile's refusal.
-#[implements("FR-480-AC-2")]
+#[implements("FR-480-AC-2", "FR-1038-AC-2")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],

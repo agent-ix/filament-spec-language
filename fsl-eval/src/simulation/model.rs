@@ -1465,6 +1465,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The same model and universe admission failures as [`Self::new`].
+    #[implements("FR-120-AC-37", "FR-120-AC-38", "FR-752-AC-12")]
     pub fn new_for_initial_domain(
         request: ModelSimulationRequest<'a>,
     ) -> Result<Self, AdmissionFailure> {
@@ -1757,7 +1758,7 @@ impl<'a> ModelSystem<'a> {
         Ok(system)
     }
 
-    #[implements("FR-125-AC-9")]
+    #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -2728,7 +2729,7 @@ impl<'a> ModelSystem<'a> {
         self.member_domains(true)
     }
 
-    #[implements("FR-281-AC-22")]
+    #[implements("FR-281-AC-22", "FR-120-AC-38")]
     fn member_domains(&self, preserve_types: bool) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
         let mut roots = Vec::new();
         let mut root = |node: Option<NodeKey>, base: Vec<u32>, value_type: &ValueType| {
@@ -3772,6 +3773,7 @@ impl TransitionSystem for ModelRunView<'_, '_> {
 
     type InitialError = std::convert::Infallible;
 
+    #[implements("FR-752-AC-12")]
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
         let states: Box<dyn Iterator<Item = ModelSimState> + '_> = match &self.initial_override {
             Some(state) => Box::new(std::iter::once(state.clone())),
@@ -3825,6 +3827,7 @@ pub fn check_model_bounds(
     check_model_bounds_with_clock_selectors(system, position_limit, None)
 }
 
+#[implements("FR-120-AC-38", "FR-752-AC-12")]
 fn check_model_bounds_with_clock_selectors(
     system: &ModelSystem<'_>,
     position_limit: u64,
@@ -4030,6 +4033,7 @@ pub fn sample_model(
     )
 }
 
+#[implements("FR-752-AC-12")]
 pub(super) fn sample_model_with_omitted_clause(
     system: &ModelSystem<'_>,
     position_limit: u64,
@@ -4884,6 +4888,7 @@ pub fn sample_model_walk(
     clippy::result_large_err,
     reason = "FR-120 pins ModelSampleError::Replay(ReplayError<ModelTransition>)"
 )]
+#[implements("FR-752-AC-12")]
 fn effects_of_with_omitted_clause(
     system: &ModelSystem<'_>,
     trace: &Trace<ModelTransition, ModelFinding>,

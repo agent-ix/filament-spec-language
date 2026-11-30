@@ -8,6 +8,7 @@ use filament_exact::NodeKey;
 use filament_exact::ValueType;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::selection::DefinitionRef;
+use ix_trace_rs::implements;
 
 use crate::simulation::choice::{choose, ChoicePoint, Weights};
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
@@ -240,6 +241,7 @@ type SampleResult<T, F> = Result<Option<ObservedSample<T, F>>, EncodingRefusal>;
 ///
 /// [`EncodingRefusal`] when a state or transition identity reached during
 /// the run has no RFC 8785 encoding.
+#[implements("FR-752-AC-12", "FR-101-AC-3", "FR-101-AC-4", "FR-101-AC-10")]
 fn sample<
     S: TransitionSystem<InitialError = std::convert::Infallible>,
     E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
@@ -545,6 +547,7 @@ pub(crate) fn sample_request_using<
 
 /// [`sample_request_using`] with an `observer` that only watches: it is
 /// called at every state, a stopped expansion included, and must continue.
+#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 pub(crate) fn sample_request_using_observed<
     S: TransitionSystem<InitialError = std::convert::Infallible>,
     R: Root,
@@ -570,6 +573,7 @@ pub(crate) fn sample_request_using_observed<
 
 /// FR-752: the first draw selects an initial state uniformly; transition
 /// draws continue at the next step of that same pinned generator.
+#[implements("FR-752-AC-12")]
 pub(crate) fn sample_request_from_initial_domain<
     S: TransitionSystem<InitialError = std::convert::Infallible>,
     R: Root,
@@ -588,6 +592,7 @@ pub(crate) fn sample_request_from_initial_domain<
     )
 }
 
+#[implements("FR-752-AC-12", "FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 fn sample_request_using_initial<
     S: TransitionSystem<InitialError = std::convert::Infallible>,
     R: Root,
@@ -634,6 +639,7 @@ fn sample_request_using_initial<
 /// The same admitted sampler as [`sample_request_observed`] with a caller-
 /// supplied canonical expansion source. The model walk uses its memoized
 /// expansion without changing draw order.
+#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 pub(crate) fn sample_request_observed_using<
     S: TransitionSystem<InitialError = std::convert::Infallible>,
     R: Root,

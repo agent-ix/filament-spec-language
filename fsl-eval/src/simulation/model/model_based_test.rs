@@ -639,6 +639,7 @@ fn refuse_fault() -> ModelBasedTestRefusal {
     }
 }
 
+#[implements("FR-752-AC-12")]
 fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
     match error {
         ModelBasedTestError::NotSimulated(crate::simulation::NotSimulated::RequiresBound(
@@ -669,7 +670,7 @@ pub type ModelBasedTestRecord = ModelBasedTestResult;
 pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 
 /// FR-752's single public model-based test entry.
-#[implements("FSpec-FR-190-AC-9")]
+#[implements("FSpec-FR-190-AC-9", "FR-752-AC-12")]
 pub fn run_model_based_test(
     package: &fsl_package::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,
@@ -696,6 +697,7 @@ pub fn run_model_based_test(
     Ok(record)
 }
 
+#[implements("FR-752-AC-12")]
 fn run_selected_clause(
     package: &fsl_package::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,

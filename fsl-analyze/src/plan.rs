@@ -492,7 +492,7 @@ fn status(record: &TerminalRecord) -> PlanStatus {
 /// `max_value_bits` reach it only where the step consumes them (FSpec
 /// FR-824), and a clause over a state model runs from the step's admitted
 /// `initial` binding. The FR-190 record is the step's result.
-#[implements("FR-752-AC-13", "FR-753-AC-7")]
+#[implements("FR-752-AC-12", "FR-753-AC-6", "FR-752-AC-13", "FR-753-AC-7")]
 #[ix_trace_rs::string_edge]
 fn model_based_test(
     package: &CheckedPackage,

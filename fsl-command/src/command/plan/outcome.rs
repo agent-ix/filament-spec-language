@@ -5,6 +5,7 @@
 
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::plan::{PlanDecision, PlanResult, PlanStatus};
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 /// The decision of a `measured` step (FSpec FR-409).
@@ -268,6 +269,7 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// record as `analyze` writes it, a `measured` record with its FR-410
 /// decision at `verdict.decision.type`, simulation runs as FR-181 writes
 /// them, and a `model_based_test` step's FR-190 record.
+#[implements("FR-753-AC-6", "FR-752-AC-12")]
 fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json::Error> {
     Ok(match result {
         PlanResult::Analysis(record) => {

@@ -5,6 +5,7 @@
 //! cause.
 
 use super::super::{Result, RunCause};
+use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 /// The members of a verification plan request (FSpec FR-824).
@@ -74,6 +75,7 @@ impl PlanRequest {
     ///
     /// `unknown-member` or `missing-member` at the first defective member's
     /// `/request/verification_plan` pointer.
+    #[implements("FR-1038-AC-2")]
     pub fn close_by_plan(&self, consumers: &Consumers<'_>) -> Result<()> {
         let unknown = |member: &str| {
             refuse(
@@ -271,6 +273,7 @@ fn document(object: &Map<String, Value>, route: Route) -> Result<Option<String>>
 /// `unknown-member`, `wrong-value-kind`, `invalid-value` (`emit` and
 /// `execute` both `false`, at `/execute`; a `seed` outside the unsigned
 /// 64-bit range), or `missing-member` (`document` on a package route).
+#[implements("FR-1038-AC-2")]
 pub fn read(member: &Value, route: Route) -> Result<PlanRequest> {
     let Some(object) = member.as_object() else {
         return Err(refuse("", "wrong-value-kind", "expected an object"));

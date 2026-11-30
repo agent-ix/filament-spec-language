@@ -81,7 +81,7 @@ impl ModelSystem<'_> {
     /// and the clock-count and presence-bit ranges, in the order
     /// [`Self::initial_states`] lists them. No state past the last one pulled is
     /// cloned or built, so an exponential set is never held.
-    #[implements("FR-126-AC-26")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-752-AC-12")]
     pub fn generated_initial(&self) -> Box<dyn Iterator<Item = ModelSimState> + '_> {
         if self.initial_domain {
             let states = super::initial_domain::states(self);
@@ -121,7 +121,7 @@ impl ModelSystem<'_> {
 
     /// Admit model initial-state recipes without materializing a generated
     /// `ModelSimState` delivered past the distinct-root budget.
-    #[implements("FR-126-AC-26")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37")]
     pub(crate) fn generated_initial_for_check<'s>(
         &'s self,
         max_states: usize,
@@ -355,6 +355,7 @@ impl ModelSystem<'_> {
         }))
     }
 
+    #[implements("FR-126-AC-26", "FR-120-AC-37")]
     fn initial_projection_key(
         &self,
         base: &ModelSimState,

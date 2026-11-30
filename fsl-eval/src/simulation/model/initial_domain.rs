@@ -7,6 +7,7 @@ use crate::simulation::choice::{choose_integer, ChoicePoint};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, NonZeroInteger, Value, ValueType};
 use fsl_semantics::model::state::{ModelState, StateObject, StatePopulation};
+use ix_trace_rs::implements;
 
 use super::{
     domain::{Domain, Odometer, TextCache},
@@ -14,6 +15,7 @@ use super::{
 };
 
 /// Keep only supplied keys; absent universes remain population roots requiring a bound.
+#[implements("FR-120-AC-37", "FR-120-AC-38")]
 pub(super) fn basis(
     populations: &[StatePopulation],
     universes: &BTreeMap<DeclarationKey, Vec<String>>,
@@ -63,6 +65,7 @@ struct Field {
     values: Domain,
 }
 
+#[implements("FR-120-AC-37", "FR-752-AC-12")]
 fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
     let mut fields = Vec::new();
     let base = system.initial_base.first()?;
@@ -101,6 +104,7 @@ fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
     Some((base.clone(), fields))
 }
 
+#[implements("FR-120-AC-37", "FR-752-AC-12")]
 fn assign(state: &mut ModelSimState, field: &Field, value: Value) -> Option<()> {
     let row = state
         .state_mut()
@@ -129,6 +133,7 @@ pub(super) struct Recipe {
 }
 
 impl Recipe {
+    #[implements("FR-120-AC-37", "FR-126-AC-26")]
     pub(super) fn overrides(&self) -> Option<encode::InitialOverrides> {
         let mut overrides = encode::InitialOverrides::new();
         for (field, value) in self.fields.iter().zip(&self.values) {
@@ -157,6 +162,7 @@ impl Recipe {
         Some(overrides)
     }
 
+    #[implements("FR-120-AC-37", "FR-126-AC-26")]
     pub(super) fn materialize(self) -> Option<ModelSimState> {
         let mut state = (*self.base).clone();
         for (field, value) in self.fields.iter().zip(self.values) {
@@ -168,6 +174,7 @@ impl Recipe {
 
 /// Range fields lazily, with the last field varying fastest. Sampling and
 /// reachability share these domains, including active FR-190 size bounds.
+#[implements("FR-120-AC-37", "FR-752-AC-12", "FR-126-AC-26")]
 pub(super) fn recipes(system: &ModelSystem<'_>) -> Box<dyn Iterator<Item = Recipe>> {
     let Some((base, fields)) = prepared(system) else {
         return Box::new(std::iter::empty());
@@ -189,12 +196,14 @@ pub(super) fn recipes(system: &ModelSystem<'_>) -> Box<dyn Iterator<Item = Recip
     }))
 }
 
+#[implements("FR-120-AC-37", "FR-752-AC-12")]
 pub(super) fn states(system: &ModelSystem<'_>) -> Box<dyn Iterator<Item = ModelSimState>> {
     Box::new(recipes(system).map_while(Recipe::materialize))
 }
 
 /// Draw one product index without retaining its other states. Integer choice
 /// uses the same pinned step-0 draw even when the product exceeds machine size.
+#[implements("FR-120-AC-37", "FR-752-AC-12")]
 pub(super) fn draw(system: &ModelSystem<'_>, point: ChoicePoint) -> Option<ModelSimState> {
     let (mut state, fields) = prepared(system)?;
     let mut cache = TextCache::default();
