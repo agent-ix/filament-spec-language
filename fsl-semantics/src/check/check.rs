@@ -2877,6 +2877,7 @@ pub(crate) struct NamedPopulation {
 
 impl NamedScope {
     /// The scope over `models`, with `scope`'s enums for the ambiguity rule.
+    #[implements("FR-480-AC-21")]
     pub(crate) fn of(
         models: &[super::lowering::AdmittedModel],
         scope: &Scope,

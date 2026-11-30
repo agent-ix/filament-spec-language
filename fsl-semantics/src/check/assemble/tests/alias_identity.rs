@@ -257,3 +257,26 @@ fn each_units_timed_model_through_a_shared_alias_is_its_own_package() {
         );
     }
 }
+
+/// FR-569 control: two units binding `N` to one package still share one
+/// model, so their workloads and rewards merge on that one package.
+#[trace("FR-480-AC-20", "FR-569")]
+#[test]
+fn two_units_binding_one_package_still_share_one_model() {
+    // One model has one reward `cost`, so the second unit names its own.
+    let second = probabilistic("b").replace("cost", "costb");
+    for package in [ORIGINAL, ALTERNATE] {
+        let graph = checked([package, package], &probabilistic("a"), &second);
+        let model = graph.probabilistic_model();
+        let rewarded: Vec<&str> = model
+            .rewards()
+            .iter()
+            .map(|reward| reward.operation().key().package.as_str())
+            .collect();
+        assert_eq!(rewarded, [package, package]);
+        for unit in ["a", "b"] {
+            let claim = model.claim(&format!("C{unit}")).expect("the claim");
+            assert_eq!(claim.subject.package.identity, package);
+        }
+    }
+}
