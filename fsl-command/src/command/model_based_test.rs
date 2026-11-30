@@ -208,6 +208,23 @@ fn partition_record(
     }
 }
 
+/// The `{node, occurrence}` locus of the occurrence of `node` at `origin`.
+/// The document type is shared with the contract checker; the members are
+/// derived here, not with the checker's own builder (FR-1051).
+fn document_locus(
+    node: &filament_exact::NodeKey,
+    origin: &filament_exact::Origin,
+) -> fsl_replay::contract_check::DocumentLocus {
+    use fsl_replay::contract_check::{DocumentLocus, DocumentOccurrence};
+    DocumentLocus {
+        node: wire::model_based_test_result::NodeId(node.clone()),
+        occurrence: DocumentOccurrence {
+            role: origin.role().to_string(),
+            ordinal: u64::from(origin.ordinal()),
+        },
+    }
+}
+
 /// FSpec FR-485 "Counterexample": the `contract-counterexample` of a refuted
 /// operation contract clause with no implementation binding, so its
 /// obligation is `definedness` and `bound` is false.
@@ -217,7 +234,7 @@ fn contract_counterexample_record(
 ) -> Result<wire::model_based_test_result::Counterexample> {
     use fsl_replay::contract_check::{
         ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecutionDocument,
-        ContractObligation, DocumentArgument, DocumentLocus,
+        ContractObligation, DocumentArgument,
     };
     use wire::model_based_test_result::{Counterexample, NodeId};
     let clause = result
@@ -235,7 +252,7 @@ fn contract_counterexample_record(
     Ok(Counterexample::Contract(ContractCounterexampleDocument {
         kind: ContractCounterexampleTag::ContractCounterexample,
         obligation: ContractObligation::Definedness,
-        violated: DocumentLocus::new(clause, claim),
+        violated: document_locus(clause, claim),
         bound: false,
         executions: vec![ContractExecutionDocument {
             operation: Some(NodeId(anchor.clone())),
@@ -342,10 +359,9 @@ fn retained_record(
 fn undefined_cause_record(
     undefined: &fsl_eval::simulation::model::ModelBasedUndefined,
 ) -> wire::model_based_test_result::Cause {
-    use fsl_replay::contract_check::DocumentLocus;
     wire::model_based_test_result::Cause::UndefinedEvaluation {
         at: wire::model_based_test_result::UndefinedWhere {
-            locus: DocumentLocus::new(undefined.locus.node(), undefined.locus.origin()),
+            locus: document_locus(undefined.locus.node(), undefined.locus.origin()),
         },
         cause: fsl_replay::undefined_reason(&undefined.cause).to_owned(),
     }
@@ -753,9 +769,11 @@ pub(super) fn prepare(
     } else {
         None
     };
-    let sampler =
-        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-            .map_err(|error| invalid("model_based_test", format!("{error:?}")))?;
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .map_err(|error| invalid("model_based_test", format!("{error:?}")))?;
     let request = fsl_eval::simulation::model::ModelBasedTestRequest {
         clause: Some(clause_identity),
         profile: sampler,
@@ -805,9 +823,9 @@ pub(super) fn prepare(
 mod tests {
     use super::undefined_cause_record;
     use filament_exact::{NodeKey, Origin, PathSegment, Role, Undefined};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::ModelBasedUndefined;
     use fsl_eval::temporal::UndefinedCause;
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use ix_trace_rs::trace;
     use serde_json::json;
 

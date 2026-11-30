@@ -2,6 +2,7 @@
 //! TC-484: the legacy mapped and root extraction API and feature are absent,
 //! while the fsl-source and fsl-replay extraction owners remain available.
 
+use crate::support::cargo_artifacts::{dependency_dirs, newest_rlib, search_arguments};
 use ix_trace_rs::trace;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -46,46 +47,10 @@ fn package<'a>(metadata: &'a Value, name: &str) -> &'a Value {
 #[trace("TC-484", "FR-490-AC-1", "TC-771", "FR-287-AC-10")]
 #[test]
 fn retired_mapped_and_extraction_imports_fail_in_a_downstream_crate() {
-    let metadata = metadata();
-    let target = PathBuf::from(
-        metadata["target_directory"]
-            .as_str()
-            .expect("metadata names the target directory"),
-    );
-    let dependencies = target.join("debug/deps");
-    let library = std::fs::read_dir(&dependencies)
-        .expect("the downstream test build has dependencies")
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.starts_with("libfilament_spec_language-") && name.ends_with(".rlib")
-                })
-        })
-        .max_by_key(|path| {
-            std::fs::metadata(path)
-                .and_then(|metadata| metadata.modified())
-                .unwrap_or(std::time::UNIX_EPOCH)
-        })
-        .expect("the root library is built as an rlib for this integration test");
+    let dependencies = dependency_dirs();
+    let library = newest_rlib(&dependencies, "filament_spec_language");
+    let command_library = newest_rlib(&dependencies, "fsl_command");
     let temporary = tempfile::tempdir().expect("temporary downstream crate directory");
-    let command_library = std::fs::read_dir(&dependencies)
-        .expect("the downstream test build has dependencies")
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("libfsl_command-") && name.ends_with(".rlib"))
-        })
-        .max_by_key(|path| {
-            std::fs::metadata(path)
-                .and_then(|metadata| metadata.modified())
-                .unwrap_or(std::time::UNIX_EPOCH)
-        })
-        .expect("the command library is built for this integration test");
     let source = temporary.path().join("lib.rs");
     std::fs::write(
         &source,
@@ -110,8 +75,7 @@ fn retired_mapped_and_extraction_imports_fail_in_a_downstream_crate() {
         .arg(format!("filament_spec_language={}", library.display()))
         .arg("--extern")
         .arg(format!("fsl_command={}", command_library.display()))
-        .arg("-L")
-        .arg(format!("dependency={}", dependencies.display()))
+        .args(search_arguments(&dependencies))
         .arg(&source)
         .arg("--out-dir")
         .arg(temporary.path())

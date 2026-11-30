@@ -4251,7 +4251,8 @@ fn package_window_adapter_controls(
     label: &str,
     support_count: usize,
 ) {
-    use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef, SourceRegion};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use fsl_foundation::{Source, SourceIdentity};
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};
     let limits = replay::SpineLimits::default();

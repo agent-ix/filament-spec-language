@@ -16,7 +16,7 @@ use fsl_forms::{
     AbstractionDeclarationForm, CompositionDeclarationForm, FunctionDeclaration,
     GuaranteeDeclarationForm, OperationBodyForm, StateClauseForm,
 };
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 
 use super::assemble::{AssemblyCause, AssemblyError};
 use super::layer::{expression_form, visit_located};
@@ -119,11 +119,11 @@ impl ModelGateRefusal {
 }
 
 /// The header layers `profiles` select, each once, in source order.
-fn selected_layers(profiles: &[ProfileSelection]) -> Vec<HeaderLayer> {
+fn selected_layers(profiles: &[AuthoredProfileSelection]) -> Vec<HeaderLayer> {
     let mut layers = Vec::new();
     for layer in profiles
         .iter()
-        .filter_map(|profile| HeaderLayer::from_identity(&profile.identity))
+        .filter_map(|profile| HeaderLayer::from_identity(&profile.selection.identity))
     {
         if !layers.contains(&layer) {
             layers.push(layer);
@@ -134,7 +134,7 @@ fn selected_layers(profiles: &[ProfileSelection]) -> Vec<HeaderLayer> {
 
 /// Whether the unit's selected layers include the model layer through their
 /// `requires` closure (FR-361 item 1).
-pub(super) fn selects_model(profiles: &[ProfileSelection]) -> bool {
+pub(super) fn selects_model(profiles: &[AuthoredProfileSelection]) -> bool {
     HeaderLayer::closure(&selected_layers(profiles)).contains(&HeaderLayer::ModelComplete)
 }
 
@@ -151,7 +151,7 @@ pub(super) struct Declarations<'a> {
 /// Every model construct `declarations` write, as a refusal at its span, in
 /// source order. Empty when the unit selects the model profile.
 pub(super) fn refusals(
-    profiles: &[ProfileSelection],
+    profiles: &[AuthoredProfileSelection],
     declarations: &Declarations<'_>,
 ) -> Vec<AssemblyError> {
     if selects_model(profiles) {

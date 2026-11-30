@@ -51,7 +51,6 @@ fn link_source(redefines: bool) -> String {
 fn enum_source() -> String {
     let mut source = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
-         domain \"test/qsl-3570-enums\";\n\
          profile v = \"filament.value.complete/v1\";\n",
     );
     for index in 0..1_000 {
@@ -212,9 +211,16 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
         .as_array()
         .expect("semantic graph nodes")
         .iter()
-        .filter(|node| node["node_tag"] == "model" && node["semantic_form"] == "variant_type")
+        .filter(|node| node["node_tag"] == "scalar_type" && node["semantic_form"] == "enum")
         .count();
     assert_eq!(enum_count, 1_000);
+    let variant_count = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("semantic graph nodes")
+        .iter()
+        .filter(|node| node["node_tag"] == "value" && node["semantic_form"] == "enum_value")
+        .count();
+    assert_eq!(variant_count, 2_000);
 
     let domain = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
         .expect("the empty model closure admits");
@@ -278,7 +284,7 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
         .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
-    let mut limits = V2ReadLimits::bounded(1 << 24);
+    let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 24);
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
     let read =

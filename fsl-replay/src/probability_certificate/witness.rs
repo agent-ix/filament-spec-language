@@ -17,6 +17,7 @@ mod measure;
 mod step;
 mod subsystem;
 mod undefined;
+mod undefined_timed;
 pub(in crate::probability_certificate) use undefined::replay_undefined_owned;
 pub use undefined::ProbabilityUndefinedWitness;
 
@@ -1433,7 +1434,10 @@ fn key_of(
     cancel: &Cancel,
 ) -> Result<ProbabilityProductKey, ProbabilityWitnessError> {
     let (bytes, _) = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     ProbabilityProductKey::for_model_state_with_limits(binding, &bytes, limits.document, cancel)
         .map_err(bounded::document_error)

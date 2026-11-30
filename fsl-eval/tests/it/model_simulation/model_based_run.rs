@@ -3147,7 +3147,10 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         let (state, _) = symmetric.canonical(&state, &group).unwrap().unwrap();
         canonical.insert(
             symmetric
-                .state_key(&state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .unwrap()
                 .0,
         );
@@ -3168,7 +3171,10 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         .iter()
         .map(|state| {
             system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .unwrap()
         })
         .collect();
@@ -3313,7 +3319,7 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
     assert!(
         matches!(
             roots[0].0,
-            fsl_foundation::bound::DomainKey::Population { ordinal: 0, .. }
+            filament_semantic_value::bound::DomainKey::Population { ordinal: 0, .. }
         ),
         "{roots:?}"
     );

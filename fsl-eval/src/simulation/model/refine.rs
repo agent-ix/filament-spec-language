@@ -328,12 +328,18 @@ impl ModelSystem<'_> {
                         .canonicalise(&generated, group)
                         .ok()
                         .and_then(|(canonical, _)| {
-                            self.state_key(&canonical, fsl_foundation::IdentityLimits::default())
-                                .ok()
+                            self.state_key(
+                                &canonical,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
+                            .ok()
                         })
                         .map(|(bytes, _)| bytes),
                     _ => self
-                        .state_key(&generated, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &generated,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .ok()
                         .map(|(bytes, _)| bytes),
                 };

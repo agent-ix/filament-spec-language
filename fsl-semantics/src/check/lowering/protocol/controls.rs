@@ -30,7 +30,8 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, NodeKey};
-use fsl_forms::{AnchorSite, JoinPolicy, Outstanding, ProtocolNodeKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{AnchorSite, JoinPolicy, Outstanding};
 
 use super::super::{fault, Binder, Binders, Lowering, NodeRef};
 use super::{

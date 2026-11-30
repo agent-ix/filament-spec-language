@@ -720,7 +720,14 @@ fn a_complete_v1_request_with_a_domain_package_locks_its_model_selection() {
 /// type only), at `check`; and the `model` declaration, when the request
 /// supplies no domain package, at `intake`.
 #[test]
-#[trace("TC-442", "TC-136", "FR-027-AC-9", "FR-056-AC-9", "FR-049-AC-11")]
+#[trace(
+    "TC-442",
+    "TC-136",
+    "FR-027-AC-9",
+    "FR-056-AC-9",
+    "FR-363-AC-9",
+    "FR-049-AC-11"
+)]
 fn a_model_bearing_request_refuses_at_the_owning_stage() {
     let program = crate::support::spine_model::unit();
     let document = crate::support::spine_model::DOCUMENT.to_vec();
@@ -733,7 +740,7 @@ fn a_model_bearing_request_refuses_at_the_owning_stage() {
             program.replacen("deref(g).code", "deref(g).nope", 1),
             Some(document.clone()),
             "check",
-            "ill_typed",
+            "missing_declaration",
             "deref(g).nope".to_owned(),
         ),
         (

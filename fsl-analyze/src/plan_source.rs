@@ -906,7 +906,10 @@ impl<'a> SourcePlan<'a> {
             .iter()
             .map(|read| {
                 self.system
-                    .state_key(read, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        read,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map(|(key, _)| key)
             })
             .collect::<Result<Vec<_>, _>>();

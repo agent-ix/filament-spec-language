@@ -23,6 +23,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Meter, ScalarLimits, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::{
     alias_provisions, alias_system, check_hyper, check_single_existential, retain,
     HyperCheckRequest, ModelCheckRefusal, ProductStateId, RetainedGraph, SingleExistentialRequest,
@@ -41,7 +42,6 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::Limits;
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::IdentityLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{

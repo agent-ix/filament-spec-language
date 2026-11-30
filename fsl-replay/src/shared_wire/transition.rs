@@ -66,20 +66,32 @@ pub(crate) fn identity_from_wire(written: &str) -> Option<String> {
     String::from_utf8(identity_octets(written)?.collect()).ok()
 }
 
+/// The canonical byte ceiling for the sort keys of a held typed value of
+/// `held_bytes` JSON bytes whose identities are about to be written as
+/// hexadecimal: an identity's spelling has two digits for each of its octets,
+/// so no item of the written value exceeds twice the held text.
+fn written_ceiling(held_bytes: usize) -> Option<quire_canonical::Limits> {
+    let held = u64::try_from(held_bytes).ok()?;
+    Some(quire_canonical::Limits::new(held.saturating_mul(2)))
+}
+
 /// Respell the identity of every reference in the typed value at `pointer`,
 /// nested ones included, with `spell`. A set, bag or map holding such a
 /// reference is then put back into FSpec FR-181's order, by the JCS bytes of
-/// the spelling it now holds. An `identity` that is no string is left for the
+/// the spelling it now holds, each encoded under `limits`. An `identity` that
+/// is no string is left for the
 /// typed-value check of the format that reads it. Returns whether `value`
 /// holds a respelled reference.
 ///
 /// # Errors
-/// The pointer to an `identity` that `spell` refuses.
+/// The pointer to an `identity` that `spell` refuses, or to a collection with
+/// an item whose canonical bytes exceed `limits`.
 #[implements("FR-267-AC-32")]
 fn respell_references(
     value: &mut Value,
     pointer: &str,
     spell: &impl Fn(&str) -> Option<String>,
+    limits: quire_canonical::Limits,
 ) -> Result<bool, String> {
     let mut respelled = false;
     if let Some(object) = value.as_object_mut() {
@@ -93,12 +105,14 @@ fn respell_references(
     match value {
         Value::Object(object) => {
             for (name, member) in object.iter_mut() {
-                respelled |= respell_references(member, &format!("{pointer}/{name}"), spell)?;
+                respelled |=
+                    respell_references(member, &format!("{pointer}/{name}"), spell, limits)?;
             }
         }
         Value::Array(elements) => {
             for (index, element) in elements.iter_mut().enumerate() {
-                respelled |= respell_references(element, &format!("{pointer}/{index}"), spell)?;
+                respelled |=
+                    respell_references(element, &format!("{pointer}/{index}"), spell, limits)?;
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
@@ -110,21 +124,25 @@ fn respell_references(
             _ => return Ok(true),
         };
         if let Some(Value::Array(items)) = value.get_mut(member) {
-            sort_by_bytes(items, key).ok_or_else(|| pointer.to_owned())?;
+            sort_by_bytes(items, key, limits).ok_or_else(|| pointer.to_owned())?;
         }
     }
     Ok(respelled)
 }
 
 /// Sort `items` by the JCS bytes of each item, or of its `key` member; `None`
-/// for an item with no canonical bytes.
-fn sort_by_bytes(items: &mut Vec<Value>, key: Option<&str>) -> Option<()> {
+/// for an item with no canonical bytes within `limits`.
+#[implements("FR-267-AC-32")]
+fn sort_by_bytes(
+    items: &mut Vec<Value>,
+    key: Option<&str>,
+    limits: quire_canonical::Limits,
+) -> Option<()> {
     let mut keyed = items
         .drain(..)
         .map(|item| {
             let sorted = key.map_or(Some(&item), |key| item.get(key))?;
-            let bytes =
-                quire_canonical::to_vec(sorted, quire_canonical::Limits::new(u64::MAX)).ok()?;
+            let bytes = quire_canonical::to_vec(sorted, limits).ok()?;
             Some((bytes, item))
         })
         .collect::<Option<Vec<_>>>()?;
@@ -142,11 +160,24 @@ pub(crate) fn write_reference_identities(
     value: &mut Value,
     pointer: &str,
 ) -> Result<(), WireDefect> {
-    respell_references(value, pointer, &|identity| {
-        identity_digits(identity).map(Iterator::collect)
-    })
-    .map(|_| ())
-    .map_err(|at| WireDefect::new(at, WireDefectKind::Invalid))
+    let refuse = || WireDefect::new(pointer, WireDefectKind::Invalid);
+    let held = serde_json::to_string(value).map_err(|_| refuse())?;
+    let limits = written_ceiling(held.len()).ok_or_else(refuse)?;
+    spell_identities(value, pointer, limits)
+}
+
+/// [`write_reference_identities`], with the sort keys encoded under `limits`.
+#[implements("FR-267-AC-32")]
+fn spell_identities(
+    value: &mut Value,
+    pointer: &str,
+    limits: quire_canonical::Limits,
+) -> Result<(), WireDefect> {
+    let spell =
+        |identity: &str| -> Option<String> { identity_digits(identity).map(Iterator::collect) };
+    respell_references(value, pointer, &spell, limits)
+        .map(|_| ())
+        .map_err(|at| WireDefect::new(at, WireDefectKind::Invalid))
 }
 
 /// FSpec FR-181's wire form of the typed value held as the canonical text
@@ -156,9 +187,10 @@ pub(crate) fn write_reference_identities(
 /// [`WireDefect`] for a text that is no JSON, or an identity with no spelling.
 #[implements("FR-267-AC-32")]
 pub fn typed_value_wire(text: &str) -> Result<Value, WireDefect> {
-    let mut value =
-        serde_json::from_str(text).map_err(|_| WireDefect::new("", WireDefectKind::Invalid))?;
-    write_reference_identities(&mut value, "")?;
+    let refuse = || WireDefect::new("", WireDefectKind::Invalid);
+    let mut value = serde_json::from_str(text).map_err(|_| refuse())?;
+    let limits = written_ceiling(text.len()).ok_or_else(refuse)?;
+    spell_identities(&mut value, "", limits)?;
     Ok(value)
 }
 
@@ -263,7 +295,7 @@ impl<'a> TransitionIdentity<'a> {
             .ok_or_else(|| refuse("/operation", WireDefectKind::Invalid))?;
         let text = |value: &Value, pointer: &str| {
             let mut value = value.clone();
-            respell_references(&mut value, pointer, &identity_from_wire)
+            respell_references(&mut value, pointer, &identity_from_wire, limits)
                 .map_err(|at| refuse(&at, WireDefectKind::Invalid))?;
             serde_json::to_string(&value).map_err(|_| refuse(pointer, WireDefectKind::Invalid))
         };

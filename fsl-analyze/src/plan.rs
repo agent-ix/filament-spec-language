@@ -9,8 +9,8 @@ use std::num::NonZeroU64;
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::verification_plan::{
     read_verification_plan, VerificationPlan, VerificationPlanNode, VerificationPlanRefusal,
@@ -557,9 +557,11 @@ fn model_based_test(
     } else {
         None
     };
-    let profile =
-        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-            .map_err(|_| fault("sampler-identity"))?;
+    let profile = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .map_err(|_| fault("sampler-identity"))?;
     let request = ModelBasedTestRequest {
         clause: Some(clause),
         profile,
@@ -898,7 +900,7 @@ fn probabilistic(
         seed: statistical.then_some(seed.unwrap_or(0)),
         sampler: if statistical {
             Some(
-                fsl_foundation::selection::DefinitionRef::new(
+                filament_semantic_value::selection::DefinitionRef::new(
                     "agent-ix",
                     "filament.simulation.sampler/v1",
                 )

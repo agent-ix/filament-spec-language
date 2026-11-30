@@ -1029,7 +1029,10 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let state_key = |state: &ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .ok()
             .map(|(_, key)| key)
     };

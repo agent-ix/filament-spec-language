@@ -19,7 +19,8 @@ use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
-use fsl_foundation::{IdentityLimits, Setting, SettingLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::{Setting, SettingLimits};
 
 /// A finite-branching transition system the engine explores.
 ///

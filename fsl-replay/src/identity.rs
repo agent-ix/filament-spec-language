@@ -21,7 +21,8 @@
 use std::fmt;
 
 use filament_exact::Identifier;
-use fsl_foundation::bound::{DomainKey, FiniteBound, ProofBound};
+use filament_semantic_value::bound::DomainKey;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 
 /// ADR-013 O-11: a qualified name -- a non-empty sequence of identifiers --
 /// naming the function a replay selects (OQ-5 ruling). Deliberately carries

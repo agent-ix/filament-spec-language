@@ -16,6 +16,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-202-AC-24", "FR-202-AC-25")]
 #[implements("FR-199-AC-3")]
 #[implements("FR-199-AC-4")]
 #[implements("FR-199-AC-5")]
@@ -30,14 +31,10 @@ pub(super) fn run(
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
         return not_yet();
     };
+    let delay_weight = matches!(weight, Some(fsl_semantics::check::Weighting::Delay));
     let weight = match weight {
         Some(fsl_semantics::check::Weighting::Reward(name)) => Some(name),
-        Some(fsl_semantics::check::Weighting::Delay) => {
-            // QSL-3580 owns timed Delay weighting and its certificate path.
-            // `not_yet` yields typed Unsupported(NOT_YET) from EN-5; keep it
-            // until that route is implemented.
-            return not_yet();
-        }
+        Some(fsl_semantics::check::Weighting::Delay) => None,
         None => None,
     };
     if !matches!(
@@ -95,6 +92,29 @@ pub(super) fn run(
         accounting: simulation.meter,
     };
     let claims = package.graph().probabilistic_model().claims();
+    // The delay-weighted workload and every-scheduler weighted forms are not
+    // decided by this long-run solver. They still share its first undefined
+    // read contract, so inspect the ordinary product before refusing those
+    // forms. The key-budgeted builder cannot currently construct a timed
+    // product; use the scoped retaining builder for this undefined-only pass.
+    if delay_weight || (every && weight.is_some()) {
+        return match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
+            Ok((ProbBuild::Undefined(path), monitor)) => undefined::run(
+                simulation.clone(),
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            ),
+            Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
+            Ok((ProbBuild::Built(_), _)) => not_yet(),
+            Err(error) => build_refusal(error, subject),
+        };
+    }
     let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
     let product = {
         let identity = candidate.identity;
@@ -158,6 +178,13 @@ pub(super) fn run(
             }
         }
     };
+    if product
+        .states
+        .iter()
+        .any(|state| state.certificate_state.is_some())
+    {
+        return not_yet();
+    }
     let kind = if every {
         ProductKind::Mdp
     } else {

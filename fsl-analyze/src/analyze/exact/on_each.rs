@@ -16,6 +16,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
+use std::num::NonZeroUsize;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_exact::{Cancel, Meter, ObjectReference, Rational, RationalArithmetic, WorkScope};
@@ -28,10 +29,10 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue, ModelCheckLimit,
-    ProbabilisticCounterexample, ProbabilityDocumentError, ProbabilityDocumentIoLimits,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityProductKey,
-    ProbabilityWitnessPath, ProbabilityWitnessStep, ProductAction,
+    Combined, ExactProbBuildIssue, ExactProbabilityGraphError, ExactProbabilityValue, InstanceFold,
+    InstanceVerdict, ModelCheckLimit, ProbabilisticCounterexample, ProbabilityDocumentError,
+    ProbabilityDocumentIoLimits, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
+    ProbabilityProductKey, ProbabilityWitnessPath, ProbabilityWitnessStep, ProductAction, Step,
 };
 use fsl_semantics::check::{
     ActivationGuard, Bound, CheckedPredicate, CheckedProbabilisticClaim, ClaimActivation, ProbForm,
@@ -41,6 +42,7 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Reservation, ReservationDenied, Sink, Writer};
 
 use super::model_graph::poll;
+use crate::model_check::{parameter_instances, ParameterRequest};
 
 const PROFILE: &str = "filament.probability-objective/on-each-reachability/v1";
 
@@ -227,39 +229,53 @@ pub enum OnEachInstances {
     NoInstance,
 }
 
-/// The producer's own FR-125 instancing reading of an `on each` claim: no
-/// initial state settles before no instance, over the claim's `over` type
-/// and its activation type. Only the populations are read.
+/// The object types `claim` ranges over, its `over` parameter then its
+/// `on each` binder, as FR-125's ordering reads them (`parameter_instances`).
+/// S3 admits only object types in both places.
+pub(super) fn claim_parameters<'a, 'm>(
+    system: &'a ModelSystem<'m>,
+    claim: &'a CheckedProbabilisticClaim,
+) -> Vec<ParameterRequest<'a, 'm>> {
+    let over = claim
+        .over
+        .as_ref()
+        .map(|over| (over.name.as_str(), &over.value_type));
+    let each = match &claim.activation {
+        ClaimActivation::Each {
+            binder, value_type, ..
+        } => Some((binder.as_str(), &**value_type)),
+        _ => None,
+    };
+    over.into_iter()
+        .chain(each)
+        .filter_map(|(name, value_type)| match value_type {
+            filament_exact::ValueType::Reference(object) => Some(ParameterRequest {
+                name,
+                object,
+                system,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The producer's own FR-125 instancing reading of an `on each` claim, over
+/// its `over` type and its activation type together. Only the populations
+/// are read.
 fn instancing(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::NoClaimInstances;
-    let ClaimActivation::Each { value_type, .. } = &claim.activation else {
+    if !matches!(claim.activation, ClaimActivation::Each { .. }) {
         return Err(ProbabilityDocumentError::Unsupported);
-    };
-    let mut no_initial = false;
-    let mut no_instance = false;
-    for value_type in claim
-        .over
-        .iter()
-        .map(|over| &over.value_type)
-        .chain(std::iter::once(&**value_type))
-    {
-        match system.claim_instances(value_type) {
-            Ok(_) => {}
-            Err(NoClaimInstances::NotSimulated(error)) => return Err(not_simulated(error)),
-            Err(NoClaimInstances::NoInitialState) => no_initial = true,
-            Err(NoClaimInstances::NoInstance) => no_instance = true,
-        }
     }
-    Ok(if no_initial {
-        OnEachInstances::NoInitialState
-    } else if no_instance {
-        OnEachInstances::NoInstance
-    } else {
-        OnEachInstances::Some
-    })
+    match parameter_instances(&[system], &claim_parameters(system, claim)) {
+        Ok(_) => Ok(OnEachInstances::Some),
+        Err(NoClaimInstances::NoInitialState) => Ok(OnEachInstances::NoInitialState),
+        Err(NoClaimInstances::NoInstance) => Ok(OnEachInstances::NoInstance),
+        Err(NoClaimInstances::NotSimulated(error)) => Err(not_simulated(error)),
+    }
 }
 
 /// A population that does not expand, as the document refusal it settles.
@@ -271,6 +287,9 @@ fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocume
         fsl_eval::simulation::NotSimulated::Extent(
             fsl_semantics::family::ClassifyFailure::Limit(_),
         ) => ExactProbabilityGraphError::ExtentLimit,
+        fsl_eval::simulation::NotSimulated::ConflictingIdentity(_) => {
+            ExactProbabilityGraphError::ConflictingIdentity
+        }
         _ => ExactProbabilityGraphError::ExpansionRefused,
     })
 }
@@ -386,7 +405,10 @@ fn walk(
     };
     let key = |state: &ModelSimState, active: bool| {
         let (model, _) = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ProbabilityDocumentError::Malformed)?;
         super::keys::on_each_state_key(over, instance, active, &model, io, cancel)
     };
@@ -466,6 +488,7 @@ fn walk(
     })
 }
 
+#[implements("FR-875-AC-3")]
 fn roots(
     system: &ModelSystem<'_>,
     subject: &Subject<'_>,
@@ -475,9 +498,11 @@ fn roots(
 ) -> Result<Vec<Root>, ProbabilityDocumentError> {
     let mut spent = Spent::default();
     let mut found = Vec::new();
-    for start in &instances.initials {
-        for over in &instances.overs {
-            for reference in &instances.each {
+    // Instance by instance, the initial state varying fastest: the first
+    // failing root is then the first failing instance in key order.
+    for over in &instances.overs {
+        for reference in &instances.each {
+            for start in &instances.initials {
                 let walked = walk(
                     system,
                     subject,
@@ -719,7 +744,7 @@ pub fn on_each_has_instance(
 /// # Errors
 /// An unsupported claim form or subject, a refused expansion or predicate,
 /// the configured limits or the cancellation cause.
-#[implements("FR-203-AC-29")]
+#[implements("FR-203-AC-29", "FR-875-AC-3")]
 #[allow(clippy::too_many_arguments)]
 pub fn on_each_outcome(
     system: &ModelSystem<'_>,
@@ -749,19 +774,38 @@ pub fn on_each_outcome(
     };
     let (numerator, denominator, heights) = solve(&found, &mut arith)?;
     let ranking: Vec<(Key, u64)> = heights.into_iter().collect();
+    // FR-621: the shared fold over the roots in key order, so the first
+    // failing instance is the item's.
+    let count = NonZeroUsize::new(found.len()).ok_or(ProbabilityDocumentError::Malformed)?;
+    let mut fold = InstanceFold::new(count);
     let mut activating = false;
     for root in &found {
         let value = conditioned(&root.walk.root, &numerator, &denominator, &mut arith)?;
         activating |= value.is_some();
-        if value
+        let fails = value
             .as_ref()
-            .is_some_and(|value| !meets(subject.bound, value))
-        {
+            .is_some_and(|value| !meets(subject.bound, value));
+        let verdict = if fails {
+            InstanceVerdict::Refuted(Some(root))
+        } else {
+            InstanceVerdict::Proved(None)
+        };
+        if fold.push(verdict) == Step::Stop {
+            break;
+        }
+    }
+    match fold.finish() {
+        Ok(Combined::Proved { .. }) => {}
+        Ok(Combined::Refuted {
+            outcome: Some(root),
+            ..
+        }) => {
             let evidence = evidence(system, root, subject.bound, item, max_paths, &mut arith)?;
             return Ok(OnEach::Fails {
                 evidence: Box::new(evidence),
             });
         }
+        _ => return Err(ProbabilityDocumentError::Malformed),
     }
     let parts = activating.then(|| (values(&numerator), values(&denominator)));
     let document = encode(

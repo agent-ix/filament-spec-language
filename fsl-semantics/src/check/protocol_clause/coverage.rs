@@ -5,7 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use fsl_forms::{ProtocolConstructKind, ProtocolDeclarationForm, ProtocolNodeKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{ProtocolConstructKind, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
 use super::refusal;
@@ -14,7 +15,7 @@ use crate::check::profile::TemporalProfile;
 use crate::check::refusal::{AliasKind, ProtocolAnchorCause, SemanticCheckRefusal};
 use crate::check::Scope;
 use crate::value::layer::HeaderLayer;
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 
 /// Whether this checker covers a static node of `kind`: every node kind of
 /// the `run` tree is checked (`graph`, `protocol_controls`, `protocol_slots`,
@@ -236,7 +237,7 @@ pub fn content(
 pub fn profile_uses(
     protocol: &ProtocolDeclarationForm,
     alias_names: &BTreeMap<String, AliasKind>,
-    profiles: &[ProfileSelection],
+    profiles: &[AuthoredProfileSelection],
 ) -> Vec<(Span, SemanticCheckRefusal)> {
     let mut refusals = Vec::new();
     let mut add = |using: &fsl_forms::UsingAlias, required, admits| {
@@ -266,11 +267,14 @@ pub fn profile_uses(
 fn validate_profile_use(
     using: &fsl_forms::UsingAlias,
     required: &'static str,
-    profiles: &[ProfileSelection],
+    profiles: &[AuthoredProfileSelection],
     alias_names: &BTreeMap<String, AliasKind>,
     admits: fn(&str) -> bool,
 ) -> Option<(Span, SemanticCheckRefusal)> {
-    let Some(selection) = profiles.iter().find(|profile| profile.alias == using.alias) else {
+    let Some(selection) = profiles
+        .iter()
+        .find(|profile| profile.selection.alias == using.alias)
+    else {
         if alias_names.get(&using.alias) != Some(&AliasKind::Profile) {
             return Some((
                 using.span,
@@ -282,12 +286,12 @@ fn validate_profile_use(
         }
         return None;
     };
-    if !admits(&selection.identity) {
+    if !admits(&selection.selection.identity) {
         return Some((
             using.span,
             refusal(ProtocolAnchorCause::WrongProfileKind {
                 alias: using.alias.clone(),
-                selected: selection.identity.clone(),
+                selected: selection.selection.identity.clone(),
                 required,
                 span: using.span,
             }),

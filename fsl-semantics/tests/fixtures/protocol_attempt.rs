@@ -12,11 +12,8 @@ pub fn shared_binder_protocols() -> String {
 }
 
 use semantics::model::accounting::ModelNormalizationLimits;
-use semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-    RecordValueTypeRecord, ValueTypeRef,
-};
+use semantics::model::domain_package::{DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, RecordValueTypeRecord, ValueTypeRef};
+use filament_checked::model::domain_package::DomainPackageRef;
 use semantics::model::intake::SelectedModel;
 use filament_checked::key::DeclarationKey;
 use semantics::model::normalize::{normalize, NormalizeOutcome};

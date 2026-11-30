@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedModelRelation, OperationKey};
 use fsl_semantics::model::object_environment::ObjectEnvironment;

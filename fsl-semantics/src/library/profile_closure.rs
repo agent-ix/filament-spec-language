@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 
 use super::bundle::{
     resolve_definition_closure, BundleRefusal, DefinitionCatalog, DefinitionRole, PackageLimits,

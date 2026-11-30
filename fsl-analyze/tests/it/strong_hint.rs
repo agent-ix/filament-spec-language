@@ -9,7 +9,7 @@
 
 use filament_exact::Cancel;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
     replay_model_trace, settle_model_check, CertificateRequest, CounterexampleKind, ModelCheckItem,
     ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceReplayResult,

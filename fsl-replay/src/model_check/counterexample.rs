@@ -10,6 +10,7 @@
 //! callers builds one.
 
 use filament_exact::Rational;
+use filament_semantic_value::bound::TemporalInterval;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
@@ -20,7 +21,6 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::SubjectTransition;
 use fsl_eval::temporal::TemporalPosition;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::bound::TemporalInterval;
 use fsl_semantics::check::FormulaNodeId;
 use fsl_semantics::model::observation::DocumentRef;
 

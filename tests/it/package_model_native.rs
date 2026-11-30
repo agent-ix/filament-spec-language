@@ -181,7 +181,10 @@ impl Fixture {
             let mut state = system.initial().pop().expect("one authored initial state");
             let mut keys = vec![
                 system
-                    .state_key(&state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .unwrap()
                     .1,
             ];
@@ -192,7 +195,10 @@ impl Fixture {
                     break;
                 };
                 let key = system
-                    .state_key(&successor, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &successor,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .unwrap()
                     .1;
                 keys.push(key.clone());
@@ -673,10 +679,7 @@ fn source_model_undefined_writes_guard_and_capture_loci() {
 /// Reference literals are resolved consistently in model atoms, activation
 /// guards, captures and the checked-package guard route.
 #[test]
-#[trace(
-    "TC-2835",
-    "FR-1000-AC-5"
-)]
+#[trace("TC-2835", "FR-1000-AC-5")]
 fn temporal_model_reference_literals_work_in_guards_and_captures() {
     const A: &str = "Config::ConfigVersion#\"a\"";
     const B: &str = "Config::ConfigVersion#\"b\"";

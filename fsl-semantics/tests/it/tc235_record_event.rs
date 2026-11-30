@@ -208,9 +208,9 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
     assert!(view.type_identities().contains_key(&key("Fulfilment")));
     let subtype_identity = view.type_identities()[&key("ExpressFulfilment")].clone();
     assert!(view.declarations().iter().any(|declaration| {
-        declaration.visible
-            && declaration.preimage.original == key("Fulfilment/correlation_id")
-            && declaration.preimage.owner_effective_type == Some(subtype_identity.clone())
+        declaration.visible()
+            && *declaration.original() == key("Fulfilment/correlation_id")
+            && declaration.owner_effective_type() == Some(subtype_identity.clone())
     }));
     let population = package.records.iter().find_map(|record| match record {
         DomainPackageRecord::Population(population) if population.key == key("PF") => {
@@ -945,9 +945,9 @@ fn tc235_m02_record_value_field_and_clause_bind_to_order() {
     assert_eq!(clause.text, "self.quoted = self.total");
     let order_type = view.type_identities()[&key("Order")].clone();
     assert!(view.declarations().iter().any(|declaration| {
-        declaration.visible
-            && declaration.preimage.original == key("Order/QuotedIsTotal")
-            && declaration.preimage.owner_effective_type == Some(order_type.clone())
+        declaration.visible()
+            && *declaration.original() == key("Order/QuotedIsTotal")
+            && declaration.owner_effective_type() == Some(order_type.clone())
     }));
 }
 
@@ -1012,9 +1012,9 @@ fn tc235_m13_record_invariant_binds_all_reachable_value_sources() {
     assert_eq!(invariant.owner, key("Money"));
     assert_eq!(invariant.text, "self.amount_minor >= 0");
     assert!(view.declarations().iter().any(|declaration| {
-        declaration.visible
-            && declaration.preimage.original == key("Money/NonNegative")
-            && declaration.preimage.owner_effective_type == Some(money_type.clone())
+        declaration.visible()
+            && *declaration.original() == key("Money/NonNegative")
+            && declaration.owner_effective_type() == Some(money_type.clone())
     }));
 
     assert_eq!(
@@ -1183,10 +1183,9 @@ fn tc235_m17_record_value_specialization_vectors() {
         .declarations()
         .iter()
         .filter(|declaration| {
-            declaration.visible
-                && declaration.preimage.owner_effective_type == Some(taxed_type.clone())
+            declaration.visible() && declaration.owner_effective_type() == Some(taxed_type.clone())
         })
-        .map(|declaration| declaration.preimage.original.node.clone())
+        .map(|declaration| declaration.original().node.clone())
         .collect();
     effective_members.sort();
     assert_eq!(
