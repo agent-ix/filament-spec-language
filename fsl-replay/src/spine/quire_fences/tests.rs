@@ -204,7 +204,7 @@ fn multiline_refusal_maps_through_lf_and_crlf_source_maps() {
 #[trace("TC-901", "FR-355-AC-5")]
 fn text_fences_are_ignored_and_unavailable_object_types_are_local_refusals() {
     let mut text = ACCOUNT_PREFIX.to_owned();
-    text.push_str("### notes\n\n```text\nplain prose\n```\n");
+    text.push_str("## Notes\n\n```text\nplain prose\n```\n");
     let text_only = Entry {
         path: "spec/functional/account.md".to_owned(),
         bytes: text.into_bytes(),
