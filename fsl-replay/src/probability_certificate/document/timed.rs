@@ -2157,7 +2157,9 @@ fn deadline_event(
 /// `exact_prob.max_clocks` (10) under which the producer admits a window
 /// state (FR-922). It is the checker's own limit, never read from the
 /// document or the producer's settings; a state above it is refused, never
-/// walked inexactly.
+/// walked inexactly. This is a limitation, not a setting: when a request
+/// raises `exact_prob.max_clocks` above 10 the producer may build a window
+/// state the checker refuses, so the claim settles without a verdict.
 const WINDOW_CLOCKS: u64 = 10;
 
 /// The ticks per plain-LCD unit of the checker's own window walk (FR-922
@@ -2170,6 +2172,15 @@ const WINDOW_CLOCKS: u64 = 10;
 /// most `WINDOW_CLOCKS` classes.
 const fn window_subdivisions() -> u64 {
     WINDOW_CLOCKS + 2
+}
+
+/// Whether the checker's window walk represents a state with `classes`
+/// distinct fractional parts on a grid of `subdivisions` ticks a unit: only
+/// below `subdivisions - 1`, which `WINDOW_CLOCKS` live clocks always are and
+/// `WINDOW_CLOCKS + 1` need not be (FR-922 interim walk).
+#[implements("FR-204-AC-21")]
+const fn window_walk_holds(subdivisions: u64, classes: usize) -> bool {
+    (classes as u64) < subdivisions.saturating_sub(1)
 }
 
 /// Whether `claim` is a bounded-window formula other than a plain deadline,
@@ -3907,9 +3918,10 @@ fn enumerate_region_deadline(
         {
             if owed.settled().is_none() {
                 let model = clock_ticks(&current.timed, &caps, key_scale)?;
-                if residual::grid_classes(*subdivisions, &model, owed)
-                    >= usize::try_from(subdivisions.saturating_sub(1)).unwrap_or(usize::MAX)
-                {
+                if !window_walk_holds(
+                    *subdivisions,
+                    residual::grid_classes(*subdivisions, &model, owed),
+                ) {
                     return Err(ProbabilityDocumentError::Unsupported);
                 }
             }
@@ -8410,5 +8422,28 @@ mod quiescent_infinity_tests {
             check_infinite_mean_time(stuck.initial.clone(), b"{}", &forged, &at_least()),
             Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod window_walk_capacity_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// The walk's own capacity, `WINDOW_CLOCKS` live clocks with distinct
+    /// fractions, is represented; one clock more is refused (the caller
+    /// returns `Unsupported`), whatever the producer's `max_clocks` admitted.
+    #[trace("FR-204-AC-21")]
+    #[test]
+    fn a_state_with_more_live_clocks_than_the_window_walk_holds_is_refused() {
+        let ticks = window_subdivisions();
+        let owed = residual::Owed::<u64>::Met;
+        let live =
+            |count: u64| -> Vec<(u64, u64)> { (1..=count).map(|tick| (tick, 100)).collect() };
+        let classes = |count: u64| residual::grid_classes(ticks, &live(count), &owed);
+        assert_eq!(classes(WINDOW_CLOCKS), 10);
+        assert!(window_walk_holds(ticks, classes(WINDOW_CLOCKS)));
+        assert_eq!(classes(WINDOW_CLOCKS + 1), 11);
+        assert!(!window_walk_holds(ticks, classes(WINDOW_CLOCKS + 1)));
     }
 }
