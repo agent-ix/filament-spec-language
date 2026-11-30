@@ -536,6 +536,7 @@ fn run_model(
         decisive,
         mut meter,
         observation,
+        undefined,
         ..
     } = evaluated;
     if let Some(failure) = call_failure {
@@ -578,12 +579,13 @@ fn run_model(
         },
         &mut meter,
     );
-    let counterexample = super::super::model_trace::model_counterexample(
+    let (disposition, counterexample) = super::super::model_trace::model_counterexample(
         clause,
-        &disposition,
+        disposition,
         payload,
         bound_over,
         terminal_state,
+        undefined,
     );
     let mut report = finished(disposition, (&meter, admitted), None, None);
     report.counterexample = counterexample
