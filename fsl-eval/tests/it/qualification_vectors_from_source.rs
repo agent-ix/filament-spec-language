@@ -4919,8 +4919,6 @@ const ZERO_AND_NAN_ROWS: &[Evidence] = &[evidence!(
     f01_f02_f02b_zeros_and_nans_separate_equality_order_and_identity
 )];
 
-const RETAINED_NAMES: &str = "the retained dimension and unit names are not asserted";
-
 const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc185,
