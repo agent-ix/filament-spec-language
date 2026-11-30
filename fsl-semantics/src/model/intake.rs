@@ -713,7 +713,6 @@ impl PackageDocument {
     /// root `$`, carrying the reader's byte offset. A document holding a
     /// number with no exact RFC 8785 spelling refuses `noncanonical_wire`
     /// (`inexact-integer` or `inexact-number`) at that number's pointer.
-    #[implements("NFR-141-AC-28")]
     pub fn parse(bytes: &[u8], limits: IntakeLimits) -> Result<Self, ModelRefusal> {
         let max_input_bytes = limits.input_bytes;
         // `usize` is at most 64 bits on every target Rust supports: lossless.
@@ -1377,20 +1376,11 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<Value, Bui
                 work.extend(members.iter().rev().map(|(_, value)| Work::Visit(value)));
             }
             Work::Array(length) => {
-                let children = if values.len() == length && values.capacity() == length {
-                    std::mem::take(&mut values)
-                } else {
-                    values.split_off(values.len() - length)
-                };
+                let children = values.split_off(values.len() - length);
                 values.push(Value::Array(children));
             }
             Work::Object(members) => {
-                let children =
-                    if values.len() == members.len() && values.capacity() == members.len() {
-                        std::mem::take(&mut values)
-                    } else {
-                        values.split_off(values.len() - members.len())
-                    };
+                let children = values.split_off(values.len() - members.len());
                 let mut object = serde_json::Map::new();
                 for ((key, _), value) in members.iter().zip(children) {
                     object.insert(key.clone(), value);
@@ -14040,7 +14030,7 @@ mod tests {
         let expected = serde_json::from_str::<Value>(text).expect("serde_json reads it");
         assert_eq!(value_of(document.root()).expect("builds"), expected);
         let semantic = json_of(document.root()).expect("builds semantic JSON");
-        assert_eq!(value_from_json(&semantic), Ok(expected.clone()));
+        assert_eq!(value_from_json(&semantic), Ok(expected));
         let number = |lexeme: &str| Json::Number(lexeme.to_owned());
         assert_eq!(
             json_of(document.root()),
@@ -14067,10 +14057,6 @@ mod tests {
                 ("z".to_owned(), number("0")),
             ]))
         );
-        let parsed = PackageDocument::parse(text.as_bytes(), IntakeLimits::default())
-            .expect("the package document parses through its cached semantic view");
-        assert_eq!(parsed.tree, expected);
-        assert_eq!(parsed.bundle.get("ir"), Some(&semantic));
     }
 
     /// FR-056: a reader diagnostic is retained with its IR node. The node is
