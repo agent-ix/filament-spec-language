@@ -47,3 +47,19 @@ fn decimal_sum_proves_variable_scales_and_refuses_prefix_overflow() {
         DecimalType::new(integer(-100), integer(100), 1, 3, RoundingMode::Exact).unwrap();
     assert!(decimal_sum_prefixes(&summand, &narrow_result, &size(0, 3)).is_none());
 }
+
+#[trace("FR-046-AC-5")]
+#[test]
+fn decimal_prefixes_keep_reachable_lower_bounds_and_bound_scale_alignment() {
+    let summand = DecimalType::new(integer(2), integer(2), 1, 2, RoundingMode::Exact).unwrap();
+    let result = DecimalType::new(integer(2), integer(40), 1, 2, RoundingMode::Exact).unwrap();
+    assert!(decimal_sum_prefixes(&summand, &result, &size(2, 2)).is_some());
+
+    let max_scale = u64::from(u32::MAX);
+    let zero = DecimalType::new(integer(0), integer(0), 0, max_scale, RoundingMode::Exact).unwrap();
+    assert!(decimal_sum_prefixes(&zero, &zero, &size(0, 2)).is_some());
+
+    let nonzero =
+        DecimalType::new(integer(1), integer(1), 0, max_scale, RoundingMode::Exact).unwrap();
+    assert!(decimal_sum_prefixes(&nonzero, &nonzero, &size(2, 2)).is_none());
+}

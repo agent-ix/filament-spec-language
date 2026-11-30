@@ -35,11 +35,12 @@ use super::refusal::{
     SemanticCheckRefusal,
 };
 use crate::model::clause_observation::Observation;
+use filament_exact::{
+    compare_shifted, DecimalType, Integer, IntegerInterval, NonZeroInteger, Rational,
+    RationalDomain,
+};
 use filament_exact::{ArithmeticOperator, OrderingOperator};
 use filament_exact::{CollectionKind, CollectionType, MapType, QuantityCarrier, Value, ValueType};
-use filament_exact::{
-    DecimalType, Integer, IntegerInterval, NonZeroInteger, Rational, RationalDomain,
-};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::{EqualityOperator, FieldRef};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -474,12 +475,15 @@ fn decimal_sum_prefixes(
         End::Finite(minimum) => minimum,
         End::PositiveInfinity | End::NegativeInfinity => return None,
     };
-    if maximum <= &Integer::one() && same_decimal_type(summand, result) {
+    if maximum.is_zero() {
+        let zero = filament_exact::Decimal::new(Integer::zero(), result.min_scale());
+        return result
+            .contains(&zero)
+            .then(|| Interval::point(&Integer::zero()));
+    }
+    if maximum == &Integer::one() && same_decimal_type(summand, result) {
         let zero = filament_exact::Decimal::new(Integer::zero(), result.min_scale());
         let empty_prefix_is_admitted = minimum > &Integer::zero() || result.contains(&zero);
-        if maximum.is_zero() {
-            return empty_prefix_is_admitted.then(|| Interval::point(&Integer::zero()));
-        }
         return empty_prefix_is_admitted.then(|| Interval {
             lower: End::Finite(summand.lower().clone()),
             upper: End::Finite(summand.upper().clone()),
@@ -494,9 +498,14 @@ fn decimal_sum_prefixes(
     // lift is integral and addition stays exact.
     let mut coefficient_lower: Option<Integer> = None;
     let mut coefficient_upper: Option<Integer> = None;
+    let coefficient_limit = result.lower().abs().max(result.upper().abs());
     for coefficient in [summand.lower(), summand.upper()] {
         for source_scale in [summand.min_scale(), summand.max_scale()] {
-            let lifted = coefficient.mul(&Integer::power_of_ten(u64::from(scale - source_scale)));
+            let lifted = bounded_decimal_scale(
+                coefficient,
+                u64::from(scale - source_scale),
+                &coefficient_limit,
+            )?;
             coefficient_lower = Some(
                 coefficient_lower
                     .map_or_else(|| lifted.clone(), |current| current.min(lifted.clone())),
@@ -518,16 +527,30 @@ fn decimal_sum_prefixes(
     let required = Interval {
         lower: End::Finite(match &possible.lower {
             End::Finite(value) if value < &Integer::zero() => {
-                value.min(&Integer::from(-1_i64)).clone()
+                let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
+                    .map_or_else(|| Integer::one(), Integer::neg);
+                value.min(&normalized).clone()
             }
             End::Finite(value) if value.is_zero() => Integer::zero(),
-            End::Finite(_) => Integer::one(),
+            End::Finite(value) => {
+                let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
+                    .unwrap_or_else(Integer::one);
+                value.min(&normalized).clone()
+            }
             _ => return None,
         }),
         upper: End::Finite(match &possible.upper {
-            End::Finite(value) if value > &Integer::zero() => value.max(&Integer::one()).clone(),
+            End::Finite(value) if value > &Integer::zero() => {
+                let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
+                    .unwrap_or_else(Integer::one);
+                value.max(&normalized).clone()
+            }
             End::Finite(value) if value.is_zero() => Integer::zero(),
-            End::Finite(_) => Integer::from(-1_i64),
+            End::Finite(value) => {
+                let normalized = fixed_decimal_coefficient_magnitude(summand, maximum)
+                    .map_or_else(|| Integer::from(-1_i64), Integer::neg);
+                value.max(&normalized).clone()
+            }
             _ => return None,
         }),
     };
@@ -538,6 +561,58 @@ fn decimal_sum_prefixes(
     let zero_value = filament_exact::Decimal::new(Integer::zero(), scale);
     let empty_prefix_is_admitted = minimum > &Integer::zero() || result.contains(&zero_value);
     (empty_prefix_is_admitted && required.within(&target_coefficients)).then_some(possible)
+}
+
+/// Align one coefficient without materializing a power larger than the
+/// result type's largest admitted coefficient. Zero needs no power at all.
+fn bounded_decimal_scale(
+    coefficient: &Integer,
+    shift: u64,
+    result_magnitude: &Integer,
+) -> Option<Integer> {
+    if coefficient.is_zero() {
+        return Some(Integer::zero());
+    }
+    let magnitude = coefficient.abs();
+    if compare_shifted(&magnitude, shift, result_magnitude).is_gt() {
+        return None;
+    }
+    let scaled = magnitude.mul(&Integer::power_of_ten(shift));
+    Some(if coefficient.is_negative() {
+        scaled.neg()
+    } else {
+        scaled
+    })
+}
+
+/// For a singleton coefficient and fewer than five summands, every exact
+/// normalized prefix retains at least the coefficient with its trailing tens
+/// removed, unless its residual is divisible by five. In that case the
+/// conservative unit lower bound remains necessary.
+fn fixed_decimal_coefficient_magnitude(
+    summand: &DecimalType,
+    maximum: &Integer,
+) -> Option<Integer> {
+    if summand.lower() != summand.upper()
+        || summand.lower().is_zero()
+        || maximum >= &Integer::from(5_u64)
+    {
+        return None;
+    }
+    let ten = Integer::from(10_u64);
+    let five = Integer::from(5_u64);
+    let ten = NonZeroInteger::try_from(&ten).ok()?;
+    let five = NonZeroInteger::try_from(&five).ok()?;
+    let mut magnitude = summand.lower().abs();
+    loop {
+        let (quotient, remainder) = magnitude.div_rem_truncating(ten);
+        if !remainder.is_zero() {
+            break;
+        }
+        magnitude = quotient;
+    }
+    let (_, remainder) = magnitude.div_rem_truncating(five);
+    (!remainder.is_zero()).then_some(magnitude)
 }
 
 fn same_decimal_type(left: &DecimalType, right: &DecimalType) -> bool {
