@@ -212,6 +212,7 @@ fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
 fn measure_key(key: &fsl_replay::ProbabilityProductKey) -> (u64, String) {
     let value: serde_json::Value =
         serde_json::from_slice(key.as_bytes()).expect("a canonical product key");
+    eprintln!("measure key: {value:#}");
     let count = value[6][2]
         .as_str()
         .expect("a step-count accumulator")
