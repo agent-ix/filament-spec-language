@@ -841,6 +841,10 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
     const NO_TAG: &str = "lowering builds no node of this tag";
     &[
         (
+            K::Expression(ExpressionForm::ClockPredicate),
+            "FSL lowers no clock-predicate expression node",
+        ),
+        (
             K::ScalarType(ScalarTypeForm::ClockReference),
             "FSL lowers no clock-reference type node",
         ),
@@ -2875,6 +2879,45 @@ fn a_model_refinement_class_catalog_reads_back() {
     assert!(admitted.is_ok(), "the catalog reads back: {admitted:?}");
 }
 
+/// FSpec FR-322 "Model-correspondence literal type table": `term`, a nonempty
+/// table of distinct NodeRefs in ascending encoded byte order, and closed
+/// `{type_ref, value}` members that between them use every table entry.
+fn assert_compact_model_correspondence(body: &Value) {
+    let fields = |value: &Value| -> Vec<String> {
+        let mut names: Vec<_> = value
+            .as_object()
+            .expect("a closed object")
+            .keys()
+            .cloned()
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(fields(body), ["literal_types", "members", "term"]);
+    assert_eq!(body["term"], "model_correspondence");
+    let table: Vec<_> = body["literal_types"]
+        .as_array()
+        .expect("the literal type table")
+        .iter()
+        .map(jcs)
+        .collect();
+    assert!(!table.is_empty(), "a nonempty table");
+    assert!(
+        table.windows(2).all(|pair| pair[0] < pair[1]),
+        "distinct entries in ascending byte order"
+    );
+    let used: BTreeSet<u64> = body["members"]
+        .as_array()
+        .expect("the members")
+        .iter()
+        .map(|member| {
+            assert_eq!(fields(member), ["type_ref", "value"]);
+            member["type_ref"].as_u64().expect("a table index")
+        })
+        .collect();
+    assert_eq!(used, (0..table.len() as u64).collect(), "every entry used");
+}
+
 /// Every node body of every package the admission corpus emits is in FSpec
 /// FR-322's stratified grammar, classified as Leaf, Group, Tuple, Member or
 /// Body by a walk of the emitted JSON (FR-264-AC-2's walk over the families
@@ -3005,6 +3048,15 @@ fn every_emitted_body_of_the_corpus_is_in_the_stratified_grammar() {
                             "populations"
                         ]
                     );
+                    continue;
+                }
+                if node["node_tag"] == "correspondence"
+                    && node["semantic_form"] == "model_correspondence"
+                {
+                    // FSpec FR-322 "Model-correspondence literal type table":
+                    // a closed body of its own, outside the ordinary term
+                    // stratum.
+                    assert_compact_model_correspondence(&node["body"]);
                     continue;
                 }
                 if matches!(
