@@ -430,5 +430,26 @@ pub(super) fn probabilistic() -> Vec<Case> {
     ]
 }
 
-/// The routes of the Storm rows of FR-1051 "Named cases".
-pub(super) const STORM_ROUTES: [&str; 6] = ["R-1", "R-4", "R-5", "R-6", "R-9", "R-15"];
+impl Case {
+    /// This case with `from` in its operation clauses written as `to`.
+    pub(super) fn edited(mut self, from: &str, to: &'static str) -> Self {
+        assert!(self.body.contains(from), "the case has no {from}");
+        self.body = Box::leak(self.body.replace(from, to).into_boxed_str());
+        self
+    }
+
+    /// This case with its first quantity's claim stated by `template`.
+    pub(super) fn claimed(mut self, template: &'static str) -> Self {
+        self.quantities[0].template = template;
+        self
+    }
+}
+
+/// The cases of the route-coverage group named `route`, for a test that wants
+/// one of them.
+pub(super) fn named(name: &str) -> Case {
+    probabilistic()
+        .into_iter()
+        .find(|case| case.name == name)
+        .unwrap_or_else(|| panic!("no case named {name}"))
+}

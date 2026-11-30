@@ -24,9 +24,6 @@ use crate::analyze_family_support::{rpc_body_with, rpc_snapshot};
 use crate::timed_world::{self, World, DENSE};
 use crate::zone_search::{rpc_document, TIMED};
 
-/// The routes of the TChecker rows of FR-1051 "Named cases".
-const TCHECKER_ROUTES: [&str; 2] = ["R-22", "R-26"];
-
 /// Which claim form a case asks.
 #[derive(Clone, Copy)]
 enum Form {
@@ -259,10 +256,12 @@ fn settled(case: &Case) -> String {
 #[trace("FR-1051-AC-33")]
 #[test]
 fn every_tchecker_row_has_a_case() {
-    let found: BTreeSet<_> = cases().iter().map(|case| case.route).collect();
-    for route in TCHECKER_ROUTES {
-        assert!(found.contains(route), "no case for route {route}");
-    }
+    let found: BTreeSet<String> = cases().iter().map(|case| case.route.to_owned()).collect();
+    assert_eq!(
+        found,
+        crate::external_oracle_rows::routes("TChecker"),
+        "the cases are the TChecker rows of FR-1051 Named cases"
+    );
 }
 
 #[trace("FR-1051-AC-33")]
@@ -283,7 +282,7 @@ fn analysis_settles_each_hand_answer() {
 #[trace("FR-1051-AC-29")]
 #[test]
 fn each_unreachable_case_has_a_reachable_sibling_of_its_route() {
-    for route in TCHECKER_ROUTES {
+    for route in crate::external_oracle_rows::routes("TChecker") {
         let answers: BTreeSet<_> = cases()
             .iter()
             .filter(|case| case.route == route)
@@ -330,4 +329,49 @@ fn a_target_that_no_location_carries_is_refused_by_name() {
     let world = case.world();
     let refusal = case.export(&world).expect_err("no location is the target");
     assert_eq!(refusal.construct, "target label on no state");
+}
+
+/// The construct the export of the R-26 model with `from` written as `to` is
+/// refused for.
+fn refused(from: &str, to: &str) -> String {
+    let mut case = reset("refused", true, true);
+    assert!(case.body.contains(from), "the model has no {from}");
+    case.body = case.body.replace(from, to);
+    let world = case.world();
+    case.export(&world)
+        .expect_err("the export is refused")
+        .construct
+}
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn a_disjunctive_timed_guard_is_refused_by_name() {
+    assert_eq!(
+        refused(
+            "not self.retried and self.x >= 2 ms",
+            "not self.retried and (self.x >= 2 ms or self.x <= 0 ms)"
+        ),
+        "disjunctive timed guard"
+    );
+}
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn a_nonzero_clock_reset_is_refused_by_name() {
+    assert_eq!(
+        refused("self.x = 0 ms", "self.x = 1 ms"),
+        "nonzero or selected clock reset"
+    );
+}
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn an_urgent_operation_is_refused_by_name() {
+    assert_eq!(
+        refused(
+            "possible LateReachable",
+            "urgent Eager when { self.retried };\npossible LateReachable"
+        ),
+        "urgent operation"
+    );
 }

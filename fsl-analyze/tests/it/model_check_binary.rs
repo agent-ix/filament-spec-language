@@ -5,6 +5,7 @@ mod analyze_cli_support;
 mod analyze_coverage_cli;
 mod analyze_family_cli;
 mod analyze_family_support;
+mod external_oracle_rows;
 mod external_oracle_timed;
 mod analyze_package_selection;
 mod analyze_reach_rulings;

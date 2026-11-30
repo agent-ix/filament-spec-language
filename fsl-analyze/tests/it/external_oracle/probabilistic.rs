@@ -58,13 +58,15 @@ fn export(
 #[trace("FR-1051-AC-27")]
 #[test]
 fn every_storm_row_has_a_case() {
-    let found: BTreeSet<_> = cases::probabilistic()
+    let found: BTreeSet<String> = cases::probabilistic()
         .iter()
-        .map(|case| case.route)
+        .map(|case| case.route.to_owned())
         .collect();
-    for route in cases::STORM_ROUTES {
-        assert!(found.contains(route), "no case for route {route}");
-    }
+    assert_eq!(
+        found,
+        crate::external_oracle_rows::routes("Storm"),
+        "the cases are the Storm rows of FR-1051 Named cases"
+    );
 }
 
 #[trace("FR-1051-AC-27")]
@@ -151,4 +153,91 @@ fn each_case_exports_its_reviewed_golden() {
             .unwrap_or_else(|error| panic!("{}: {error}", golden(&case).display()));
         assert_eq!(rendered(&world, &case), expected, "{}", case.name);
     }
+}
+
+/// The construct the export of `case`'s first claim is refused for.
+fn refused(case: Case) -> String {
+    let world = World::new(&case.model());
+    let claim = case.quantities[0].at();
+    export(&world, &case, &claim)
+        .expect_err("the export is refused")
+        .construct
+}
+
+const FIRST_POST: &str = "post First using v on M::Node::first { self.at = dest }";
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn several_post_states_for_one_draw_are_refused_by_name() {
+    let case = cases::named("r05-cyclic-chain").edited(
+        FIRST_POST,
+        "post First using v on M::Node::first { self.at >= dest }",
+    );
+    assert_eq!(refused(case), "several post-states for one draw");
+}
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn an_operation_parameter_that_is_not_random_is_refused_by_name() {
+    let case = cases::named("r05-cyclic-chain").edited(
+        "random Node::first(dest) ~ { 1: 1, 2: 1 };\n",
+        "// random Node::first(dest) is not declared\n",
+    );
+    assert_eq!(refused(case), "operation parameter that is not random");
+}
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn an_on_each_claim_is_refused_by_name() {
+    let case = cases::named("r05-cyclic-chain").claimed(
+        "using inf on M under Coins on each (n: M::Node) when (true) \
+         { probability {} [ eventually holds(n.at = 2) ] }",
+    );
+    assert_eq!(refused(case), "on each activation");
+}
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn a_model_of_one_state_is_refused_by_name() {
+    let case = cases::named("r05-cyclic-chain").edited(
+        "pre AtZero using v on M::Node::first { self.at = 0 }",
+        "pre AtZero using v on M::Node::first { self.at = 3 }",
+    );
+    assert_eq!(refused(case), "model of one state");
+}
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn a_window_other_than_from_zero_is_refused_by_name() {
+    let case = cases::named("r01-step-bounded").claimed(
+        "using ev on M over (n: M::Node) under Even on origin \
+         { probability {} [ eventually[1,2] holds(n.at = 1) ] }",
+    );
+    assert_eq!(refused(case), "window other than eventually[0, h] holds(P)");
+}
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn a_target_that_no_state_carries_is_refused_by_name() {
+    let case = cases::named("r05-cyclic-chain").claimed(
+        "using inf on M over (n: M::Node) under Coins on origin \
+         { probability {} [ eventually holds(n.at = 2 and n.at = 3) ] }",
+    );
+    assert_eq!(refused(case), "target label on no state");
+}
+
+#[trace("FR-1051-AC-29")]
+#[trace("FR-1051-AC-27")]
+#[test]
+fn the_infinite_reward_case_keeps_its_finite_sibling() {
+    let rewards: Vec<_> = cases::probabilistic()
+        .into_iter()
+        .filter(|case| case.route == "R-9")
+        .map(|case| case.quantities[0].value)
+        .collect();
+    assert!(rewards.contains(&None), "an infinite value");
+    assert!(
+        rewards.iter().any(Option::is_some),
+        "a finite value of the same route"
+    );
 }

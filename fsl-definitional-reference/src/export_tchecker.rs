@@ -258,6 +258,9 @@ fn invariants(
 ) -> Result<Vec<String>, ReferenceRefusal> {
     let mut applying = Vec::new();
     for invariant in model.invariants() {
+        // Several alternatives arise only from a `when` predicate that reads
+        // `Option<Clock>` presences; no timed fixture has one, so this
+        // refusal has no test.
         let [alternative] = invariant.alternatives() else {
             return Err(refuse("disjunctive time invariant"));
         };
@@ -292,6 +295,9 @@ pub fn export_tchecker(
 ) -> Result<ReferenceTcheckerExport, ReferenceRefusal> {
     if !graph.task_sets().task_sets().is_empty() {
         return Err(refuse("task set"));
+    }
+    if !graph.hybrid_models().is_empty() {
+        return Err(refuse("hybrid model"));
     }
     let [model] = graph.timed_models() else {
         return Err(refuse("other than one timed model"));
