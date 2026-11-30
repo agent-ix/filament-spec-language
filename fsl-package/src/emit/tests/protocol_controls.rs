@@ -2140,7 +2140,7 @@ fn activation_capture_self_and_foreign_reads_are_refused_by_the_reader() {
 /// The `expression` occurrences the checked package records for the one node
 /// that has an `expression` occurrence at `at`, in ordinal order.
 pub(super) fn expression_occurrences_of_node_at(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     at: &Location,
 ) -> Vec<(u64, Location)> {
     let expression = |origin: &filament_exact::Origin| origin.role().as_str() == "expression";

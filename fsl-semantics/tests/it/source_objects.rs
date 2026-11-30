@@ -6,13 +6,13 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AssemblyCause, AssemblyRefusal, CheckCause, CheckedGraph, PackageDeclarations,
-    SourceObjectFault,
+    AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations, SourceObjectFault,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::normalize::ModelRefusalCause;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// TC-1408 fixture S's header.

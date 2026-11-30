@@ -1842,7 +1842,7 @@ fn replay_hybrid(
 
 fn hybrid_counterexample_wire(
     compiled: &Recompiled,
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     claim: usize,
     model: &fsl_semantics::check::CheckedHybridModel,
     counterexample: &HybridCounterexample,

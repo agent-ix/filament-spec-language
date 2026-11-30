@@ -5,8 +5,9 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 use fsl_foundation::{Code, SourceIdentity};
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNIT: &str = "profile v = \"filament.value.complete/v1\";\n\

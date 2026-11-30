@@ -4,8 +4,9 @@
 
 use std::str::FromStr;
 
+use filament_checked::model::hyper::StepRead;
 use filament_exact::{Integer, OptionValue, Value, ValueType};
-use fsl_semantics::check::{decodable_argument, operation_text, StepRead, STUTTER_TEXT};
+use fsl_semantics::check::{decodable_argument, STUTTER_TEXT};
 
 use crate::hyper::StepLabel;
 use crate::simulation::model::encode::parse_reference;
@@ -40,16 +41,16 @@ pub(crate) fn slot_value(read: &StepRead, label: &StepLabel<'_>) -> Result<Value
             Ok(OptionValue::from_admitted(payload, present))
         }
         (StepRead::Argument(argument), label) => {
-            let payload = argument.parameter_type.clone();
+            let payload = argument.parameter_type().clone();
             let present = match label {
                 StepLabel::Stutter | StepLabel::Ended => None,
                 StepLabel::Operation(step)
-                    if step.operation() != operation_text(&argument.operation) =>
+                    if step.operation() != operation_text(argument.operation()) =>
                 {
                     None
                 }
                 StepLabel::Operation(step) => {
-                    let text = step.arguments().get(argument.index).ok_or(Undecodable)?;
+                    let text = step.arguments().get(argument.index()).ok_or(Undecodable)?;
                     Some(decode(text, &payload).ok_or(Undecodable)?)
                 }
             };
@@ -57,6 +58,17 @@ pub(crate) fn slot_value(read: &StepRead, label: &StepLabel<'_>) -> Result<Value
         }
         (StepRead::Stutter, _) => Err(Undecodable),
     }
+}
+
+fn operation_text(operation: &filament_checked::model::operation::OperationKey) -> String {
+    fsl_semantics::model::key::declaration_identity_text(&filament_checked::key::DeclarationKey {
+        package: operation.declaring.package.clone(),
+        node: format!(
+            "{}/{}",
+            operation.declaring.node,
+            operation.operation.as_str()
+        ),
+    })
 }
 
 /// The value of declared type `value_type` that `text` writes in FR-181's

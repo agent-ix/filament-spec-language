@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FSL-owned checked source and region metadata consumed by later layers.
+//!
+//! Evaluator model values live in `filament_checked`; this module exposes the
+//! source identities and retained source-analysis data that remain owned by
+//! FSL.
+
+pub use crate::check::footprint;
+pub use crate::check::{
+    AggregateWindow, ApplicationTerm, AssemblyRefusal, BodyTerm, CheckedAggregate,
+    CheckedAggregateConditionsRef, CheckedBody, CheckedExpression, CheckedModelRelation,
+    CheckedNode, CheckedProtocolNodeKeys, Operator, Scope, TemporalClauseNode, TimeSourceKind,
+};
+
+/// Resolve a source-owned relation record by its admitted claim occurrence.
+pub fn step_relation<'a>(
+    graph: &'a crate::check::FslCheckedGraph,
+    occurrence: &fsl_foundation::source::provenance::OccurrenceKey,
+) -> Option<&'a CheckedModelRelation> {
+    graph
+        .step_relations()
+        .iter()
+        .find(|relation| relation.occurrence() == Some(occurrence))
+}
+
+/// Resolve a temporal condition by its arena index while keeping FSL's
+/// source-bearing node and region map on the graph side of the boundary.
+pub fn temporal_condition(
+    clause: &TemporalClauseNode,
+    formula_index: usize,
+) -> Option<(CheckedNode<'_>, usize)> {
+    clause.condition(crate::check::FormulaNodeId::from_arena_index(formula_index))
+}
+
+/// Resolve one temporal aggregate's checked source expressions by the
+/// provider formula arena index.
+pub fn temporal_aggregate_conditions(
+    clause: &TemporalClauseNode,
+    formula_index: usize,
+) -> Option<CheckedAggregateConditionsRef<'_>> {
+    clause.aggregate_conditions(crate::check::FormulaNodeId::from_arena_index(formula_index))
+}
+
+/// Resolve the source-owned aggregate window for a provider formula index.
+pub fn temporal_aggregate(
+    clause: &TemporalClauseNode,
+    formula_index: usize,
+) -> Option<&CheckedAggregate> {
+    clause.clause().aggregates().get(&formula_index)
+}
+
+/// Whether a source atom reads one of the clause's captures.
+pub fn temporal_atom_reads_captures(clause: &TemporalClauseNode, formula_index: usize) -> bool {
+    clause.atom_reads_captures(crate::check::FormulaNodeId::from_arena_index(formula_index))
+}
+
+/// The source-owned property classification paired with a temporal clause's
+/// provider evaluator value.
+pub fn temporal_property_form(
+    clause: &TemporalClauseNode,
+) -> Option<filament_semantic_value::fairness::PropertyForm> {
+    clause.clause().property_form()
+}
+
+/// Resolve one source hyper atom's condition without moving its component
+/// routing map into the source-free evaluator value.
+pub fn hyper_condition<'a>(
+    graph: &'a crate::check::FslCheckedGraph,
+    clause_name: &str,
+    formula_index: usize,
+) -> Option<(CheckedNode<'a>, usize)> {
+    let clause = graph
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.name() == clause_name)?;
+    clause.condition(crate::check::FormulaNodeId::from_arena_index(formula_index))
+}
+
+/// The source-owned component selection for a hyper atom, keyed by checked
+/// expression location.
+pub fn hyper_component_reads<'a>(
+    graph: &'a crate::check::FslCheckedGraph,
+    clause_name: &str,
+    formula_index: usize,
+) -> Option<
+    &'a std::collections::BTreeMap<filament_semantic_value::location::ExpressionLocation, usize>,
+> {
+    let clause = graph
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.name() == clause_name)?;
+    clause.component_reads(crate::check::FormulaNodeId::from_arena_index(formula_index))
+}
+
+/// The source-owned component routing for one checked hyper atom.
+pub fn hyper_node_component_reads(
+    clause: &crate::check::CheckedHyperClause,
+    formula_index: usize,
+) -> Option<&std::collections::BTreeMap<filament_semantic_value::location::ExpressionLocation, usize>>
+{
+    clause.component_reads(crate::check::FormulaNodeId::from_arena_index(formula_index))
+}
+
+/// Source-bearing formula nodes for a hyper clause, used only to retain its
+/// location and region table alongside the provider evaluator view.
+pub fn hyper_formula_nodes<'a>(
+    graph: &'a crate::check::FslCheckedGraph,
+    clause_name: &str,
+) -> Option<&'a [crate::check::FormulaNode]> {
+    graph
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.name() == clause_name)
+        .map(|clause| clause.body().nodes())
+}
+
+/// Source-owned hyper parameter aliases, aligned to the provider's parameter
+/// order.
+pub fn hyper_parameter_aliases(
+    graph: &crate::check::FslCheckedGraph,
+    clause_name: &str,
+) -> Option<Vec<String>> {
+    graph
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.name() == clause_name)
+        .map(|clause| {
+            clause
+                .parameters()
+                .iter()
+                .map(|parameter| parameter.alias.as_str().to_owned())
+                .collect()
+        })
+}
+
+/// Whether the source-checked hyper formula belongs to the safety fragment.
+pub fn hyper_is_safety(graph: &crate::check::FslCheckedGraph, clause_name: &str) -> Option<bool> {
+    graph
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.name() == clause_name)
+        .map(|clause| clause.body().is_safety())
+}
+
+/// The source location label for a checked universal match conjunct.
+pub fn hyper_match_site(
+    graph: &crate::check::FslCheckedGraph,
+    clause_name: &str,
+    conjunct: usize,
+) -> Option<String> {
+    let predicate = graph
+        .hyper_clauses()
+        .iter()
+        .find(|clause| clause.name() == clause_name)?
+        .mu_universal()
+        .get(conjunct)?;
+    Some(match &predicate.condition().0.location().origin {
+        filament_semantic_value::location::ExpressionOwner::TypeDeclaration { name } => {
+            name.clone()
+        }
+        _ => format!("hyper match {conjunct}"),
+    })
+}

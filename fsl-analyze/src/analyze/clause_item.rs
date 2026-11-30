@@ -399,7 +399,7 @@ pub(super) fn selects_stutter_closure(temporal: Option<&super::TemporalItem>) ->
 }
 
 fn clause_has_reference_literal(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     node: &TemporalClauseNode,
 ) -> bool {
     let clause = node.clause();

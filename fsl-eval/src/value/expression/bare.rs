@@ -182,15 +182,16 @@ fn clock_declarations(
 /// atom, including absent-key bindings.
 fn evaluate_hyper_holds(
     package: &BarePackage<'_>,
-    clause: &fsl_semantics::check::CheckedHyperClause,
-    atom: fsl_semantics::check::FormulaNodeId,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    atom: filament_checked::model::temporal::FormulaNodeId,
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
     let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
     clause
-        .package_atom(atom)
+        .package_atoms()
+        .get(&atom.index())
         .ok_or_else(|| fault("hyper-atom-resolved-by-clause"))?;
     if slots.len() != clause.atom_slots().len() {
         return Err(fault("hyper-atom-binds-one-value-per-slot"));
@@ -203,11 +204,15 @@ fn evaluate_hyper_holds(
         .copied()
         .ok_or_else(|| fault("hyper-atom-observes-one-state-per-trace"))?;
     let claim = clause
-        .assembled_occurrence()
+        .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
+    let claim = fsl_foundation::source::provenance::OccurrenceKey::new(
+        claim.node().clone(),
+        claim.origin().clone(),
+    );
     let term =
         package
-            .project_hyper_holds(claim, atom.index())
+            .project_hyper_holds(&claim, atom.index())
             .map_err(|failure| match failure {
                 fsl_package::BareClauseRefusal::Selection(failure) => refusal(package, failure),
                 fsl_package::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
@@ -1417,8 +1422,8 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate_hyper_holds(
         &self,
-        clause: &fsl_semantics::check::CheckedHyperClause,
-        atom: fsl_semantics::check::FormulaNodeId,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
         meter: &mut Meter,
@@ -1428,7 +1433,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
 
     fn evaluate_step_predicate(
         &self,
-        _clause: &fsl_semantics::check::CheckedHyperClause,
+        _clause: &filament_checked::model::hyper::CheckedHyperClause,
         _part: crate::hyper::MatchPart,
         _conjunct: usize,
         _labels: &[crate::hyper::StepLabel<'_>],
@@ -1796,7 +1801,7 @@ mod tests {
         );
         let state = fsl_semantics::model::state::StateModel::new(
             source.graph().model_inputs(),
-            source.graph().scope().types(),
+            source.graph().evaluator_scope().types(),
             &models,
             ModelNormalizationLimits::default(),
         )

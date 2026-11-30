@@ -30,8 +30,9 @@ use filament_semantic_value::location::{
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:

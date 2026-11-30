@@ -55,6 +55,7 @@ pub(crate) use evaluate::reader_source::{
     package_term_reads, ProjectedClause,
 };
 use evaluate::{Machine, ReferenceOrigins};
+use filament_checked::model::hyper::StepRead;
 use filament_eval::{Registry, SessionLimits};
 use filament_exact::{FieldValue, Meter, NodeKey, Outcome, Value, ValueType};
 use filament_semantic_value::admission::AdmissionRecord;
@@ -65,7 +66,6 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedLimits, SuppliedPhase, SuppliedRun, SuppliedStop,
 };
-use fsl_semantics::check::StepRead;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::SelfKind;
 use ix_trace_rs::implements;
@@ -103,7 +103,8 @@ use filament_eval::{
 };
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedExpression, CheckedModelRelation, CheckedNode, StatePredicate};
+use fsl_semantics::source::CheckedModelRelation;
+use fsl_semantics::{CheckedExpression, CheckedNode};
 
 fn protocol_reference_failure(
     authority: &fsl_package::AdmittedProtocolObservation<'_>,
@@ -194,24 +195,27 @@ fn unsupported_projection(unsupported: &fsl_package::UnsupportedView) -> CallFai
 /// the checked frame's `slots` count preserves local-slot addressing.
 /// Callers admit bindings against the checked function before this evaluator
 /// entry, as they do for ordinary checked function evaluation.
+#[implements("FR-400-AC-2")]
 pub fn evaluate_closed_with_frame(
     package: &CheckedPackage,
-    node: CheckedNode<'_>,
+    node: fsl_semantics::CheckedNode<'_>,
     slots: usize,
     arguments: Vec<Value>,
-    formed_units: &fsl_semantics::check::FormedUnits,
+    formed_units: &fsl_semantics::FormedUnits,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    let evaluator_node = node.evaluator_node();
+    let evaluator_formed_units = formed_units.evaluator_view();
     let objects = ObjectEnvironment::default();
     Machine::new(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         &objects,
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
-    .with_formed_units(formed_units)
-    .run(node, slots, arguments)
+    .with_formed_units(&evaluator_formed_units)
+    .run(evaluator_node, slots, arguments)
 }
 
 /// FR-187 (ADR-024 PM-5): evaluate the reward `reward` of `package` on
@@ -231,20 +235,24 @@ pub fn evaluate_reward(
 /// is the graph-level half of `evaluate_reward`; it lets S3 call the same
 /// S6a interpreter before S4 has built a `CheckedPackage`.
 pub fn evaluate_reward_in_graph(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     reward: &fsl_semantics::check::Reward,
     arguments: Vec<Value>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     let objects = ObjectEnvironment::default();
     Machine::new(
-        graph.scope(),
+        graph.evaluator_scope(),
         graph,
         &objects,
         meter,
-        graph.dispatch_tables(),
+        graph.evaluator_dispatch_tables(),
     )
-    .run(reward.expression(), reward.slots(), arguments)
+    .run(
+        reward.expression().evaluator_node(),
+        reward.slots(),
+        arguments,
+    )
 }
 
 /// The S6a reward evaluator supplied to every S3 check by the spine.
@@ -254,7 +262,7 @@ pub struct S6aRewardEvaluator;
 impl fsl_semantics::check::RewardEvaluator for S6aRewardEvaluator {
     fn evaluate(
         &self,
-        graph: &fsl_semantics::check::CheckedGraph,
+        graph: &fsl_semantics::CheckedGraph,
         reward: &fsl_semantics::check::Reward,
         arguments: Vec<Value>,
         meter: &mut Meter,
@@ -367,7 +375,7 @@ impl fsl_semantics::check::RewardEvaluator for S6aRewardEvaluator {
 /// `current`.
 pub fn evaluate_terminal_predicate(
     package: &CheckedPackage,
-    predicate: &fsl_semantics::check::CheckedTerminalPredicate,
+    predicate: &filament_checked::model::terminal::CheckedTerminalPredicate,
     current: &ObjectEnvironment,
     self_object: Option<filament_exact::ObjectReference>,
     meter: &mut Meter,
@@ -376,13 +384,13 @@ pub fn evaluate_terminal_predicate(
     // observes `current` (FR-104).
     let reads = std::collections::BTreeMap::new();
     Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         None,
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
     .run(
         predicate.body(),
@@ -398,23 +406,23 @@ pub fn evaluate_terminal_predicate(
 /// body reads no `pre(..)`, so every read observes `current`.
 pub fn evaluate_refinement_row(
     package: &CheckedPackage,
-    row: &fsl_semantics::check::CheckedRow,
+    row: &filament_checked::model::refinement::CheckedRow,
     current: &ObjectEnvironment,
     bindings: Vec<Value>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         None,
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
     .with_enclosing_row(row.name())
-    .run(row.body(), row.slots(), bindings)
+    .run(row.body().root(), row.slots(), bindings)
 }
 
 /// FR-138 (ADR-020 AX-1): evaluate one history update `row` of `package`
@@ -424,25 +432,38 @@ pub fn evaluate_refinement_row(
 /// the row's parameters in order, `self` (the receiver) first.
 pub fn evaluate_history_update(
     package: &CheckedPackage,
-    row: &fsl_semantics::check::CheckedRow,
+    row: &filament_checked::model::refinement::CheckedRow,
     (pre, post): (&ObjectEnvironment, &ObjectEnvironment),
     bindings: Vec<Value>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     let reads: std::collections::BTreeMap<_, _> = row
         .reads()
-        .map(|(location, observation)| (location.clone(), observation))
+        .map(|(location, observation)| {
+            let observation = match observation {
+                filament_checked::model::observation::Observation::Current => {
+                    fsl_semantics::model::clause_observation::Observation::Current
+                }
+                filament_checked::model::observation::Observation::Pre => {
+                    fsl_semantics::model::clause_observation::Observation::Pre
+                }
+                filament_checked::model::observation::Observation::Post => {
+                    fsl_semantics::model::clause_observation::Observation::Post
+                }
+            };
+            (location.clone(), observation)
+        })
         .collect();
     Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         post,
         Some(pre),
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
-    .run(row.body(), row.slots(), bindings)
+    .run(row.body().root(), row.slots(), bindings)
 }
 
 /// FR-179: evaluate a checked relation body over one transition per execution.
@@ -476,11 +497,11 @@ pub fn evaluate_model_relation(
         .map(|(location, (_, observation))| (location.clone(), *observation))
         .collect();
     Machine::new(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
     .with_components(evaluate::ComponentReads {
         environments: post_components,
@@ -489,7 +510,7 @@ pub fn evaluate_model_relation(
         observations: Some(&observations),
     })
     .run(
-        relation.typed_body().root(),
+        relation.typed_body().root().evaluator_node(),
         relation.body_parameters().len(),
         arguments,
     )
@@ -703,20 +724,21 @@ fn evaluate_checked_state_predicate(
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         None,
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     );
     let machine = match reference_bindings {
         Some(bindings) => machine.with_reference_bindings(bindings),
         None => machine,
     };
     machine.run(
-        body.ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?,
+        body.ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?
+            .evaluator_node(),
         slots,
         arguments,
     )
@@ -727,7 +749,7 @@ fn evaluate_checked_state_predicate(
 /// post-state and may bind the operation result.
 pub fn evaluate_operation_contract(
     package: &CheckedPackage,
-    clause: &fsl_semantics::check::CheckedOperationClause,
+    clause: &filament_checked::model::operation_clause::CheckedOperationClause,
     observations: &fsl_semantics::model::observation::OperationContractObservations,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
@@ -735,7 +757,7 @@ pub fn evaluate_operation_contract(
 
     let mut bindings = Vec::with_capacity(clause.parameters().len());
     bindings.push(Value::Reference(observations.self_reference.clone()));
-    if clause.binds_result() {
+    if clause.has_result() {
         let Some(result) = &observations.result else {
             return Err(InternalFault::new(
                 "FR-702",
@@ -771,25 +793,32 @@ pub fn evaluate_operation_contract(
     let reads = (clause.kind() == OperationClauseKind::Ensures).then(|| {
         clause
             .reads()
-            .map(|(location, observation)| (location.clone(), observation))
+            .map(|(location, observation)| {
+                let observation = match observation {
+                    filament_checked::model::observation::Observation::Current => {
+                        fsl_semantics::model::clause_observation::Observation::Current
+                    }
+                    filament_checked::model::observation::Observation::Pre => {
+                        fsl_semantics::model::clause_observation::Observation::Pre
+                    }
+                    filament_checked::model::observation::Observation::Post => {
+                        fsl_semantics::model::clause_observation::Observation::Post
+                    }
+                };
+                (location.clone(), observation)
+            })
             .collect()
     });
     Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         pre,
         reads.as_ref(),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
-    .run(
-        clause
-            .body()
-            .ok_or_else(|| InternalFault::new("FR-702", "operation-contract-has-checked-body"))?,
-        clause.slots(),
-        bindings,
-    )
+    .run(clause.body().root(), clause.slots(), bindings)
 }
 
 /// [`evaluate_state_predicate`] for an `on each` activation's `when` guard,
@@ -805,18 +834,19 @@ pub fn evaluate_activation_guard(
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         None,
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
     .run(
         guard
             .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,
+            .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?
+            .evaluator_node(),
         guard.slots(),
         vec![Value::Reference(bound.clone()), Value::Reference(bound)],
     )
@@ -857,9 +887,9 @@ const FORMULA_USES: u64 = fsl_package::checked_views::FORMULA_VISITS;
 /// `stop` accepts an entry or the walk ends; returns the accepted position
 /// and node.
 fn formula_uses(
-    formula: &fsl_semantics::check::CheckedFormula,
-    mut stop: impl FnMut(usize, fsl_semantics::check::FormulaNodeId) -> bool,
-) -> Option<(usize, fsl_semantics::check::FormulaNodeId)> {
+    formula: &filament_checked::model::temporal::CheckedFormula,
+    mut stop: impl FnMut(usize, filament_checked::model::temporal::FormulaNodeId) -> bool,
+) -> Option<(usize, filament_checked::model::temporal::FormulaNodeId)> {
     let mut pending = vec![formula.root()];
     let mut position = 0_usize;
     while let Some(id) = pending.pop() {
@@ -882,9 +912,10 @@ impl HoldsAtom {
     /// formula's pre-order. `None` for a node the formula does not use.
     pub fn of_source(
         clause: &fsl_semantics::check::TemporalClauseNode,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
     ) -> Option<Self> {
-        formula_uses(clause.clause().formula(), |_, id| id == atom).map(|(position, _)| Self {
+        let evaluator_clause = clause.clause().evaluator_view();
+        formula_uses(evaluator_clause.formula(), |_, id| id == atom).map(|(position, _)| Self {
             clause: clause.identity(),
             position,
         })
@@ -894,8 +925,9 @@ impl HoldsAtom {
     fn source_node(
         &self,
         clause: &fsl_semantics::check::TemporalClauseNode,
-    ) -> Option<fsl_semantics::check::FormulaNodeId> {
-        formula_uses(clause.clause().formula(), |position, _| {
+    ) -> Option<filament_checked::model::temporal::FormulaNodeId> {
+        let evaluator_clause = clause.clause().evaluator_view();
+        formula_uses(evaluator_clause.formula(), |position, _| {
             position == self.position
         })
         .map(|(_, id)| id)
@@ -906,7 +938,7 @@ impl HoldsAtom {
 /// clause node share its conditions and guard (FR-337), so the first is the
 /// one every evaluator reads.
 fn source_clause<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     clause: &NodeKey,
 ) -> Result<&'g fsl_semantics::check::TemporalClauseNode, CallFailure> {
     graph
@@ -924,7 +956,7 @@ fn source_clause<'g>(
 /// The source clause, checked condition and slot count of `atom`. A
 /// position that is no `holds` use of the clause is a fault.
 fn source_condition<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     atom: &HoldsAtom,
 ) -> Result<
     (
@@ -937,7 +969,7 @@ fn source_condition<'g>(
     let clause = source_clause(graph, &atom.clause)?;
     let (condition, slots) = atom
         .source_node(clause)
-        .and_then(|node| clause.condition(node))
+        .and_then(|node| fsl_semantics::source::temporal_condition(clause, node.index()))
         .ok_or_else(|| {
             CallFailure::Fault(
                 InternalFault::new("S6a", "holds-atom-resolved-by-clause")
@@ -982,13 +1014,13 @@ pub fn evaluate_capture(
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         None,
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     );
     let machine = match absent {
         Some((slots, binding)) => machine.with_absent_parameters(slots, binding),
@@ -997,7 +1029,8 @@ pub fn evaluate_capture(
     machine.run(
         capture
             .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-capture-has-checked-body"))?,
+            .ok_or_else(|| InternalFault::new("FR-940", "source-capture-has-checked-body"))?
+            .evaluator_node(),
         capture.slots(),
         bindings,
     )
@@ -1017,19 +1050,20 @@ pub fn evaluate_activation_guard_at_absent_key(
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         None,
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
     .with_absent_parameters(vec![0, 1], binding)
     .run(
         guard
             .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,
+            .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?
+            .evaluator_node(),
         guard.slots(),
         vec![Value::Reference(key.clone()), Value::Reference(key)],
     )
@@ -1069,13 +1103,13 @@ pub(crate) fn evaluate_state_predicate_at_absent_key_with_reference_bindings(
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         None,
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     );
     let machine = match reference_bindings {
         Some(bindings) => machine.with_reference_bindings(bindings),
@@ -1084,7 +1118,8 @@ pub(crate) fn evaluate_state_predicate_at_absent_key_with_reference_bindings(
     machine.with_absent_parameter(0, binding).run(
         predicate
             .body()
-            .ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?,
+            .ok_or_else(|| InternalFault::new("FR-940", "source-predicate-has-checked-body"))?
+            .evaluator_node(),
         predicate.slots(),
         vec![Value::Reference(key)],
     )
@@ -1100,7 +1135,7 @@ pub(crate) fn evaluate_state_predicate_at_absent_key_with_reference_bindings(
 /// observes `current`.
 pub fn evaluate_protocol_slot(
     package: &CheckedPackage,
-    body: &fsl_semantics::check::CheckedBody,
+    body: &fsl_semantics::CheckedBody,
     mut frame: Vec<Option<Value>>,
     current: &ObjectEnvironment,
     meter: &mut Meter,
@@ -1108,15 +1143,15 @@ pub fn evaluate_protocol_slot(
     frame.resize(body.frame_slots(frame.len()), None);
     let reads = std::collections::BTreeMap::new();
     Machine::with_pre(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         current,
         None,
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
-    .run_frame(body.root(), frame)
+    .run_frame(body.root().evaluator_node(), frame)
 }
 
 /// FSpec FR-800: evaluate one checked `satisfies` or objective body of a
@@ -1127,8 +1162,8 @@ pub fn evaluate_protocol_slot(
 /// no object, so the body observes no object environment.
 pub fn evaluate_plan_body(
     package: &CheckedPackage,
-    scope: &fsl_semantics::check::Scope,
-    body: &fsl_semantics::check::CheckedBody,
+    scope: &fsl_semantics::source::Scope,
+    body: &fsl_semantics::CheckedBody,
     frame: Vec<Option<Value>>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
@@ -1143,24 +1178,25 @@ pub fn evaluate_plan_body(
 /// construct a bytes-only expression projection or a second evaluator.
 pub fn evaluate_plan_node(
     package: &CheckedPackage,
-    scope: &fsl_semantics::check::Scope,
-    node: fsl_semantics::check::CheckedNode<'_>,
+    scope: &fsl_semantics::source::Scope,
+    node: fsl_semantics::CheckedNode<'_>,
     mut frame: Vec<Option<Value>>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     frame.resize(node.body().frame_slots(frame.len()), None);
     let objects = ObjectEnvironment::default();
     let reads = std::collections::BTreeMap::new();
+    let evaluator_scope = scope.evaluator_view();
     Machine::with_pre(
-        scope,
+        &evaluator_scope,
         package.graph(),
         &objects,
         None,
         Some(&reads),
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
-    .run_frame(node, frame)
+    .run_frame(node.evaluator_node(), frame)
 }
 
 /// Evaluate the declared function `function` of `package` on `arguments`,
@@ -1176,18 +1212,19 @@ pub fn evaluate_join_predicate(
 ) -> Result<Evaluation, InternalFault> {
     let state = package
         .graph()
-        .function_by_identity(function.clone())
+        .evaluator_functions()
+        .function_by_identity(function)
         .ok_or_else(|| InternalFault::new("S6a", "join-predicate-function-resolves"))?;
     let objects = ObjectEnvironment::default();
     Machine::new(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         &objects,
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
-    .with_formed_units(state.formed_units)
-    .run(state.body, state.slots, arguments)
+    .with_formed_units(state.formed_units())
+    .run(state.body(), state.slots(), arguments)
 }
 
 /// The F-layer diagnostic code of an [`InputRefusal`], as the catalog enum.
@@ -1789,9 +1826,9 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
 
     /// FR-487 "Evaluating an atom": evaluate the condition of the `holds`
     /// atom `atom` of the hyper clause `clause`, with slot `k` bound from
-    /// `slots[k]`, one per [`fsl_semantics::check::CheckedHyperClause::atom_slots`] entry. Each model
+    /// `slots[k]`, one per [`filament_checked::model::hyper::CheckedHyperClause::atom_slots`] entry. Each model
     /// read observes the component environment `components[r]`, `r` being the
-    /// component that [`fsl_semantics::check::CheckedHyperClause::component_reads`] records for the
+    /// component that [`filament_checked::model::hyper::CheckedHyperClause::component_reads`] records for the
     /// read. A slot bound `HyperSlot::Absent` reads as the absent-key reading
     /// of FR-125 Instancing; any number of slots may be absent.
     ///
@@ -1799,8 +1836,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// `holds` atom of `clause`, is an `Err` fault that charges nothing.
     fn evaluate_hyper_holds(
         &self,
-        clause: &fsl_semantics::check::CheckedHyperClause,
-        atom: fsl_semantics::check::FormulaNodeId,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
         meter: &mut Meter,
@@ -1816,7 +1853,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// that charges nothing.
     fn evaluate_step_predicate(
         &self,
-        clause: &fsl_semantics::check::CheckedHyperClause,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
         part: crate::hyper::MatchPart,
         conjunct: usize,
         labels: &[crate::hyper::StepLabel<'_>],
@@ -1971,7 +2008,7 @@ impl admitted_view_sealed::Sealed for fsl_package::AdmittedEvaluationView<'_> {}
 ///
 /// ```compile_fail,E0277
 /// use fsl_package::TermHandle;
-/// use fsl_semantics::check::{CheckedBody, CheckedNode};
+/// use fsl_semantics::source::{CheckedBody, CheckedNode};
 /// fn from_checked(node: &CheckedNode<'_>, term: &CheckedBody) {
 ///     let _: TermHandle<'_, '_> = node.into();
 ///     let _: TermHandle<'_, '_> = term.into();
@@ -2300,7 +2337,7 @@ pub(super) fn bind_clause<'a>(
 /// `None` when the occurrence names no node of the package, a node of
 /// another declaration, or a node not reached that way.
 fn resolve_quantifier<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     clause: &'g fsl_semantics::check::CheckedStateClause,
     quantifier: &fsl_foundation::source::provenance::OccurrenceKey,
 ) -> Option<(
@@ -2388,7 +2425,7 @@ fn evaluate_expression(
     }
     let mut run = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Cancel::new())
         .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
-    let types = package.graph().scope().types();
+    let types = package.graph().evaluator_scope().types();
     if admit_environment {
         admit_arguments(
             expression.parameters(),
@@ -2468,18 +2505,19 @@ pub fn evaluate_source_operation_clause(
         function.parameters,
         &arguments,
         objects,
-        graph.scope().types(),
+        graph.evaluator_scope().types(),
         meter,
     )?;
+    let evaluator_formed_units = function.formed_units.evaluator_view();
     Machine::new(
-        graph.scope(),
+        graph.evaluator_scope(),
         graph,
         objects,
         meter,
-        graph.dispatch_tables(),
+        graph.evaluator_dispatch_tables(),
     )
-    .with_formed_units(function.formed_units)
-    .run(function.body, function.slots, arguments)
+    .with_formed_units(&evaluator_formed_units)
+    .run(function.body.evaluator_node(), function.slots, arguments)
     .map_err(CallFailure::Fault)
 }
 
@@ -2500,13 +2538,14 @@ pub fn call_checked_package_with_session_limits(
         .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
     let callable = package
         .graph()
+        .evaluator_functions()
         .callable(name)
         .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
     admit_arguments(
-        callable.parameters,
+        callable.parameters(),
         &arguments,
         objects,
-        package.graph().scope().types(),
+        package.graph().evaluator_scope().types(),
         run,
     )?;
     // FR-401: the session owns this call's application stack and charges the
@@ -2520,7 +2559,13 @@ pub fn call_checked_package_with_session_limits(
         ),
     );
     let mut evaluation = registry
-        .begin_call(callable.identity, arguments, session_limits, objects, meter)?
+        .begin_call(
+            callable.identity().clone(),
+            arguments,
+            session_limits,
+            objects,
+            meter,
+        )?
         .run()?;
     evaluation.peak_live_occurrences = evaluation
         .peak_live_occurrences
@@ -2558,8 +2603,8 @@ pub(crate) fn evaluate_over_admitted_environment(
 /// `component_reads` entry of a reference-literal location.
 pub(crate) fn evaluate_hyper_holds_with_component_bindings(
     package: &CheckedPackage,
-    clause: &fsl_semantics::check::CheckedHyperClause,
-    atom: fsl_semantics::check::FormulaNodeId,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    atom: filament_checked::model::temporal::FormulaNodeId,
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
     reference_bindings: &[&crate::simulation::model::ReferenceBindings],
@@ -2578,20 +2623,19 @@ pub(crate) fn evaluate_hyper_holds_with_component_bindings(
 
 fn evaluate_hyper_holds_inner(
     package: &CheckedPackage,
-    clause: &fsl_semantics::check::CheckedHyperClause,
-    atom: fsl_semantics::check::FormulaNodeId,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    atom: filament_checked::model::temporal::FormulaNodeId,
     slots: Vec<crate::hyper::HyperSlot>,
     components: &[&ObjectEnvironment],
     reference_bindings: Option<&[&crate::simulation::model::ReferenceBindings]>,
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
     let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
-    let (condition, count) = clause
+    let condition = clause
         .condition(atom)
         .ok_or_else(|| fault("hyper-atom-resolved-by-clause"))?;
-    let reads = clause
-        .component_reads(atom)
-        .ok_or_else(|| fault("hyper-atom-resolved-by-clause"))?;
+    let count = condition.slots();
+    let reads = condition.components();
     if slots.len() != clause.atom_slots().len() {
         return Err(fault("hyper-atom-binds-one-value-per-slot"));
     }
@@ -2602,11 +2646,11 @@ fn evaluate_hyper_holds_inner(
         return Err(fault("hyper-atom-observes-one-state-per-trace"));
     };
     let mut machine = Machine::new(
-        package.graph().scope(),
+        package.graph().evaluator_scope(),
         package.graph(),
         first,
         meter,
-        package.graph().dispatch_tables(),
+        package.graph().evaluator_dispatch_tables(),
     )
     .with_components(evaluate::ComponentReads {
         environments: components,
@@ -2628,7 +2672,7 @@ fn evaluate_hyper_holds_inner(
         }
     }
     machine
-        .run(condition, count, values)
+        .run(condition.body().root(), count, values)
         .map_err(CallFailure::Fault)
 }
 
@@ -2666,11 +2710,13 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
             let callable = self
                 .graph()
+                .evaluator_functions()
                 .callable(name)
                 .ok_or_else(|| InputRefusal::UnknownFunction(function.to_string()))?;
             let state = self
                 .graph()
-                .function_by_identity(callable.identity.clone())
+                .evaluator_functions()
+                .function_by_identity(callable.identity())
                 .ok_or_else(|| {
                     CallFailure::Fault(InternalFault::new("S6a", "evaluation-callable-unresolved"))
                 })?;
@@ -2678,10 +2724,10 @@ impl CheckedPackageEvaluation for CheckedPackage {
             let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel)
                 .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
             admit_arguments(
-                callable.parameters,
+                callable.parameters(),
                 &arguments,
                 objects,
-                self.graph().scope().types(),
+                self.graph().evaluator_scope().types(),
                 &mut run,
             )?;
             if let Err(incomplete) = meter.charge(filament_exact::Charge::new(
@@ -2695,7 +2741,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                     peak_live_occurrences: 0,
                 });
             }
-            capture.drain(meter, Some(state.body.location()));
+            capture.drain(meter, Some(state.body().location()));
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;
                 return Ok(Evaluation {
@@ -2708,7 +2754,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                             charge_point: filament_exact::ChargePoint::FunctionCall,
                         },
                     )),
-                    location: Some(state.body.location().clone()),
+                    location: Some(state.body().location().clone()),
                     losses: Vec::new(),
                     frame_depth: 0,
                     peak_live_occurrences: 0,
@@ -2716,11 +2762,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
             }
             function_evaluations = 1;
             Ok(Machine::observing_applications(
-                self.graph().scope(),
+                self.graph().evaluator_scope(),
                 self.graph(),
                 objects,
                 meter,
-                self.graph().dispatch_tables(),
+                self.graph().evaluator_dispatch_tables(),
                 ApplicationObserver {
                     observed: &mut observed,
                     unavailable_imported_call: &mut unavailable_imported_call,
@@ -2730,7 +2776,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                     capture: &mut capture,
                 },
             )
-            .run(state.body, state.slots, arguments)?)
+            .run(state.body(), state.slots(), arguments)?)
         })();
         let ledger = capture.finish(meter);
         ApplicationObservation {
@@ -2881,13 +2927,13 @@ impl CheckedPackageEvaluation for CheckedPackage {
         macro_rules! machine {
             () => {
                 Machine::with_pre(
-                    self.graph().scope(),
+                    self.graph().evaluator_scope(),
                     self.graph(),
                     current,
                     None,
                     Some(&no_reads),
                     meter,
-                    self.graph().dispatch_tables(),
+                    self.graph().evaluator_dispatch_tables(),
                 )
                 .with_reference_origins(reference_origins)
             };
@@ -2904,7 +2950,12 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 let body = selected.checked_body();
                 frame.resize(body.frame_slots(frame.len()), None);
                 machine!()
-                    .run_protocol_frame(body.root(), frame, unavailable, binder_slots)
+                    .run_protocol_frame(
+                        body.root().evaluator_node(),
+                        frame,
+                        unavailable,
+                        binder_slots,
+                    )
                     .map_err(CallFailure::Fault)
             }
             Some(fsl_package::ReaderSlot::Projected(projection)) => {
@@ -2955,13 +3006,17 @@ impl CheckedPackageEvaluation for CheckedPackage {
     ) -> Result<Evaluation, CallFailure> {
         let (clause, condition, slots) = source_condition(self.graph(), atom)?;
         Machine::new(
-            self.graph().scope(),
+            self.graph().evaluator_scope(),
             self.graph(),
             objects,
             meter,
-            self.graph().dispatch_tables(),
+            self.graph().evaluator_dispatch_tables(),
         )
-        .run(condition, slots, holds_bindings(clause, over, captures))
+        .run(
+            condition.evaluator_node(),
+            slots,
+            holds_bindings(clause, over, captures),
+        )
         .map_err(CallFailure::Fault)
     }
 
@@ -2979,13 +3034,13 @@ impl CheckedPackageEvaluation for CheckedPackage {
         let (clause, condition, slots) = source_condition(self.graph(), atom)?;
         let reads = std::collections::BTreeMap::new();
         let mut machine = Machine::with_pre(
-            self.graph().scope(),
+            self.graph().evaluator_scope(),
             self.graph(),
             objects,
             None,
             Some(&reads),
             meter,
-            self.graph().dispatch_tables(),
+            self.graph().evaluator_dispatch_tables(),
         )
         .with_reference_bindings(reference_bindings);
         if let Some(population) = absent_population {
@@ -3001,7 +3056,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
             }
         }
         machine
-            .run(condition, slots, holds_bindings(clause, over, captures))
+            .run(
+                condition.evaluator_node(),
+                slots,
+                holds_bindings(clause, over, captures),
+            )
             .map_err(CallFailure::Fault)
     }
 
@@ -3023,15 +3082,15 @@ impl CheckedPackageEvaluation for CheckedPackage {
         trail.receiver = Some(over.clone());
         trail.bindings.push(Some(subject.clone()));
         let (evaluation, trail) = Machine::new(
-            self.graph().scope(),
+            self.graph().evaluator_scope(),
             self.graph(),
             objects,
             meter,
-            self.graph().dispatch_tables(),
+            self.graph().evaluator_dispatch_tables(),
         )
         .with_trail(trail)
         .run_traced(
-            condition,
+            condition.evaluator_node(),
             slots,
             holds_bindings(clause, Value::Reference(over.clone()), captures),
         )
@@ -3060,13 +3119,13 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 CallFailure::Fault(InternalFault::new("S6a", "guard-resolved-by-clause"))
             })?;
         Machine::new(
-            self.graph().scope(),
+            self.graph().evaluator_scope(),
             self.graph(),
             objects,
             meter,
-            self.graph().dispatch_tables(),
+            self.graph().evaluator_dispatch_tables(),
         )
-        .run(guard, slots, vec![over.clone(), over])
+        .run(guard.evaluator_node(), slots, vec![over.clone(), over])
         .map_err(CallFailure::Fault)
     }
 
@@ -3086,13 +3145,13 @@ impl CheckedPackageEvaluation for CheckedPackage {
             })?;
         let reads = std::collections::BTreeMap::new();
         let mut machine = Machine::with_pre(
-            self.graph().scope(),
+            self.graph().evaluator_scope(),
             self.graph(),
             objects,
             None,
             Some(&reads),
             meter,
-            self.graph().dispatch_tables(),
+            self.graph().evaluator_dispatch_tables(),
         )
         .with_reference_bindings(reference_bindings);
         if let Some(population) = absent_population {
@@ -3107,14 +3166,14 @@ impl CheckedPackageEvaluation for CheckedPackage {
             }
         }
         machine
-            .run(guard, slots, vec![over.clone(), over])
+            .run(guard.evaluator_node(), slots, vec![over.clone(), over])
             .map_err(CallFailure::Fault)
     }
 
     fn evaluate_hyper_holds(
         &self,
-        clause: &fsl_semantics::check::CheckedHyperClause,
-        atom: fsl_semantics::check::FormulaNodeId,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
         meter: &mut Meter,
@@ -3124,7 +3183,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
 
     fn evaluate_step_predicate(
         &self,
-        clause: &fsl_semantics::check::CheckedHyperClause,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
         part: crate::hyper::MatchPart,
         conjunct: usize,
         labels: &[crate::hyper::StepLabel<'_>],
@@ -3138,7 +3197,9 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 clause
                     .quantifiers()
                     .iter()
-                    .filter(|quantifier| quantifier.is_universal())
+                    .filter(|quantifier| {
+                        quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+                    })
                     .count(),
             ),
             MatchPart::Existential => (clause.mu_existential(), clause.quantifiers().len()),
@@ -3153,13 +3214,13 @@ impl CheckedPackageEvaluation for CheckedPackage {
         for read in predicate.slots() {
             let trace = match read {
                 StepRead::Operation { trace } | StepRead::Receiver { trace, .. } => trace,
-                StepRead::Argument(argument) => &argument.trace,
+                StepRead::Argument(argument) => argument.trace(),
                 StepRead::Stutter => return Err(fault("step-predicate-slot-is-a-read")),
             };
             let label = clause
                 .quantifiers()
                 .iter()
-                .position(|quantifier| &quantifier.variable == trace)
+                .position(|quantifier| quantifier.variable() == trace)
                 .and_then(|index| labels.get(index))
                 .ok_or_else(|| fault("step-predicate-label-of-a-trace"))?;
             values.push(
@@ -3172,20 +3233,20 @@ impl CheckedPackageEvaluation for CheckedPackage {
             Vec::new();
         let objects = ObjectEnvironment::new(
             filament_semantic_value::object_closure::ObjectClosure::new(
-                self.graph().scope().types(),
+                self.graph().evaluator_scope().types(),
                 no_objects,
                 &[],
             )
             .map_err(|_| fault("empty-object-closure-admits"))?,
         );
         Machine::new(
-            self.graph().scope(),
+            self.graph().evaluator_scope(),
             self.graph(),
             &objects,
             meter,
-            self.graph().dispatch_tables(),
+            self.graph().evaluator_dispatch_tables(),
         )
-        .run(condition, count, values)
+        .run(condition.root(), count, values)
         .map_err(CallFailure::Fault)
     }
 
@@ -3253,7 +3314,12 @@ impl CheckedPackageEvaluation for CheckedPackage {
         )],
         limits: filament_exact::ScalarLimits,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        clause_set::evaluate(self, clauses, limits, self.graph().scope().types())
+        clause_set::evaluate(
+            self,
+            clauses,
+            limits,
+            self.graph().evaluator_scope().types(),
+        )
     }
 
     fn evaluate_value_invariants(
@@ -3301,22 +3367,23 @@ impl CheckedPackageEvaluation for CheckedPackage {
             .reads()
             .map(|(location, observation)| (location.clone(), observation))
             .collect();
+        let evaluator_lets: Vec<_> = lets.iter().map(|node| node.evaluator_node()).collect();
         Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             graph,
             setup.current,
             setup.pre,
             Some(&reads),
             meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
         .with_trail(setup.trail)
         .with_reference_origins(setup.reference_origins)
         .separate(
             declaration.slots(),
             setup.bindings,
-            &lets,
-            quantifier,
+            &evaluator_lets,
+            quantifier.evaluator_node(),
             claim,
         )
         .map_err(CallFailure::Fault)
@@ -3381,19 +3448,20 @@ pub(crate) fn source_post_targets(
         .collect();
     let mut frame: Vec<Option<Value>> = setup.bindings.iter().cloned().map(Some).collect();
     frame.resize(setup.declaration.slots().max(frame.len()), None);
+    let evaluator_body = setup.declaration.body().body().evaluator_view();
     post_targets::targets(
-        setup.declaration.body(),
+        evaluator_body.root(),
         setup.declaration.binds_result(),
         |node| {
             let mut meter = meter();
             Machine::with_pre(
-                graph.scope(),
+                graph.evaluator_scope(),
                 graph,
                 setup.current,
                 setup.pre,
                 Some(&reads),
                 &mut meter,
-                graph.dispatch_tables(),
+                graph.evaluator_dispatch_tables(),
             )
             .with_reference_origins(setup.reference_origins.clone())
             .run_frame(node, frame.clone())

@@ -3882,14 +3882,14 @@ fn temporal_result(
         let mut meter = Meter::new(system.meter_limits());
         let outcome = if truncated {
             crate::temporal::evaluate_open_prefix(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 len,
                 &mut temporal_letters,
                 &mut meter,
             )?
         } else {
             crate::temporal::evaluate(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
                 &mut meter,
@@ -3991,10 +3991,11 @@ pub fn read_clause(
             capture_values: BTreeMap::new(),
         };
         let outcome = if closed
-            && node.clause().profile() == fsl_semantics::check::TemporalProfile::InfiniteTrace
+            && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
+                == filament_checked::model::temporal::TemporalProfile::InfiniteTrace
         {
             crate::temporal::evaluate(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 crate::temporal::TemporalTrace::Lasso {
                     prefix: len.saturating_sub(1),
                     loop_len: 1,
@@ -4004,13 +4005,18 @@ pub fn read_clause(
             )?
         } else if closed {
             crate::temporal::evaluate(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
                 meter,
             )?
         } else {
-            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)?
+            crate::temporal::evaluate_open_prefix(
+                &node.clause().evaluator_view(),
+                len,
+                &mut temporal_letters,
+                meter,
+            )?
         };
         if let crate::temporal::TemporalOutcome::Incomplete(incomplete) = &outcome {
             return Ok(ClauseReading::Incomplete {
@@ -4067,7 +4073,7 @@ impl ModelTemporalLetters<'_, '_, '_> {
 impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     fn atom(
         &mut self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         position: crate::temporal::TemporalPosition,
         meter: &mut Meter,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
@@ -4112,8 +4118,8 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         Ok(reading)
     }
 
-    fn reads_captures(&self, atom: fsl_semantics::check::FormulaNodeId) -> bool {
-        self.node.atom_reads_captures(atom)
+    fn reads_captures(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
+        fsl_semantics::source::temporal_atom_reads_captures(self.node, atom.index())
     }
 }
 

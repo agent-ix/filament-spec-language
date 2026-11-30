@@ -1586,7 +1586,7 @@ impl<'a> ModelSystem<'a> {
     /// and preserves the native scoped model admission refusals.
     pub fn for_hyper_alias(
         request: ModelSimulationRequest<'a>,
-        clause: &fsl_semantics::check::CheckedHyperClause,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
         alias: &str,
     ) -> Result<Self, AdmissionFailure> {
         let unknown_alias = || {
@@ -1597,13 +1597,22 @@ impl<'a> ModelSystem<'a> {
             )
         };
         if !clause
+            .identity()
             .aliases()
             .iter()
-            .any(|declared| declared.as_str() == alias)
+            .any(|declared| declared == alias)
         {
             return Err(unknown_alias());
         }
-        let Some(models) = clause.package_subject_models() else {
+        let models = request.source_package().and_then(|package| {
+            package
+                .graph()
+                .hyper_clauses()
+                .iter()
+                .find(|source| source.name() == clause.name())
+                .and_then(|source| source.package_subject_models())
+        });
+        let Some(models) = models else {
             return Self::for_alias(request, alias);
         };
         let identity = models.get(alias).ok_or_else(unknown_alias)?;
@@ -2008,7 +2017,11 @@ impl<'a> ModelSystem<'a> {
             .as_ref()
             .map_err(|_| fault("terminal-nodes-resolve"))?;
         let clauses = Self::clauses_of(&input.state_clauses)?;
-        let probabilistic = probabilistic::Tables::of(input.probabilistic, input.read_rewards)?;
+        let probabilistic = probabilistic::Tables::of(
+            input.probabilistic,
+            input.source_probabilistic,
+            input.read_rewards,
+        )?;
         let system = Self {
             over: match only {
                 [only] => Some(only.identity.clone()),

@@ -907,8 +907,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::super::{
-        ChannelEnd, CheckCause, CheckedGraph, JoinFault, PackageDeclarations, ProtocolAnchorCause,
-        SemanticCheckRefusal,
+        ChannelEnd, CheckCause, FslCheckedGraph, JoinFault, PackageDeclarations,
+        ProtocolAnchorCause, SemanticCheckRefusal,
     };
     use super::CheckedChannel;
 
@@ -1004,7 +1004,7 @@ mod tests {
         }
     }
 
-    fn checks(declarations: &str) -> CheckedGraph {
+    fn checks(declarations: &str) -> FslCheckedGraph {
         let (_, assembled) = assemble(declarations);
         assembled
             .check(
@@ -1124,7 +1124,7 @@ mod tests {
         }
     }
 
-    fn recorded(graph: &CheckedGraph) -> &[CheckedChannel] {
+    fn recorded(graph: &FslCheckedGraph) -> &[CheckedChannel] {
         &graph
             .protocol("Pipeline")
             .expect("the checked protocol")

@@ -16,9 +16,9 @@ use fsl_replay::{
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
 use fsl_semantics::check::{
-    BindingValue, BodyTerm, CheckedGraph, LeafTerm, LiteralValue, MemberTerm, NodeTag,
-    PackageDeclarations,
+    BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag, PackageDeclarations,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 

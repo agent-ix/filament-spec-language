@@ -28,7 +28,7 @@ use super::ir::{CheckedBody, CheckedNode};
 use super::node_key::{BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag};
 use super::refusal::{CheckCause, SemanticCheckRefusal};
 use super::state_clause::{ClauseDeclarations, ClauseView, PopulationDomain};
-use super::CheckedGraph;
+use super::FslCheckedGraph;
 use super::SemanticNode;
 use crate::family::CheckContext;
 
@@ -92,6 +92,16 @@ impl CheckedTerminalPredicate {
     /// The number of evaluation slots of the body.
     pub fn slots(&self) -> usize {
         self.slots
+    }
+
+    /// Project evaluator data while retaining the source graph's body and
+    /// clause ownership on this FSL record.
+    pub fn evaluator_view(&self) -> filament_checked::model::terminal::CheckedTerminalPredicate {
+        filament_checked::construct::checked_terminal_predicate(
+            self.parameters.clone(),
+            self.body.evaluator_view().clone(),
+            self.slots,
+        )
     }
 }
 
@@ -381,7 +391,7 @@ impl std::fmt::Display for TerminalMismatch {
     }
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FR-411 "Deadlock-freedom verdict join": each selected model's
     /// terminal node key, the node its declaration's `claim` occurrence
     /// names. Its ordinal is within the model identity's declarations sorted

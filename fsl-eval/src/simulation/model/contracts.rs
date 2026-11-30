@@ -286,9 +286,10 @@ pub(super) fn operation_conjunction(
         if precondition && !matches!(combined, Conjunction::True) {
             break;
         }
+        let evaluator_clause = clause.evaluator_view();
         let evaluation = crate::value::evaluate_operation_contract(
             package,
-            clause,
+            &evaluator_clause,
             observations,
             &mut walk.meter(),
         )

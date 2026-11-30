@@ -9,13 +9,14 @@ use filament_checked::node::{EndSide, NodeKind};
 use filament_exact::{Presence, ValueType};
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{CheckCause, CheckedGraph, MemberCandidate, SemanticCheckRefusal};
+use fsl_semantics::check::{CheckCause, MemberCandidate, SemanticCheckRefusal};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
     OperationEffect, OperationMemberRecord, OperationParameterRecord, PopulationRecord,
     RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
     ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use RelationshipDirection::{Bidirectional, SourceToTarget, TargetToSource, Undirected};

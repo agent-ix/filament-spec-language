@@ -14,7 +14,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::FieldRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AmbiguousMember, CheckCause, CheckedGraph, CheckedNode, MemberCandidate, PackageDeclarations,
+    AmbiguousMember, CheckCause, CheckedNode, MemberCandidate, PackageDeclarations,
     SemanticCheckRefusal,
 };
 use fsl_semantics::family::FamilyKind;
@@ -25,6 +25,7 @@ use fsl_semantics::model::domain_package::{
     ScalarValueDomain, ValueTypeRef,
 };
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use RelationshipDirection::{Bidirectional, SourceToTarget, TargetToSource, Undirected};

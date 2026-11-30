@@ -13,7 +13,7 @@ use filament_exact::{Incomplete, Meter, ObjectReference};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 
-use fsl_semantics::check::FormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 
 use crate::model_subject::{AtomStop, ModelInstance};
 use crate::simulation::model::ClauseOutcome;

@@ -10,11 +10,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::{Activation as ClauseActivation, TemporalProfile};
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure};
 use filament_exact::{Charge, ChargePoint, Incomplete, LimitKind, Meter};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
-use fsl_semantics::check::{Activation as ClauseActivation, TemporalProfile};
 
 use super::activation::{
     activate, retained_instance, ActivationInput, ActivationStop, ClauseShape, Disposition,
@@ -52,7 +52,7 @@ use crate::temporal::position::TemporalPosition;
 use crate::temporal::window::{
     AggregateKind, AggregateSample, InsufficientData, WindowRead, WindowSource,
 };
-use fsl_semantics::check::FormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 
 pub(super) fn fault(invariant: &'static str) -> CallFailure {
     CallFailure::Fault(InternalFault::new("temporal.evidence", invariant))
@@ -2302,7 +2302,7 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
     use crate::temporal::position::PositionRefusal;
     let pair = |name: &str, value: String| vec![(name.to_owned(), value)];
     let position = |at: &TemporalPosition| pair("position", at.index().to_string());
-    let profile = |profile: &fsl_semantics::check::TemporalProfile| {
+    let profile = |profile: &filament_checked::model::temporal::TemporalProfile| {
         pair("profile", profile.identity().to_string())
     };
     match refused {

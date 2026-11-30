@@ -227,14 +227,14 @@ fn h() -> FunctionDeclaration {
     )
 }
 
-fn graph_of(functions: Vec<FunctionDeclaration>) -> fsl_semantics::check::CheckedGraph {
+fn graph_of(functions: Vec<FunctionDeclaration>) -> fsl_semantics::CheckedGraph {
     graph_of_named("pkg", functions)
 }
 
 fn graph_of_named(
     package_name: &str,
     functions: Vec<FunctionDeclaration>,
-) -> fsl_semantics::check::CheckedGraph {
+) -> fsl_semantics::CheckedGraph {
     let mut declarations = PackageDeclarations::new(
         source(),
         package_name,
@@ -2456,7 +2456,7 @@ fn call_source() -> RawSourceRef {
 }
 
 /// `functions`, checked (not yet linked) against [`call_source`].
-fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::check::CheckedGraph {
+fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::CheckedGraph {
     let mut declarations = PackageDeclarations::new(
         call_source(),
         "pkg",
@@ -2475,7 +2475,7 @@ fn checked_call_package(functions: Vec<FunctionDeclaration>) -> fsl_semantics::c
 /// The call node's own key and (identity, role, ordinal) occurrence,
 /// resolved against `checked`.
 fn call_identity_and_location(
-    checked: &fsl_semantics::check::CheckedGraph,
+    checked: &fsl_semantics::CheckedGraph,
 ) -> (NodeKey, Origin, Location) {
     let identity = checked
         .semantic_graph()
@@ -3810,7 +3810,7 @@ fn dependency(name: &str) -> CheckedPackage {
     CheckedPackage::link(graph_of_named(name, vec![t_read_from_text()]))
 }
 
-fn root_graph() -> fsl_semantics::check::CheckedGraph {
+fn root_graph() -> fsl_semantics::CheckedGraph {
     graph_of(vec![f()])
 }
 
@@ -4305,7 +4305,7 @@ const VERSION_UNCHANGED: &str =
 fn check_attempt_unit(
     unit: &str,
     with_sub: bool,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-309"),

@@ -15,9 +15,10 @@
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::{CheckedGraph, CheckedOperationFrame};
+use fsl_semantics::check::CheckedOperationFrame;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
+use fsl_semantics::CheckedGraph;
 
 use super::{
     charges, check_envelope_target, domain_packages, recompile, wrong_target,

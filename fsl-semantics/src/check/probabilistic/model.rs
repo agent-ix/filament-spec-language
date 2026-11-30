@@ -312,6 +312,11 @@ impl Reward {
         self.body.root()
     }
 
+    /// Source-free checked body used by evaluator model projections.
+    pub fn evaluator_body(&self) -> &filament_checked::CheckedBody {
+        self.body.evaluator_view()
+    }
+
     /// The evaluation slot count.
     pub fn slots(&self) -> usize {
         self.slots

@@ -25,12 +25,13 @@ use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
 use fsl_semantics::check::{
-    CheckedGraph, CheckedProbabilisticClaim, PackageDeclarations, Reward, RewardEvaluationFailure,
+    CheckedProbabilisticClaim, PackageDeclarations, Reward, RewardEvaluationFailure,
     RewardEvaluator, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 /// Cancel a request at its first dense elimination poll, after row conversion.

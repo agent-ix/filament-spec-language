@@ -22,8 +22,8 @@ use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_foundation::diagnostic::category_of;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    checked_dispatch_operation, CheckCause, CheckedGraph, DispatchRoot, DispatchTable,
-    OperationClauses, PackageDeclarations,
+    checked_dispatch_operation, CheckCause, DispatchRoot, DispatchTable, OperationClauses,
+    PackageDeclarations,
 };
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
@@ -37,6 +37,7 @@ use fsl_semantics::model::population::{
     admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
     PopulationMember,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const A: &str = "ix://test/orders/A";

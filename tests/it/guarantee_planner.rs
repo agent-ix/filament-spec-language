@@ -554,7 +554,7 @@ fn a_tested_ten_thousand_step_trace_never_settles_the_item_proved() {
 
 // ---- FR-529-AC-9: the relation stays inert -----------------------------------
 
-fn registry_for(graph: &fsl_semantics::check::CheckedGraph) -> Registry {
+fn registry_for(graph: &fsl_semantics::CheckedGraph) -> Registry {
     let mut registry = Registry::new();
     let mut kinds: Vec<&'static str> = graph
         .requirements()

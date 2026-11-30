@@ -11,13 +11,14 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::temporal::{
+    CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
+};
 use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::bound::TemporalUpper;
-use fsl_semantics::check::{
-    CheckedFormula, CheckedHyperClause, CheckedInterval, FormulaNode, FormulaNodeId,
-};
+use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
 use crate::hyper::seam::{
@@ -511,6 +512,7 @@ fn closed_fault(invariant: &'static str) -> ClosedVerdict {
 /// The body's atoms on a tuple of closed executions: component `c` at joint
 /// position `p` reads its own execution's state at `p`.
 struct ClosedStates<'a> {
+    clause: &'a CheckedHyperClause,
     letters: &'a dyn HyperLetters,
     instance: &'a [ParameterBinding],
     executions: &'a [&'a ClosedExecution],
@@ -538,6 +540,11 @@ impl TupleLetters for ClosedStates<'_> {
         self.letters
             .atom(atom, self.instance, &states, meter)
             .map_err(LetterStop::from)
+    }
+
+    fn components_read(&self, atom: FormulaNodeId) -> Option<Vec<usize>> {
+        fsl_semantics::source::hyper_node_component_reads(self.clause, atom.index())
+            .map(|reads| reads.values().copied().collect())
     }
 }
 
@@ -720,28 +727,38 @@ fn earlier_body_atom(
 /// clause-node order.
 fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution]) -> ClosedVerdict {
     let clause = inputs.clause;
+    let evaluator_clause = clause.evaluator_view();
     let lens: Vec<u64> = executions
         .iter()
         .map(|execution| u64::try_from(execution.states.len()).unwrap_or(u64::MAX))
         .collect();
     let mut letters = ClosedStates {
+        clause: inputs.clause,
         letters: inputs.letters,
         instance: inputs.instance,
         executions,
     };
     let mut meter = Meter::new(inputs.meter).with_cancel(inputs.cancel.clone());
-    match evaluate_closed_tuple(clause, &lens, &mut letters, &mut meter) {
+    match evaluate_closed_tuple(&evaluator_clause, &lens, &mut letters, &mut meter) {
         Ok(TemporalOutcome::Holds) => ClosedVerdict::Holds,
         Ok(TemporalOutcome::Violated { at }) => ClosedVerdict::Violated { at: at.index() },
         Ok(TemporalOutcome::Undefined(found)) => {
             // The first undefined atom at that position, in clause-node order.
             let index = found.at.index();
-            for node in 0..clause.body().nodes().len() {
+            for node in 0..evaluator_clause.formula().nodes().len() {
                 let atom = FormulaNodeId::from_arena_index(node);
-                let Some(reads) = clause.component_reads(atom) else {
+                let Some(reads) = fsl_semantics::source::hyper_node_component_reads(clause, node)
+                else {
                     continue;
                 };
-                match read_closed_atom(clause, &lens, &mut letters, atom, index, &mut meter) {
+                match read_closed_atom(
+                    &evaluator_clause,
+                    &lens,
+                    &mut letters,
+                    atom,
+                    index,
+                    &mut meter,
+                ) {
                     Ok(AtomReading::Undefined(cause)) => {
                         let components: BTreeSet<usize> = reads.values().copied().collect();
                         return ClosedVerdict::Undefined(Box::new(ClosedUndefined {

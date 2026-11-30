@@ -27,10 +27,11 @@ use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    Capability, CheckedComposition, CheckedGraph, CheckedImplementationGuarantee,
-    ComponentGuaranteeKey, CompositionRule, CompositionSlot, CompositionSlotKey, Correspondence,
-    ExtentClass, SlotBacking, SlotKey, SlotRole,
+    Capability, CheckedComposition, CheckedImplementationGuarantee, ComponentGuaranteeKey,
+    CompositionRule, CompositionSlot, CompositionSlotKey, Correspondence, ExtentClass, SlotBacking,
+    SlotKey, SlotRole,
 };
+use fsl_semantics::CheckedGraph;
 
 use crate::request::{ItemKind, RequestItem, RequestWriter};
 

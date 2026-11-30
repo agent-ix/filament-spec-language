@@ -34,9 +34,9 @@ use std::cell::{Ref, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::{CheckedFormula, FormulaNodeId, TemporalProfile};
 
 use crate::automaton::{
     translate_body, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,

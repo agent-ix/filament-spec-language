@@ -1220,7 +1220,7 @@ pub enum ObligationState {
 }
 
 #[implements("FR-514-AC-1")]
-fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef) -> TypeReport {
+fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> TypeReport {
     use fsl_semantics::check::Owner;
 
     let owner = fsl_semantics::check::SourceOwner::from(source);
@@ -1364,7 +1364,7 @@ fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef
 
 fn protocol_check_sites(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     report: &TypeReport,
 ) -> Vec<ProtocolCheckSite> {
     parsed
@@ -3385,7 +3385,7 @@ fn forms_protocol_results(
 #[implements("FR-503-AC-6")]
 fn protocol_check_outcome(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> (Vec<super::ProtocolResult>, Option<ProtocolFailure>) {
     use fsl_cst::Production;
     let declarations: Vec<_> = parsed

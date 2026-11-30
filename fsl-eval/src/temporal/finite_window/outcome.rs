@@ -2,8 +2,8 @@
 //! What the finite-window evaluator returns (FR-501 "Outputs", "Result
 //! report").
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Incomplete;
-use fsl_semantics::check::FormulaNodeId;
 
 use super::cover::ClockCover;
 use super::trace::LowerBoundary;

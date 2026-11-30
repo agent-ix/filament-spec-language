@@ -30,12 +30,13 @@ use fsl_forms::{Accumulation, BinaryOperator, Expression, FunctionDeclaration, T
 use fsl_foundation::selection::ProfileSelection;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    CheckCause, CheckedGraph, CheckingLimitKind, CheckingStage, MeasureObligation, Obligation,
+    CheckCause, CheckingLimitKind, CheckingStage, MeasureObligation, Obligation,
     PackageDeclarations, ProvedInterval, SemanticCheckRefusal, StageLimitCause,
 };
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionReference, DefinitionRole};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:

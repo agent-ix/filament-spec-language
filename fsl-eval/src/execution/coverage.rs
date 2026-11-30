@@ -13,7 +13,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, EqualityOperator};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckedGraph, CheckedNode};
+use fsl_semantics::check::CheckedNode;
+use fsl_semantics::CheckedGraph;
 
 use super::{
     BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntryKind,

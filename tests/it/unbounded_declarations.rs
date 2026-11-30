@@ -17,9 +17,10 @@ use fsl_route::request::{items_from_requirements, ExtentClassification, RequestW
 use fsl_route::routing::{route, Disposition};
 use fsl_route::{CandidateOutcome, Registry};
 use fsl_semantics::check::{
-    AssemblyCause, AssemblyRefusal, Capability, CheckedGraph, PackageDeclarations, TypeFormFault,
+    AssemblyCause, AssemblyRefusal, Capability, PackageDeclarations, TypeFormFault,
 };
 use fsl_semantics::family::{ClaimExtent, Requirements};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use super::request_builder::{check, package, registry, HEADER};

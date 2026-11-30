@@ -17,8 +17,9 @@ use fsl_route::request::{
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, Mode, ProviderOrigin, Registry};
 use fsl_semantics::check::{
-    ApplicationTerm, BodyTerm, Capability, CheckedGraph, LeafTerm, MemberTerm, PackageDeclarations,
+    ApplicationTerm, BodyTerm, Capability, LeafTerm, MemberTerm, PackageDeclarations,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 pub(super) const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\

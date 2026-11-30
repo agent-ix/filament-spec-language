@@ -23,7 +23,7 @@ use super::{ClaimInstances, NoClaimInstances, NotSimulated};
 /// decides it.
 #[implements("FSpec-FR-416-AC-10")]
 pub fn states_non_zeno(clause: &CheckedTemporalClause) -> bool {
-    invariant_atom(clause).is_none()
+    invariant_atom(&clause.evaluator_view()).is_none()
         && !matches!(
             clause.timed_form(),
             Some(TimedPropertyForm::TimedInvariant | TimedPropertyForm::BoundedWindow { .. })

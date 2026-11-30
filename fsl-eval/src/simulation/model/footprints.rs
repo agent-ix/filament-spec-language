@@ -17,16 +17,16 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::footprint::{
-    derive_attempt_footprint_fallback_with_reference_literals,
-    derive_selected_footprint_with_reference_literals, reference_literals_of, FootprintObject,
-    FootprintRefusal, SymbolicFootprint, SymbolicLocation,
-};
-use fsl_semantics::check::CheckedNode;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::object_environment::{ObservedRead, ReadLog};
 use fsl_semantics::model::observation::AdmittedObservations;
 use fsl_semantics::model::state::StateModel;
+use fsl_semantics::source::footprint::{
+    derive_attempt_footprint_fallback_with_reference_literals,
+    derive_selected_footprint_with_reference_literals, reference_literals_of, FootprintObject,
+    FootprintRefusal, SymbolicFootprint, SymbolicLocation,
+};
+use fsl_semantics::source::CheckedNode;
 
 use crate::model_subject::ModelInstance;
 

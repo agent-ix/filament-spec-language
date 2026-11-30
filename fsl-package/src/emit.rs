@@ -46,18 +46,19 @@ use fsl_foundation::source::provenance::{
 use fsl_foundation::Code;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedGraph,
-    CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
-    FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
-    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
-    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
-    TupleTerm, Wcet,
+    AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedRefinement,
+    CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies, FrameScope,
+    FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry, MemberTerm,
+    NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy, SemanticNode,
+    SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
     native_diagnostics_catalog, DefinitionReference, DefinitionRole, HeaderLayer, Member,
     ModelRole, NodeOwner, TemporalRole,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::{implements, string_edge};
 
 use super::{CheckedPackage, EmittedPackage};
@@ -7345,7 +7346,7 @@ fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNo
 /// alias to two packages (FR-480 "Selections and imports"), so a time
 /// source names its models through the model node, never the alias.
 pub(crate) fn timed_models_of<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     source: &'g fsl_semantics::check::ModelTimeSource,
 ) -> impl Iterator<Item = &'g fsl_semantics::check::TimedModel> {
     graph
@@ -9190,7 +9191,7 @@ fn model_union_rows(
                     original_type,
                 } => Payload::Data {
                     node: emitted
-                        .get(node)
+                        .get(&node)
                         .cloned()
                         .ok_or(EmitRefusal::SourceMapInvariant)?,
                     original_type: original_type.clone(),
@@ -9481,7 +9482,7 @@ fn source_object_rows(
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let optional = record.presence == filament_exact::Presence::Optional;
             let collections = collection_layers(&record.multiplicity);
-            let rendering = fsl_semantics::check::clock_field_member_type(record);
+            let rendering = fsl_semantics::check::clock_field_member_type(&record);
             let mut member = SelectedSourceObjectMember::clock(name, rendering);
             member.collections = collections;
             member.optional = optional;

@@ -17,12 +17,13 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::Source;
-use fsl_semantics::check::{CheckedGraph, FormulaNode, TemporalProfile};
+use fsl_semantics::check::{FormulaNode, TemporalProfile};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, population_universe_for, AdmissionFailure, AdmissionRecord,
     AdmissionUsage, DocumentProvision, DocumentRef, Provisions,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::progress::{

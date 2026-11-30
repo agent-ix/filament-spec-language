@@ -11,8 +11,8 @@ use fsl_forms::build_unit;
 use fsl_foundation::Span;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::{
-    ApplicationTerm, AssemblyRefusal, BodyTerm, CheckedGraph, LeafTerm, MemberTerm,
-    PackageDeclarations, SemanticCheckRefusal,
+    ApplicationTerm, AssemblyRefusal, BodyTerm, LeafTerm, MemberTerm, PackageDeclarations,
+    SemanticCheckRefusal,
 };
 #[cfg(feature = "test-support")]
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -23,6 +23,7 @@ use fsl_semantics::model::domain_package::{
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::Member;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 const UNITS: &str =

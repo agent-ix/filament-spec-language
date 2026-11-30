@@ -6,7 +6,7 @@
 //!
 //! # Design note: re-deriving the domain package's effective view
 //!
-//! `check::CheckedGraph` resolves a state clause's context and operation
+//! `CheckedGraph` resolves a state clause's context and operation
 //! frame only as opaque [`EffectiveId`]s (ADR-013 O-05): the raw producer
 //! identity strings, population declarations and operation effect frames
 //! that admission needs to validate a document against are not retained on
@@ -14,7 +14,7 @@
 //! consumed by `Lowering` and discarded). This module (which the model ->
 //! check import edge must stay empty, FR-074-AC-3, so it never names that
 //! type directly) re-admits and re-normalizes each of the caller's own
-//! `check::CheckedGraph::model_selections()`'s domain packages, passed in
+//! `CheckedGraph::model_selections()`'s domain packages, passed in
 //! as [`ClauseFacts`] and `&[DomainPackageRef]`, through the same
 //! [`crate::model::intake`]/[`crate::model::normalize`]
 //! pipeline `crate::model::intake::admit_unit` already runs at compile time
@@ -53,7 +53,7 @@ use filament_semantic_value::declaration::TypeEnvironment;
 // ---------------------------------------------------------------------------
 // Clause facts (the model -> check edge must stay empty, FR-074-AC-3): the
 // plain model-level facts a caller reads off its own `check::
-// CheckedStateClause`/`check::CheckedGraph` and passes in here, so this
+// CheckedStateClause`/`CheckedGraph` and passes in here, so this
 // module depends on no `check` type. `fsl-replay/src/spine/clause.rs`
 // builds these from the checked package it already holds.
 // ---------------------------------------------------------------------------
@@ -4533,7 +4533,7 @@ fn admit_operation(
 
 /// FR-115: the selected operation a `Frame` run admits its invocation
 /// against, read by the caller off its own checked graph
-/// (`check::CheckedGraph::operation_frame`), as [`ClauseFacts`] is.
+/// (`CheckedGraph::operation_frame`), as [`ClauseFacts`] is.
 pub struct FrameFacts {
     /// The context object type `T` of `M::T::op`.
     pub context: EffectiveId,

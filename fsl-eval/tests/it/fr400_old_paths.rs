@@ -15,6 +15,44 @@ fn moved_checked_and_plain_values_have_no_fsl_paths() {
     let temp_dir = tempfile::tempdir().expect("temporary compile-fail directory");
     let temp_path = temp_dir.path();
 
+    let fsl_semantics_rlib = std::fs::read_dir(&dependency_dir)
+        .expect("dependency directory")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with("libfsl_semantics-") && name.ends_with(".rlib")
+                })
+        })
+        .expect("compiled fsl_semantics rlib");
+    let public_source = temp_path.join("public_path.rs");
+    std::fs::write(
+        &public_source,
+        "use fsl_semantics::CheckedGraph as PublicGraph;\npub fn public_path(_: Option<PublicGraph>) {}\n",
+    )
+    .expect("public-path source");
+    let public_output = Command::new("rustc")
+        .arg("--edition=2021")
+        .arg("--crate-type=lib")
+        .arg("--crate-name")
+        .arg("fr400_public_path_probe")
+        .arg(&public_source)
+        .arg("--extern")
+        .arg(format!("fsl_semantics={}", fsl_semantics_rlib.display()))
+        .arg("-L")
+        .arg(format!("dependency={}", dependency_dir.display()))
+        .arg("--out-dir")
+        .arg(temp_path)
+        .output()
+        .expect("rustc public-path invocation");
+    assert!(
+        public_output.status.success(),
+        "root CheckedGraph path should compile: {}",
+        String::from_utf8_lossy(&public_output.stderr)
+    );
+
     let old_paths = [
         ("fsl_semantics", "fsl_semantics::check::CheckedBody"),
         ("fsl_semantics", "fsl_semantics::check::CheckedGraph"),

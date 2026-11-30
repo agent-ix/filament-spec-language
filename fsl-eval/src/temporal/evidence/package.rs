@@ -14,6 +14,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::{
+    Activation, BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, TemporalProfile,
+    UnaryTemporal,
+};
 use filament_eval::CallFailure;
 use filament_exact::Meter;
 use fsl_package::checked_views::{
@@ -26,7 +30,6 @@ use fsl_package::{
     CheckedSelection, Emission, ExactTypeProjection, ExactTypeProjectionError, NativeJoinBudget,
     SelectedExactIdentities, TemporalBinding, TemporalClauseRef,
 };
-use fsl_semantics::check::{Activation, CheckedFormula, FormulaNode, TemporalProfile};
 
 use super::call::{
     evaluate_temporal_evidence, fault, refusal, select_occurrence, EvaluatedEvidence,
@@ -644,7 +647,8 @@ impl<'p> EvidencePackage<'p> {
                 .temporal_clauses()
                 .get(found.clause)
                 .ok_or_else(unresolved)?;
-            if !same_formula(graph, node.clause().formula()) {
+            let evaluator_clause = node.clause().evaluator_view();
+            if !same_formula(graph, evaluator_clause.formula()) {
                 return Err(unreadable("formula-differs"));
             }
         }
@@ -717,7 +721,10 @@ impl<'p> EvidencePackage<'p> {
 /// profile is named too: the evaluator refuses it as the in-process route
 /// does (`not-finite-window-profile`).
 fn finite_window_profile(identity: &str) -> Option<TemporalProfile> {
-    TemporalProfile::from_identity(identity)
+    fsl_semantics::check::TemporalProfile::ALL
+        .into_iter()
+        .find(|profile| profile.identity() == identity)
+        .map(fsl_semantics::evaluator::temporal_profile)
 }
 
 /// The atom indices of the instance-bound atoms (FR-532 "Atom index"), given
@@ -762,8 +769,7 @@ enum IntervalKey {
 
 /// The operation identity of `node` and its interval.
 fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>)> {
-    use fsl_foundation::bound::TemporalUpper;
-    use fsl_semantics::check::{BinaryTemporal, CheckedInterval, UnaryTemporal};
+    use filament_semantic_value::bound::TemporalUpper;
     let key = |interval: &Option<CheckedInterval>| {
         interval.as_ref().map(|interval| match interval {
             CheckedInterval::Steps(steps) => IntervalKey::Steps {

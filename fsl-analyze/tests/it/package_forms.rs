@@ -944,7 +944,7 @@ fn package_holds_equals_source_holds_where_undefined() {
 
 /// [`objects`] over any checked graph and domain package input.
 fn admitted_objects(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     packages: &fsl_semantics::model::intake::PackageInput,
     value: i64,
 ) -> ObjectEnvironment {

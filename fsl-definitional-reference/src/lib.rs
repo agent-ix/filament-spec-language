@@ -13,8 +13,9 @@ use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckedGraph, ProbScheduler, Reward, RewardEvaluationFailure, RewardEvaluator, StateClauseKind,
+    ProbScheduler, Reward, RewardEvaluationFailure, RewardEvaluator, StateClauseKind,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 mod fragment;

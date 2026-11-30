@@ -13,10 +13,10 @@
 //! choice allocation is caught here rather than reproduced (FSpec FR-410,
 //! FSL FR-1051).
 
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Identifier, Integer, Rational, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::selection::DefinitionRef;
-use fsl_semantics::check::Workload;
 use ix_trace_rs::implements;
 
 use super::{Draw, DrawValue, SampleStop, SampledPosition, SampledStep, StepAt};

@@ -9,13 +9,14 @@ use std::collections::VecDeque;
 use filament_exact::{Integer, Rational, Value};
 use fsl_foundation::bound::TemporalUpper;
 use fsl_semantics::check::{
-    BinaryTemporal, Bound, CheckedGraph, CheckedInterval, CheckedProbabilisticClaim,
-    CheckedStateGraphClaim, CheckedStatePredicate, Event, FormulaNode, FormulaNodeId, ProbForm,
-    StateGraphForm, UnaryTemporal,
+    BinaryTemporal, Bound, CheckedInterval, CheckedProbabilisticClaim, CheckedStateGraphClaim,
+    CheckedStatePredicate, Event, FormulaNode, FormulaNodeId, ProbForm, StateGraphForm,
+    UnaryTemporal,
 };
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, NativeValueType, ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::interpreter::{evaluate_boolean, ReferenceFiniteState, ReferenceTransitionGraph};

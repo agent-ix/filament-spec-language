@@ -2,8 +2,8 @@
 //! Test-only evaluator for S3 fixtures with no reward-value assertion.
 
 use filament_exact::{Integer, Meter, Value};
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::check::{Reward, RewardEvaluationFailure, RewardEvaluator};
+use fsl_semantics::CheckedGraph;
 
 pub(crate) struct ZeroRewardEvaluator;
 

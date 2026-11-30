@@ -9,9 +9,10 @@ use filament_exact::{EffectiveId, ObjectReference};
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    CheckedGraph, CheckedLifetime, CheckedNode, FormulaNode, FormulaNodeId, TemporalClauseNode,
+    CheckedLifetime, CheckedNode, FormulaNode, FormulaNodeId, TemporalClauseNode,
 };
 use fsl_semantics::model::state::{StateModel, StatePopulation};
+use fsl_semantics::CheckedGraph;
 
 use super::ModelSimState;
 
@@ -310,7 +311,7 @@ impl ReferenceBindings {
     pub(super) fn with_hyper_clause(
         &self,
         graph: &CheckedGraph,
-        clause: &fsl_semantics::check::CheckedHyperClause,
+        clause: &filament_checked::model::hyper::CheckedHyperClause,
         model: &StateModel,
         types: &TypeEnvironment,
         populations: &[StatePopulation],
@@ -319,16 +320,21 @@ impl ReferenceBindings {
     ) -> Result<Self, fsl_semantics::model::observation::AdmissionFailure> {
         let mut literals = BTreeSet::new();
         let mut barred = BTreeSet::new();
-        for (index, formula) in clause.body().nodes().iter().enumerate() {
-            if !matches!(formula, FormulaNode::Holds { .. }) {
+        for (index, formula) in clause.formula().nodes().iter().enumerate() {
+            if !matches!(
+                formula,
+                filament_checked::model::temporal::FormulaNode::Holds
+            ) {
                 continue;
             }
-            let atom = FormulaNodeId::from_arena_index(index);
-            let Some((condition, _)) = clause.condition(atom) else {
+            let Some((condition, _)) =
+                fsl_semantics::source::hyper_condition(graph, clause.name(), index)
+            else {
                 continue;
             };
             collect_literals(graph, condition, &mut literals);
-            let components = clause.component_reads(atom);
+            let components =
+                fsl_semantics::source::hyper_component_reads(graph, clause.name(), index);
             let mut visited_functions = BTreeSet::new();
             let mut pending = vec![(condition, false)];
             while let Some((node, indexed)) = pending.pop() {

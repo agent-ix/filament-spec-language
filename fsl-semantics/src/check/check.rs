@@ -571,13 +571,13 @@ pub struct PackageDeclarations {
     /// each as S2 built it, for the `TemporalTrace` family's `check`.
     pub temporal_clauses: Vec<super::temporal_clause::TemporalDeclaration>,
     /// FR-304: the unit's `abstraction` declarations in declaration order,
-    /// each as S2 built it, for `CheckedGraph::abstraction`.
+    /// each as S2 built it, for `FslCheckedGraph::abstraction`.
     pub abstractions: Vec<fsl_forms::AbstractionDeclarationForm>,
     /// FSpec FR-490: the unit's `guarantee` declarations in declaration
-    /// order, each as S2 built it, for `CheckedGraph::implementation_guarantees`.
+    /// order, each as S2 built it, for `FslCheckedGraph::implementation_guarantees`.
     pub guarantees: Vec<fsl_forms::GuaranteeDeclarationForm>,
     /// FSpec FR-491: the unit's `compose` declarations in declaration order,
-    /// each as S2 built it, for `CheckedGraph::compositions`.
+    /// each as S2 built it, for `FslCheckedGraph::compositions`.
     pub compositions: Vec<fsl_forms::CompositionDeclarationForm>,
     /// FR-311, FR-392: the unit's `random`, `reward`, `workload` and
     /// `probabilistic` declarations in declaration order, each as S2 built
@@ -690,7 +690,7 @@ pub struct PackageDeclarations {
 impl PackageDeclarations {
     /// These declarations, to be checked without refusing a timed model's
     /// clocks, time invariants or urgency as not emitted, so the S3 value
-    /// (`CheckedGraph::timed_models`) stays testable until S4 writes it
+    /// (`FslCheckedGraph::timed_models`) stays testable until S4 writes it
     /// (FR-230).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -701,7 +701,7 @@ impl PackageDeclarations {
 
     /// These declarations, to be checked without refusing a `refinement`
     /// declaration as not emitted, so the S3 value
-    /// (`CheckedGraph::refinements`) stays testable until S4 writes it
+    /// (`FslCheckedGraph::refinements`) stays testable until S4 writes it
     /// (FR-135).
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -1253,7 +1253,7 @@ impl<'a> SourceScope<'a> {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        let mut pending: Vec<Arc<super::CheckedGraph>> = std::mem::take(&mut self.imports)
+        let mut pending: Vec<Arc<super::FslCheckedGraph>> = std::mem::take(&mut self.imports)
             .into_values()
             .map(|import| import.graph)
             .collect();
@@ -1337,6 +1337,16 @@ impl FormedUnits {
         for unit in &self.0 {
             scope.form(unit.clone());
         }
+    }
+
+    /// Copy the identified units into the source-free form used by evaluators.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::function::FormedUnits {
+        filament_checked::construct::formed_units(self.0.clone())
+    }
+
+    pub(crate) fn as_slice(&self) -> &[IdentifiedUnit] {
+        &self.0
     }
 }
 
@@ -2084,7 +2094,10 @@ impl Scope {
 
     /// The checked graph of the admitted import exporting `callee`, where an
     /// imported call to that structural function identity is evaluated.
-    pub fn imported_graph(&self, callee: &filament_exact::NodeKey) -> Option<&super::CheckedGraph> {
+    pub fn imported_graph(
+        &self,
+        callee: &filament_exact::NodeKey,
+    ) -> Option<&super::FslCheckedGraph> {
         self.imports
             .values()
             .find(|import| import.view.exports().any(|(_, node)| node == callee))
@@ -2481,6 +2494,100 @@ impl Scope {
     /// `NodeKind::Dispatch`'s `operation`.
     pub fn dispatch_operations(&self) -> &[DispatchOperation] {
         &self.dispatch_operations
+    }
+
+    /// Build the bounded, source-free scope view consumed by evaluators.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::scope::CheckedScopeView {
+        use filament_checked::construct;
+        use filament_checked::model::dispatch::DispatchOperation as EvaluatorDispatchOperation;
+
+        let enums = self
+            .enums
+            .iter()
+            .map(|binding| {
+                construct::checked_enum_binding(
+                    binding.name.clone(),
+                    binding.declaration.declaration().key(),
+                    binding.declaration.declaration().is_ordered(),
+                    binding.members.clone(),
+                )
+            })
+            .collect();
+        let variant_types = self
+            .variant_types
+            .iter()
+            .map(|variant| {
+                let cases = variant
+                    .cases()
+                    .iter()
+                    .map(|case| {
+                        construct::checked_variant_case(
+                            case.key(),
+                            case.name().to_owned(),
+                            case.variant(),
+                        )
+                    })
+                    .collect();
+                construct::checked_variant_type(
+                    variant.key(),
+                    variant.name().to_owned(),
+                    variant.declaration().clone(),
+                    variant.node(),
+                    cases,
+                )
+            })
+            .collect();
+
+        let composites = self.types.composites().collect::<Vec<_>>();
+        let mut record_slots = BTreeMap::new();
+        for value_type in &composites {
+            let declaration = value_type.key();
+            for read_type in &composites {
+                let read_declaration = read_type.key();
+                if !self
+                    .types
+                    .composite_conforms(declaration.clone(), read_declaration.clone())
+                {
+                    continue;
+                }
+                let filament_semantic_value::declaration::CompositeShape::Record(fields) =
+                    read_type.shape()
+                else {
+                    continue;
+                };
+                for field in fields {
+                    let field = RecordField::new(read_declaration.clone(), field.name());
+                    if let Some(slot) = self.record_slot(declaration.clone(), &field) {
+                        record_slots.insert((declaration.clone(), field), slot);
+                    }
+                }
+            }
+        }
+        let dispatch_operations = self
+            .dispatch_operations
+            .iter()
+            .map(|operation| EvaluatorDispatchOperation {
+                receiver_type: operation.receiver_type.clone(),
+                member: operation.member.clone(),
+                parameters: operation.parameters.clone(),
+                required_arity: operation.required_arity,
+                result: operation.result.clone(),
+                selected_operation_owner: operation.selected_operation_owner.clone(),
+                selected_operation: operation.selected_operation.clone(),
+                table: operation.table,
+            })
+            .collect();
+        construct::checked_scope_view(
+            self.types.clone(),
+            variant_types,
+            enums,
+            self.operations.evaluator_view(),
+            record_slots,
+            self.ieee_profile.is_some(),
+            self.enum_member_index().clone(),
+            dispatch_operations,
+        )
     }
 }
 

@@ -21,10 +21,16 @@
 //! depend on this crate, never the other way.
 
 pub mod check;
+pub use check::{
+    CheckedBody, CheckedExpression, CheckedNode, FormedUnits, FslCheckedGraph as CheckedGraph,
+};
+pub mod evaluator;
 pub mod family;
 pub mod library;
 pub mod model;
+pub mod source;
 pub mod value;
+pub use check::StatePredicate;
 
 /// FR-286: the typed refusal pairs produced by semantic checking.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[

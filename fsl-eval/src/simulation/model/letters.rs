@@ -21,14 +21,14 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
-use fsl_semantics::check::{
-    CheckedNode, CheckedTemporalClause, FormulaNodeId, StatePredicate, TemporalClauseNode,
-};
+use fsl_semantics::check::{CheckedTemporalClause, StatePredicate};
 use fsl_semantics::model::observation::Observation;
+use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
 use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};
@@ -293,7 +293,8 @@ impl<'a> ModelSystem<'a> {
             (ClauseSource::Package { clause, key }, _) => self
                 .reference_bindings
                 .with_literals(
-                    self.evaluator().temporal_reference_literals(clause, key),
+                    self.evaluator()
+                        .temporal_reference_literals(&clause.evaluator_view(), key),
                     &self.model,
                     self.types,
                     &self.populations,
@@ -396,8 +397,7 @@ impl ClauseLetters<'_, '_> {
                 );
             }
         };
-        let (body, slots) = node
-            .condition(atom)
+        let (body, slots) = fsl_semantics::source::temporal_condition(node, atom.index())
             .ok_or_else(|| fault("engine-reads-only-holds-atoms"))?;
         let observed = self.observe(state)?;
         let condition = Condition { body, slots };
@@ -837,8 +837,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                 return self.system.holds_reads(key, atom.index());
             }
         };
-        let (condition, _) = node
-            .condition(atom)
+        let (condition, _) = fsl_semantics::source::temporal_condition(node, atom.index())
             .ok_or(FootprintRefusal::Unresolved { what: "holds atom" })?;
         let mut reads = self.system.atom_reads(node.clause().over(), condition)?;
         self.add_reference_literal_reads(condition, &mut reads);

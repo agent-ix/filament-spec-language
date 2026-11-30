@@ -16,9 +16,10 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::Code;
 use fsl_semantics::check::{
-    AbstractSide, CheckCause, CheckedGraph, CheckedRefinement, RefinementCatalogNode,
-    RefinementCause, RefinementSupport, SemanticCheckRefusal, StepTarget,
+    AbstractSide, CheckCause, CheckedRefinement, RefinementCatalogNode, RefinementCause,
+    RefinementSupport, SemanticCheckRefusal, StepTarget,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

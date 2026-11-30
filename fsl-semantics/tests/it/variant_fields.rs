@@ -14,12 +14,12 @@ use filament_semantic_value::declaration::CompositeShape;
 use fsl_forms::{build_unit, BinaryOperator, BinderQuery, Expression};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::{
-    AssemblyLimits, CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal,
-    VariantTypeDeclaration,
+    AssemblyLimits, CheckCause, PackageDeclarations, SemanticCheckRefusal, VariantTypeDeclaration,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ValueTypeRef};
 use fsl_semantics::model::intake::{admit_unit, admit_units_with_cancel, package_input};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

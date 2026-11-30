@@ -7,7 +7,7 @@ use fsl_forms::{build_unit, AnchorSite, ProtocolDeclarationForm, ProtocolNodeKin
 use fsl_foundation::SourceIdentity;
 
 use super::super::{
-    CheckCause, CheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
+    CheckCause, FslCheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
 };
 use super::{CheckedProtocol, ProtocolNodeId};
 use crate::check::refusal::ProtocolAnchorCause;
@@ -124,7 +124,9 @@ fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, Che
 /// except an emission refusal (`NotEmitted`), which belongs to the lowering
 /// stage. These tests read the protocol check under the selected protocol
 /// profile, whose lowering is not their subject.
-fn check_refusals(declarations: &str) -> (String, Result<CheckedGraph, Vec<SemanticCheckRefusal>>) {
+fn check_refusals(
+    declarations: &str,
+) -> (String, Result<FslCheckedGraph, Vec<SemanticCheckRefusal>>) {
     let (text, assembled) = assemble(declarations);
     let not_emission = |refusal: &SemanticCheckRefusal| {
         !matches!(
@@ -167,7 +169,7 @@ fn refusals(declarations: &str) -> (String, Vec<SemanticCheckRefusal>) {
 
 /// The full `PackageDeclarations::check` pipeline over `declarations`,
 /// expecting it to succeed.
-fn checks(declarations: &str) -> CheckedGraph {
+fn checks(declarations: &str) -> FslCheckedGraph {
     check_refusals(declarations)
         .1
         .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))

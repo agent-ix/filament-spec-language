@@ -25,9 +25,10 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::IdentityLimits;
-use fsl_semantics::check::{CheckedHyperClause, CopyGenerator, CopyGroup, FormulaNodeId};
+use fsl_semantics::check::{CheckedHyperClause, CopyGenerator, CopyGroup};
 
 use crate::automaton::AutomatonError;
 use crate::hyper::product::{Halt, HyperKey, HyperProduct, HyperState, Property};

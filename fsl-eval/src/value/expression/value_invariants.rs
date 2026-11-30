@@ -413,7 +413,7 @@ pub(super) fn evaluate(
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
     evaluate_values(
         package,
-        collect(package.graph().scope().types(), observations)?,
+        collect(package.graph().evaluator_scope().types(), observations)?,
         meter,
     )
 }
@@ -427,7 +427,7 @@ pub(crate) fn evaluate_current(
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
     evaluate_values(
         package,
-        collect_current(package.graph().scope().types(), current)?,
+        collect_current(package.graph().evaluator_scope().types(), current)?,
         meter,
     )
 }
@@ -441,7 +441,7 @@ pub(crate) fn evaluate_selection(
 ) -> Result<ValueInvariantEvaluation, CallFailure> {
     evaluate_values(
         package,
-        collect_selection(package.graph().scope().types(), observations)?,
+        collect_selection(package.graph().evaluator_scope().types(), observations)?,
         meter,
     )
 }
@@ -480,15 +480,19 @@ fn evaluate_values(
     for (invariant, task) in tasks {
         let objects = task.environment.unwrap_or(&empty);
         let evaluation = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             graph,
             objects,
             None,
             Some(&no_reads),
             meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
-        .run(invariant.body(), invariant.slots(), vec![task.value])
+        .run(
+            invariant.body().evaluator_node(),
+            invariant.slots(),
+            vec![task.value],
+        )
         .map_err(CallFailure::Fault)?;
         match &evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(holds))) => {

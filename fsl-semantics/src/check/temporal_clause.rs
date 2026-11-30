@@ -78,6 +78,7 @@ use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::{Setting, Span};
+use ix_trace_rs::implements;
 
 use super::check::SourceScope;
 use super::lowering::AdmittedModel;
@@ -234,6 +235,55 @@ pub enum CheckedInterval {
     Steps(TemporalInterval),
     /// A timed interval in the clause binding's time unit.
     Timed(TimedInterval),
+}
+
+fn evaluator_interval(
+    interval: &CheckedInterval,
+) -> filament_checked::model::temporal::CheckedInterval {
+    use filament_semantic_value::bound::{
+        TemporalUpper as EvaluatorUpper, TimedInterval as EvaluatorTimedInterval,
+    };
+
+    match interval {
+        CheckedInterval::Steps(steps) => {
+            let upper = match steps.upper() {
+                TemporalUpper::Finite(value) => EvaluatorUpper::Finite(value),
+                TemporalUpper::Open => EvaluatorUpper::Open,
+            };
+            let steps = filament_semantic_value::bound::TemporalInterval::new(steps.lower(), upper)
+                .expect("checked FSL temporal interval remains valid in evaluator representation");
+            filament_checked::model::temporal::CheckedInterval::Steps(steps)
+        }
+        CheckedInterval::Timed(timed) => {
+            let timed = match timed.upper() {
+                Some(upper) => EvaluatorTimedInterval::new(
+                    timed.lower().clone(),
+                    timed.lower_closed(),
+                    upper.clone(),
+                    timed.upper_closed(),
+                ),
+                None => {
+                    EvaluatorTimedInterval::unbounded(timed.lower().clone(), timed.lower_closed())
+                }
+            }
+            .expect("checked FSL timed interval remains valid in evaluator representation");
+            filament_checked::model::temporal::CheckedInterval::Timed(timed)
+        }
+    }
+}
+
+fn evaluator_domain_kind(kind: DomainKind) -> filament_semantic_value::bound::DomainKind {
+    use filament_semantic_value::bound::DomainKind as EvaluatorDomainKind;
+
+    match kind {
+        DomainKind::Collection => EvaluatorDomainKind::Collection,
+        DomainKind::Population => EvaluatorDomainKind::Population,
+        DomainKind::Integer => EvaluatorDomainKind::Integer,
+        DomainKind::Recursive => EvaluatorDomainKind::Recursive,
+        DomainKind::Loop => EvaluatorDomainKind::Loop,
+        DomainKind::InfiniteTrace => EvaluatorDomainKind::InfiniteTrace,
+        DomainKind::Quantity => EvaluatorDomainKind::Quantity,
+    }
 }
 
 /// One temporal operator of a checked formula.
@@ -447,6 +497,78 @@ pub struct CheckedFormula {
 }
 
 impl CheckedFormula {
+    /// Build the source-free formula consumed by evaluator model views.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::temporal::CheckedFormula {
+        use filament_checked::model::temporal::FormulaNode as EvaluatorFormulaNode;
+
+        let id = |node: FormulaNodeId| {
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
+        };
+        let nodes = self
+            .nodes
+            .iter()
+            .map(|node| match node {
+                FormulaNode::Constant(value) => EvaluatorFormulaNode::Constant(*value),
+                FormulaNode::Holds { .. } => EvaluatorFormulaNode::Holds,
+                FormulaNode::Aggregate { .. } => EvaluatorFormulaNode::Aggregate,
+                FormulaNode::Not(operand) => EvaluatorFormulaNode::Not(id(*operand)),
+                FormulaNode::And(left, right) => EvaluatorFormulaNode::And(id(*left), id(*right)),
+                FormulaNode::Or(left, right) => EvaluatorFormulaNode::Or(id(*left), id(*right)),
+                FormulaNode::Implies(left, right) => {
+                    EvaluatorFormulaNode::Implies(id(*left), id(*right))
+                }
+                FormulaNode::Unary {
+                    operator,
+                    interval,
+                    operand,
+                } => EvaluatorFormulaNode::Unary {
+                    operator: match operator {
+                        UnaryTemporal::Eventually => {
+                            filament_checked::model::temporal::UnaryTemporal::Eventually
+                        }
+                        UnaryTemporal::Always => {
+                            filament_checked::model::temporal::UnaryTemporal::Always
+                        }
+                        UnaryTemporal::Once => {
+                            filament_checked::model::temporal::UnaryTemporal::Once
+                        }
+                        UnaryTemporal::Historically => {
+                            filament_checked::model::temporal::UnaryTemporal::Historically
+                        }
+                    },
+                    interval: interval.as_ref().map(evaluator_interval),
+                    operand: id(*operand),
+                },
+                FormulaNode::Binary {
+                    operator,
+                    interval,
+                    left,
+                    right,
+                } => EvaluatorFormulaNode::Binary {
+                    operator: match operator {
+                        BinaryTemporal::Until => {
+                            filament_checked::model::temporal::BinaryTemporal::Until
+                        }
+                        BinaryTemporal::Release => {
+                            filament_checked::model::temporal::BinaryTemporal::Release
+                        }
+                        BinaryTemporal::Since => {
+                            filament_checked::model::temporal::BinaryTemporal::Since
+                        }
+                        BinaryTemporal::Triggered => {
+                            filament_checked::model::temporal::BinaryTemporal::Triggered
+                        }
+                    },
+                    interval: interval.as_ref().map(evaluator_interval),
+                    left: id(*left),
+                    right: id(*right),
+                },
+            })
+            .collect();
+        filament_checked::construct::checked_formula(nodes, id(self.root))
+    }
+
     /// Whether the formula is in the safety fragment (ADR-018 SM-6), whose
     /// violations a finite prefix shows.
     pub fn is_safety(&self) -> bool {
@@ -518,6 +640,34 @@ pub struct TemporalClaim {
 }
 
 impl TemporalClaim {
+    /// Build the span-free claim consumed by evaluator model views.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::temporal::TemporalClaim {
+        let populations = self
+            .populations
+            .iter()
+            .map(|population| {
+                filament_checked::construct::population_domain(
+                    population.object(),
+                    population.ordinal,
+                    population.maximum(),
+                )
+            })
+            .collect();
+        let parameter_domains = self
+            .parameter_domains
+            .iter()
+            .map(|(key, kind)| (key.clone(), evaluator_domain_kind(*kind)))
+            .collect();
+        filament_checked::construct::temporal_claim(
+            parameter_domains,
+            self.infinite_trace,
+            populations,
+            self.fairness.clone(),
+            self.model_subject,
+        )
+    }
+
     /// A `temporal-satisfaction` claim over the unbounded type positions
     /// `parameter_domains` of its parameters, and over its formula when
     /// `infinite_trace`.
@@ -546,7 +696,7 @@ impl TemporalClaim {
     /// covers the `over` object type and for which the unit declares no
     /// maximum, in ascending declaration order (FR-125 Instancing: several may
     /// cover the type). The key of each is
-    /// [`CheckedGraph::population_key`](crate::check::CheckedGraph::population_key).
+    /// [`FslCheckedGraph::population_key`](crate::check::FslCheckedGraph::population_key).
     ///
     /// A population whose member type is a subtype of the `over` type
     /// overlaps it but is not listed here (QSL-1051 owns that gap).
@@ -836,6 +986,65 @@ pub struct CheckedProtocolFairness {
 }
 
 impl CheckedTemporalClause {
+    /// Project evaluator-readable temporal data while keeping declaration
+    /// spans, source parts, and aggregate condition maps on the FSL value.
+    #[implements("FR-400-AC-2")]
+    pub fn evaluator_view(&self) -> filament_checked::model::temporal::CheckedTemporalClause {
+        let activation = match self.activation {
+            Activation::Origin => filament_checked::model::temporal::Activation::Origin,
+            Activation::Each { guarded } => {
+                filament_checked::model::temporal::Activation::Each { guarded }
+            }
+        };
+        let protocol_fairness = self
+            .protocol_fairness
+            .iter()
+            .map(|(fairness, _span)| {
+                use filament_checked::model::protocol::CheckedProtocolTarget as EvaluatorTarget;
+                let target = match &fairness.target {
+                    CheckedProtocolTarget::Root => EvaluatorTarget::Root,
+                    CheckedProtocolTarget::AttemptNode { node } => EvaluatorTarget::AttemptNode {
+                        node: filament_checked::construct::protocol_node_id(node.0),
+                    },
+                    CheckedProtocolTarget::Branch { parallel, branch } => EvaluatorTarget::Branch {
+                        parallel: filament_checked::construct::protocol_node_id(parallel.0),
+                        branch: branch.clone(),
+                    },
+                    CheckedProtocolTarget::CompensationTemplate { index } => {
+                        EvaluatorTarget::CompensationTemplate { index: *index }
+                    }
+                };
+                filament_checked::construct::checked_protocol_fairness(
+                    fairness.protocol.clone(),
+                    target,
+                    fairness.kind,
+                    fairness.granularity,
+                )
+            })
+            .collect();
+        let capture_site = match self.capture_site() {
+            CaptureSite::Never => filament_checked::model::temporal::CaptureSite::Never,
+            CaptureSite::Origin => filament_checked::model::temporal::CaptureSite::Origin,
+            CaptureSite::Activations => filament_checked::model::temporal::CaptureSite::Activations,
+        };
+        filament_checked::construct::checked_temporal_clause(
+            self.name.clone(),
+            self.profile.evaluator_view(),
+            self.over.clone(),
+            self.clock.clone(),
+            self.clock_binding.clone(),
+            self.horizon,
+            self.formula.evaluator_view(),
+            activation,
+            self.trigger.clone(),
+            self.captures.clone(),
+            self.fairness.clone(),
+            protocol_fairness,
+            self.claim.evaluator_view(),
+            capture_site,
+        )
+    }
+
     /// The declared clause name.
     pub fn name(&self) -> &str {
         &self.name
@@ -3728,5 +3937,61 @@ mod package_property_budget_tests {
             denied, locus: Some(actual), configured_bound: 0,
         } if denied == original && actual == locus));
         assert_eq!(prior.consumed(), before);
+    }
+}
+
+#[cfg(test)]
+mod evaluator_projection_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-400-AC-2")]
+    fn evaluator_interval_and_domain_projection_preserves_checked_fields() {
+        use filament_semantic_value::bound::{
+            DomainKind as EvaluatorDomainKind, TemporalInterval as EvaluatorTemporalInterval,
+            TemporalUpper as EvaluatorUpper, TimedInterval as EvaluatorTimedInterval,
+        };
+
+        let steps = TemporalInterval::new(3, TemporalUpper::Finite(8)).unwrap();
+        assert_eq!(
+            evaluator_interval(&CheckedInterval::Steps(steps)),
+            filament_checked::model::temporal::CheckedInterval::Steps(
+                EvaluatorTemporalInterval::new(3, EvaluatorUpper::Finite(8)).unwrap()
+            )
+        );
+
+        let lower = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
+        let upper = Rational::new(Integer::from(7_i64), Integer::from(3_i64)).unwrap();
+        let bounded = TimedInterval::new(lower.clone(), false, upper.clone(), true).unwrap();
+        assert_eq!(
+            evaluator_interval(&CheckedInterval::Timed(bounded)),
+            filament_checked::model::temporal::CheckedInterval::Timed(
+                EvaluatorTimedInterval::new(lower.clone(), false, upper.clone(), true).unwrap()
+            )
+        );
+
+        let open = TimedInterval::unbounded(lower.clone(), false).unwrap();
+        assert_eq!(
+            evaluator_interval(&CheckedInterval::Timed(open)),
+            filament_checked::model::temporal::CheckedInterval::Timed(
+                EvaluatorTimedInterval::unbounded(lower, false).unwrap()
+            )
+        );
+
+        for (fsl, evaluator) in [
+            (DomainKind::Collection, EvaluatorDomainKind::Collection),
+            (DomainKind::Population, EvaluatorDomainKind::Population),
+            (DomainKind::Integer, EvaluatorDomainKind::Integer),
+            (DomainKind::Recursive, EvaluatorDomainKind::Recursive),
+            (DomainKind::Loop, EvaluatorDomainKind::Loop),
+            (
+                DomainKind::InfiniteTrace,
+                EvaluatorDomainKind::InfiniteTrace,
+            ),
+            (DomainKind::Quantity, EvaluatorDomainKind::Quantity),
+        ] {
+            assert_eq!(evaluator_domain_kind(fsl), evaluator);
+        }
     }
 }

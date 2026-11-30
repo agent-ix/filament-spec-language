@@ -13,8 +13,9 @@
 //! allocation or tie order is caught here rather than reproduced (FSL
 //! FR-1051).
 
+use filament_checked::model::probabilistic::DelayDistribution;
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_semantics::check::{DelayDistribution, Workload};
 use ix_trace_rs::implements;
 
 use super::{
@@ -109,7 +110,7 @@ fn in_support(
         .any(|interval: &DelayInterval| interval.contains(delay))
         && match distribution {
             DelayDistribution::Discrete(support) => support.iter().any(|(point, _)| point == delay),
-            DelayDistribution::UniformRange { a, b } => a <= delay && delay <= b,
+            DelayDistribution::UniformRange { lower, upper } => lower <= delay && delay <= upper,
             DelayDistribution::Uniform | DelayDistribution::Exponential { .. } => true,
         }
 }

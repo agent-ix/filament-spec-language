@@ -28,12 +28,11 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::TemporalCounterexample;
-use fsl_semantics::check::{
-    CheckedGraph, CheckedTemporalClause, FormulaNodeId, PackageDeclarations,
-};
+use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value as Json};
 
 type Population<'a> = (&'a str, &'a str, &'a [(&'a str, Json)]);

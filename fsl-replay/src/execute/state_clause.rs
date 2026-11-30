@@ -48,8 +48,8 @@ use fsl_eval::value::{
     CheckedPackageEvaluation, QualifiedName, Separation, SeparationStep, WitnessClaim,
 };
 use fsl_foundation::source::Source;
-use fsl_semantics::check::CheckedGraph;
 use fsl_semantics::model::observation::AdmittedObservations;
+use fsl_semantics::CheckedGraph;
 
 /// FR-122's `stale_dependency`/`content-mismatch`: an envelope clause
 /// identity that is not the recompiled clause's, naming both.

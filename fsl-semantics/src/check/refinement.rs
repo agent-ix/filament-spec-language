@@ -462,6 +462,62 @@ impl CheckedRow {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// Project the evaluator row while retaining source spans and row-site
+    /// data on this FSL record.
+    pub fn evaluator_view(&self) -> filament_checked::model::refinement::CheckedRow {
+        use filament_checked::construct;
+        use filament_checked::model::observation::Observation as EvaluatorObservation;
+        use filament_checked::model::refinement::PopulationValue as EvaluatorPopulationValue;
+
+        let population_uses = self
+            .population_uses()
+            .iter()
+            .map(|usage| {
+                let value = match usage.value() {
+                    PopulationValue::Objects => EvaluatorPopulationValue::Objects,
+                    PopulationValue::Count => EvaluatorPopulationValue::Count,
+                    PopulationValue::Sum { summand } => EvaluatorPopulationValue::Sum {
+                        summand: summand.clone(),
+                    },
+                };
+                construct::checked_population_use(
+                    usage.row().to_owned(),
+                    usage.population().to_owned(),
+                    usage.key().clone(),
+                    usage.member().clone(),
+                    value,
+                    usage.required().clone(),
+                )
+            })
+            .collect();
+        let observations = self
+            .reads()
+            .map(|(location, observation)| {
+                let observation = match observation {
+                    crate::model::clause_observation::Observation::Current => {
+                        EvaluatorObservation::Current
+                    }
+                    crate::model::clause_observation::Observation::Pre => {
+                        EvaluatorObservation::Pre
+                    }
+                    crate::model::clause_observation::Observation::Post => {
+                        EvaluatorObservation::Post
+                    }
+                };
+                (location.clone(), observation)
+            })
+            .collect();
+        construct::checked_row(
+            self.name.clone(),
+            self.parameters.clone(),
+            self.body.evaluator_view().clone(),
+            self.slots,
+            population_uses,
+            construct::observations(observations),
+            self.slot_names.clone(),
+        )
+    }
 }
 
 /// The population-size-dependent value a row is (FR-139, ADR-020 RM-8).
@@ -1718,7 +1774,7 @@ impl std::fmt::Debug for CheckedRefinement {
 
 impl CheckedRefinement {
     /// FR-144: the occurrence that keys the refinement's requirement record
-    /// in [`super::CheckedGraph::requirements`], the `declaration`
+    /// in [`super::FslCheckedGraph::requirements`], the `declaration`
     /// occurrence of its V2 node. `None` for a refinement S3 wrote no record
     /// for, which a package that emits never holds.
     pub fn requirement_occurrence(

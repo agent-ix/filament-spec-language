@@ -539,7 +539,7 @@ fn has_node(package: &CheckedPackage, node: &NodeKey) -> bool {
 /// signature and its nested record, tuple and union members. Any broken link
 /// in the checked owner's own descriptor makes the result inconsistent.
 fn reachable_composites(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     signature: &Signature,
 ) -> Result<BTreeSet<NodeKey>, ()> {
     let mut pending = signature

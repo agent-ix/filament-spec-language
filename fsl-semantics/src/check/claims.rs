@@ -547,7 +547,7 @@ impl PathGuard {
 }
 
 /// One requirement record of the checked package (ADR-012 §13.5, ADR-011
-/// E7), keyed in [`super::CheckedGraph::requirements`] by its application's
+/// E7), keyed in [`super::FslCheckedGraph::requirements`] by its application's
 /// `expression` occurrence.
 #[derive(Clone, Eq, PartialEq)]
 pub struct RequirementRecord {

@@ -76,7 +76,7 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
 
     fn callee(
         self,
-        _graph: Option<&'arena fsl_semantics::check::CheckedGraph>,
+        _graph: Option<&'arena fsl_semantics::CheckedGraph>,
         function: usize,
     ) -> Option<Callee<'arena, Self>> {
         let function = self.projection.function(function)?;
@@ -132,7 +132,7 @@ impl<'arena> fsl_semantics::check::footprint::ReadNode<'arena> for ReaderNode<'a
 
     fn callee(
         self,
-        _graph: Option<&'arena fsl_semantics::check::CheckedGraph>,
+        _graph: Option<&'arena fsl_semantics::CheckedGraph>,
         function: usize,
     ) -> Option<Self> {
         NodeSource::callee(self, None, function).map(|callee| callee.body)

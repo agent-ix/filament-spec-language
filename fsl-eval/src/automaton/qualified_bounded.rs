@@ -3,7 +3,7 @@
 //! FR-338 owns the canonical representation; local numbering never enters it.
 
 use crate::simulation::model::encode::Enc;
-use fsl_semantics::check::{CheckedFormula, FormulaNodeId, TemporalProfile};
+use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
 
 use super::{
     translate_body, AutomatonError, AutomatonStateKey, BoundedKind, BoundedState,

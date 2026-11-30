@@ -231,6 +231,12 @@ mod tests {
 
     #[trace("FR-400-AC-2")]
     #[test]
+    fn root_checked_graph_import_is_allowed() {
+        assert!(scan_text("use fsl_semantics::CheckedGraph;\n").is_empty());
+    }
+
+    #[trace("FR-400-AC-2")]
+    #[test]
     fn planted_forms_import_is_reported_with_file_and_line() {
         let findings = scan_text("use fsl_forms::Expression;\n");
 

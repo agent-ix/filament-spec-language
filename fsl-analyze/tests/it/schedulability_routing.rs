@@ -10,10 +10,11 @@ use fsl_foundation::Span;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};
 use fsl_semantics::check::{
-    Capability, CheckedGraph, CheckedScheduleClaim, RequirementMap, RequirementRecord,
-    ScheduleClaim, SchedulingPolicy, SemanticCheckRefusal,
+    Capability, CheckedScheduleClaim, RequirementMap, RequirementRecord, ScheduleClaim,
+    SchedulingPolicy, SemanticCheckRefusal,
 };
 use fsl_semantics::family::{ClaimExtent, Requirements};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 fn claim(name: &str, policy: SchedulingPolicy) -> CheckedScheduleClaim {
