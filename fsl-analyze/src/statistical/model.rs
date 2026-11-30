@@ -547,7 +547,9 @@ fn compile<'c>(
                 .condition(atom.index())
                 .map(|predicate| {
                     (
-                        UndefinedLocus::Atom(FormulaNodeId::from_arena_index(atom.index())),
+                        UndefinedLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
                         predicate,
                     )
                 })

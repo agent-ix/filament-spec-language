@@ -587,13 +587,9 @@ impl<'a> Run<'_, 'a> {
             prefix: widen(entry),
             loop_len: widen(length - entry),
         };
-        let outcome = evaluate_tuple(
-            self.request.evaluator_clause,
-            &[component],
-            &mut letters,
-            &mut meter,
-        )
-        .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
+        let evaluator_clause = self.request.clause.evaluator_view();
+        let outcome = evaluate_tuple(&evaluator_clause, &[component], &mut letters, &mut meter)
+            .map_err(|_| fault("the-evaluator-reads-the-candidate"))?;
         match outcome {
             TemporalOutcome::Holds => {}
             TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_) => {
@@ -699,13 +695,13 @@ impl<'a> Run<'_, 'a> {
         shared: &mut Totals,
         mine: &mut Totals,
     ) -> Result<Explored<'x, 'a>, ModelCheckRefusal> {
-        let clause = self.request.evaluator_clause;
+        let evaluator_clause = self.request.clause.evaluator_view();
         let limits = &self.request.limits;
         let built = HyperProduct::new(HyperInputs {
             systems: vec![&self.system],
             instance,
-            body: clause.formula(),
-            profile: clause.profile(),
+            body: evaluator_clause.formula(),
+            profile: evaluator_clause.profile(),
             sense: BodySense::Itself,
             letters: self.request.letters,
             matcher: None,
@@ -1386,8 +1382,8 @@ fn decide_closed(
     use fsl_eval::hyper::{
         closed_executions, horizon, judge_closed_tuple, ClosedInputs, ClosedStop, ClosedVerdict,
     };
-    let clause = request.evaluator_clause;
-    let depth = horizon(clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
+    let evaluator_clause = request.clause.evaluator_view();
+    let depth = horizon(evaluator_clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
     let limits = request.limits;
     let mut stats = RunStats::default();
     let executions = match closed_executions(

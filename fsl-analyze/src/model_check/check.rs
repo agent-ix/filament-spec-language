@@ -349,7 +349,7 @@ enum Item<'a> {
         letters: &'a dyn ModelLetters,
         fairness: Vec<FairnessConstraint>,
         /// Authored targets over protocol identities.
-        protocol_fairness: Vec<fsl_semantics::check::CheckedProtocolFairness>,
+        protocol_fairness: Vec<filament_checked::model::protocol::CheckedProtocolFairness>,
         /// The `holds` atom each letter atom reads: atom `i` is `atoms[i]`.
         atoms: Vec<FormulaNodeId>,
         /// The atom true where a guarded `on each` clause's `when`
@@ -414,7 +414,7 @@ impl Item<'_> {
     }
 
     /// The item's authored protocol-node targets.
-    fn protocol_fairness(&self) -> &[fsl_semantics::check::CheckedProtocolFairness] {
+    fn protocol_fairness(&self) -> &[filament_checked::model::protocol::CheckedProtocolFairness] {
         match self {
             Self::Clause {
                 protocol_fairness, ..
@@ -2439,10 +2439,7 @@ fn prepare(
         bindings: Vec::new(),
         letters,
         fairness: clause.fairness().to_vec(),
-        protocol_fairness: clause
-            .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
-            .collect(),
+        protocol_fairness: evaluator_clause.protocol_fairness().to_vec(),
         atoms: automaton
             .atoms()
             .iter()

@@ -83,15 +83,17 @@ impl Run<'_, '_> {
         instances: &[Vec<ParameterBinding>],
         mut totals: Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
-        let clause = self.request.evaluator_clause;
-        let depth = horizon(clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
+        let source_clause = self.request.clause;
+        let evaluator_clause = self.request.evaluator_clause;
+        let depth =
+            horizon(evaluator_clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
         let limits = self.request.limits;
         if !self.witness && !self.projected {
             return self.decide_closed_universal(instances, depth, totals);
         }
         let mut lists: Vec<Vec<ClosedExecution>> = Vec::with_capacity(self.systems.len());
         for (index, system) in self.systems.iter().enumerate() {
-            let skips: BTreeSet<String> = clause
+            let skips: BTreeSet<String> = source_clause
                 .align_skip()
                 .iter()
                 .filter_map(|key| system.operation_text_of(key))
@@ -106,14 +108,14 @@ impl Run<'_, '_> {
             }
         }
         totals.depth = depth;
-        let universals = clause.universals();
+        let universals = source_clause.universals();
         let mut matched = false;
         // The outcome of the first instance that neither held nor was
         // refuted (FR-177 "Instances").
         let mut first_open = None;
         'instances: for instance in instances {
             let inputs = ClosedInputs {
-                clause,
+                clause: source_clause,
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,

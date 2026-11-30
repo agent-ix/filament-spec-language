@@ -293,7 +293,7 @@ impl Live<'_> {
     }
 
     /// The `holds` atoms the letter reads.
-    fn atoms(&self) -> Vec<fsl_semantics::check::FormulaNodeId> {
+    fn atoms(&self) -> Vec<filament_checked::model::temporal::FormulaNodeId> {
         if self.universal {
             Vec::new()
         } else {
@@ -1383,7 +1383,12 @@ impl Run<'_, '_, '_> {
                 }
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    reading = Some(Reading::Undefined(UndefinedLocus::Atom(atom), cause));
+                    reading = Some(Reading::Undefined(
+                        UndefinedLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
+                        cause,
+                    ));
                 }
             }
         }
