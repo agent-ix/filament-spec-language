@@ -256,9 +256,9 @@ plain LCD to integers. A state is the discrete state, the monitor phase
 model clocks and, while active, elapsed clock `e`. Each clock records its
 integer part through its largest relevant constant, its zero fraction, and
 its nonzero fraction's ordered equivalence class; larger values saturate.
-The elapsed cap is the existing `W+1` wire cap. A threshold `c<=W` is among
+The elapsed cap is the existing `W+1` wire cap. A threshold `0<=c<=W` is among
 the scaled comparisons; for `c>W` every finite completed value is already
-below `c`, while censoring exceeds every finite threshold. Before activation `e` is absent.
+below `c`, while censoring exceeds every finite threshold. A typed `c<0` makes both completed indicators false because `e>=0`; it introduces no region boundary. Before activation `e` is absent.
 At the actual activating observation insert `e=0` into the zero class. While
 active it has rate 1. `A` and `B` are read only at actual initial or discrete
 step observations, using the current same-observation completion convention;
@@ -455,8 +455,16 @@ workload, the scheduler selects the region/delay and the workload resolves
 the enabled identities with its declared weights: guard truth and those
 weights fix that distribution throughout the region. All-given discrete
 delays have integral reachable timestamps at their plain LCD; enumerate the
-actual drawn race and ties, not arbitrary scheduler unit waits. These
-already specified kernels retain their information order. No argument here
+actual drawn race and ties, not arbitrary scheduler unit waits. Although
+actual given-race observation timestamps are integral at the LCD, censoring
+is synthetic: if a selected race fires after `W`, absorb in the first joint
+open cell after `e=W`, before applying any later operation/reset or inserting
+a tie choice. This terminal cell may have open model-clock fractions; it
+has the same fixed `-q` payoff throughout. The source still takes the full
+actual race, without measure clipping. A bounded state with no conditioned
+given racer is a source lock; legal unbounded waiting is an idle summary,
+not a new wait-then-race scheduler choice. These already specified kernels
+retain their information order. No argument here
 licenses a new conditioned mixed-delay race, a fairness set, clock-dependent
 probability or other source dynamics whose finite abstraction has not been
 established. Such pre-existing route obligations are not replaced by a cycle
