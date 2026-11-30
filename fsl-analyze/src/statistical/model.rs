@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use fsl_eval::automaton::{translate_body, AutomatonError, Monitor, PropertyAutomaton, StateId};
@@ -51,7 +52,7 @@ use fsl_replay::{
 use fsl_semantics::check::{
     Bound as CheckedBound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
     CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler,
-    TemporalProfile, Weighting, Workload,
+    TemporalProfile, Weighting,
 };
 use ix_trace_rs::implements;
 
@@ -244,7 +245,7 @@ pub fn check_statistical(
 /// subject order: one per (initial state, `over` binding) pair.
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    package: &'s CheckedPackage,
+    _package: &'s CheckedPackage,
     claim: &'c CheckedProbabilisticClaim,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
@@ -254,9 +255,9 @@ fn open<'s, 'a, 'c>(
     let ProbScheduler::Workload(name) = &claim.scheduler else {
         return Err(fault("a-statistical-claim-is-under-a-workload"));
     };
-    let workload = package
-        .graph()
-        .probabilistic_model()
+    let workload = system
+        .input()
+        .probabilistic
         .workload(name)
         .ok_or_else(|| fault("claim-workload-is-declared"))?;
     let timed_system = if TemporalProfile::from_identity(claim.profile.identity())

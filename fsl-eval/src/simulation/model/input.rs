@@ -897,17 +897,34 @@ impl<'p> PackageModelInput<'p> {
         claim: &fsl_foundation::source::provenance::OccurrenceKey,
         position_limit: u64,
     ) -> Result<CheckedTemporalClause, PendingClauseForm> {
+        self.temporal_clause_with_source(claim, position_limit)
+            .map(|(_, evaluator)| evaluator)
+    }
+
+    /// Rebuild a package temporal clause as its FSL source record and the
+    /// paired provider evaluator value.
+    pub fn temporal_clause_with_source(
+        &self,
+        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        position_limit: u64,
+    ) -> Result<
+        (
+            fsl_semantics::check::CheckedTemporalClause,
+            CheckedTemporalClause,
+        ),
+        PendingClauseForm,
+    > {
         let clause = claim.node();
         let mut form = self
             .package
             .temporal_clause_run_form(claim)
             .map_err(PendingClauseForm::Read)?;
-        let pending = |fact| -> Result<CheckedTemporalClause, PendingClauseForm> {
+        let pending = |fact| -> Result<PendingClauseForm, PendingClauseForm> {
             let node = self
                 .package
                 .temporal_clause_node(clause)
                 .map_err(PendingClauseForm::Read)?;
-            Err(PendingClauseForm::Read(
+            Ok(PendingClauseForm::Read(
                 fsl_package::BareClauseRefusal::Pending {
                     fact,
                     node: node.clone(),
@@ -915,21 +932,22 @@ impl<'p> PackageModelInput<'p> {
             ))
         };
         if form.profile != fsl_semantics::check::TemporalProfile::InfiniteTrace {
-            return pending("profile");
+            return Err(pending("profile")?);
         }
         if !form.captures.is_empty() {
-            return pending("capture");
+            return Err(pending("capture")?);
         }
         if let ValueType::Reference(object) = &form.over.1 {
             form.populations = self.model.overlapping_populations(object.clone());
         }
-        fsl_semantics::check::CheckedTemporalClause::of_package_form(
+        let source = fsl_semantics::check::CheckedTemporalClause::of_package_form(
             form,
             self.world.types(),
             position_limit,
         )
-        .map(|clause| clause.evaluator_view())
-        .map_err(PendingClauseForm::Build)
+        .map_err(PendingClauseForm::Build)?;
+        let evaluator = source.evaluator_view();
+        Ok((source, evaluator))
     }
 
     /// [`Self::temporal_clause`] for a run that reads the clause over a trace

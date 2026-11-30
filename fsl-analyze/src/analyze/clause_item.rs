@@ -785,7 +785,7 @@ pub(crate) fn replay_protocol_over(
 /// source provision.
 pub struct PackageClauseSubject<'a> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
-    clause: fsl_semantics::check::CheckedTemporalClause,
+    source_clause: fsl_semantics::check::CheckedTemporalClause,
     key: filament_exact::NodeKey,
     occurrence: OccurrenceKey,
     binding: SubjectBinding<'a>,
@@ -824,18 +824,19 @@ impl<'a> PackageClauseSubject<'a> {
         input
             .admitted_package()
             .ok_or(ClauseItemRefusal::UnknownClause)?;
-        let clause = package
-            .temporal_clause(
+        let (source_clause, evaluator_clause) = package
+            .temporal_clause_with_source(
                 claim,
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
             )
             .map_err(ClauseItemRefusal::from)?;
-        let identity = fsl_replay::ClauseIdentity::of_admitted(package.package(), &clause)
-            .map_err(|_| ClauseItemRefusal::UnknownClause)?;
-        named(clause.name())?;
+        let identity =
+            fsl_replay::ClauseIdentity::of_admitted(package.package(), &evaluator_clause)
+                .map_err(|_| ClauseItemRefusal::UnknownClause)?;
+        named(evaluator_clause.name())?;
         Ok(Self {
             input,
-            clause,
+            source_clause,
             key: key.clone(),
             occurrence: identity.occurrence().clone(),
             binding,
@@ -850,7 +851,7 @@ impl<'a> PackageClauseSubject<'a> {
 
     /// The package form of the clause the item checks.
     pub fn clause(&self) -> &fsl_semantics::check::CheckedTemporalClause {
-        &self.clause
+        &self.source_clause
     }
 
     /// The clause's claim occurrence, read from its `temporal_clause_names`
@@ -877,7 +878,7 @@ impl<'a> PackageClauseSubject<'a> {
     ) -> AnalyzeItem<'a> {
         PackageProtocolWork {
             input: self.input,
-            clause: Some(self.clause),
+            clause: Some(self.source_clause),
             key: self.key,
             occurrence: self.occurrence,
             binding: self.binding,
@@ -908,8 +909,9 @@ impl<'a> PackageClauseSubject<'a> {
                     if temporal.item_kind != fsl_route::request::ItemKind::Formula
                         || temporal.abstract_subject.is_some()
                         || (stutter_closure
-                            && subject.clause.property_form() != Some(PropertyForm::Liveness))
-                        || temporal.fairness != subject.clause.fairness()
+                            && subject.source_clause.property_form()
+                                != Some(PropertyForm::Liveness))
+                        || temporal.fairness != subject.source_clause.fairness()
                     {
                         return EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET));
                     }
@@ -918,12 +920,13 @@ impl<'a> PackageClauseSubject<'a> {
                     Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
-                let Ok(letters) = system.package_clause_letters(&subject.clause, &subject.key)
+                let Ok(letters) =
+                    system.package_clause_letters(&subject.source_clause, &subject.key)
                 else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let item = || ModelCheckItem::Clause {
-                    clause: &subject.clause,
+                    clause: &subject.source_clause,
                     letters: &letters,
                 };
                 let report = settle_model_item(
@@ -1027,7 +1030,7 @@ impl<'a> PackageClauseSubject<'a> {
             .map_err(ReplayRefusal::Admission)?
             .with_proof_bounds(&self.proof_bounds);
         let letters = system
-            .package_clause_letters(&self.clause, &self.key)
+            .package_clause_letters(&self.source_clause, &self.key)
             .map_err(|_| broken())?;
         self.replay(payload, &letters)
     }
@@ -1042,7 +1045,7 @@ impl<'a> PackageClauseSubject<'a> {
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-        let name = named(self.clause.name()).map_err(|_| fault("clause-name"))?;
+        let name = named(self.source_clause.name()).map_err(|_| fault("clause-name"))?;
         let package = read_package(self.package_bytes, &self.limits)?;
         let (wire, envelope) = request_and_envelope(
             WireParts {
