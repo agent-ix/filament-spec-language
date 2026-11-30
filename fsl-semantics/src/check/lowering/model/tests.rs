@@ -25,14 +25,15 @@ use crate::check::{CheckCause, FslCheckedGraph, PackageDeclarations, Scope};
 use crate::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use crate::model::dispatch::GeneralizationClosure;
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, EnumRecord, FieldMemberRecord,
-    Multiplicity, NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
+    DomainPackage, DomainPackageRecord, EnumRecord, FieldMemberRecord, Multiplicity,
+    NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
     OperationParameterRecord, OperationResult, PersistenceInterfaceRecord, RecordValueTypeRecord,
     RelationshipDirection, RelationshipEnd, RelationshipRecord, SequenceTypeRecord,
     StateMachineRecord, StateMachineStateRecord, StateMachineTransitionRecord, ValueTypeRef,
     VariantRecord,
 };
 use crate::model::normalize::{normalize, NormalizeOutcome};
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,

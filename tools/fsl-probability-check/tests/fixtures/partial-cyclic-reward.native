@@ -1,0 +1,18 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile inf = "filament.temporal.infinite-trace/v1";
+model M = "test/link";
+pre A using v on M::Msg::send_a { self.attempts = 0 }
+post A_done using v on M::Msg::send_a { ((lost and self.attempts = 0) or (not lost and self.attempts = 1)) and self.delivered = (not lost and true) }
+pre B using v on M::Msg::send_b { self.attempts = 1 }
+post B_done using v on M::Msg::send_b { self.attempts = 2 and not self.delivered }
+pre C using v on M::Msg::send_c { self.attempts = 2 }
+post C_done using v on M::Msg::send_c { self.attempts = 1 and self.delivered }
+random Msg::send_a(lost) ~ { true: 1, false: 1 };
+random Msg::send_b(lost) ~ { true: 1, false: 1 };
+random Msg::send_c(lost) ~ { true: 1, false: 1 };
+reward cost on Msg::send_a = 1;
+reward cost on Msg::send_b = 100;
+reward cost on Msg::send_c = 100;
+workload Even on M { weight Msg::send_a = 1; weight Msg::send_b = 1; weight Msg::send_c = 1; }
+probabilistic Likely using inf on M over (m: M::Msg) under Even on origin { expected accumulate cost until holds(m.delivered) >= 1.5 }

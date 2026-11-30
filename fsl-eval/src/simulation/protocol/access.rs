@@ -23,7 +23,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::protocol::AccessClass;
-use filament_checked::model::protocol::AccessClass;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;

@@ -5,6 +5,8 @@
 
 #[cfg(feature = "test-support")]
 use filament_checked::key::DeclarationKey;
+#[cfg(feature = "test-support")]
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_forms::build_unit;
 #[cfg(feature = "test-support")]
@@ -18,9 +20,11 @@ use fsl_semantics::check::{
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 #[cfg(feature = "test-support")]
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, NativeValueType, TuplePositionRecord,
-    TupleValueTypeRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, NativeValueType, TuplePositionRecord, TupleValueTypeRecord,
+    ValueTypeRef,
 };
+#[cfg(feature = "test-support")]
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::value::Member;
 use fsl_semantics::CheckedGraph;

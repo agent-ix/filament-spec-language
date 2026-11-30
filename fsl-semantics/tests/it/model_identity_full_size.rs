@@ -9,10 +9,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
-use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
-};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
 use ix_trace_rs::trace;
 

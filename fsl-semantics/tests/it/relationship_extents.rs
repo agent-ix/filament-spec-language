@@ -7,6 +7,7 @@
 //! tables of those test cases.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -17,9 +18,8 @@ use filament_semantic_value::relationship_extent::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
-};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AdmissionRecord, BundleKey, BundlePart, DocumentRef, Keyed,
     ObservationOrigin, ObservationRole, PopulationEnumerationFailure, RelationshipExtents,

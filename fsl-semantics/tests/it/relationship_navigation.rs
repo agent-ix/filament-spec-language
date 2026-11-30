@@ -4,6 +4,7 @@
 //! with its `StateModel` cause. One test per vector N01-N12 of fixture N.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{EndSide, NodeKind};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, EffectiveId, IllTypedCause, Presence,
@@ -20,10 +21,11 @@ use fsl_semantics::check::{
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
     ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;

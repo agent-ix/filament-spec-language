@@ -53,7 +53,7 @@ use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
-use filament_semantic_value::protocol::ChannelDelivery;
+use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::family::ClaimExtent;

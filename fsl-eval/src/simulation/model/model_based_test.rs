@@ -17,7 +17,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Setting;
-use fsl_semantics::check::{AbstractionKey, CallableFunction, OperationKey};
+use fsl_semantics::check::{AbstractionKey, OperationKey};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::source::TemporalClauseNode;
 use serde::{Deserialize, Serialize};
@@ -4463,7 +4463,7 @@ fn temporal_result(
             )?
         } else if terminal {
             crate::temporal::evaluate(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 crate::temporal::TemporalTrace::Lasso {
                     prefix: len.saturating_sub(1),
                     loop_len: 1,

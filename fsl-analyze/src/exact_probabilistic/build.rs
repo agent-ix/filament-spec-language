@@ -419,6 +419,7 @@ mod tests {
         ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind,
     };
     use filament_exact::{Integer, Rational};
+    use ix_trace_rs::trace;
 
     /// FR-204-AC-4 (TC-639): the exact planner keeps the timed form refusal's source span.
     #[ix_trace_rs::trace("TC-639", "FR-204-AC-4")]
@@ -450,6 +451,7 @@ mod tests {
         assert_eq!(claim, Some(key));
     }
 
+    #[trace("FSpec-FR-412-AC-5")]
     #[test]
     fn partial_completion_preserves_omitted_successor_mass() {
         let key = |model| ProbKey {
@@ -506,7 +508,7 @@ mod tests {
         assert_eq!(completed.labels[2], vec![false]);
         assert_eq!(completed.edges[1].to, ProbStateId(2));
         assert_eq!(completed.edges[2].from, ProbStateId(1));
-        assert_eq!(completed.edges.len(), 3);
+        assert_eq!(completed.edges.len(), 4);
     }
 
     /// The error types the exact build returns directly as `Err` stay under
@@ -716,7 +718,7 @@ struct Hit {
 /// omitted edge keeps its original probability and action, so rows are never
 /// renormalized and each omitted successor contributes exactly its original
 /// mass at the least continuation value.
-#[implements("FR-1042-AC-25")]
+#[implements("FR-1042-AC-25", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -> ProbProduct {
     let mut completed = product.clone();
     if omitted.is_empty() {
@@ -737,6 +739,7 @@ fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -
         }),
         monitor => monitor,
     };
+    let unbounded = key.monitor.is_none();
     completed.states.push(key);
     if !completed.labels.is_empty() {
         let width = completed.labels.first().map_or(0, Vec::len);
@@ -766,6 +769,21 @@ fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -
         completed.edges.push(edge);
     }
     completed.edges.extend(omitted.map(to_sink));
+    // An unbounded continuation needs its stutter to be a fair end component
+    // when no source action is enabled. Bounded sinks already have decided
+    // control and keep the acyclic representation used by backward induction.
+    if unbounded {
+        completed.edges.push(ProbEdge {
+            from: ProbStateId(sink),
+            choice: ProductAction::TerminalStutter,
+            action: None,
+            draw: None,
+            to: ProbStateId(sink),
+            probability: Rational::from_integer(Integer::one()),
+            elapsed: Rational::from_integer(Integer::zero()),
+            rewards: Vec::new(),
+        });
+    }
     completed
 }
 

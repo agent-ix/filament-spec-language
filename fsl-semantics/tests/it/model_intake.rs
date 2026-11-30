@@ -45,12 +45,13 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::selection::ModelSelection;
 use fsl_foundation::{Code, Span};
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind, NormalizationMeter,
 };
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
     admit, admit_unit, lift_document, meaning, package_input, read_domain_package, read_records,

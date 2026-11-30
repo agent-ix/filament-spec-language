@@ -1234,7 +1234,7 @@ impl<'a> SourceScope<'a> {
     pub(crate) fn model_selection(
         &self,
         alias: &str,
-    ) -> Option<&'a crate::model::domain_package::DomainPackageRef> {
+    ) -> Option<&'a filament_checked::model::domain_package::DomainPackageRef> {
         self.scope.model_spellings.selection(self.source, alias)
     }
 
@@ -7470,7 +7470,7 @@ mod source_scope_tests {
     use ix_trace_rs::trace;
 
     use super::*;
-    use crate::model::domain_package::DomainPackageRef;
+    use filament_checked::model::domain_package::DomainPackageRef;
 
     fn source(identity: &str) -> RawSourceRef {
         RawSourceRef::new("repo".to_owned(), identity.to_owned()).expect("a source reference")

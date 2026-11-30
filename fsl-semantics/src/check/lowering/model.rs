@@ -33,14 +33,14 @@ use crate::check::node_key::{
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::VariantTypeDeclaration;
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, NativeValueType, PopulationRecord,
-    ValueTypeRef,
+    DomainPackage, DomainPackageRecord, NativeValueType, PopulationRecord, ValueTypeRef,
 };
 use crate::model::normalize::EffectiveView;
 use crate::value::nominal_payload::{
     DimensionEquivalencePayload, DimensionPayload, NominalPayload, UnitPayload,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_contract_model::{ModelForm, SelectedOperationIdentity};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::quantity::QuantityUnit;

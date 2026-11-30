@@ -9,9 +9,7 @@ use std::collections::BTreeMap;
 use filament_eval::CallFailure;
 use filament_exact::{Meter, NodeKey};
 use filament_semantic_value::memory::MemoryModelName;
-use filament_semantic_value::protocol::{
-    AccessOrdering, ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
-};
+use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_package::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolNodeId, QueueCapacity,

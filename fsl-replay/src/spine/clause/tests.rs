@@ -1427,7 +1427,7 @@ fn run_clause_reports_the_document_order_first_unknown_member_not_the_alphabetic
 fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let document = domain_document();
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
-    let model_selection = fsl_semantics::model::domain_package::DomainPackageRef {
+    let model_selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: PACKAGE_IDENTITY.to_owned(),
     };
 

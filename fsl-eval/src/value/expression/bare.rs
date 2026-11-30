@@ -16,6 +16,7 @@ use filament_eval::{
 use filament_exact::{Charge, ChargePoint, Meter, NodeKey, Outcome, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::{
     BareClauseTerm, BarePackage, BareSelectionFailure, BareSlot, BareWorld, CheckedNodeId,
     ClauseBinder, ProtocolSlotDescriptor, SourceOperationClause,
@@ -206,10 +207,7 @@ fn evaluate_hyper_holds(
     let claim = clause
         .occurrence()
         .ok_or_else(|| fault("hyper-clause-has-an-assembled-occurrence"))?;
-    let claim = fsl_foundation::source::provenance::OccurrenceKey::new(
-        claim.node().clone(),
-        claim.origin().clone(),
-    );
+    let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
     let term =
         package
             .project_hyper_holds(&claim, atom.index())
@@ -328,7 +326,10 @@ impl SlotHost for BareHost<'_, '_> {
         self.package.population_types(node)
     }
 
-    fn holds_model(&self, model: &fsl_semantics::model::domain_package::DomainPackageRef) -> bool {
+    fn holds_model(
+        &self,
+        model: &filament_checked::model::domain_package::DomainPackageRef,
+    ) -> bool {
         self.package.model_selections().contains(model)
     }
 
@@ -768,7 +769,7 @@ pub(crate) fn evaluate_state_graph_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    role: fsl_semantics::check::PredicateRole,
+    role: fsl_semantics::source::PredicateRole,
     objects: &ObjectEnvironment,
     over: StateGraphOver,
     further: Vec<Value>,

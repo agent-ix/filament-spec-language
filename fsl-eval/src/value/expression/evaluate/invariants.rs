@@ -131,10 +131,12 @@ fn admitted_owner_fixture(
     fsl_semantics::check::AdmittedModel,
 ) {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+        DomainPackage, DomainPackageRecord, ObjectTypeRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
     let owner_key = DeclarationKey::fixture("model.A");

@@ -1966,6 +1966,8 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 }
 
 #[implements(
+    "FR-1042-AC-11",
+    "FSpec-FR-411-AC-8",
     "FR-203-AC-29",
     "FR-203-AC-30",
     "FR-203-AC-31",
@@ -2280,8 +2282,7 @@ fn run(
             },
             monitor,
         ) => {
-            if fair_eventual
-                || bounded_formula.is_some()
+            if bounded_formula.is_some()
                 || matches!(
                     claim.form,
                     ProbForm::Reach {
@@ -2364,7 +2365,7 @@ fn run(
         }
         let mut refinement_meter = work.meter().with_cancel(cancel.clone());
         let fair = match crate::exact_probabilistic::decide_fair_reachability_with_meter(
-            &product,
+            solve_product,
             None,
             &target,
             objective,
@@ -2748,7 +2749,7 @@ fn run(
         Err(error) => return graph_failure(error, &limits, subject),
     };
     let reference = binding.as_ref().map(|bound| &bound.reference);
-    if fair_eventual && holds {
+    if fair_eventual && holds && lower_product.is_none() {
         if let Some(interval) = interval.as_ref() {
             let Some(candidate_budget) = candidate_budget.as_mut() else {
                 return broken();
@@ -2807,7 +2808,7 @@ fn run(
             };
         }
     }
-    if fair_eventual && holds {
+    if fair_eventual && holds && lower_product.is_none() {
         let Some(candidate_budget) = candidate_budget.as_mut() else {
             return broken();
         };

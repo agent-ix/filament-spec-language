@@ -14,6 +14,7 @@
 
 use std::collections::BTreeSet;
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
@@ -22,12 +23,13 @@ use filament_eval::{CallFailure, Evaluation};
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::{
     BarePackage, CheckedNodeId, CheckedPackage, ClauseBinder, PackageTerminalDeclaration,
     TerminalResolveRefusal, UnreadModelForm,
 };
 use fsl_semantics::model::clause_observation::Observation;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, ModelSelections};
 use fsl_semantics::model::operation::{OperationDeclaration, OperationTable};
@@ -44,7 +46,7 @@ use fsl_semantics::StatePredicate;
 // source adapters stay checker-owned until those projections are wired.
 use fsl_semantics::source::{
     CheckedProbabilisticModel as SourceProbabilisticModel, CheckedProtocol, CheckedStateClause,
-    CheckedTerminalPredicate, EnumBinding, ModelTimeSource, Reward, TimedModel,
+    CheckedTerminalPredicate, EnumBinding, ModelTimeSource, PredicateRole, Reward, TimedModel,
     VariantTypeDeclaration, Written,
 };
 use ix_trace_rs::implements;
@@ -906,7 +908,7 @@ impl<'p> PackageModelInput<'p> {
     /// paired provider evaluator value.
     pub fn temporal_clause_with_source(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &OccurrenceKey,
         position_limit: u64,
     ) -> Result<
         (
@@ -977,7 +979,7 @@ impl<'p> PackageModelInput<'p> {
     #[implements("FR-940-AC-39")]
     pub fn temporal_run_clause_with_source(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &OccurrenceKey,
         position_limit: u64,
     ) -> Result<
         (
@@ -1038,7 +1040,7 @@ impl<'p> PackageModelInput<'p> {
     /// and FSL-owned source metadata record.
     pub fn hyper_clause_with_source(
         &self,
-        claim: &fsl_foundation::source::provenance::OccurrenceKey,
+        claim: &OccurrenceKey,
         position_limit: u64,
     ) -> Result<
         (
@@ -1577,7 +1579,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn evaluate_state_graph_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -1597,7 +1599,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         model: &StateModel,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal>;
 
     /// [`Self::evaluate_state_graph_predicate`] for an instance whose key
@@ -1614,7 +1616,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -2309,7 +2311,7 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         model: &StateModel,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal> {
         let body =
             source_predicate(self, claim, role).map_err(|_| FootprintRefusal::Unresolved {
@@ -2330,7 +2332,7 @@ impl ModelEvaluator for CheckedPackage {
     fn evaluate_state_graph_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -2344,7 +2346,7 @@ impl ModelEvaluator for CheckedPackage {
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         _types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -2882,10 +2884,7 @@ impl ModelEvaluator for BarePackage<'_> {
         let claim = clause
             .occurrence()
             .ok_or(super::LettersRefusal::PackageHyperReferences)?;
-        let claim = fsl_foundation::source::provenance::OccurrenceKey::new(
-            claim.node().clone(),
-            claim.origin().clone(),
-        );
+        let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
         for (index, formula) in clause.formula().nodes().iter().enumerate() {
             if !matches!(
                 formula,
@@ -3013,7 +3012,7 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         model: &StateModel,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
     ) -> Result<BodyReads, FootprintRefusal> {
         let unresolved = || FootprintRefusal::Unresolved {
             what: "state-graph predicate",
@@ -3035,7 +3034,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn evaluate_state_graph_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         over: Option<ObjectReference>,
@@ -3054,7 +3053,7 @@ impl ModelEvaluator for BarePackage<'_> {
     fn evaluate_state_graph_predicate_at_absent_key(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        role: fsl_semantics::check::PredicateRole,
+        role: fsl_semantics::source::PredicateRole,
         types: &filament_semantic_value::declaration::TypeEnvironment,
         current: &ObjectEnvironment,
         key: ObjectReference,
@@ -3569,7 +3568,7 @@ fn package_footprint(
 fn source_predicate<'p>(
     package: &'p CheckedPackage,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    role: fsl_semantics::check::PredicateRole,
+    role: fsl_semantics::source::PredicateRole,
 ) -> Result<&'p fsl_semantics::source::CheckedPredicateBody, InternalFault> {
     use fsl_semantics::source::{CheckedStatePredicate, StateGraphForm};
     let fault = |cause: &'static str| InternalFault::new("FR-940", cause);

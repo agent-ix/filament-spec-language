@@ -552,8 +552,9 @@ impl TupleLetters for ClosedStates<'_> {
     }
 
     fn components_read(&self, atom: FormulaNodeId) -> Option<Vec<usize>> {
-        fsl_semantics::source::hyper_node_component_reads(self.clause, atom.index())
-            .map(|reads| reads.values().copied().collect())
+        self.clause
+            .condition(atom)
+            .map(|condition| condition.components().values().copied().collect())
     }
 }
 
@@ -578,7 +579,14 @@ pub fn match_closed_step(
         return Err(closed_fault("an-entering-closed-step-is-one-based"));
     };
     let components = match part {
-        MatchPart::Universal => inputs.clause.universals(),
+        MatchPart::Universal => inputs
+            .clause
+            .quantifiers()
+            .iter()
+            .filter(|quantifier| {
+                quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+            })
+            .count(),
         MatchPart::Existential => executions.len(),
     };
     if components > executions.len() {
@@ -630,7 +638,13 @@ pub fn judge_closed_tuple(
         projected.iter().collect()
     };
     let executions = executions.as_slice();
-    let universals = clause.universals();
+    let universals = clause
+        .quantifiers()
+        .iter()
+        .filter(|quantifier| {
+            quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+        })
+        .count();
     let parts = [
         (universals, false, !clause.mu_universal().is_empty()),
         (executions.len(), true, !clause.mu_existential().is_empty()),
@@ -736,7 +750,7 @@ fn earlier_body_atom(
 /// clause-node order.
 fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution]) -> ClosedVerdict {
     let clause = inputs.clause;
-    let evaluator_clause = clause.evaluator_view();
+    let evaluator_clause = clause;
     let lens: Vec<u64> = executions
         .iter()
         .map(|execution| u64::try_from(execution.states.len()).unwrap_or(u64::MAX))
@@ -756,7 +770,9 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
             let index = found.at.index();
             for node in 0..evaluator_clause.formula().nodes().len() {
                 let atom = FormulaNodeId::from_arena_index(node);
-                let Some(reads) = fsl_semantics::source::hyper_node_component_reads(clause, node)
+                let Some(reads) = clause
+                    .condition(FormulaNodeId::from_arena_index(node))
+                    .map(|condition| condition.components())
                 else {
                     continue;
                 };

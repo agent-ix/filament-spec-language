@@ -7124,7 +7124,7 @@ fn append_model_roots<'a>(
     roots: impl Iterator<
         Item = (
             (
-                &'a fsl_semantics::model::domain_package::DomainPackageRef,
+                &'a filament_checked::model::domain_package::DomainPackageRef,
                 NodeKey,
             ),
             Option<SourceRegion>,
@@ -7278,7 +7278,7 @@ fn normalize_model_declaration_occurrences(
 /// names.
 fn model_root_node(
     ids: &StructuralIds,
-    selection: &fsl_semantics::model::domain_package::DomainPackageRef,
+    selection: &filament_checked::model::domain_package::DomainPackageRef,
     key: NodeKey,
 ) -> CheckedSemanticNodeV2 {
     let id = node_id(ids, key);

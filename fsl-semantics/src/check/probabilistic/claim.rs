@@ -72,7 +72,7 @@ use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchR
 use crate::family::CheckContext;
 use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
 use crate::model::clause_observation::Observation;
-use crate::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::DomainPackageRef;
 
 /// A slot no local carries: a predicate has no `self`.
 const NO_SLOT: usize = usize::MAX;

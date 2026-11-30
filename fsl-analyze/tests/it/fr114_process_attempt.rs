@@ -2,12 +2,13 @@
 //! FR-114-AC-5: bind process-owned protocol attempts through checked-package linking.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::Identifier;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Extent, FieldMemberRecord, Multiplicity,
-    NativeValueType, OperationEffect, OperationMemberRecord, PopulationRecord, ProcessRecord,
-    ProcessStepKind, ProcessStepRecord, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, NativeValueType,
+    OperationEffect, OperationMemberRecord, PopulationRecord, ProcessRecord, ProcessStepKind,
+    ProcessStepRecord, ValueTypeRef,
 };
 use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 use ix_trace_rs::trace;

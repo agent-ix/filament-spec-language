@@ -6,6 +6,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::{
     CallFailure, ExecutionBackendChoice, FamilyOutcome, FamilyResult, SessionLimits,
 };
@@ -28,7 +29,7 @@ use fsl_semantics::check::{
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, DomainPackageRef};
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::intake::SelectedModel;
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;

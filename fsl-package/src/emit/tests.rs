@@ -4218,10 +4218,11 @@ fn e4_refuses_a_conflicting_diamond() {
 /// inheriting `attemptUpdate` (FR-114-AC-4).
 fn config_version_model(with_sub: bool) -> fsl_semantics::model::intake::SelectedModel {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-        NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord, ValueTypeRef,
+        DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, NativeValueType,
+        ObjectTypeRecord, OperationEffect, OperationMemberRecord, ValueTypeRef,
     };
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
