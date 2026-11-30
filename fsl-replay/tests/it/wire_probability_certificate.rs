@@ -16,7 +16,11 @@ use fsl_replay::{
 use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+#[path = "../../../fsl-analyze/tests/it/timed_world.rs"]
+mod timed_world;
 
 const CLAIM: &str = "probabilistic EmptyInitial using inf on M under every scheduler on origin { probability >= 0.5 [ eventually holds(true) ] }\n";
 const BOUND_CLAIM: &str = "probabilistic BoundFirst using inf on M over (c: M::Coin) under every scheduler on origin { probability >= 0.5 [ eventually holds(c.heads) ] }\n";
@@ -164,6 +168,161 @@ fn limits() -> fsl_replay::ProbabilitySourceLimits {
     }
 }
 
+fn conflicting_identity_wire(
+    cancel: &Cancel,
+) -> (ReplayRequestWire, ObligationIdentity, ModelTraceSubject) {
+    let mut model: Value = serde_json::from_slice(&timed_world::document(&[], &[]))
+        .expect("the domain fixture is JSON");
+    for (name, supertypes, population) in [
+        ("Animal", vec![], "animals"),
+        ("Dog", vec![timed_world::ident("Animal")], "dogs"),
+    ] {
+        let identity = timed_world::ident(name);
+        model["types"]
+            .as_array_mut()
+            .expect("types")
+            .push(timed_world::wire_type(
+                &identity,
+                "object_type",
+                json!({
+                    "supertypes": supertypes,
+                    "fields": [],
+                    "operations": [],
+                    "relationships": []
+                }),
+            ));
+        let mut added = model["populations"][0].clone();
+        added["identity"] = json!(timed_world::ident(population));
+        added["displayName"] = json!(timed_world::ident(population));
+        added["members"] = json!([identity]);
+        model["populations"]
+            .as_array_mut()
+            .expect("populations")
+            .push(added);
+    }
+    let model = serde_json::to_vec(&model).expect("the domain fixture serializes");
+    let source = concat!(
+        "language \"ix:native\" edition \"1-draft\";\n",
+        "profile v = \"filament.model.complete/v1\";\n",
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        "model M = \"test/timed\";\n",
+        "function probeFunction using v(): Boolean pure { true }\n",
+        "probabilistic Conflict using inf on M over (a: M::Animal) under every scheduler on origin { probability >= 0.5 [ eventually holds(true) ] }\n"
+    )
+    .as_bytes()
+    .to_vec();
+    let source_id = SourceIdentity::new("test", "conflict.native");
+    let spine_limits = SpineLimits::default();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &source_id,
+            path: "conflict.native",
+            bytes: &source,
+        },
+        spine_limits.source,
+        cancel,
+    )
+    .expect("the conflict fixture parses")
+    .into_value();
+    let models = package_input(std::iter::once(model.as_slice()))
+        .expect("the overlapping type model admits");
+    let selected = spine::select(&parsed, &models, spine_limits.model, cancel)
+        .expect("the model is selected")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        "test/conflict-source".to_owned(),
+        &selected,
+        &DependencyInput::default(),
+        spine_limits,
+        cancel,
+    )
+    .expect("the claim checks")
+    .into_value();
+    let item_node = checked
+        .package()
+        .graph()
+        .probabilistic_model()
+        .claims()
+        .first()
+        .and_then(|claim| claim.occurrence())
+        .expect("the fixture has a probabilistic claim")
+        .node()
+        .clone();
+    let item = ObligationIdentity::new(item_node, None, 0);
+    let target = QualifiedName::new(vec![Identifier::new("probeFunction").unwrap()])
+        .expect("the target name is valid");
+    let target_node = checked
+        .package()
+        .graph()
+        .callable("probeFunction")
+        .expect("the target is checked")
+        .identity
+        .clone();
+    let emitted = spine::package(&checked, spine_limits.package, cancel)
+        .expect("the checked package emits")
+        .into_value();
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "conflict"},
+        "observation": "current",
+        "model": {"identity": "test/timed"},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [
+            {"population": timed_world::ident("animals"), "complete": true,
+                "objects": [{"key": "k", "type": timed_world::ident("Animal"), "fields": {}}]},
+            {"population": timed_world::ident("dogs"), "complete": true,
+                "objects": [{"key": "k", "type": timed_world::ident("Dog"), "fields": {}}]}
+        ]
+    });
+    let snapshot = serde_json::to_vec(&snapshot).expect("the snapshot serializes");
+    let wire = ReplayRequestWire {
+        certificate: None,
+        profile_selections: Vec::new(),
+        package: ReplayPackage::read(
+            emitted.package().bytes(),
+            ReplayLimits::default().input_bytes,
+        )
+        .expect("the emitted package reads"),
+        dependencies: Vec::new(),
+        replay_target: RequestTargetWire::function(
+            target,
+            fsl_replay::OccurrenceKey::declaration(target_node),
+        ),
+        source: ReplaySource::Input(Vec::new()),
+        obligation_identity: item.clone(),
+        backend: "wire-test".to_owned(),
+        state_environment: StateEnvironment::default(),
+        accounting_limits: UNLIMITED,
+        stage_limits: BTreeMap::new(),
+        supplied_limits: None,
+        object_environment: None,
+        declared_domains: Vec::new(),
+        byte_provision: vec![("test".to_owned(), "conflict.native".to_owned(), source)],
+        documents: vec![model, snapshot],
+    };
+    let universe = |name: &str| PopulationUniverse {
+        population: filament_checked::key::DeclarationKey {
+            package: "test/timed".to_owned(),
+            node: timed_world::ident(name),
+        },
+        keys: vec!["k".to_owned()],
+    };
+    let subject = ModelTraceSubject {
+        initial: vec![fsl_semantics::model::observation::DocumentRef {
+            authority: "test".to_owned(),
+            identity: "conflict".to_owned(),
+        }],
+        universes: vec![universe("animals"), universe("dogs")],
+        expansion: ExpansionLimits {
+            max_candidates: 1_000_000,
+        },
+        timed: None,
+        stutter_closure: false,
+    };
+    (wire, item, subject)
+}
+
 #[trace("TC-3241", "FR-201-AC-85")]
 #[test]
 fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
@@ -281,6 +440,45 @@ fn wire_facade_preserves_requires_bound_before_no_initial_state() {
         Err(ProbabilityCertificateWireError::Check(
             ProbabilitySourceError::Document(ProbabilityDocumentError::Graph(
                 ExactProbabilityGraphError::RequiresBound
+            ))
+        ))
+    ));
+}
+
+#[trace("TC-3241", "FR-201-AC-86")]
+#[test]
+fn wire_facade_preserves_conflicting_identity_refusal() {
+    let cancel = Cancel::new();
+    let (wire, item, subject) = conflicting_identity_wire(&cancel);
+    let document = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: item,
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: ProbabilityObjective::Minimum,
+        timed: None,
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    let certificate =
+        fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
+            .expect("the certificate document is well formed");
+    let result = check_probability_certificate(
+        wire,
+        &subject,
+        &certificate,
+        ReplayLimits::default(),
+        limits(),
+        &cancel,
+    );
+    assert!(matches!(
+        result,
+        Err(ProbabilityCertificateWireError::Check(
+            ProbabilitySourceError::Document(ProbabilityDocumentError::Graph(
+                ExactProbabilityGraphError::ConflictingIdentity
             ))
         ))
     ));
