@@ -120,7 +120,7 @@ catalog has no `family-steps` cause.
 The effective view of a linear redefinition chain grows with the square of its
 length. Linking the 10,000-long chain of AC-4 is a required capability;
 holding it within an achievable memory size depends on a representation of
-identity that does not repeat the inherited members for each type.
+identity that does not copy each inherited member's identity for each type.
 
 ## Status
 
