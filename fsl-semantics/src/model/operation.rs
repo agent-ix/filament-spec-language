@@ -159,9 +159,7 @@ pub enum OperationLookup<'a> {
 pub struct OperationTable(BTreeMap<EffectiveId, Vec<OperationDeclaration>>);
 
 impl OperationTable {
-    pub(crate) fn evaluator_entries(
-        &self,
-    ) -> &BTreeMap<EffectiveId, Vec<OperationDeclaration>> {
+    pub(crate) fn evaluator_entries(&self) -> &BTreeMap<EffectiveId, Vec<OperationDeclaration>> {
         &self.0
     }
 
