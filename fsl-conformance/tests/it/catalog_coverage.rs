@@ -410,8 +410,8 @@ fn monitor_plan_target() -> MonitorTarget {
         counter: "counter".to_owned(),
         unit: "us".to_owned(),
         width_bits: 12,
-        uncertainty: Rational::new(Integer::from(0), Integer::from(1)).unwrap(),
-        max_event_rate: Some(Rational::new(Integer::from(1), Integer::from(500)).unwrap()),
+        uncertainty: Rational::new(Integer::from(0_u64), Integer::from(1_u64)).unwrap(),
+        max_event_rate: Some(Rational::new(Integer::from(1_u64), Integer::from(500_u64)).unwrap()),
         max_reading_gap: 3600,
         max_activations: 8,
     }
