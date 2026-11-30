@@ -191,11 +191,11 @@ fn multiline_refusal_maps_through_lf_and_crlf_source_maps() {
         };
         assert_eq!(file, "spec/functional/account.md");
         assert_eq!(
-            span.start.line.get(),
+            span.start.line,
             original[..original.find("present(").unwrap()]
                 .matches('\n')
-                .count() as u64
-                + 1
+                .count()
+                + 1,
         );
     }
 }
