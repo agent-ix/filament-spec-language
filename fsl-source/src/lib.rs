@@ -459,6 +459,11 @@ pub fn extract_quire_fences(
             cause: Cause::Preflight(cause),
         }));
     }
+    // Other languages do not participate in Quire extraction; avoid making
+    // their clause-language diagnostics turn an empty Quire result unavailable.
+    if quire_rs::diagrams_from_content(original.text(), Some("quire")).is_empty() {
+        return Ok(Vec::new());
+    }
     let extraction = extract_clauses(original.text(), context);
     if extraction.availability.state == AvailabilityState::Unavailable {
         return Err(Box::new(Error {
