@@ -106,10 +106,19 @@ unsound, and the checker rejects a certificate that states it.
   `row_3444_two_clock_regions_bounded_maximum_routes` pin strictness alone
   (FR-922-AC-4 subject A). Every other strict claim with a second cause (mixed
   delays, fairness, an unweighted time fraction, a delay weight, a later
-  position) takes that cause's outcome, `incomplete` or declined. A strict
-  nested dual timed window (a timed `eventually` or `always` whose operand is
-  its dual timed operator) keeps its closed outcome, `incomplete` with no
-  verdict, until the QSL-3324 window monitor lands. The time-lock
+  position) takes that cause's outcome, `incomplete` or declined. A nested
+  timed window (a timed `eventually` or `always` whose operand is another,
+  nested to any depth over one state predicate) has its own cause, built as a
+  single window not opening at zero is: over free delays and under every
+  scheduler, closed or strict. On the walk every bounded-window formula other
+  than a plain deadline event is read by FR-196's window monitor: a delay of
+  one grid tick advances each obligation clock and reads no predicate. The
+  walk represents a window state's region only while its live clocks, model
+  and obligation clocks together, hold fewer distinct fractional parts than
+  the grid's subdivisions less one, so that a later position can still take
+  a fraction of its own; the checker refuses a document whose product
+  reaches an undecided window state at that bound rather than certify an
+  inexact walk. The time-lock
   rows read a locked run as FSpec FR-416 "How claims read a time-lock" states
   (ADR-038 RL-7): `row_3468_time_lock_closed_early_routes` is live;
   `row_3468_time_lock_closed_later_routes` waits on the region MDP
@@ -127,7 +136,8 @@ unsound, and the checker rejects a certificate that states it.
   ticks). A subject over one of them SHALL settle `incomplete` through
   `LimitReached`, naming that setting and its bound, before any state is built
   and never as a verdict. The clock count is the model's clocks plus the
-  obligation clocks the claim adds.
+  obligation clocks the claim adds, checked at every product state: for a
+  window monitor, the distinct obligation clocks of that state's residual.
 - The checker SHALL refuse `ObjectiveMismatch` for a digital document over a
   claim the region route decides (FR-204 Admission "Route"), and for a region
   document over a claim the digital route decides.
