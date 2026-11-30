@@ -31,7 +31,6 @@
 //!   fixture's timed form has no package form in the model-check input.
 //! - The package form of the library rows (state-graph and closure checkers,
 //!   product-closure checker, SMT encoders, plan policy).
-//! - Unadmitted keys on the package `forall` hyper routes.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2123,7 +2122,8 @@ fn package_hyper_matches_the_source_route() {
         NO_UNIVERSE,
         CONFLICT_NO_UNIVERSE,
     ];
-    let sets: [&[Case]; 4] = [
+    let sets: [&[Case]; 5] = [
+        &[UNADMITTED_KEY],
         &[SUBTYPE_ONLY],
         &[UNADMITTED_ACROSS],
         &[TWO_POPULATIONS],

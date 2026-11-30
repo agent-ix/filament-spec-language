@@ -5,8 +5,12 @@
 //! process, and each altered row, part, mode or threshold is rejected with its
 //! FR-201 rule and locus.
 
-use super::bounded::{document, key, mutate, replace_source_and_rebind, request_with, run};
+use super::bounded::{
+    check_request_document, document, key, mutate, replace_source_and_rebind, request_with, run,
+};
+use filament_exact::Cancel;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
+use fsl_replay::{ExactProbabilityGraphError, ProbabilityDocumentError};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -567,4 +571,22 @@ fn a_missing_universe_and_a_conflicting_identity_are_refusals() {
         output["reason"], "invalid_runtime_input/conflicting-identity",
         "{output}"
     );
+
+    // The document form, called directly over the same two subjects.
+    for (subject, expected) in [
+        (&unbounded, ExactProbabilityGraphError::RequiresBound),
+        (
+            &conflicting,
+            ExactProbabilityGraphError::ConflictingIdentity,
+        ),
+    ] {
+        let checked = check_request_document(subject, None, &Cancel::new());
+        assert!(
+            matches!(
+                &checked,
+                Err(ProbabilityDocumentError::Graph(cause)) if *cause == expected
+            ),
+            "{expected:?}: {checked:?}"
+        );
+    }
 }

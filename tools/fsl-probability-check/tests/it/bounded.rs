@@ -620,30 +620,46 @@ pub(super) fn check_kernel_document(
     request: &Value,
     cancel: &Cancel,
 ) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
+    check_request_document(
+        request,
+        Some(filament_semantic_value::checking::CheckMode::Kernel),
+        cancel,
+    )
+}
+
+/// The document form (`check_document`) over the subject `request` names,
+/// with its source compiled in `mode`.
+pub(super) fn check_request_document(
+    request: &Value,
+    mode: Option<filament_semantic_value::checking::CheckMode>,
+    cancel: &Cancel,
+) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
     let domain: Vec<u8> = serde_json::from_value(request["documents"][0].clone()).unwrap();
     let snapshot: Vec<u8> = serde_json::from_value(request["documents"][1].clone()).unwrap();
-    let (checked, packages) =
-        compile_kernel_source_with(request["source"]["content"].as_str().unwrap(), &domain);
-    let initial = DocumentRef {
-        authority: request["initial"][0]["authority"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-        identity: request["initial"][0]["identity"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-    };
-    let snapshots = [(initial.clone(), snapshot)].into_iter().collect();
-    let universe = &request["universes"][0];
-    let stages = SpineLimits::default();
-    let simulation = ModelSimulationRequest {
-        input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
-        packages: &packages,
-        normalization: stages.model,
-        snapshots: &snapshots,
-        initial: vec![initial],
-        universes: vec![PopulationUniverse {
+    let (checked, packages) = compile_with_mode(
+        request["source"]["content"].as_str().unwrap(),
+        &domain,
+        mode,
+    );
+    // An empty `initial` list names no snapshot.
+    let initial: Vec<DocumentRef> = request["initial"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|reference| DocumentRef {
+            authority: reference["authority"].as_str().unwrap().to_owned(),
+            identity: reference["identity"].as_str().unwrap().to_owned(),
+        })
+        .collect();
+    let snapshots = initial
+        .iter()
+        .map(|reference| (reference.clone(), snapshot.clone()))
+        .collect();
+    let universes = request["universes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|universe| PopulationUniverse {
             population: DeclarationKey {
                 package: universe["population"]["package"]
                     .as_str()
@@ -657,7 +673,16 @@ pub(super) fn check_kernel_document(
                 .iter()
                 .map(|key| key.as_str().unwrap().to_owned())
                 .collect(),
-        }],
+        })
+        .collect();
+    let stages = SpineLimits::default();
+    let simulation = ModelSimulationRequest {
+        input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
+        packages: &packages,
+        normalization: stages.model,
+        snapshots: &snapshots,
+        initial,
+        universes,
         observation: ObservationLimits::default(),
         expansion: ExpansionLimits {
             max_candidates: request["limits"]["expansion"].as_u64().unwrap(),

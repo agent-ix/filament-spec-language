@@ -2979,24 +2979,15 @@ fn on_each_names_the_first_failing_key_over_several_initial_states() {
     let fsl_analyze::analyze::OnEach::Fails { evidence } = outcome else {
         panic!("both messages fail from one initial state");
     };
-    let fsl_semantics::check::ClaimActivation::Each { value_type, .. } = &claim.activation else {
-        panic!("E is an on-each claim");
-    };
-    let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
-        panic!("the activation type is an object reference");
-    };
-    let first = system
-        .instances(value_type)
-        .expect("the Msg instances")
-        .into_iter()
-        .next()
-        .expect("m");
+    // `m` is the hand-derived first key; it is not read from the system's
+    // own instance listing.
     assert_eq!(
-        evidence.instance,
-        Some(
-            system
-                .written_reference(object.clone(), &first)
-                .expect("m's reference")
-        )
+        evidence
+            .instance
+            .as_ref()
+            .expect("an on-each counterexample names an instance")
+            .object()
+            .as_str(),
+        "m"
     );
 }
