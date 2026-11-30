@@ -2151,6 +2151,8 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// [`ModelKeyError`] preserves caller denial, cancellation, identity byte
     /// refusal and actual allocation failure separately.
+    #[implements("FR-262-AC-2")]
+    #[implements("FR-120-AC-4")]
     pub fn state_key_bytes_with_budget(
         &self,
         state: &ModelSimState,
@@ -3627,6 +3629,7 @@ impl TransitionSystem for ModelSystem<'_> {
         self.generated_initial().map(Ok)
     }
 
+    #[implements("FR-120-AC-4")]
     fn key(&self, state: &Self::State) -> Self::Key {
         let key = encode::model_key(&self.model, state.state(), self.typing());
         #[cfg(feature = "engine-probe")]

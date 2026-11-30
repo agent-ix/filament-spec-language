@@ -251,10 +251,12 @@ pub fn ring_state_graph(
 /// # Errors
 ///
 /// [`AxisError`] when the run does not complete the graph.
+#[implements("NFR-141-AC-10")]
 pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError> {
     run_state_graph_subject(world, symmetric, world.subject())
 }
 
+#[implements("NFR-141-AC-10")]
 fn run_state_graph_subject(
     world: &World,
     symmetric: bool,
@@ -828,6 +830,7 @@ pub fn run_sample(world: &World) -> Result<Work, AxisError> {
 /// Run an existing model-check/key axis once with the shared engine probe.
 /// Timing measurements use the ordinary observer-free entry points.
 #[cfg(feature = "engine-probe")]
+#[implements("NFR-141-AC-10")]
 pub fn run_identity_probe(
     axis: &str,
     objects: usize,

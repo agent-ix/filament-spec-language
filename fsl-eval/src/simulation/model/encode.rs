@@ -548,6 +548,7 @@ pub struct ModelKey(
 );
 
 impl Encode for ModelKey {
+    #[implements("FR-120-AC-4")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         #[cfg(feature = "engine-probe")]
         if let Some(observer) = &self.1 {

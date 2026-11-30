@@ -9,6 +9,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::object_environment::PlacePresences;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use super::footprints::Enforcement;
@@ -670,6 +671,7 @@ struct ExpansionSelection<'s> {
     omitted_clause: Option<&'s filament_exact::NodeKey>,
 }
 
+#[implements("FR-120-AC-5")]
 fn expand<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,
