@@ -123,7 +123,7 @@ struct CountingLetters {
 
 impl CountingLetters {
     fn new(clause: &fsl_semantics::check::CheckedTemporalClause) -> Self {
-        let atoms = translate(clause, 1 << 20)
+        let atoms = translate(&clause.evaluator_view(), 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();

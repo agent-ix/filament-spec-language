@@ -358,7 +358,7 @@ pub fn matches_result_identity(
         .authenticate(&resolved.selection)
         .map_err(|_| refusal("binding-mismatch", "binding", &[]))?;
     let obligation = ObligationKey::new(
-        resolved.selection.declaration.package.clone(),
+        resolved.selection.declaration.package.as_ref(),
         resolved.occurrence_key.clone(),
         resolved.occurrence,
     );
@@ -408,7 +408,7 @@ fn admit<'a>(
         }
     }
     let obligation = ObligationKey::new(
-        declaration.package.clone(),
+        declaration.package.as_ref(),
         subject.occurrence_key.clone(),
         subject.occurrence,
     );

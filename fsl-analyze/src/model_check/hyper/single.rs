@@ -272,6 +272,7 @@ struct Run<'r, 'a> {
 }
 
 impl<'a> Run<'_, 'a> {
+    #[implements("FR-181-AC-1")]
     fn decide(
         &self,
         bindings: &[Vec<ParameterBinding>],
@@ -341,8 +342,11 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = product.state_at(ProductStateId(index))?;
-                        let key = fsl_replay::product_state_key(&product.product.key(&state))
-                            .map_err(|_| fault("HP-5-certificate-key"))?;
+                        let key = fsl_replay::ProductStateKey(
+                            fsl_eval::simulation::StateKey::from_canonical_bytes(
+                                member.key.clone(),
+                            ),
+                        );
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
@@ -351,13 +355,17 @@ impl<'a> Run<'_, 'a> {
                     .edges()
                     .iter()
                     .map(|edge| {
-                        (
+                        Ok::<_, ModelCheckRefusal>((
                             edge.source.index(),
                             edge.target.index(),
-                            edge.transition.clone(),
-                        )
+                            product
+                                .graph
+                                .transition(edge)
+                                .cloned()
+                                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?,
+                        ))
                     })
-                    .collect::<Vec<_>>();
+                    .collect::<Result<Vec<_>, _>>()?;
                 Some(
                     fsl_replay::product_certificate(fsl_replay::ProductEvidence {
                         clause: self.request.clause,
@@ -547,6 +555,7 @@ impl<'a> Run<'_, 'a> {
     /// Whether `candidate` is a witness for `initial` (FR-181 Phase 0): its
     /// loop is fair under the clause's fairness set and the evaluator reads
     /// the body true on it. `Err` is a stop of the evaluation.
+    #[implements("FR-181-AC-15")]
     fn witness(
         &self,
         instance: &[ParameterBinding],
@@ -573,8 +582,8 @@ impl<'a> Run<'_, 'a> {
             }
             let mut here: Vec<ModelTransition> = expansion
                 .successors
-                .into_iter()
-                .map(|(transition, _)| transition)
+                .iter()
+                .map(|(transition, _)| transition.clone())
                 .collect();
             here.sort();
             here.dedup();
@@ -1065,7 +1074,10 @@ impl<'a> Decision<'_, '_, 'a> {
         let graph = &self.product.graph;
         let mut seen: BTreeSet<&ModelTransition> = BTreeSet::new();
         for edge in graph.edges() {
-            if let [ComponentStep::Model(transition)] = edge.transition.0.as_slice() {
+            if let Some([ComponentStep::Model(transition)]) = graph
+                .transition(edge)
+                .map(|transition| transition.0.as_slice())
+            {
                 seen.insert(transition);
             }
         }
@@ -1110,7 +1122,10 @@ impl<'a> Decision<'_, '_, 'a> {
         for index in 0..graph.states().len() {
             let source = ProductStateId(index);
             for edge in graph.outgoing(source) {
-                let label = match edge.transition.0.as_slice() {
+                let transition = graph
+                    .transition(edge)
+                    .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+                let label = match transition.0.as_slice() {
                     [ComponentStep::Model(transition)] => {
                         EdgeLabel::Transition(identity(transition)?)
                     }
@@ -1253,9 +1268,14 @@ impl<'a> Decision<'_, '_, 'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let stem = self.stem(part, ProductStateId(entry.index()))?;
-        let terminal = loop_path
-            .iter()
-            .any(|edge| matches!(edge.transition.0.as_slice(), [ComponentStep::Stutter]));
+        let terminal = loop_path.iter().any(|edge| {
+            self.product
+                .graph
+                .transition(edge)
+                .is_some_and(|transition| {
+                    matches!(transition.0.as_slice(), [ComponentStep::Stutter])
+                })
+        });
         let mut steps = self.model_steps(&stem)?;
         let loop_entry = steps.len();
         if !terminal {
@@ -1282,7 +1302,12 @@ impl<'a> Decision<'_, '_, 'a> {
     ) -> Result<Vec<ModelStep>, ModelCheckRefusal> {
         let mut steps = Vec::with_capacity(edges.len());
         for edge in edges {
-            match edge.transition.0.as_slice() {
+            let transition = self
+                .product
+                .graph
+                .transition(edge)
+                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+            match transition.0.as_slice() {
                 [ComponentStep::Model(transition)] => steps.push(ModelStep {
                     transition: transition.clone(),
                     post_state: self.model_state_key(edge.target)?,

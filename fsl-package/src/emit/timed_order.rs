@@ -267,8 +267,8 @@ impl<'g> Graph<'g> {
     /// node (its form, then its body), a literal by its kind and value, an
     /// aggregate by its members in order. No digest, region or literal
     /// type is read.
-    #[implements("FSpec-FR-322-AC-260")]
-    #[implements("FSpec-FR-322-AC-265")]
+    #[implements("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
+
     fn term(
         &self,
         term: &CheckedTerm,
@@ -282,7 +282,7 @@ impl<'g> Graph<'g> {
             CheckedTerm::Reference { target } => {
                 let node = self.node(target)?;
                 key.push(Token::Open);
-                key.push(Token::Text(node.semantic_form.clone()));
+                key.push(Token::Text(node.semantic_form.as_ref().into()));
                 self.term(&node.body, key, depth + 1)?;
                 key.push(Token::Close);
             }

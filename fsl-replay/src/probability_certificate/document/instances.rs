@@ -138,7 +138,7 @@ struct WireWindowResetPolicy {
 }
 
 /// Write a canonical on-each timed-window envelope.
-#[implements("FR-204-AC-39")]
+#[implements("FR-204-AC-41")]
 pub fn write_on_each_window_document(
     document: &OnEachWindowDocument,
     limits: ProbabilityDocumentLimits,
@@ -1055,7 +1055,7 @@ pub(super) fn admit_on_each_window_subsystem(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-39")]
+#[implements("FR-204-AC-41")]
 fn replay_on_each_window_subsystem(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1257,7 +1257,7 @@ struct DecodedWindowRoot {
 
 type WindowRootIdentity = (u32, Option<String>, String);
 
-#[implements("FR-204-AC-39")]
+#[implements("FR-204-AC-41")]
 fn map_window_roots(
     roots: Vec<DecodedWindowRoot>,
 ) -> Result<BTreeMap<WindowRootIdentity, DecodedWindowRoot>, ()> {
@@ -1986,7 +1986,7 @@ pub(super) fn check(
     ))
 }
 
-#[implements("FR-204-AC-39")]
+#[implements("FR-204-AC-41")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_timed_windows(
     system: &ModelSystem<'_>,
@@ -2001,7 +2001,7 @@ pub(super) fn check_timed_windows(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-39")]
+#[implements("FR-204-AC-41")]
 fn check_timed_windows_mode(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2245,13 +2245,9 @@ mod window_root_tests {
     fn instance(name: &str) -> ObjectReference {
         ObjectReference::new(
             UniverseId::new(
-                NodeKey::new("test/timed", vec![PathSegment::Text("Call".into())], 0)
-                    .unwrap(),
+                NodeKey::new("test/timed", vec![PathSegment::Text("Call".into())], 0).unwrap(),
             ),
-            EffectiveId::new(
-                None,
-                OriginalDeclarationKey::new("test/timed", "Call"),
-            ),
+            EffectiveId::new(None, OriginalDeclarationKey::new("test/timed", "Call")),
             ObjectId::new(name).unwrap(),
         )
     }
@@ -2275,7 +2271,7 @@ mod window_root_tests {
         }
     }
 
-    #[trace("TC-709", "FR-204-AC-39")]
+    #[trace("TC-709", "FR-204-AC-41")]
     #[test]
     fn timed_window_roots_keep_distinct_instance_values_through_wire_and_checker_mapping() {
         let identity = ObligationIdentity::new(
@@ -2285,7 +2281,10 @@ mod window_root_tests {
         );
         let document = OnEachWindowDocument {
             identity: identity.clone(),
-            roots: vec![root(instance("c"), value(1, 4)), root(instance("d"), value(3, 4))],
+            roots: vec![
+                root(instance("c"), value(1, 4)),
+                root(instance("d"), value(3, 4)),
+            ],
         };
         let cancel = Cancel::new();
         let bytes = write_on_each_window_document(
@@ -2343,14 +2342,14 @@ mod window_root_tests {
                 },
             }
         };
-        let mapped = map_window_roots(vec![decoded("c", value(1, 4)), decoded("d", value(3, 4))])
-            .unwrap();
+        let mapped =
+            map_window_roots(vec![decoded("c", value(1, 4)), decoded("d", value(3, 4))]).unwrap();
         assert_eq!(mapped.len(), 2);
         assert_eq!(mapped[&(0, None, c)].reset.value, Some(value(1, 4)));
         assert_eq!(mapped[&(0, None, d)].reset.value, Some(value(3, 4)));
     }
 
-    #[trace("TC-709", "FR-204-AC-39")]
+    #[trace("TC-709", "FR-204-AC-41")]
     #[test]
     fn timed_window_root_mapping_rejects_duplicate_instance_identity() {
         let instance_c = instance("c");

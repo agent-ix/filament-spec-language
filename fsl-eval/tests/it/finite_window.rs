@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{ChargePoint, LimitKind, Meter, ScalarLimits, Undefined};
 use fsl_eval::temporal::{
     evaluate, evaluate_finite_window, Assessment, AtomReading, Basis, CaptureReading, ClockCover,
@@ -18,7 +19,8 @@ use fsl_eval::temporal::{
     TemporalRefusal, TemporalTrace, TimestampedObservation, TimestampedTrace, UndefinedCause,
     Valuation, Watermark, WindowClock, WindowProgress, WindowVerdict,
 };
-use fsl_semantics::check::{FormulaNode, FormulaNodeId, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::FormulaNode;
+use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{fixture, Fixture, EVENT, INFINITE};
@@ -189,8 +191,12 @@ impl<'a> Letters<'a> {
     }
 
     fn name(&self, atom: FormulaNodeId) -> &str {
-        let Some(FormulaNode::Holds { span }) =
-            self.fixture.clause.formula().nodes().get(atom.index())
+        let Some(FormulaNode::Holds { span }) = self
+            .fixture
+            .source_clause
+            .formula()
+            .nodes()
+            .get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };
@@ -233,7 +239,7 @@ impl TemporalLetters for Letters<'_> {
 
     fn atom_class(&self, atom: FormulaNodeId) -> usize {
         let name = self.name(atom);
-        let nodes = self.fixture.clause.formula().nodes();
+        let nodes = self.fixture.source_clause.formula().nodes();
         (0..nodes.len())
             .find(|index| {
                 self.fixture
@@ -320,8 +326,12 @@ struct GuardProvenanceLetters<'a> {
 
 impl GuardProvenanceLetters<'_> {
     fn reading(&self, atom: FormulaNodeId, position: TemporalPosition) -> AtomReading {
-        let Some(FormulaNode::Holds { span }) =
-            self.fixture.clause.formula().nodes().get(atom.index())
+        let Some(FormulaNode::Holds { span }) = self
+            .fixture
+            .source_clause
+            .formula()
+            .nodes()
+            .get(atom.index())
         else {
             panic!("the letter reads only holds atoms");
         };
@@ -510,7 +520,7 @@ fn rows(stamps: &[u64], values: &[&'static str]) -> Vec<Row> {
 
 fn atom_id(fixture: &Fixture) -> FormulaNodeId {
     let index = fixture
-        .clause
+        .source_clause
         .formula()
         .nodes()
         .iter()

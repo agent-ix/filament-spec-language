@@ -1377,7 +1377,7 @@ pub(super) fn finish(
         super::value_validity_requirements::carry_rows(base, &mut nodes, &mut source_map)?;
     let operand_rows = super::write_operand_slots(&mut nodes, limits)?;
     let semantic_graph = CheckedSemanticGraphV2 {
-        graph_version: base.graph().graph_version.clone(),
+        graph_version: base.resolved_graph().graph_version.clone(),
         nodes,
         operand_rows,
     };
@@ -1443,7 +1443,7 @@ pub(super) fn finish(
         }
         filament_contract_model::ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
-    let package = EmittedPackage::new(base.name(), |name| {
+    let package = EmittedPackage::new(base.name(), &lock, |name| {
         filament_contract_model::encode_checked_package_v2_with_path_condition_frames(
             name,
             &lock,

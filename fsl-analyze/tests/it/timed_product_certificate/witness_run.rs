@@ -23,7 +23,7 @@ use serde_json::json;
 
 #[cfg(feature = "test-support")]
 use super::request;
-use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
+use super::{is_refuted, ratio, settle, settle_witness_tampered, unsupported_cause, PROFILES};
 use crate::timed_world::{self, World};
 
 /// `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
@@ -117,6 +117,62 @@ fn five_tied() -> World {
         &body,
         &json!({"fourth": {"boolean": false}, "fifth": {"boolean": false}}),
     )
+}
+
+/// `send` reaches phase 1 at 2 ms; `retry` and `reply` then tie at that
+/// timestamp. Both orders reach the same final model state, while retry then
+/// reply takes one more discrete step. The non-origin claim takes the
+/// independent bounded-event replay path rather than the time-window route.
+fn steps_tied() -> World {
+    let body = format!(
+        "{}\
+         pre Send using v on M::Call::send {{ self.phase = 0 and self.x >= 2 ms }}\n\
+         post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+         delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+         pre Retry using v on M::Call::retry {{ self.phase = 1 and not self.retried }}\n\
+         post Retried using v on M::Call::retry {{ self.phase = 1 and self.retried = true }}\n\
+         delay M::Call::retry ~ discrete {{ 0 ms: 1 }};\n\
+         pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+         post Replied using v on M::Call::reply {{ self.phase = 2 and self.retried = true }}\n\
+         delay M::Call::reply ~ discrete {{ 0 ms: 1 }};\n\
+         workload All on M {{ weight Call::send = 1; weight Call::retry = 1; weight Call::reply = 1; }}\n\
+         probabilistic SchedulerMin using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 0) {{ probability >= 0.5 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
+         probabilistic SchedulerMax using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 0) {{ probability <= 0.5 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
+         probabilistic WorkloadMin using ev on M over (c: M::Call) under All \
+           on each (q: M::Call) when (q.phase = 0) {{ probability >= 0.75 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
+         probabilistic WorkloadMax using ev on M over (c: M::Call) under All \
+           on each (q: M::Call) when (q.phase = 0) {{ probability <= 0.25 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
+         probabilistic ZeroSteps using ev on M over (c: M::Call) under every scheduler \
+           on each (q: M::Call) when (q.phase = 0) {{ probability <= 0.5 [ steps from \
+           holds(c.phase = 0) until holds(c.phase = 0) within 5 ms <= 0 ] }}\n",
+        timed_world::DENSE,
+    );
+    timed_world::world(
+        &timed_world::document(
+            &["x"],
+            &[
+                ("send", &["phase"]),
+                ("retry", &["retried"]),
+                ("reply", &["phase", "retried"]),
+            ],
+        ),
+        PROFILES,
+        &body,
+    )
+}
+
+fn assert_ac8_unsupported_without_certificate(world: &World, claim: &str) {
+    let record = settle(world, claim);
+    assert_eq!(unsupported_cause(&record), "not-yet-implemented");
+    assert!(record.terminal().is_none(), "{record:#?}");
+    assert!(record.exact_probabilistic.is_none(), "{record:#?}");
+    assert!(record.probabilistic_counterexample.is_none(), "{record:#?}");
 }
 
 fn witness(world: &World, claim: &str) -> ProbabilisticCounterexample {
@@ -447,4 +503,22 @@ fn a_claim_clock_wrong_on_its_own_is_refused() {
         to_three_with_a_saturated_clock,
         |step| step.elapsed = step.elapsed.add(&ratio(1, 1)),
     );
+}
+
+#[trace("TC-3211", "FR-875-AC-8")]
+#[test]
+fn timed_on_each_steps_boundary_scenarios_are_unsupported_without_certificate() {
+    let world = steps_tied();
+    for claim in ["SchedulerMin", "SchedulerMax", "ZeroSteps"] {
+        assert_ac8_unsupported_without_certificate(&world, claim);
+    }
+}
+
+#[trace("TC-3211", "FR-875-AC-8")]
+#[test]
+fn timed_on_each_forged_path_scenario_has_no_certificate_to_replay() {
+    let world = steps_tied();
+    for claim in ["WorkloadMin", "WorkloadMax"] {
+        assert_ac8_unsupported_without_certificate(&world, claim);
+    }
 }

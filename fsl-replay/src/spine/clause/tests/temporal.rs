@@ -4382,6 +4382,7 @@ fn indeterminate_and_mixed_clause_runs_rank_by_severity() {
 #[test]
 fn the_undefined_label_is_written_only_for_the_undefined_category() {
     let synthetic = |disposition| ClauseRunReport {
+        binding: None,
         basis: SettlementBasis::Unavailable,
         witness: None,
         state_clause_counterexample: None,
@@ -4428,6 +4429,7 @@ fn the_undefined_label_is_written_only_for_the_undefined_category() {
 
 fn synthetic_report(disposition: ClauseDisposition) -> ClauseRunReport {
     ClauseRunReport {
+        binding: None,
         basis: SettlementBasis::Unavailable,
         witness: None,
         state_clause_counterexample: None,

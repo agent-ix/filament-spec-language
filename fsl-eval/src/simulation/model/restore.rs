@@ -893,18 +893,18 @@ impl Restore<'_, '_, '_> {
                 )?;
                 if objects
                     .insert(
-                        reference.object().as_str().to_owned(),
-                        StateObject {
+                        std::sync::Arc::<str>::from(reference.object().as_str()),
+                        std::sync::Arc::new(StateObject {
                             type_identity: object_type,
                             fields: values,
-                        },
+                        }),
                     )
                     .is_some()
                 {
                     return Err(bad());
                 }
             }
-            populations.insert(population, objects);
+            populations.insert(population, std::sync::Arc::new(objects));
         }
         if system
             .universes

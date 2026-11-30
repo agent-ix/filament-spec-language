@@ -1265,6 +1265,7 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
 #[test]
 fn the_native_result_renders_the_unsupported_and_prepare_limit_refusals() {
     let report = |refusal: RunRefusal| crate::spine::ClauseRunReport {
+        binding: None,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
         witness: None,

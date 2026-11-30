@@ -92,12 +92,15 @@ pub(super) fn run(
         accounting: simulation.meter,
     };
     let claims = package.graph().probabilistic_model().claims();
-    // The delay-weighted workload and every-scheduler weighted forms are not
-    // decided by this long-run solver. They still share its first undefined
-    // read contract, so inspect the ordinary product before refusing those
-    // forms. The key-budgeted builder cannot currently construct a timed
-    // product; use the scoped retaining builder for this undefined-only pass.
-    if delay_weight || (every && weight.is_some()) {
+    // The delay-weighted workload and the every-scheduler weighted form over a
+    // timed subject are not decided by this long-run solver. They still share
+    // its first undefined read contract, so inspect the ordinary product
+    // before refusing those forms. The key-budgeted builder cannot construct
+    // a timed product; use the scoped retaining builder for this undefined-only
+    // pass. An untimed every-scheduler weighted claim is decided below (FR-199).
+    let timed_subject =
+        fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias).is_ok();
+    if delay_weight || (every && weight.is_some() && timed_subject) {
         return match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
             Ok((ProbBuild::Undefined(path), monitor)) => undefined::run(
                 simulation.clone(),
@@ -111,8 +114,11 @@ pub(super) fn run(
                 &work,
             ),
             Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
-            Ok((ProbBuild::Built(_), _)) => not_yet(),
-            Ok((ProbBuild::ActivationFrontier { .. }, _)) => not_yet(),
+            // A timed walk that reaches no undefined read is refused as the
+            // long-run form's shape: the form is not yet decided here.
+            Ok((ProbBuild::Built(_), _))
+            | Ok((ProbBuild::ActivationFrontier { .. }, _))
+            | Err(ProductRefusal::TimedFormShape { .. }) => not_yet(),
             Err(error) => build_refusal(error, subject),
         };
     }
@@ -202,7 +208,8 @@ pub(super) fn run(
         return not_yet();
     }
     if let Some(weight) = weight {
-        if let Err(error) = admit_weights(&product, weight, document_limits, &mut candidate) {
+        let rewards = product.edges.iter().map(|edge| edge.rewards.as_slice());
+        if let Err(error) = admit_weights(rewards, weight, document_limits, &mut candidate) {
             return document_failure(error, subject);
         }
     }
@@ -1041,16 +1048,20 @@ fn fair_randomized_refutation(
     )
 }
 
-fn admit_weights(
-    product: &ProbProduct,
+/// Admit the weight `name` on each product edge's rewards: one unit for each
+/// edge, then the reward's own charges.
+#[implements("FR-203-AC-38")]
+fn admit_weights<'e>(
+    edges: impl Iterator<Item = &'e [(filament_exact::Identifier, filament_exact::Value)]>,
     name: &filament_exact::Identifier,
     limits: ProbabilityDocumentLimits,
     budget: &mut CandidateBudget<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     use filament_exact::{IntegerDecimalBudget, Value};
-    for edge in &product.edges {
+    for rewards in edges {
+        super::model_graph::tick(budget.cancel, &mut budget.meter)?;
         let mut admission = budget.admission();
-        for (reward, value) in &edge.rewards {
+        for (reward, value) in rewards {
             IntegerDecimalBudget::work(&mut admission, reward.as_str().len() as u64 + 1).map_err(
                 |_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied),
             )?;
@@ -1294,4 +1305,40 @@ fn components(
         budget.cancel,
     )?;
     Ok(components)
+}
+
+#[cfg(test)]
+mod charge_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// Three product edges carrying no reward: one unit each and nothing for
+    /// the reward owner.
+    #[trace("FR-203-AC-38")]
+    #[test]
+    fn weight_admission_charges_each_product_edge() {
+        let name = filament_exact::Identifier::new("cost").expect("an identifier");
+        let run = |units: u64| {
+            let mut accounting = fsl_replay::AccountingLimits::default().0;
+            accounting.work_units = units;
+            let limits = ProbabilityDocumentLimits {
+                bytes: 1_000,
+                storage_bytes: 1_000,
+                states: 16,
+                edges: 16,
+                scalar_bits: 128,
+                accounting,
+            };
+            let cancel = Cancel::new();
+            let work = filament_exact::WorkScope::new(accounting);
+            let mut budget = CandidateBudget::new(limits, &work, &cancel);
+            admit_weights(std::iter::repeat_n(&[][..], 3), &name, limits, &mut budget)
+        };
+        assert_eq!(run(3), Ok(()));
+        let short = run(2);
+        assert!(
+            matches!(short, Err(ProbabilityDocumentError::Accounting(_))),
+            "{short:?}"
+        );
+    }
 }

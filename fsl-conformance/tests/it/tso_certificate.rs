@@ -316,7 +316,7 @@ struct ReadOne;
 impl ModelLetters for ReadOne {
     fn atom(
         &self,
-        _atom: fsl_semantics::check::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,
@@ -329,7 +329,7 @@ impl ModelLetters for ReadOne {
             .state()
             .populations
             .get(&instance.population)
-            .and_then(|population| population.get(&instance.key))
+            .and_then(|population| population.get(instance.key.as_str()))
             .and_then(|object| object.fields.get(&field_key))
             .ok_or_else(|| {
                 AtomStop::Fault(InternalFault::new("tso-certificate", "missing-core-r1"))
@@ -366,7 +366,7 @@ impl ModelLetters for ReadOne {
 
     fn reads(
         &self,
-        _atom: fsl_semantics::check::FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
     ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
         Ok(BTreeSet::new())
     }

@@ -3,6 +3,7 @@
 //! under both trace profiles, and hand the temporal evaluator a Boolean per
 //! position.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
     Charge, ChargePoint, ComparisonOperator, EffectiveId, FieldValue, Integer, IntegerInterval,
     LimitKind, Meter, ObjectId, ObjectReference, Presence, Rational, RationalDomain, ScalarLimits,
@@ -25,8 +26,7 @@ use fsl_forms::{BinaryOperator, Expression};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
-    check_clauses, CheckedExpression, CheckedTemporalClause, FormulaNodeId, PackageDeclarations,
-    SCALAR_LIMITS_UNLIMITED,
+    check_clauses, CheckedExpression, PackageDeclarations, SCALAR_LIMITS_UNLIMITED,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -545,7 +545,7 @@ const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
 
 /// A temporal clause `always[0,3] holds(c.level <= 9)` over an event
 /// position trace: its one atom is read from an aggregate.
-fn clause() -> CheckedTemporalClause {
+fn clause() -> filament_checked::model::temporal::CheckedTemporalClause {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -574,7 +574,7 @@ fn clause() -> CheckedTemporalClause {
     .expect("the unit assembles");
     let mut checked = check_clauses(&package);
     match checked.pop() {
-        Some(Ok(clause)) if checked.is_empty() => clause,
+        Some(Ok(clause)) if checked.is_empty() => clause.evaluator_view(),
         other => panic!("one checked clause, not {other:?}"),
     }
 }

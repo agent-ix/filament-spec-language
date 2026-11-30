@@ -437,7 +437,7 @@ pub(crate) fn field(state: &ModelSimState, field: &str) -> filament_exact::Value
         .state()
         .populations
         .values()
-        .flat_map(BTreeMap::values)
+        .flat_map(|objects| objects.values())
         .flat_map(|object| object.fields.iter())
         .find(|(key, _)| key.node.ends_with(&suffix))
         .map(|(_, value)| value.clone())

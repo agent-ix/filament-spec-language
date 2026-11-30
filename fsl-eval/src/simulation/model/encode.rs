@@ -542,10 +542,18 @@ impl Enc {
 }
 
 /// The state key an engine encodes: FR-181's `simulation-state` envelope.
-pub struct ModelKey(pub(super) Enc);
+pub struct ModelKey(
+    pub(super) Enc,
+    #[cfg(feature = "engine-probe")] pub(super) Option<Arc<dyn super::probe::ModelWorkObserver>>,
+);
 
 impl Encode for ModelKey {
+    #[implements("FR-120-AC-4")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        #[cfg(feature = "engine-probe")]
+        if let Some(observer) = &self.1 {
+            observer.record(super::probe::ModelWorkEvent::TreeStateEncode, 1);
+        }
         self.0.encode_into(writer)
     }
 }
@@ -1382,15 +1390,25 @@ pub(super) fn object_enc(
     projection::object(model, object, typing, placeholder)
 }
 
+#[implements("FR-120-AC-37", "FR-126-AC-26")]
 pub(super) fn initial_object_enc(
     model: &StateModel,
     object: &fsl_semantics::model::state::StateObject,
+    identity: (&DeclarationKey, &str),
     typing: Typing<'_>,
     placeholder: &Placeholder<'_>,
     overrides: &InitialOverrides,
     renaming: &InitialRenaming,
 ) -> Enc {
-    projection::initial_object(model, object, typing, placeholder, overrides, renaming)
+    projection::initial_object(
+        model,
+        object,
+        identity,
+        typing,
+        placeholder,
+        overrides,
+        renaming,
+    )
 }
 
 /// A declaration's identity text, or `None` when it has no canonical
@@ -1403,7 +1421,11 @@ pub fn declaration_identity_text(key: &DeclarationKey) -> Option<String> {
 /// anchor"): the unused members are empty maps.
 #[implements("FR-120-AC-4")]
 pub(super) fn model_key(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> ModelKey {
-    ModelKey(projection::model_state(model, state, typing))
+    ModelKey(
+        projection::model_state(model, state, typing),
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
 }
 
 pub(super) fn initial_model_key(
@@ -1413,9 +1435,11 @@ pub(super) fn initial_model_key(
     overrides: &InitialOverrides,
     renaming: &InitialRenaming,
 ) -> ModelKey {
-    ModelKey(projection::initial_model_state(
-        model, state, typing, overrides, renaming,
-    ))
+    ModelKey(
+        projection::initial_model_state(model, state, typing, overrides, renaming),
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
 }
 
 #[cfg(test)]

@@ -109,7 +109,7 @@ use fsl_eval::automaton::{
     translate, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton, StateId, SubjectKind,
 };
 use fsl_eval::fairness::{
-    analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
+    analyze, Analysis, Constraint, EdgeLabel, FairnessError, Identity, Strength, Vertex,
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
@@ -151,7 +151,7 @@ use super::check::{
     Admitted, ModelCheckRefusal, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
 };
 use super::concretise::{Lift, LiftStop, PermuterOf};
-use super::fair_walk::{fairness_constraints, tree_path, FairModel};
+use super::fair_walk::{fairness_constraints, tree_path, FairModel, RetainedFairGraph};
 use super::graph::{
     retain_reduced_with_key, Ample, Choice, GraphExploration, ProductStateId, RetainConfig,
     RetainHooks, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
@@ -207,13 +207,12 @@ pub(super) fn check(
     // refuses.
     let simulation = &request.subject.simulation;
     let identity = match (simulation.source_package(), simulation.admitted_package()) {
-        (Some(package), _) => ClauseIdentity::resolve(
+        (Some(package), _) => ClauseIdentity::resolve_for_run(
+            simulation,
             package,
-            simulation.packages,
             clause,
             request.temporal_clock_selections,
             cancel,
-            simulation.emit,
         ),
         (None, Some(admitted)) => ClauseIdentity::of_admitted(
             &fsl_package::BarePackage::new(admitted),
@@ -371,13 +370,12 @@ where
     let package = simulation
         .source_package()
         .ok_or_else(|| fault("liveness-reads-source-forms"))?;
-    let root_cancelled = match ClauseIdentity::resolve(
+    let root_cancelled = match ClauseIdentity::resolve_for_run(
+        simulation,
         package,
-        simulation.packages,
         clause,
         temporal_clock_selections,
         cancel,
-        simulation.emit,
     ) {
         Ok(_) => None,
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
@@ -568,12 +566,14 @@ fn decide_bindings<S: LiveSubject>(
 
 #[implements("FR-255-AC-42")]
 fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -> usize {
+    // A retained expansion accounts for the complete semantic state, even
+    // when another expansion shares the population or object allocation.
     let mut bytes = std::mem::size_of::<fsl_semantics::model::state::ModelState>();
     for (population, objects) in &state.populations {
         bytes = bytes
             .saturating_add(std::mem::size_of::<(
                 filament_checked::key::DeclarationKey,
-                BTreeMap<String, fsl_semantics::model::state::StateObject>,
+                fsl_semantics::model::state::StateObjects,
             )>())
             .saturating_add(population.package.capacity())
             .saturating_add(population.node.capacity())
@@ -581,9 +581,9 @@ fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -
                 String,
                 fsl_semantics::model::state::StateObject,
             )>()));
-        for (object_key, object) in objects {
+        for (object_key, object) in objects.iter() {
             bytes = bytes
-                .saturating_add(object_key.capacity())
+                .saturating_add(object_key.len())
                 .saturating_add(std::mem::size_of::<fsl_semantics::model::state::StateObject>())
                 .saturating_add(object.type_identity.package.capacity())
                 .saturating_add(object.type_identity.node.capacity())
@@ -920,6 +920,7 @@ where
             .saturating_add(protocol_key)
     }
 
+    #[implements("FR-126-AC-32")]
     fn reconstruction(
         &self,
         state: &Self::State,
@@ -1692,13 +1693,13 @@ mod successor_retained_bytes_tests {
         let state = ModelState {
             populations: BTreeMap::from([(
                 declaration("population"),
-                BTreeMap::from([(
-                    "object".to_owned(),
-                    StateObject {
+                std::sync::Arc::new(BTreeMap::from([(
+                    std::sync::Arc::<str>::from("object"),
+                    std::sync::Arc::new(StateObject {
                         type_identity: declaration("Object"),
                         fields: BTreeMap::from([(declaration("Object/value"), value.clone())]),
-                    },
-                )]),
+                    }),
+                )])),
             )]),
             extents: Vec::new(),
         };
@@ -1804,6 +1805,7 @@ fn prefetch_window<K, State, Value>(
 }
 
 impl<S: LiveSubject> LassoSystem<'_, S> {
+    #[implements("FR-101-AC-2")]
     fn encoded_key(
         &self,
         state: &LState<S::State>,
@@ -1817,6 +1819,10 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         let cached_key = self.product_keys.borrow().get(&key).cloned();
         if let Some(cached_key) = cached_key {
             return copy_product_key(&cached_key);
+        }
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.probe {
+            probe.product_key_encode();
         }
         let model = ProductKey::<canonical_api::CanonicalValue, PropertyKey>::read_model_value(
             state.model_key.as_bytes(),
@@ -2189,6 +2195,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 
     /// The initial product states: each initial model state paired with each
     /// property state its letter reads into.
+    #[implements("FR-101-AC-9")]
     fn start_states(
         &mut self,
         group: &SymmetryGroup,
@@ -2244,11 +2251,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     })??;
                     &canonical
                 };
-                let key = quire_canonical::to_vec(
-                    &self.key(keyed),
-                    quire_canonical::Limits::new(identity.input_bytes),
-                )
-                .map_err(|error| {
+                let key = self.encoded_key(keyed, identity).map_err(|error| {
                     self.record(Halt::Refusal(ModelCheckRefusal::Encoding(
                         EncodingRefusal::of(&error, identity),
                     )))
@@ -2653,6 +2656,7 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
 
 /// Copy a cached product key. The cache key includes the caller's canonical
 /// byte limit, so the canonical encoder already admitted these exact bytes.
+#[implements("FR-101-AC-2")]
 fn copy_product_key(bytes: &[u8]) -> Result<Vec<u8>, quire_canonical::Error> {
     let mut copied = Vec::new();
     copied
@@ -3290,6 +3294,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// Explore `binding`'s product, through the request's horizon.
     /// `Err(outcome)` is a run that ended before it had a graph to examine.
+    #[implements("FR-126-AC-26")]
     fn explore(
         &self,
         binding: &'r Binding,
@@ -3478,6 +3483,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// whose letter is undefined or whose expansion evaluated a contract
     /// conjunction undefined ends the run; failing that, a refused one
     /// leaves it undecided. The finding comes with the depth it was at.
+    #[implements("FR-126-AC-9", "FR-126-AC-11")]
     fn first_phase(
         &self,
         run: &Explored<'_, S>,
@@ -3607,6 +3613,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     }
 
     /// [`Self::dead_phase`]'s walk, decrementing the budget it is given.
+    #[implements("FR-126-AC-12")]
     fn dead_walk(
         &self,
         run: &Explored<'_, S>,
@@ -4027,11 +4034,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         edges: &[&RetainedEdge<PT<Tr<S>>>],
     ) -> Result<(), LiftStop> {
         for edge in edges {
-            let ProductTransition::Model(transition) = &edge.transition else {
+            let Some(ProductTransition::Model(transition)) = run.graph.transition(edge) else {
                 continue;
             };
             let target = run.state_at(edge.target).map_err(LiftStop::from)?;
-            lift.edge(transition, &target.model, &edge.permutation)?;
+            let permutation = run.graph.permutation(edge);
+            lift.edge(transition, &target.model, &permutation)?;
         }
         Ok(())
     }
@@ -4072,7 +4080,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             return S::reduced_second_phase(self, run);
         }
         let model = FairModel::build(self.system, self.fairness, run)?;
-        let all: BTreeSet<Vertex> = model.graph.vertices().collect();
+        let all: BTreeSet<Vertex> = model.vertices().collect();
         let analyses = match analyze(&model.graph, &all, &model.constraints, self.cancel) {
             Ok(analyses) => analyses,
             Err(FairnessError::Cancelled) => return self.cancelled(),
@@ -4085,7 +4093,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         if let Some(full_fairness) = self.diagnostic_fairness {
             let full_model = FairModel::build(self.system, full_fairness, run)?;
-            let full_vertices: BTreeSet<Vertex> = full_model.graph.vertices().collect();
+            let full_vertices: BTreeSet<Vertex> = full_model.vertices().collect();
             let full_analyses = match analyze(
                 &full_model.graph,
                 &full_vertices,
@@ -4181,7 +4189,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             // alone; closure stutter may join ordinary steps in any loop.
             let terminal_stutters = edges
                 .iter()
-                .filter(|edge| edge.transition == ProductTransition::TerminalStutter)
+                .filter(|edge| {
+                    run.graph.transition(edge) == Some(&ProductTransition::TerminalStutter)
+                })
                 .count();
             let terminal_stutter = terminal_stutters > 0;
             // A loop of closure stutters alone is the sole-loop form FSpec
@@ -4191,9 +4201,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             // steps is dropped by the lift (FR-364 "Named limit"), so the lasso
             // is the subject's own without the closure.
             let closure_loop = !edges.is_empty()
-                && edges
-                    .iter()
-                    .all(|edge| edge.transition == ProductTransition::StutterClosure);
+                && edges.iter().all(|edge| {
+                    run.graph.transition(edge) == Some(&ProductTransition::StutterClosure)
+                });
             if terminal_stutter && terminal_stutters != edges.len() {
                 return Err(
                     LiftStop::from(fault("a-loop-is-all-stutter-or-all-model-steps")).into(),
@@ -4292,7 +4302,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         self.lasso(run, entry, |sigma| {
             if greedy {
                 let model = FairModel::build(self.system, self.fairness, run)?;
-                let vertices: Vec<Vertex> = model.graph.vertices().collect();
+                let vertices: Vec<Vertex> = model.vertices().collect();
                 let vertex = |id: &ProductStateId| {
                     vertices
                         .get(id.index())
@@ -4317,6 +4327,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     /// closed under the binding's group, which charges `meter`. An identity
     /// of the operation that no reachable state enables is disabled at every
     /// state, so it passes every test and leaves no verdict changed.
+    #[implements("FR-153-AC-1")]
     fn quotient(
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
@@ -4337,7 +4348,10 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             enabled.push(here);
             let mut outgoing = Vec::new();
             for edge in graph.outgoing(ProductStateId(index)) {
-                let label = match &edge.transition {
+                let transition = graph
+                    .transition(edge)
+                    .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+                let label = match transition {
                     ProductTransition::Model(transition) => {
                         seen.insert(transition.clone());
                         Some(transition.clone())
@@ -4347,7 +4361,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                 outgoing.push(QuotientEdge {
                     label,
                     target: edge.target,
-                    permutation: edge.permutation.clone(),
+                    permutation: graph.permutation(edge),
                 });
             }
             edges.push(outgoing);
@@ -4421,15 +4435,26 @@ impl<'a> Run<'_, ModelSystem<'a>> {
 }
 
 impl FairModel {
-    fn build<S: LiveSubject>(
+    fn build<'g, S: LiveSubject>(
         system: &S,
         fairness: &[Fair<S>],
-        run: &Explored<'_, S>,
-    ) -> Result<Self, ModelCheckRefusal> {
+        run: &'g Explored<'_, S>,
+    ) -> Result<
+        FairModel<
+            RetainedFairGraph<
+                'g,
+                LState<<S as TransitionSystem>::State>,
+                PT<Tr<S>>,
+                Finding<Tr<S>>,
+                LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+            >,
+        >,
+        ModelCheckRefusal,
+    > {
         let graph = &run.graph;
         let mut seen: BTreeSet<&Tr<S>> = BTreeSet::new();
         for edge in graph.edges() {
-            if let ProductTransition::Model(transition) = &edge.transition {
+            if let Some(ProductTransition::Model(transition)) = graph.transition(edge) {
                 seen.insert(transition);
             }
         }
@@ -4454,7 +4479,7 @@ impl FairModel {
         };
         let fair = Self::graph(run, &identity)?;
         let constraints = system.constraints(fairness, &transitions, &identity)?;
-        Ok(Self {
+        Ok(FairModel {
             graph: fair,
             constraints,
         })
@@ -4462,13 +4487,22 @@ impl FairModel {
 
     /// The fairness graph of `run`'s retained states, numbering each
     /// transition by `identity`.
-    fn graph<S: LiveSubject>(
-        run: &Explored<'_, S>,
+    #[implements("FR-126-AC-13", "FR-126-AC-18")]
+    fn graph<'g, S: LiveSubject>(
+        run: &'g Explored<'_, S>,
         identity: &dyn Fn(&Tr<S>) -> Result<Identity, ModelCheckRefusal>,
-    ) -> Result<Graph, ModelCheckRefusal> {
+    ) -> Result<
+        RetainedFairGraph<
+            'g,
+            LState<<S as TransitionSystem>::State>,
+            PT<Tr<S>>,
+            Finding<Tr<S>>,
+            LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+        >,
+        ModelCheckRefusal,
+    > {
         let graph = &run.graph;
-        let mut fair = Graph::new();
-        let mut vertices = Vec::with_capacity(graph.states().len());
+        let mut enabled_at = Vec::with_capacity(graph.states().len());
         for state in graph.states() {
             let mut enabled = Vec::new();
             for finding in &state.findings {
@@ -4478,29 +4512,21 @@ impl FairModel {
                     }
                 }
             }
-            vertices.push(fair.add_vertex(enabled));
+            enabled_at.push(enabled.into_iter().collect());
         }
-        let vertex = |id: ProductStateId| {
-            vertices
-                .get(id.index())
-                .copied()
-                .ok_or_else(|| fault("an-edge-names-a-retained-state"))
-        };
-        for (index, _) in graph.states().iter().enumerate() {
-            let source = ProductStateId(index);
-            for edge in graph.outgoing(source) {
-                let label = match &edge.transition {
-                    ProductTransition::Model(transition) => {
-                        EdgeLabel::Transition(identity(transition)?)
-                    }
-                    ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
-                        EdgeLabel::Stutter
-                    }
-                };
-                fair.add_edge(vertex(source)?, vertex(edge.target)?, label)
-                    .map_err(|_| fault("an-edge-joins-two-vertices"))?;
-            }
-        }
+        let labels = graph
+            .transitions()
+            .iter()
+            .map(|transition| match transition {
+                ProductTransition::Model(transition) => {
+                    identity(transition).map(EdgeLabel::Transition)
+                }
+                ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
+                    Ok(EdgeLabel::Stutter)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut acceptance = Vec::new();
         let acceptance_set_count = {
             let automaton = run.product.automaton.borrow();
             automaton.acceptance_set_count()
@@ -4516,17 +4542,13 @@ impl FairModel {
                     Property::Undefined { .. } => false,
                 };
                 if is_accepting {
-                    members.push(
-                        vertices
-                            .get(index)
-                            .copied()
-                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
-                    );
+                    members.push(Vertex::new(index));
                 }
             }
-            fair.add_acceptance_set(members)
-                .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
+            acceptance.push(members.into_iter().collect());
         }
-        Ok(fair)
+        Ok(RetainedFairGraph::new(
+            graph, labels, enabled_at, acceptance,
+        ))
     }
 }

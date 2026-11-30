@@ -583,7 +583,7 @@ fn run_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> Result<(Work
         "sample" => {
             let epsilon = u32::try_from(at(0)?).map_err(|e| AxisError(e.to_string()))?;
             let world = mc::service(epsilon, parser)?;
-            timed(&mut || mc::run_sample(&world))
+            timed(&mut || mc::run_sample(&world, 1))
         }
         other => Err(AxisError(format!("unknown axis {other}"))),
     }
@@ -626,6 +626,7 @@ fn probe_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> ExitCode {
 }
 
 #[cfg(feature = "engine-probe")]
+#[string_edge]
 fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserContext) -> ExitCode {
     match mc::run_engine_probe(axis, objects, values, parser) {
         Ok(counts) => {
@@ -776,6 +777,34 @@ fn main() -> ExitCode {
                 }
             },
             None => usage(),
+        },
+        Some("mc-identity-probe") => match (
+            arguments.get(1).map(String::as_str),
+            size(arguments.get(2)),
+            size(arguments.get(3)),
+        ) {
+            (Some(axis), Some(objects), Some(values)) => {
+                #[cfg(feature = "engine-probe")]
+                {
+                    match mc::run_identity_probe(axis, objects, values, parser.context()) {
+                        Ok((work, counts)) => {
+                            println!("mc_identity axis={axis} objects={objects} values={values} states={} edges={} key_bytes={} counts={counts:?}", work.states, work.edges, work.key_bytes);
+                            ExitCode::SUCCESS
+                        }
+                        Err(error) => {
+                            eprintln!("{error}");
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                #[cfg(not(feature = "engine-probe"))]
+                {
+                    let _ = (axis, objects, values);
+                    eprintln!("enable engine-probe for identity counters");
+                    ExitCode::from(2)
+                }
+            }
+            _ => usage(),
         },
         Some("mc-engine-probe") => match (
             arguments.get(1).map(String::as_str),

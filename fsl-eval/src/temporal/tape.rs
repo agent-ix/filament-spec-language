@@ -279,12 +279,12 @@ fn read_letter(
     let mut atoms = Vec::new();
     for (index, node) in formula.nodes().iter().enumerate() {
         match node {
-            FormulaNode::Holds { .. } => {
+            FormulaNode::Holds => {
                 let id = formula.node_id(index)?;
                 let reading = letters.atom(id, at, meter).ok()?;
                 atoms.push((index, TapeReading::of(&reading)?));
             }
-            FormulaNode::Aggregate { .. } => return None,
+            FormulaNode::Aggregate => return None,
             _ => {}
         }
     }
@@ -296,7 +296,7 @@ fn read_letter(
         },
         _ => None,
     };
-    let captures = if checked.captures().len() == 0 {
+    let captures = if checked.captures().is_empty() {
         false
     } else {
         match letters.captures(at, meter) {

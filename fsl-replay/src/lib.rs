@@ -43,6 +43,21 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate self as fsl_replay;
+
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/it/timed_world.rs"]
+mod timed_world;
+
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "private checker tests reuse only concrete timed hand models"
+)]
+#[path = "../../fsl-analyze/tests/it/timed_oracle/models.rs"]
+mod timed_hand_models;
+
 mod admitted;
 mod reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
@@ -114,6 +129,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 pub mod planner;
 mod probability_certificate;
+mod probability_certificate_wire;
 mod product_action;
 mod proof_result;
 pub mod protocol_analysis;
@@ -446,16 +462,17 @@ pub use refinement::{
     CandidateFairState, CandidateFairStep, CandidateLivenessError, CandidateStep, ConcreteStep,
     EvalFailure, FieldMapping, HiddenSlot, HistoryValues, LivenessHalf, MappedState,
     MappingExpression, MappingFailure, MappingRowRef, MappingTarget, MappingUndetermined,
-    ObjectKey, ObjectMapping, ObservationField, ObservationLabel, PackageRefinement,
-    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep, PopulationMapping,
-    ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
-    ProtocolCandidate, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
-    ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
-    ProtocolTrace, RefinementFailure, RefinementOutcome, RefinementPosition, RefinementRead,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
-    RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, StateIndex, StepArgument,
-    StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken,
-    TerminalSuccessDirection, Undetermined, UnsteppedConstruct,
+    ObjectKey, ObjectMapping, ObservationField, ObservationLabel, OpenArgumentRows,
+    PackageRefinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
+    PopulationMapping, ProtocolAssumptionFairness, ProtocolAssumptionReason,
+    ProtocolAssumptionWitness, ProtocolCandidate, ProtocolPathNode, ProtocolPathRef,
+    ProtocolRelationError, ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps,
+    ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure, RefinementOutcome,
+    RefinementPosition, RefinementRead, RefinementSystems, RefinementWitness,
+    RefinementWitnessError, RefinementWorld, RequiredTemporalFairness, SafetyOutcome,
+    SafetyUndecided, StateIndex, StepArgument, StepMapping, StepRejection, StepResult, StepVerdict,
+    StepViewRefusal, SubjectRefusal, Taken, TerminalSuccessDirection, Undetermined,
+    UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -508,9 +525,10 @@ pub use probability_certificate::{
     read_measure_probability_certificate, read_probability_certificate,
     read_probability_proof_document, read_value_bounds_measure_certificate,
     read_value_bounds_probability_certificate, read_value_bounds_probability_proof_document,
-    read_weighted_long_run_probability_certificate, write_fair_probability_certificate,
-    write_long_run_probability_certificate, write_measure_probability_certificate,
-    write_on_each_window_document, write_probability_certificate, write_probability_proof_document,
+    read_weighted_long_run_probability_certificate, write_elapsed_quantile_subsystem,
+    write_fair_probability_certificate, write_long_run_probability_certificate,
+    write_measure_probability_certificate, write_on_each_window_document,
+    write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_value_bounds_certificate,
     write_value_bounds_measure_certificate, write_value_bounds_proof_document,
     write_weighted_long_run_probability_certificate, ActivationPhase, BoundMembers,
@@ -544,6 +562,9 @@ pub use probability_certificate::{
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
 pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
+pub use probability_certificate_wire::{
+    check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,
+};
 pub use product_action::{
     FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer, NotMixedRace,
     ProductAction, ProductActionError, ProductActionRefusal, Schedule,
@@ -614,8 +635,8 @@ pub use spine::{
     read_native_run_result_bounded, temporal_disposition_json, write_clause_run_result,
     CallLocation, CallLocusRecord, CallOrigin, ClauseDisposition, ClauseRunRecord, ClauseRunReport,
     ClauseRunUsage, CommandErrorRecord, ConsequentSourceEvents, NativeRunLimits, NativeRunOutcome,
-    NativeRunReadError, NativeRunResult, NativeRunResultError, RefusalLocus, RunSpan, SourceRef,
-    TemporalRecord,
+    NativeRunReadError, NativeRunResult, NativeRunResultError, RefusalLocus, RunBinding, RunSpan,
+    SourceRef, TemporalRecord,
 };
 // The input refusal a `ReplayRefusal::Input` and a value-parity
 // `ValueParityResult::RefusedInput` carry.

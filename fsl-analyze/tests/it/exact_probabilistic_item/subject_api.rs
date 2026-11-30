@@ -22,6 +22,8 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         .body
         .push_str("\npre Never using v on M::Coin::drop { false }\n");
     let world = World::new(&model);
+    let twin = World::new(&model);
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let refuted = settle(&world, "False", ModelCheckLimits::default());
     assert_eq!(
         refuted.terminal().expect("the false claim settles").value(),
@@ -34,10 +36,44 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         .evidence();
     let limits = world.request("False", ModelCheckLimits::default()).limits;
     world.on_both_routes(|route, subject, claims| {
+        let foreign_item = crate::probability_subject_api::route_item(world.claim("False"));
+        let mut foreign_witness = witness.clone();
+        foreign_witness.item = foreign_item.clone();
+        let on_each_limits =
+            fsl_replay::ProbabilityDocumentLimits::for_exact(&limits, prob_world::UNLIMITED);
+        assert_eq!(
+            subject
+                .replay_on_each_witness(
+                    foreign,
+                    &foreign_item,
+                    &foreign_witness,
+                    on_each_limits,
+                    8,
+                    &Cancel::new(),
+                )
+                .map(|_| ()),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the on-each replay refuses another list"
+        );
+        assert_eq!(
+            subject
+                .replay_on_each_witness_with_work_scope(
+                    foreign,
+                    &foreign_item,
+                    &foreign_witness,
+                    on_each_limits,
+                    8,
+                    &Cancel::new(),
+                    None,
+                )
+                .map(|_| ()),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the work-scoped on-each replay refuses another list"
+        );
         if crate::probability_subject_api::package_route_lacks(route, claims, "False") {
             return;
         }
-        let item = crate::probability_subject_api::route_item(claims, "False");
+        let item = crate::probability_subject_api::route_item(world.claim("False"));
         let mut routed = witness.clone();
         routed.item = item.clone();
         let witness = &routed;
@@ -128,7 +164,7 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
             return;
         }
         let mut routed = witness.clone();
-        routed.path.item = crate::probability_subject_api::route_item(claims, "Open");
+        routed.path.item = crate::probability_subject_api::route_item(world.claim("Open"));
         let witness = routed;
         for replay in [
             subject.replay_undefined(&witness.path.item, &witness, &limits, &Cancel::new()),
@@ -154,7 +190,7 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
             ),
             "{route}: a forged read position is a parity mismatch"
         );
-        let other = crate::probability_subject_api::route_item(claims, "Decided");
+        let other = crate::probability_subject_api::route_item(world.claim("Decided"));
         assert!(
             matches!(
                 subject.replay_undefined(&other, &witness, &limits, &Cancel::new()),

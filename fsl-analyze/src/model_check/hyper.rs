@@ -1125,13 +1125,16 @@ impl<'a> Run<'_, 'a> {
                     .edges()
                     .iter()
                     .map(|edge| {
-                        (
+                        Ok::<_, ModelCheckRefusal>((
                             edge.source.index(),
                             edge.target.index(),
-                            edge.transition.clone(),
-                        )
+                            run.graph
+                                .transition(edge)
+                                .cloned()
+                                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?,
+                        ))
                     })
-                    .collect::<Vec<_>>();
+                    .collect::<Result<Vec<_>, _>>()?;
                 fsl_replay::product_certificate(fsl_replay::ProductEvidence {
                     clause: self.request.clause,
                     systems: &systems,
@@ -2659,8 +2662,11 @@ impl<'a> Run<'_, 'a> {
         run: &Explored<'_, '_>,
     ) -> Result<(Graph, Vec<Constraint>), ModelCheckRefusal> {
         let graph = &run.graph;
-        let joints: BTreeSet<&HyperTransition> =
-            graph.edges().iter().map(|edge| &edge.transition).collect();
+        let joints: BTreeSet<&HyperTransition> = graph
+            .edges()
+            .iter()
+            .filter_map(|edge| graph.transition(edge))
+            .collect();
         let joint_ids: BTreeMap<&HyperTransition, Identity> = joints
             .iter()
             .enumerate()
@@ -2718,9 +2724,11 @@ impl<'a> Run<'_, 'a> {
         for index in 0..graph.states().len() {
             let source = ProductStateId(index);
             for edge in graph.outgoing(source) {
-                let label = if !edge.transition.0.is_empty()
-                    && edge
-                        .transition
+                let transition = graph
+                    .transition(edge)
+                    .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+                let label = if !transition.0.is_empty()
+                    && transition
                         .0
                         .iter()
                         .all(|step| matches!(step, ComponentStep::Stutter))
@@ -2729,7 +2737,7 @@ impl<'a> Run<'_, 'a> {
                 } else {
                     EdgeLabel::Transition(
                         joint_ids
-                            .get(&edge.transition)
+                            .get(&transition)
                             .copied()
                             .ok_or_else(|| fault("every-joint-step-is-numbered"))?,
                     )

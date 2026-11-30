@@ -1078,8 +1078,10 @@ fn a_terminal_object_type_target_has_the_same_native_refusal_on_both_routes() {
             .as_ref()
             .is_some_and(|path| path.as_str() == pointer)
     }));
-    let name = emitted.emission.package.name().to_owned();
-    emitted.emission.package = EmittedPackage::new(&name, |_| Ok::<_, ()>(bytes)).expect("package");
+    let identity = emitted.emission.package.identity().clone();
+    emitted.emission.package =
+        EmittedPackage::new(&identity.name, &identity.lock, |_| Ok::<_, ()>(bytes))
+            .expect("package");
     let documents = emitted
         .documents
         .iter()

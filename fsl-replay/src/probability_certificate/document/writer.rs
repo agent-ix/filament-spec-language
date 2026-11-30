@@ -66,6 +66,7 @@ struct Events<'a> {
     cyclic_mdp: bool,
     fair_mdp: bool,
     fairness: &'a [super::fairness::Record],
+    role: CertificateRole,
     text: Text<'a>,
 }
 
@@ -273,6 +274,7 @@ impl Events<'_> {
 
 impl Encode for Events<'_> {
     #[implements("FR-203-AC-32", "FR-204-AC-21", "FR-877-AC-6", "FR-921-AC-21")]
+    #[implements("FR-877-AC-3", "FR-877-AC-18")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
         writer.begin_object()?;
@@ -407,7 +409,11 @@ impl Encode for Events<'_> {
                 .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile);
         writer.string(if vacuous_elapsed_quantile {
             "conditional"
-        } else if self.document.optimization == ProbabilityObjective::Maximum
+        } else if self.role == CertificateRole::Claim
+            && matches!(
+                self.document.optimization,
+                ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum
+            )
             && self
                 .document
                 .timed
@@ -497,6 +503,7 @@ pub(super) fn encode_profile(
     encode_fair_profile(document, limits, cancel, cyclic_mdp, false, &[])
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
 pub(super) fn encode_fair_profile(
     document: &ProbabilityCertificateDocument,
     limits: ProbabilityDocumentLimits,
@@ -504,6 +511,27 @@ pub(super) fn encode_fair_profile(
     cyclic_mdp: bool,
     fair_mdp: bool,
     fairness: &[super::fairness::Record],
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    encode_role_profile(
+        document,
+        limits,
+        cancel,
+        cyclic_mdp,
+        fair_mdp,
+        fairness,
+        CertificateRole::Claim,
+    )
+}
+
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
+fn encode_role_profile(
+    document: &ProbabilityCertificateDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    cyclic_mdp: bool,
+    fair_mdp: bool,
+    fairness: &[super::fairness::Record],
+    role: CertificateRole,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     poll(cancel)?;
     if document.event.is_none() && !document.failures.is_empty() {
@@ -533,6 +561,7 @@ pub(super) fn encode_fair_profile(
         cyclic_mdp,
         fair_mdp,
         fairness,
+        role,
         text: Text {
             limits,
             cancel,
@@ -636,6 +665,35 @@ pub(super) fn write(
     Ok(bytes)
 }
 
+#[implements("FR-877-AC-14", "FR-877-AC-18")]
+pub(super) fn write_elapsed_quantile_subsystem(
+    document: &ProbabilityCertificateDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if !document
+        .timed
+        .as_ref()
+        .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile)
+        || document.values.is_empty()
+        || document.policy.is_some()
+        || !document.ranking.is_empty()
+    {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
+    let bytes = encode_role_profile(
+        document,
+        limits,
+        cancel,
+        false,
+        false,
+        &[],
+        CertificateRole::Counterpart,
+    )?;
+    read_probability_certificate(&bytes, limits, cancel)?;
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -650,6 +708,7 @@ mod tests {
         for (bytes, storage_bytes) in [(3, 1_000_000), (1_000_000, 0)] {
             let events = Events {
                 document: &document,
+                role: CertificateRole::Claim,
                 cyclic_mdp: false,
                 fair_mdp: false,
                 fairness: &[],
@@ -754,6 +813,7 @@ mod tests {
         let cap = 1 + 2 * (encoded_key + 2);
         let events = Events {
             document: &document,
+            role: CertificateRole::Claim,
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: &[],
@@ -795,6 +855,7 @@ mod tests {
         ] {
             let events = Events {
                 document: &document,
+                role: CertificateRole::Claim,
                 cyclic_mdp: false,
                 fair_mdp: false,
                 fairness: &[],

@@ -243,7 +243,7 @@ impl Env {
     pub(crate) fn atom(&self, name: &str) -> u64 {
         let want = format!("holds({name})");
         self.fixture
-            .clause
+            .source_clause
             .formula()
             .nodes()
             .iter()
@@ -257,7 +257,7 @@ impl Env {
 
     pub(crate) fn obligation(&self) -> ObligationKey {
         ObligationKey::new(
-            self.declaration.package.clone(),
+            &*self.declaration.package,
             serde_json::to_vec(&(&self.declaration, &claim(self.occurrence))).expect("encodes"),
             self.occurrence,
         )

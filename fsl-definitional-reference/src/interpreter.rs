@@ -318,7 +318,7 @@ impl ReferenceTransitionGraph {
 
 /// Checks state changes against the admitted operation effect row. The tiny
 /// fragment supports field writes only; object and relationship effects refuse.
-fn operation_frame_allows_transition(
+pub(crate) fn operation_frame_allows_transition(
     graph: &CheckedGraph,
     operation: &str,
     locals: &[Value],
@@ -867,6 +867,11 @@ impl ReferenceFiniteState {
                     .get(key)
                     .is_some_and(|found| finite_scalar_equal(value, found))
             })
+    }
+
+    /// Every `(object, field)` entry with its value, in that order.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&(String, String), &Value)> {
+        self.fields.iter()
     }
 
     /// Reads a field value from this state.

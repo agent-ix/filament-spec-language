@@ -17,6 +17,7 @@
 //! `refuted` records of FR-181-AC-1 to AC-6) are not built, so no test below
 //! claims them. Remaining work: QSL-964.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter, Undefined};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -36,7 +37,7 @@ use fsl_replay::{
     ReachedLimit, ResultLabel, RunEnd, SettlementBasis, StateGraphMethod, TerminalValue,
     WitnessSource,
 };
-use fsl_semantics::check::{FormulaNodeId, HyperForm};
+use fsl_semantics::check::HyperForm;
 use ix_trace_rs::trace;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -358,8 +359,9 @@ impl<'w> Oracle<'w> {
             seams: &self.seams,
             states: positions.iter().map(|node| node.state.clone()).collect(),
         };
+        let evaluator_clause = self.world.clause.evaluator_view();
         let outcome = evaluate_tuple(
-            &self.world.clause,
+            &evaluator_clause,
             &[component],
             &mut letters,
             &mut Meter::new(UNLIMITED),
@@ -1874,11 +1876,12 @@ fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T)
     let seams = world.seams();
     let cancel = Cancel::new();
     let instance = instance();
+    let evaluator_clause = world.clause.evaluator_view();
     let mut product = HyperProduct::new(HyperInputs {
         systems: vec![&system],
         instance: &instance,
-        body: world.clause.body(),
-        profile: world.clause.profile(),
+        body: evaluator_clause.formula(),
+        profile: evaluator_clause.profile(),
         sense: BodySense::Itself,
         letters: &seams,
         matcher: None,

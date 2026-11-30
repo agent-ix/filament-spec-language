@@ -16,6 +16,7 @@
 //! Not claimed here: FR-184-AC-3 (`max_relation_tuples` on FR-179's `Det`),
 //! which needs the HP-1 engine.
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, Undefined};
 use fsl_analyze::model_check::{HyperRefusal, ModelCheckRefusal};
 use fsl_eval::hyper::{
@@ -29,7 +30,6 @@ use fsl_replay::{
     ModelTraceValue, ReachedLimit, ReplayRefusal, TerminalValue, UndecidedCause,
     DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WITNESS_SET,
 };
-use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::counter::ZERO;

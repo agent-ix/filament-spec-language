@@ -82,6 +82,7 @@ pub(crate) fn apply_guarded(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_checked::model::temporal::FormulaNodeId;
     use filament_exact::{Cancel, Meter, Value};
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::checking::CheckMode;
@@ -93,7 +94,6 @@ mod tests {
         CounterexampleKind, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
         TemporalCounterexample, UndefinedLocus,
     };
-    use fsl_semantics::check::FormulaNodeId;
     use ix_trace_rs::trace;
 
     use crate::counter::UNLIMITED;
@@ -162,7 +162,7 @@ mod tests {
 
     impl<'w> Letters<'w> {
         fn new(world: &'w World) -> Self {
-            let atoms = fsl_eval::automaton::translate(&world.clauses[0], 1 << 20)
+            let atoms = fsl_eval::automaton::translate(&world.clauses[0].evaluator_view(), 1 << 20)
                 .expect("the clause translates")
                 .atoms()
                 .to_vec();

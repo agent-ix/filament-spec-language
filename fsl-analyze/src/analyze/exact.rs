@@ -11,6 +11,8 @@
 mod bound_members;
 mod candidate;
 mod chain_search;
+#[cfg(test)]
+mod charge_tests;
 mod claim_subject;
 mod cyclic_admission;
 mod elapsed;
@@ -32,6 +34,8 @@ mod reward_admission;
 mod subject_shape;
 mod subsystem;
 mod undefined;
+
+use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, ObjectReference, Rational, WorkScope};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
@@ -861,12 +865,12 @@ fn run_timed(
         Err(stop) => return settled(&stop_issue(stop), subject),
     };
     // FR-204 "Time-window measures", pending QSL-3683: only the digital
-    // product under a workload with every delay given is decided here.
-    if window
-        && (region
-            || !matches!(claim.scheduler, ProbScheduler::Workload(_))
-            || !crate::exact_probabilistic::every_delay_given(&system, claim))
-    {
+    // product is decided here, and under a workload only with every delay
+    // given. A fairness set and mixed delays are never digital (FR-204
+    // "Route").
+    let free_under_workload = matches!(claim.scheduler, ProbScheduler::Workload(_))
+        && !crate::exact_probabilistic::every_delay_given(&system, claim);
+    if window && (region || free_under_workload) {
         return not_yet();
     }
     let route = if region {
@@ -1030,6 +1034,7 @@ fn run_timed(
                 targets,
                 binding.as_ref().map(|binding| &binding.reference),
                 &values,
+                &policy,
                 TimedProbabilityObjective {
                     route,
                     unit: timed.source().unit_node.clone(),
@@ -1260,7 +1265,7 @@ fn run_timed(
 /// activation root of an `on each` instance. The caller supplies the already
 /// admitted model, the root's timed state, and its instance binding; this
 /// helper does not re-admit the source or choose activation mass.
-#[implements("FR-204-AC-39")]
+#[implements("FR-204-AC-41")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn on_each_window_document(
     system: &ModelSystem<'_>,
@@ -1445,13 +1450,90 @@ fn has_cycle(product: &ProbProduct) -> bool {
     false
 }
 
+/// The witness scheduler of a window subsystem under every scheduler: the
+/// choice `policy` takes at each undecided state the chain it induces reaches
+/// from `start`, in product-key order. Inside a zero-delay end component the
+/// solver's policy is the one directed at the component's chosen exit.
+fn window_witness_rows(
+    system: &ModelSystem<'_>,
+    product: &ProbProduct,
+    policy: &[Option<usize>],
+    start: crate::exact_probabilistic::ProbStateId,
+    cancel: &Cancel,
+) -> Result<
+    Vec<(
+        fsl_replay::ProbabilityProductKey,
+        fsl_replay::ProbabilisticSchedulerChoice,
+    )>,
+    ProbabilityDocumentError,
+> {
+    let key_of = |state: &crate::exact_probabilistic::ProbKey| {
+        state
+            .certificate_state
+            .clone()
+            .ok_or(ProbabilityDocumentError::Malformed)
+    };
+    let chain = crate::exact_probabilistic::induced_chain(product, policy);
+    let decided: BTreeSet<usize> = product
+        .decided
+        .iter()
+        .map(|(state, _)| state.index())
+        .collect();
+    let ids: Vec<_> = chain.ids().collect();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![start.index()];
+    let mut rows = Vec::new();
+    while let Some(index) = pending.pop() {
+        if let Some(cause) = cancel.tripped() {
+            return Err(ProbabilityDocumentError::Cancelled(cause));
+        }
+        if !seen.insert(index) || decided.contains(&index) {
+            continue;
+        }
+        let id = *ids.get(index).ok_or(ProbabilityDocumentError::Malformed)?;
+        let edges = chain.outgoing(id);
+        let Some(first) = edges.first() else {
+            continue;
+        };
+        if matches!(
+            first.choice,
+            crate::exact_probabilistic::ProductAction::TerminalStutter
+        ) {
+            continue;
+        }
+        let state = product
+            .states
+            .get(index)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        rows.push((
+            key_of(state)?,
+            fsl_replay::ProbabilisticSchedulerChoice::Deterministic(canonical_action(
+                system,
+                product,
+                &first.choice,
+                &key_of,
+            )?),
+        ));
+        pending.extend(
+            edges
+                .iter()
+                .filter(|edge| !edge.probability.is_zero())
+                .map(|edge| edge.to.index()),
+        );
+    }
+    rows.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(rows)
+}
+
 /// FSpec FR-413 "Subsystem certificate": refute a time-window measure (a
-/// `mean of (fraction ...)`, or an event whose product has a zero-delay
-/// cycle) by its `time-window-measure` document, whose initial value is past
-/// the bound, under the objective the checker's rebuild names
-/// (a chain, or the workload's residual choices optimised for the bound).
+/// `mean of (fraction ...)`, or an event whose product has a cycle) by its
+/// `time-window-measure` document, whose initial value is past the bound.
+/// Under a workload it states the objective the checker's rebuild names (a
+/// chain, or the workload's residual choices optimised for the bound); under
+/// every scheduler the extremum against the bound, with the scheduler rows of
+/// the chain `policy` induces.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-27")]
+#[implements("FR-204-AC-27", "FR-204-AC-30", "FR-204-AC-34")]
 fn refute_window_subsystem(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,
@@ -1463,6 +1545,7 @@ fn refute_window_subsystem(
     targets: Vec<fsl_replay::ProbabilityProductKey>,
     binding: Option<&ObjectReference>,
     values: &[ExtRational],
+    policy: &[Option<usize>],
     objective: TimedProbabilityObjective,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     cancel: &Cancel,
@@ -1499,10 +1582,24 @@ fn refute_window_subsystem(
         Bound::AtLeast(_) => ProbabilityObjective::WorkloadMinimum,
         Bound::AtMost(_) => ProbabilityObjective::WorkloadMaximum,
     };
-    let candidates = if product.kind == crate::exact_probabilistic::ProductKind::Dtmc {
-        [ProbabilityObjective::Workload, residual]
-    } else {
-        [residual, ProbabilityObjective::Workload]
+    let (candidates, scheduler) = match claim.scheduler {
+        ProbScheduler::Every => {
+            let extremum = match bound {
+                Bound::AtLeast(_) => ProbabilityObjective::Minimum,
+                Bound::AtMost(_) => ProbabilityObjective::Maximum,
+            };
+            let rows = match window_witness_rows(system, product, policy, start, cancel) {
+                Ok(rows) => rows,
+                Err(error) => return document_failure(error, subject),
+            };
+            (vec![extremum], rows)
+        }
+        ProbScheduler::Workload(_)
+            if product.kind == crate::exact_probabilistic::ProductKind::Dtmc =>
+        {
+            (vec![ProbabilityObjective::Workload, residual], Vec::new())
+        }
+        ProbScheduler::Workload(_) => (vec![residual, ProbabilityObjective::Workload], Vec::new()),
     };
     let mut replayed = Err(ProbabilityWitnessError::Refused);
     let mut witness = None;
@@ -1537,7 +1634,7 @@ fn refute_window_subsystem(
             instance: None,
             initial: first.clone(),
             initial_key: initial_key.clone(),
-            scheduler: Vec::new(),
+            scheduler: scheduler.clone(),
             paths: Vec::new(),
             subsystem: Some(Box::new(subsystem)),
         };
