@@ -929,6 +929,37 @@ mod tests {
                 counts.raw_state_encodes > 0,
                 "{axis}: raw provider observed"
             );
+            if axis == "liveness" {
+                assert_eq!(
+                    counts.generated_successors, 16,
+                    "two bindings generate eight successors each"
+                );
+                assert_eq!(
+                    counts.raw_state_encodes,
+                    counts.generated_successors + 2,
+                    "one write per generated successor and one initial write per binding"
+                );
+                assert_eq!(
+                    counts.budgeted_state_encodes, 0,
+                    "metadata-only proof passes do not restore and re-encode model states"
+                );
+                assert_eq!(
+                    counts.tree_state_encodes, 0,
+                    "reconstruction reuses the admitted raw identity"
+                );
+            }
+            if axis == "state_graph" {
+                assert_eq!(
+                    counts.raw_state_encodes,
+                    counts.generated_successors + 1,
+                    "one initial write and one write per generated successor"
+                );
+                assert_eq!(
+                    counts.budgeted_state_encodes + counts.tree_state_encodes,
+                    0,
+                    "plain graph consumers reuse the raw identity"
+                );
+            }
             if axis == "state_graph_symmetric" {
                 assert!(
                     counts.symmetry_object_encodes > 0,

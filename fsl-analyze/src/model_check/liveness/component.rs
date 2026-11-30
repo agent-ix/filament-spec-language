@@ -98,10 +98,8 @@ impl<S: LiveSubject> Run<'_, S> {
         run.graph
             .states()
             .iter()
-            .enumerate()
-            .map(|(index, _state)| {
-                let rebuilt = run.state_at(ProductStateId(index))?;
-                let Property::After(at) = &rebuilt.property else {
+            .map(|state| {
+                let Property::After(at) = &state.reconstruction.property else {
                     return Err(fault("a-proved-product-state-has-a-letter"));
                 };
                 let structural = {
@@ -111,10 +109,7 @@ impl<S: LiveSubject> Run<'_, S> {
                         .map_err(ModelCheckRefusal::Translation)?
                 };
                 Ok(ProductStateRef {
-                    model_state: {
-                        let (bytes, _) = self.system.state_key(&rebuilt.model)?;
-                        fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
-                    },
+                    model_state: state.reconstruction.model_key.clone(),
                     automaton_state: keys.key(&structural)?,
                 })
             })

@@ -569,6 +569,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     fn reconstruction(
         &self,
         state: &Self::State,
+        model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error>;
 
     fn restore_reconstruction(
@@ -685,12 +686,10 @@ impl<'a> LiveSubject for ModelSystem<'a> {
 
     fn reconstruction(
         &self,
-        state: &ModelSimState,
+        _state: &ModelSimState,
+        model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
-        quire_canonical::to_vec(
-            &self.key(state),
-            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
-        )
+        copy_canonical_key(model_key.as_bytes())
     }
 
     fn restore_reconstruction(
@@ -830,6 +829,7 @@ where
     fn reconstruction(
         &self,
         state: &Self::State,
+        _model_key: &StateKey,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
         Ok(state.clone())
     }
@@ -1672,7 +1672,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         let key = (state.model_key.clone(), property, identity.input_bytes);
         let cached_key = self.product_keys.borrow().get(&key).cloned();
         if let Some(cached_key) = cached_key {
-            return copy_product_key(&cached_key);
+            return copy_canonical_key(&cached_key);
         }
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
@@ -2482,7 +2482,7 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
         state: &Self::State,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
         Ok(LStateReconstruction {
-            model: self.system.reconstruction(&state.model)?,
+            model: self.system.reconstruction(&state.model, &state.model_key)?,
             model_key: state.model_key.clone(),
             property: state.property.clone(),
             depth: state.depth,
@@ -2502,9 +2502,8 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
     }
 }
 
-/// Copy a cached product key. The cache key includes the caller's canonical
-/// byte limit, so the canonical encoder already admitted these exact bytes.
-fn copy_product_key(bytes: &[u8]) -> Result<Vec<u8>, quire_canonical::Error> {
+/// Copy canonical bytes already admitted under the caller's identity limit.
+fn copy_canonical_key(bytes: &[u8]) -> Result<Vec<u8>, quire_canonical::Error> {
     let mut copied = Vec::new();
     copied
         .try_reserve_exact(bytes.len())
@@ -2880,9 +2879,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             // finding, but cannot be used to rank or cap another binding.
             let mut canonical = live.is_some();
             if let Some((depth, _)) = &live {
-                for (index, state) in run.graph.states().iter().enumerate() {
-                    let rebuilt = run.state_at(ProductStateId(index))?;
-                    if rebuilt.depth < *depth
+                for state in run.graph.states() {
+                    if state.reconstruction.depth < *depth
                         && !state.findings.iter().any(|finding| {
                             matches!(
                                 finding,
@@ -3026,7 +3024,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut message_limited = self.dead_message_limited.take();
         let mut constrained = self.dead_constrained.take();
         let mut instance_limited = BTreeSet::new();
-        for (index, state) in run.graph.states().iter().enumerate() {
+        for state in run.graph.states() {
             for (finding, set) in [
                 (&Finding::BoundLimited, &mut limited),
                 (&Finding::MessagesBoundLimited, &mut message_limited),
@@ -3034,7 +3032,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 (&Finding::InstanceBoundLimited, &mut instance_limited),
             ] {
                 if state.findings.contains(finding) {
-                    set.insert(self.state_key(&run.state_at(ProductStateId(index))?.model)?);
+                    set.insert(state.reconstruction.model_key.clone());
                 }
             }
         }
@@ -3211,19 +3209,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let automaton_states = widen(product.automaton.borrow().reached_states());
         totals.add::<S>(&exploration.graph, transitions, automaton_states);
-        for (index, state) in exploration.graph.states().iter().enumerate() {
+        for state in exploration.graph.states() {
             if state.findings.contains(&Finding::InstanceBoundLimited) {
-                let state = exploration
-                    .graph
-                    .state_at(&product, ProductStateId(index))
-                    .map_err(|error| {
-                        error.model_refusal(fsl_foundation::IdentityLimits::default())
-                    })?;
-                let (_, state_key) = self
-                    .system
-                    .state_key(&state.model)
-                    .map_err(ModelCheckRefusal::Encoding)?;
-                totals.instance_limited.insert(state_key);
+                totals
+                    .instance_limited
+                    .insert(state.reconstruction.model_key.clone());
             }
         }
         self.charge_lifted(totals);
@@ -3342,13 +3332,17 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut refused = false;
         for (index, state) in run.graph.states().iter().enumerate() {
             let id = ProductStateId(index);
-            let rebuilt = run.state_at(id)?;
+            let depth = state.reconstruction.depth;
+            let site = |locus, guard_of| {
+                let rebuilt = run.state_at(id)?;
+                self.site(&rebuilt, locus, guard_of)
+            };
             let violated = |kind| -> Result<Option<Ranked<Tr<S>>>, ModelCheckRefusal> {
                 let built = self.prefix_counterexample(run, id, kind)?;
-                Ok(Some((rebuilt.depth, FirstHit::from(built))))
+                Ok(Some((depth, FirstHit::from(built))))
             };
-            if let Property::Undefined { locus, cause } = &rebuilt.property {
-                let site = self.site(&rebuilt, locus.clone(), None)?;
+            if let Property::Undefined { locus, cause } = &state.reconstruction.property {
+                let site = site(locus.clone(), None)?;
                 return violated(CounterexampleKind::UndefinedEvaluation(
                     UndefinedEvaluation {
                         site,
@@ -3360,8 +3354,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 if let (Finding::ConstraintUndefined(cause), Some(name)) =
                     (finding, self.constraint)
                 {
-                    let site =
-                        self.site(&rebuilt, UndefinedLocus::Constraint(name.to_owned()), None)?;
+                    let site = site(UndefinedLocus::Constraint(name.to_owned()), None)?;
                     return violated(CounterexampleKind::UndefinedEvaluation(
                         UndefinedEvaluation {
                             site,
@@ -3374,11 +3367,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 };
                 match guard_stop(std::slice::from_ref(contract)) {
                     Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
-                        let site = self.site(
-                            &rebuilt,
-                            UndefinedLocus::Contract(contract.clause),
-                            contract.guard_of,
-                        )?;
+                        let site =
+                            site(UndefinedLocus::Contract(contract.clause), contract.guard_of)?;
                         return violated(CounterexampleKind::UndefinedEvaluation(
                             UndefinedEvaluation {
                                 site,
@@ -3387,7 +3377,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         ));
                     }
                     Some(GuardStop::Undefined(GuardSite::Protocol { node, cause })) => {
-                        let site = self.site(&rebuilt, UndefinedLocus::Protocol(node), None)?;
+                        let site = site(UndefinedLocus::Protocol(node), None)?;
                         return violated(CounterexampleKind::UndefinedEvaluation(
                             UndefinedEvaluation { site, cause },
                         ));
@@ -3397,7 +3387,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }
             }
             if refused {
-                return Ok(Some((rebuilt.depth, FirstHit::Undecided)));
+                return Ok(Some((depth, FirstHit::Undecided)));
             }
         }
         Ok(None)
@@ -3485,11 +3475,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let mut examined = Depths::default();
         let mut live: BTreeMap<(StateKey, StateId), ProductStateId> = BTreeMap::new();
-        for (index, _state) in run.graph.states().iter().enumerate() {
-            let rebuilt = run.state_at(ProductStateId(index))?;
-            let state_key = self.state_key(&rebuilt.model)?;
-            examined.reach(state_key.clone(), rebuilt.depth);
-            if let Property::After(at) = &rebuilt.property {
+        for (index, state) in run.graph.states().iter().enumerate() {
+            let state_key = state.reconstruction.model_key.clone();
+            examined.reach(state_key.clone(), state.reconstruction.depth);
+            if let Property::After(at) = &state.reconstruction.property {
                 live.insert((state_key.clone(), *at), ProductStateId(index));
             }
         }
@@ -4213,9 +4202,8 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         let mut acceptance = Vec::with_capacity(acceptance_set_count);
         for set in 0..acceptance_set_count {
             let mut members = Vec::new();
-            for (index, _) in graph.states().iter().enumerate() {
-                let state = run.state_at(ProductStateId(index))?;
-                let is_accepting = match &state.property {
+            for (index, state) in graph.states().iter().enumerate() {
+                let is_accepting = match &state.reconstruction.property {
                     Property::After(at) => {
                         let automaton = run.product.automaton.borrow();
                         automaton.is_accepting_in(set, *at)
@@ -4362,9 +4350,8 @@ impl FairModel {
         };
         for set in 0..acceptance_set_count {
             let mut members = Vec::new();
-            for (index, _) in graph.states().iter().enumerate() {
-                let state = run.state_at(ProductStateId(index))?;
-                let is_accepting = match &state.property {
+            for (index, state) in graph.states().iter().enumerate() {
+                let is_accepting = match &state.reconstruction.property {
                     Property::After(at) => {
                         let automaton = run.product.automaton.borrow();
                         automaton.is_accepting_in(set, *at)
