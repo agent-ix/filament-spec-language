@@ -272,6 +272,7 @@ impl Events<'_> {
 }
 
 impl Encode for Events<'_> {
+    #[implements("FR-877-AC-6", "FR-921-AC-21")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
         writer.begin_object()?;
@@ -394,19 +395,34 @@ impl Encode for Events<'_> {
         writer.name("kind")?;
         // FR-877: a `>=` quantile is decided by the transform's maximum and
         // certified by an `upper` document.
-        writer.string(
-            if self.document.optimization == ProbabilityObjective::Maximum
-                && self
-                    .document
-                    .timed
-                    .as_ref()
-                    .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile)
-            {
-                "upper"
-            } else {
-                "exact"
-            },
-        )?;
+        let vacuous_elapsed_quantile = self.document.values.is_empty()
+            && self.document.ranking.is_empty()
+            && self.document.targets.is_empty()
+            && self
+                .document
+                .timed
+                .as_ref()
+                .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile);
+        writer.string(if vacuous_elapsed_quantile {
+            "conditional"
+        } else if self.document.optimization == ProbabilityObjective::Maximum
+            && self
+                .document
+                .timed
+                .as_ref()
+                .is_some_and(|timed| timed.form == TimedProbabilityForm::ElapsedQuantile)
+        {
+            "upper"
+        } else {
+            "exact"
+        })?;
+        if vacuous_elapsed_quantile {
+            writer.name("conditional")?;
+            writer.begin_object()?;
+            writer.name("mode")?;
+            writer.string("vacuous")?;
+            writer.end_object()?;
+        }
         writer.name("values")?;
         writer.begin_array()?;
         for row in &self.document.values {

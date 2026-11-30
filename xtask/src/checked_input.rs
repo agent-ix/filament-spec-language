@@ -36,7 +36,9 @@
 //! receiver, through `type` aliases) names no pre-check representation
 //! (`ParserContext::new`) builds configuration and is not a stage function;
 //! a configuration type's stage method is also found by method-call syntax
-//! with arguments (`parser.parse_source(..)`), since the value may be held. A qualified-self path (`<PackageDeclarations>::check`) names its
+//! with arguments (`parser.parse_source(..)`), since the value may be held;
+//! when two configuration types share the method name and the receiver is a
+//! parameter declared with one of them, only that type's method is named. A qualified-self path (`<PackageDeclarations>::check`) names its
 //! self type as the owner. A method call named like an S3 entry point
 //! (`.check(..)`, `.check_with_protocol_results(..)`) is a finding too, whatever the receiver's type, since the
 //! receiver can come from a `pub` function that returns the S3 input
@@ -62,6 +64,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
+use ix_trace_rs::implements;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
@@ -759,6 +762,23 @@ struct StageScanner<'r, 'a> {
     in_trait_impl: bool,
     /// The innermost enclosing function's display name.
     function: Option<String>,
+    /// That function's parameters that nothing in its body rebinds, with the
+    /// paths each one's declared type (references stripped) resolves to.
+    receivers: Receivers,
+}
+
+/// Parameter name -> the resolved paths of its declared type.
+type Receivers = BTreeMap<String, Vec<Vec<String>>>;
+
+/// Every name a pattern under a node binds.
+#[derive(Default)]
+struct BoundNames(BTreeSet<String>);
+
+impl<'ast> Visit<'ast> for BoundNames {
+    fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
+        self.0.insert(node.ident.to_string());
+        syn::visit::visit_pat_ident(self, node);
+    }
 }
 
 impl StageScanner<'_, '_> {
@@ -804,10 +824,85 @@ impl StageScanner<'_, '_> {
         }
     }
 
-    fn within(&mut self, name: String, visit: impl FnOnce(&mut Self)) {
-        let previous = self.function.replace(name);
+    fn receivers(&self, sig: &syn::Signature, body: Option<&syn::Block>) -> Receivers {
+        let mut rebound = BoundNames::default();
+        if let Some(body) = body {
+            rebound.visit_block(body);
+        }
+        sig.inputs
+            .iter()
+            .filter_map(|input| {
+                let syn::FnArg::Typed(typed) = input else {
+                    return None;
+                };
+                let syn::Pat::Ident(pattern) = &*typed.pat else {
+                    return None;
+                };
+                let name = pattern.ident.to_string();
+                let mut ty = &*typed.ty;
+                while let syn::Type::Reference(reference) = ty {
+                    ty = &reference.elem;
+                }
+                let syn::Type::Path(path) = ty else {
+                    return None;
+                };
+                let paths = self.resolver.value_paths(
+                    self.file_index,
+                    &path_segments(&path.path),
+                    &mut BTreeSet::new(),
+                );
+                (!rebound.0.contains(&name)).then_some((name, paths))
+            })
+            .collect()
+    }
+
+    /// The configuration types' stage methods a `.method(..)` call on
+    /// `receiver` may reach: only the receiver's own when its declared type
+    /// names one of them, every one otherwise.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-270-AC-2")]
+    fn held_stage_methods(&self, receiver: &syn::Expr, method: &str) -> Vec<String> {
+        let Some(all) = self
+            .resolver
+            .pre_check
+            .configuration_stage_methods
+            .get(method)
+        else {
+            return Vec::new();
+        };
+        let declared = match receiver {
+            syn::Expr::Path(path) => path
+                .path
+                .get_ident()
+                .and_then(|ident| self.receivers.get(&ident.to_string())),
+            _ => None,
+        };
+        let own: Vec<String> = all
+            .iter()
+            .filter(|named| {
+                declared.into_iter().flatten().any(|path| {
+                    let (Some(first), Some(owner)) = (path.first(), path.last()) else {
+                        return false;
+                    };
+                    **named == format!("{first}::{owner}::{method}")
+                })
+            })
+            .cloned()
+            .collect();
+        if own.is_empty() {
+            all.iter().cloned().collect()
+        } else {
+            own
+        }
+    }
+
+    fn within(&mut self, name: String, receivers: Receivers, visit: impl FnOnce(&mut Self)) {
+        let previous = (
+            self.function.replace(name),
+            std::mem::replace(&mut self.receivers, receivers),
+        );
         visit(self);
-        self.function = previous;
+        (self.function, self.receivers) = previous;
     }
 }
 
@@ -855,7 +950,10 @@ impl<'ast> Visit<'ast> for StageScanner<'_, '_> {
             self.inherent_self.take(),
             std::mem::take(&mut self.in_trait_impl),
         );
-        self.within(name, |this| syn::visit::visit_item_fn(this, node));
+        let receivers = self.receivers(&node.sig, Some(&node.block));
+        self.within(name, receivers, |this| {
+            syn::visit::visit_item_fn(this, node);
+        });
         (self.inherent_self, self.in_trait_impl) = outer;
     }
 
@@ -872,7 +970,10 @@ impl<'ast> Visit<'ast> for StageScanner<'_, '_> {
             self.inherent_self.take(),
             std::mem::take(&mut self.in_trait_impl),
         );
-        self.within(name, |this| syn::visit::visit_impl_item_fn(this, node));
+        let receivers = self.receivers(&node.sig, Some(&node.block));
+        self.within(name, receivers, |this| {
+            syn::visit::visit_impl_item_fn(this, node);
+        });
         (self.inherent_self, self.in_trait_impl) = outer;
     }
 
@@ -882,7 +983,10 @@ impl<'ast> Visit<'ast> for StageScanner<'_, '_> {
         }
         let owner = self.inherent_self.clone().unwrap_or_default();
         let name = format!("{owner}::{}", node.sig.ident);
-        self.within(name, |this| syn::visit::visit_trait_item_fn(this, node));
+        let receivers = self.receivers(&node.sig, node.default.as_ref());
+        self.within(name, receivers, |this| {
+            syn::visit::visit_trait_item_fn(this, node);
+        });
     }
 
     fn visit_path(&mut self, node: &'ast syn::Path) {
@@ -924,21 +1028,14 @@ impl<'ast> Visit<'ast> for StageScanner<'_, '_> {
             // A held configuration value's stage method (`parser.parse(..)`);
             // an argument-free call is not one (`str::parse`).
             if !node.args.is_empty() {
-                if let Some(paths) = self
-                    .resolver
-                    .pre_check
-                    .configuration_stage_methods
-                    .get(&method)
-                {
-                    for named in paths {
-                        self.findings.insert(Finding {
-                            file: self.file.to_owned(),
-                            line: node.method.span().start().line,
-                            rule: Rule::Reconstruction,
-                            function: function.clone(),
-                            named: named.clone(),
-                        });
-                    }
+                for named in self.held_stage_methods(&node.receiver, &method) {
+                    self.findings.insert(Finding {
+                        file: self.file.to_owned(),
+                        line: node.method.span().start().line,
+                        rule: Rule::Reconstruction,
+                        function: function.clone(),
+                        named,
+                    });
                 }
             }
         }
@@ -996,6 +1093,7 @@ pub fn scan(root: &Path) -> Result<Vec<Finding>> {
             inherent_self: None,
             in_trait_impl: false,
             function: None,
+            receivers: Receivers::new(),
         }
         .visit_file(ast);
     }
@@ -1325,9 +1423,43 @@ mod tests {
                 "fsl_cst::ParserContext::parse_source"
             )]
         );
+        // A receiver whose type the scan cannot tell: each configuration
+        // type with that stage method is named.
+        let untyped_receiver = "fn plant() {\n    \
+                                let _ = held().parse_source(source, limits);\n}\n";
+        assert_eq!(
+            scan_planted(&[(REPLAY_PLANT, untyped_receiver)]),
+            ["fsl_cst", "fsl_forms"].map(|layer| finding(
+                REPLAY_PLANT,
+                2,
+                Rule::Reconstruction,
+                "plant",
+                &format!("{layer}::ParserContext::parse_source")
+            ))
+        );
         assert_eq!(
             scan_planted(&[("fsl-replay/src/spine/plant.rs", parse)]),
             vec![]
+        );
+    }
+
+    /// TC-745 step 2 (CK-4): a parameter the body rebinds no longer states
+    /// the receiver's type, so every configuration type with that stage
+    /// method is named.
+    #[test]
+    #[trace("TC-745", "FR-270-AC-2")]
+    fn tc_745_a_rebound_receiver_parameter_names_every_candidate() {
+        let shadowed = "fn plant(parser: &fsl_cst::ParserContext) {\n    \
+                        let parser = held(parser); let _ = parser.parse_source(source, limits);\n}\n";
+        assert_eq!(
+            scan_planted(&[(REPLAY_PLANT, shadowed)]),
+            ["fsl_cst", "fsl_forms"].map(|layer| finding(
+                REPLAY_PLANT,
+                2,
+                Rule::Reconstruction,
+                "plant",
+                &format!("{layer}::ParserContext::parse_source")
+            ))
         );
     }
 

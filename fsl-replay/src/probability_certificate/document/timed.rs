@@ -24,7 +24,16 @@ mod window;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
-#[implements("FR-203-AC-30", "FR-204-AC-21")]
+#[implements(
+    "FR-203-AC-30",
+    "FR-204-AC-21",
+    "FR-921-AC-16",
+    "FR-921-AC-17",
+    "FR-921-AC-18",
+    "FR-921-AC-19",
+    "FR-921-AC-20",
+    "FR-1051-AC-24"
+)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
@@ -36,6 +45,9 @@ pub(super) fn check(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
     let mut fairness_records = Vec::new();
@@ -62,9 +74,22 @@ pub(super) fn check(
     }
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    // The route the declared table admits for the conditions the checker
-    // establishes itself; no certificate exists for any other claim.
-    let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
+    let value_free_elapsed = objective.form == TimedProbabilityForm::ElapsedQuantile
+        && document.values.is_empty()
+        && document.ranking.is_empty()
+        && document.targets.is_empty();
+    // The route table normally controls certificate admission. A validated
+    // value-free elapsed document may use the region enumerator to establish
+    // nonactivation even where the table does not admit a numeric certificate.
+    let route = match admission::certificate_route(system, &timed, claim, limits, cancel) {
+        Ok(route) => route,
+        Err(ProbabilityDocumentError::ObjectiveMismatch)
+            if value_free_elapsed && objective.route == TimedProbabilityRoute::Region =>
+        {
+            TimedProbabilityRoute::Region
+        }
+        Err(error) => return Err(error),
+    };
     let scale = certificate_scale(system, &timed, claim, route)?;
     if objective.route != route
         || objective.unit != timed.source().unit_node
@@ -209,6 +234,7 @@ pub(super) fn check(
             &mut meter,
             &mut storage,
             &mut BTreeMap::new(),
+            &mut BTreeSet::new(),
         )?,
         TimedProbabilityRoute::Region => enumerate_region_deadline(
             system,
@@ -274,10 +300,12 @@ pub(super) fn check(
 /// FR-922-AC-7). The refuting value, on success.
 ///
 /// # Errors
+/// [`ProbabilityDocumentError::IdentityMismatch`] for a claim list other than
+/// the one `system` was built from, or a document naming another item;
 /// [`ProbabilityDocumentError::Chain`] naming why the chain is refused;
 /// admission errors as for a value certificate.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-922-AC-6", "FR-922-AC-7")]
+#[implements("FR-922-AC-6", "FR-922-AC-7", "FR-1051-AC-24")]
 pub(super) fn check_chain_refutation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -287,6 +315,9 @@ pub(super) fn check_chain_refutation(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<Rational, ProbabilityDocumentError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
     let document =
@@ -451,7 +482,8 @@ fn check_expected_elapsed(
             storage,
         );
     }
-    if target_keys(&graph) != document.targets {
+    let rebuilt_targets = target_keys(&graph);
+    if rebuilt_targets != document.targets {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     if !some_policy_reaches_almost_surely(&graph, cancel, meter)?.contains(&graph.initial) {
@@ -534,6 +566,7 @@ fn check_workload_mean_time(
         meter,
         storage,
         &mut BTreeMap::new(),
+        &mut BTreeSet::new(),
     )?;
     if target_keys(&graph) != document.targets {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
@@ -1177,6 +1210,8 @@ type RegionPolicyWeights = BTreeMap<ProbabilityProductKey, Vec<Vec<Rational>>>;
 struct MeanRegionState {
     timed: TimedState,
     target: bool,
+    /// The corner named by the product key, in full-scale tick units.
+    corner: Vec<u64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1203,9 +1238,17 @@ fn enumerate_region_mean_time(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let initial = initial.pop().ok_or(ProbabilityDocumentError::Unsupported)?;
+    let first_clocks = quantized_clocks(&initial, &caps, scale)?;
     let first = MeanRegionState {
         target: mean_target(system, predicate, binding, initial.discrete(), cancel)?,
-        timed: initial,
+        timed: TimedState::new(
+            initial.discrete().clone(),
+            ClockValuation::new(first_clocks.clone()),
+        ),
+        corner: first_clocks
+            .iter()
+            .map(|value| time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported))
+            .collect::<Result<_, _>>()?,
     };
     let first_key = mean_region_key(
         system,
@@ -1265,7 +1308,7 @@ fn enumerate_region_mean_time(
         }
         let mut choices = Vec::new();
         let mut choice_costs = Vec::new();
-        if let Some((delayed_key, delayed, delay_cost)) = next_mean_region_delay(
+        for (delayed_key, delayed, delay_cost) in next_mean_region_delay(
             system,
             timed,
             predicate,
@@ -1311,7 +1354,7 @@ fn enumerate_region_mean_time(
                     return Err(ProbabilityDocumentError::Unsupported);
                 }
                 let (transition, discrete_post) = &draw.successors[0];
-                let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
+                let Some((step, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
                             .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
@@ -1333,9 +1376,12 @@ fn enumerate_region_mean_time(
                     timed_post.discrete().clone(),
                     ClockValuation::new(quantized_clocks(timed_post, &caps, scale)?),
                 );
+                let corner =
+                    mean_region_corner_after_step(&current, step, timed_post, &caps, scale)?;
                 let target = MeanRegionState {
                     target: mean_target(system, predicate, binding, post.discrete(), cancel)?,
                     timed: post,
+                    corner,
                 };
                 let target_key = mean_region_key(
                     system,
@@ -1435,6 +1481,7 @@ struct MeanClock {
     clippy::too_many_arguments,
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
+#[implements("FR-922-AC-5")]
 fn mean_region_key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1521,14 +1568,8 @@ fn mean_region_key(
         })
         .map_err(ProbabilityDocumentError::Graph);
     }
-    // Interim grid corner: the coordinates are the refined clock values.
-    let coordinates = clocks.iter().map(|clock| clock.value).collect();
-    let fractions: BTreeSet<u64> = clocks
-        .iter()
-        .filter(|clock| clock.value < clock.cap)
-        .map(|clock| clock.value % subdivisions)
-        .filter(|fraction| *fraction > 0)
-        .collect();
+    let values: Vec<u64> = clocks.iter().map(|clock| clock.value).collect();
+    let places = mean_region_places(&values, caps, subdivisions)?;
     crate::RegionKey {
         binding,
         discrete,
@@ -1536,22 +1577,11 @@ fn mean_region_key(
         scale: base_scale,
         clocks: clocks
             .into_iter()
-            .map(|clock| crate::RegionClock {
+            .zip(places)
+            .map(|(clock, place)| crate::RegionClock {
                 identity: clock.identity,
                 cap: clock.cap.div_ceil(subdivisions),
-                place: if clock.value >= clock.cap {
-                    crate::ClockPlace::Saturated
-                } else if clock.value % subdivisions == 0 {
-                    crate::ClockPlace::Integer(clock.value / subdivisions)
-                } else {
-                    crate::ClockPlace::Open {
-                        integer: clock.value / subdivisions,
-                        class: u32::try_from(
-                            fractions.range(..=clock.value % subdivisions).count(),
-                        )
-                        .unwrap_or(u32::MAX),
-                    }
-                },
+                place,
             })
             .collect(),
         claim_clocks: Vec::new(),
@@ -1560,7 +1590,7 @@ fn mean_region_key(
         accumulator: None,
         pending: None,
         corner: Some(crate::Corner {
-            coordinates,
+            coordinates: state.corner.clone(),
             ticks_per_unit: subdivisions,
         }),
     }
@@ -1568,7 +1598,105 @@ fn mean_region_key(
     .map_err(ProbabilityDocumentError::Graph)
 }
 
+#[implements("FR-922-AC-5")]
+fn mean_region_places(
+    values: &[u64],
+    caps: &[u64],
+    subdivisions: u64,
+) -> Result<Vec<crate::ClockPlace>, ProbabilityDocumentError> {
+    if values.len() != caps.len() || subdivisions == 0 {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let fractions: BTreeSet<u64> = values
+        .iter()
+        .zip(caps)
+        .filter(|(value, cap)| *value < *cap)
+        .map(|(value, _)| *value % subdivisions)
+        .filter(|fraction| *fraction > 0)
+        .collect();
+    values
+        .iter()
+        .zip(caps)
+        .map(|(value, cap)| {
+            if value >= cap {
+                Ok(crate::ClockPlace::Saturated)
+            } else if value % subdivisions == 0 {
+                Ok(crate::ClockPlace::Integer(value / subdivisions))
+            } else {
+                Ok(crate::ClockPlace::Open {
+                    integer: value / subdivisions,
+                    class: u32::try_from(fractions.range(..=value % subdivisions).count())
+                        .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+                })
+            }
+        })
+        .collect()
+}
+
+#[implements("FR-922-AC-5")]
+fn mean_region_corner_after_step(
+    current: &MeanRegionState,
+    step: &fsl_eval::simulation::model::GuardedStep,
+    post: &TimedState,
+    caps: &[u64],
+    scale: u64,
+) -> Result<Vec<u64>, ProbabilityDocumentError> {
+    let after = quantized_clocks(post, caps, scale)?;
+    if current.corner.len() != caps.len() || after.len() != caps.len() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let reset_values = step
+        .resets()
+        .iter()
+        .map(|(place, _)| {
+            after
+                .get(*place)
+                .and_then(|value| time_units(value, scale))
+                .map(|value| (*place, value))
+                .ok_or(ProbabilityDocumentError::Unsupported)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    mean_region_corner_after_effects(
+        &current.corner,
+        &after
+            .iter()
+            .map(|value| time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported))
+            .collect::<Result<Vec<_>, _>>()?,
+        &reset_values,
+        step.carries(),
+    )
+}
+
+#[implements("FR-922-AC-5")]
+fn mean_region_corner_after_effects(
+    source: &[u64],
+    after: &[u64],
+    resets: &[(usize, u64)],
+    carries: &[(usize, usize)],
+) -> Result<Vec<u64>, ProbabilityDocumentError> {
+    if source.len() != after.len() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    let mut reached = source.to_vec();
+    for (to, from) in carries {
+        let value = source
+            .get(*from)
+            .copied()
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
+        *reached
+            .get_mut(*to)
+            .ok_or(ProbabilityDocumentError::Unsupported)? = value;
+    }
+    for (place, value) in resets {
+        *reached
+            .get_mut(*place)
+            .ok_or(ProbabilityDocumentError::Unsupported)? = *value;
+    }
+    Ok(reached)
+}
+
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-922-AC-5")]
 fn next_mean_region_delay(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1581,7 +1709,20 @@ fn next_mean_region_delay(
     scale: u64,
     route: TimedProbabilityRoute,
     cancel: &Cancel,
-) -> Result<Option<(ProbabilityProductKey, MeanRegionState, Rational)>, ProbabilityDocumentError> {
+) -> Result<Vec<(ProbabilityProductKey, MeanRegionState, Rational)>, ProbabilityDocumentError> {
+    if route == TimedProbabilityRoute::Region {
+        return next_mean_region_corner_delays(
+            system,
+            timed,
+            binding,
+            current,
+            caps,
+            base_scale,
+            subdivisions,
+            scale,
+            cancel,
+        );
+    }
     let current_key = mean_region_key(
         system,
         timed,
@@ -1611,14 +1752,19 @@ fn next_mean_region_delay(
             .delay(&state, &delta)
             .map_err(|_| ProbabilityDocumentError::Unsupported)?
         else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
+        let quantized = quantized_clocks(&delayed, caps, scale)?;
         let reached = MeanRegionState {
             target: mean_target(system, predicate, binding, delayed.discrete(), cancel)?,
             timed: TimedState::new(
                 delayed.discrete().clone(),
-                ClockValuation::new(quantized_clocks(&delayed, caps, scale)?),
+                ClockValuation::new(quantized.clone()),
             ),
+            corner: quantized
+                .iter()
+                .map(|value| time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported))
+                .collect::<Result<_, _>>()?,
         };
         let key = mean_region_key(
             system,
@@ -1631,16 +1777,211 @@ fn next_mean_region_delay(
             scale,
             route,
         )?;
-        if route == TimedProbabilityRoute::Digital && key == current_key {
-            return Ok(None);
+        if key == current_key {
+            return Ok(Vec::new());
         }
-        if key != current_key || elapsed == max_steps {
+        if elapsed == max_steps {
             let cost = rational_units(elapsed, scale)?;
-            return Ok(Some((key, reached, cost)));
+            return Ok(vec![(key, reached, cost)]);
         }
         state = delayed;
     }
     Err(ProbabilityDocumentError::Unsupported)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-922-AC-5")]
+fn next_mean_region_corner_delays(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    binding: Option<&filament_exact::ObjectReference>,
+    current: &MeanRegionState,
+    caps: &[u64],
+    base_scale: u64,
+    subdivisions: u64,
+    scale: u64,
+    cancel: &Cancel,
+) -> Result<Vec<(ProbabilityProductKey, MeanRegionState, Rational)>, ProbabilityDocumentError> {
+    let current_values: Vec<u64> = current
+        .timed
+        .clocks()
+        .values()
+        .iter()
+        .zip(caps)
+        .map(|(value, cap)| {
+            time_units(value, scale)
+                .map(|value| value.min(*cap))
+                .ok_or(ProbabilityDocumentError::Unsupported)
+        })
+        .collect::<Result<_, _>>()?;
+    let places = mean_region_places(&current_values, caps, subdivisions)?;
+    let region_caps: Vec<u64> = caps.iter().map(|cap| cap.div_ceil(&subdivisions)).collect();
+    let region = region::CheckerRegion::from_places(&region_caps, &places)
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let next = region.successor();
+    let representative_values: Vec<u64> = next
+        .places()
+        .iter()
+        .zip(caps)
+        .map(|(place, cap)| match *place {
+            crate::ClockPlace::Integer(integer) => integer.saturating_mul(subdivisions),
+            crate::ClockPlace::Open { integer, class } => integer
+                .saturating_mul(subdivisions)
+                .saturating_add(u64::from(class)),
+            crate::ClockPlace::Saturated => *cap,
+        })
+        .collect();
+    if representative_values.len() != current_values.len() {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let representative = MeanRegionState {
+        target: current.target,
+        timed: TimedState::new(
+            current.timed.discrete().clone(),
+            ClockValuation::new(
+                representative_values
+                    .iter()
+                    .map(|value| rational_units(*value, scale))
+                    .collect::<Result<_, _>>()?,
+            ),
+        ),
+        corner: current.corner.clone(),
+    };
+    if timed
+        .is_urgent(representative.timed.discrete())
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?
+        || timed
+            .broken_invariant(&representative.timed)
+            .map_err(|_| ProbabilityDocumentError::Unsupported)?
+            .is_some()
+    {
+        return Ok(Vec::new());
+    }
+
+    if next == region {
+        let key = mean_region_key(
+            system,
+            timed,
+            binding,
+            &representative,
+            caps,
+            base_scale,
+            subdivisions,
+            scale,
+            TimedProbabilityRoute::Region,
+        )?;
+        return Ok(vec![(
+            key,
+            representative,
+            rational_units(subdivisions, scale)?,
+        )]);
+    }
+
+    let mut delays = Vec::new();
+    for (corner, elapsed_ticks) in
+        mean_region_corner_delays(&next, &current.corner, &places, subdivisions)
+    {
+        poll(cancel)?;
+        let reached = MeanRegionState {
+            corner,
+            ..representative.clone()
+        };
+        let key = mean_region_key(
+            system,
+            timed,
+            binding,
+            &reached,
+            caps,
+            base_scale,
+            subdivisions,
+            scale,
+            TimedProbabilityRoute::Region,
+        )?;
+        delays.push((key, reached, rational_units(elapsed_ticks, scale)?));
+    }
+    Ok(delays)
+}
+
+#[implements("FR-922-AC-5")]
+fn mean_region_corner_delays(
+    next: &region::CheckerRegion,
+    source_corner: &[u64],
+    source_places: &[crate::ClockPlace],
+    subdivisions: u64,
+) -> Vec<(Vec<u64>, u64)> {
+    if subdivisions == 0 || source_corner.len() != source_places.len() {
+        return Vec::new();
+    }
+    next.closure_vertices()
+        .into_iter()
+        .filter_map(|vertex| {
+            let corner: Vec<u64> = vertex
+                .into_iter()
+                .map(|value| value.saturating_mul(subdivisions))
+                .collect();
+            if corner.len() != source_corner.len() {
+                return None;
+            }
+            let mut delta = None;
+            for (index, (from, to)) in source_corner.iter().zip(&corner).enumerate() {
+                if source_places.get(index) == Some(&crate::ClockPlace::Saturated) {
+                    continue;
+                }
+                let elapsed = to.checked_sub(*from)?;
+                if delta.is_some_and(|previous| previous != elapsed) {
+                    return None;
+                }
+                delta = Some(elapsed);
+            }
+            delta.map(|elapsed| (corner, elapsed))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod mean_region_corner_delay_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-922-AC-5")]
+    #[test]
+    fn checker_delays_use_each_compatible_successor_closure_corner() {
+        let places = [
+            crate::ClockPlace::Open {
+                integer: 0,
+                class: 1,
+            },
+            crate::ClockPlace::Open {
+                integer: 0,
+                class: 2,
+            },
+        ];
+        let current = region::CheckerRegion::from_places(&[3, 3], &places)
+            .expect("the two open fraction ranks form a region");
+        let next = current.successor();
+
+        assert_eq!(
+            mean_region_corner_delays(&next, &[0, 0], &places, 3),
+            vec![(vec![3, 3], 3)],
+            "the lower source corner reaches only the equal-delay upper vertex",
+        );
+        assert_eq!(
+            mean_region_corner_delays(&next, &[0, 3], &places, 3),
+            vec![(vec![0, 3], 0)],
+            "the upper source corner retains its equal-delay boundary vertex",
+        );
+    }
+
+    #[trace("FR-922-AC-5")]
+    #[test]
+    fn checker_reset_updates_corner_even_when_representative_value_is_unchanged() {
+        assert_eq!(
+            mean_region_corner_after_effects(&[3, 3], &[0, 3], &[(0, 0)], &[])
+                .expect("the reset place exists"),
+            vec![0, 3],
+            "resetting x to its existing representative value moves its old x=1 corner to x=0; y keeps its x=1 corner",
+        );
+    }
 }
 
 fn admit_mean_region_state(
@@ -2437,6 +2778,7 @@ struct RegionState {
     reason = "timed certificate checks bind the subject and claim with independent scale, accounting, storage, and cancellation limits"
 )]
 #[implements("FR-204-AC-21")]
+#[implements("FR-921-AC-16", "FR-924-AC-5")]
 fn enumerate_digital_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -2450,6 +2792,7 @@ fn enumerate_digital_deadline(
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     terminals: &mut BTreeMap<ProbabilityProductKey, (Rational, bool)>,
+    activated: &mut BTreeSet<ProbabilityProductKey>,
 ) -> Result<CheckerGraph, ProbabilityDocumentError> {
     // FR-204 "Form shapes": a window formula is decided over the region MDP
     // only.
@@ -2501,6 +2844,12 @@ fn enumerate_digital_deadline(
             .get(&key)
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
+        if matches!(
+            current.phase,
+            Phase::Active | Phase::Complete | Phase::Censored
+        ) {
+            activated.insert(key.clone());
+        }
         if let Some(value) = phase_value(&current.phase) {
             insert_checker_state(
                 key,
@@ -2591,7 +2940,7 @@ fn enumerate_digital_deadline(
             insert_checker_state(
                 key,
                 CheckerState {
-                    terminal: None,
+                    terminal: choices.is_empty().then(|| locked_terminal(&current.phase)),
                     choices,
                 },
                 &mut states,
@@ -6446,6 +6795,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
             &mut meter,
             &mut storage,
             &mut BTreeMap::new(),
+            &mut BTreeSet::new(),
         ),
         TimedProbabilityRoute::Region => enumerate_region_deadline(
             system,

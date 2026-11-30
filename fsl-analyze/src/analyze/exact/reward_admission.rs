@@ -116,6 +116,7 @@ pub fn admit_expected_reward_subject_with_identity(
 /// # Errors
 /// As [`admit_expected_reward_subject`], with `Unsupported` for a claim
 /// that is not an expected reward or a subject that is not a chain.
+#[cfg(feature = "test-support")]
 pub(super) fn admit_cyclic_dtmc_reward_subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -749,7 +750,7 @@ fn rank_limit() -> ProbabilityDocumentError {
     ProbabilityDocumentError::Limit {
         limit: ProbabilityDocumentLimit::Rank,
         bound: MAX_RANK,
-        actual: u64::MAX,
+        actual: MAX_RANK + 1,
     }
 }
 

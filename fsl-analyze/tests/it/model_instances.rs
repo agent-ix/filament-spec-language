@@ -2495,6 +2495,12 @@ fn analyze_over_pets(name: &str, body: &str, item: Json) -> crate::analyze_cli_s
     ))
 }
 
+/// `reference` with `identity` as its written identity.
+pub(crate) fn with_identity(mut reference: Json, identity: &str) -> Json {
+    reference["identity"] = json!(identity);
+    reference
+}
+
 /// FR-125 "Instancing"'s written binding of the key `l`: `Thing`'s universe,
 /// the admitted type `Lamp` and the key.
 pub(crate) fn the_admitted_lamp() -> Json {
@@ -2513,6 +2519,19 @@ pub(crate) fn the_admitted_lamp() -> Json {
     })
 }
 
+/// `reference` as graph evidence writes it: FSpec FR-181 typed canonical
+/// form, whose identity is the lowercase hex of the key's UTF-8 bytes.
+pub(crate) fn typed_key(mut reference: Json) -> Json {
+    let identity = reference["identity"].as_str().expect("an identity");
+    reference["identity"] = json!(hex_key(identity));
+    reference
+}
+
+/// The lowercase hex of `key`'s UTF-8 bytes.
+pub(crate) fn hex_key(key: &str) -> String {
+    key.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// FR-125 "Instancing", FR-181: the HP-5 witness of `v: M::Thing` names the
 /// admitted `Lamp`, neither the declared type `Thing` nor the population's
 /// least member type `Dog`.
@@ -2528,7 +2547,7 @@ fn an_hp5_witness_binds_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(
         run.item(0)["record"]["evidence"][0]["instance"],
-        json!({"type": "instance", "parameter": "v", "key": the_admitted_lamp()}),
+        json!({"type": "instance", "parameter": "v", "key": typed_key(the_admitted_lamp())}),
         "{}",
         run.document()
     );
@@ -2547,10 +2566,40 @@ fn state_graph_evidence_binds_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
     assert_eq!(
         run.item(0)["record"]["evidence"]["instance"],
-        json!({"type": "instance", "parameter": "x", "key": the_admitted_lamp()}),
+        json!({"type": "instance", "parameter": "x", "key": typed_key(the_admitted_lamp())}),
         "{}",
         run.document()
     );
+}
+
+/// FSpec FR-393: the evidence of a clause with no object parameter carries
+/// `parameter` and `key` both `null` and is one `ItemEvidence` entry, which
+/// the schema refuses with exactly one of the two `null`.
+#[trace("FSpec-FR-393-AC-8")]
+#[test]
+fn graph_evidence_of_a_clause_with_no_object_parameter_validates() {
+    let run = analyze_over_pets(
+        "instances-state-graph-no-object-parameter",
+        "possible P using v { true }\n",
+        json!({"claim": "P", "temporal": {"witness_samples": 0}}),
+    );
+    assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
+    let evidence = run.item(0)["record"]["evidence"].clone();
+    let none = json!({"type": "instance", "parameter": null, "key": null});
+    assert_eq!(evidence["instance"], none, "{}", run.document());
+    let compiled = crate::provider_schema_support::provider_definition("ItemEvidence");
+    crate::provider_schema_support::assert_valid(&compiled, &json!([evidence]), "the evidence");
+    for (member, value) in [
+        ("parameter", json!("x")),
+        ("key", typed_key(the_admitted_lamp())),
+    ] {
+        let mut half = evidence.clone();
+        half["instance"][member] = value;
+        assert!(
+            !compiled.is_valid(&json!([half])),
+            "only {member} bound: {half}"
+        );
+    }
 }
 
 /// FR-125 "Instancing": a refuted temporal `over_binding` of
@@ -2568,7 +2617,8 @@ fn a_refuted_over_binding_names_the_admitted_member_type() {
     assert_eq!(label(&run.item(0)), "refuted", "{}", run.document());
     assert_eq!(
         run.item(0)["counterexample"]["over_binding"],
-        the_admitted_lamp(),
+        // FSpec FR-181: the UTF-8 byte of the key `l`.
+        with_identity(the_admitted_lamp(), "6c"),
         "{}",
         run.document()
     );

@@ -590,9 +590,10 @@ impl ReplayRequest {
 }
 
 impl ReplayRequestWire {
-    /// The content identity of the checked package carried by this request.
-    pub fn package_id(&self) -> crate::PackageId {
-        crate::PackageId::of(self.package.bytes())
+    /// The checked package's identity and document-type contract version.
+    #[implements("FR-404-AC-2", "FR-404-AC-5")]
+    pub fn package_id(&self) -> Result<crate::PackageId, ReplayRequestRefusal> {
+        self.package.package_id()
     }
 
     /// The accounting limits the replay runs under and any identity binds
@@ -1867,6 +1868,13 @@ mod tests {
     fn model_graph_source() -> ReplaySource {
         ReplaySource::ModelGraph(Box::new(crate::GraphEvidenceEnvelope::new(
             ObligationIdentity::new(crate::fixture_node(2), None, 0),
+            fsl_route::deadlock::ItemObligation {
+                subject: crate::SubjectIdentity::default(),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(
+                    crate::target::test_key(),
+                ),
+                reductions: Default::default(),
+            },
             crate::target::test_key(),
             filament_exact::NodeKey::new(
                 "fixture",

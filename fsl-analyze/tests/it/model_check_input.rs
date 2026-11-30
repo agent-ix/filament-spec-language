@@ -375,6 +375,14 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
         let envelope = fsl_replay::GraphEvidenceEnvelope::new(
             obligation.clone(),
+            ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&fsl_eval::model_subject::ModelSubject {
+                    simulation: request.clone(),
+                    proof_bounds: Vec::new(),
+                }),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
@@ -1428,6 +1436,14 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
         let obligation = fsl_package::ObligationIdentity::new(occurrence.node().clone(), None, 0);
         let envelope = fsl_replay::GraphEvidenceEnvelope::new(
             obligation.clone(),
+            fsl_route::deadlock::ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&fsl_eval::model_subject::ModelSubject {
+                    simulation: request.clone(),
+                    proof_bounds: Vec::new(),
+                }),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),

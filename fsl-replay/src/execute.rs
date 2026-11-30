@@ -200,8 +200,9 @@ pub enum ReplayRefusal {
     /// not allocate (`resource_exhausted`).
     #[error("the package bytes cannot be read: {0}")]
     PackageRead(PackageReadRefusal),
-    /// The catalog-bound package reader refused a lock selection and its
-    /// typed cause or pointer must survive replay's package route.
+    /// The catalog-bound package reader refused the package, a lock
+    /// selection or a dependency cycle among them, and its typed cause and
+    /// pointer must survive replay's package route.
     #[error(
         "catalog-bound package admission refused: {cause} at {pointer}",
         cause = .0.catalog_cause(),
@@ -1393,7 +1394,6 @@ pub fn replay_with_cancel(
 
 /// [`replay_with_cancel`] with explicit clock configurations for checked
 /// temporal clauses.
-#[deny(clippy::wildcard_enum_match_arm)]
 pub fn replay_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -1467,6 +1467,8 @@ impl ParseCallCounter for CallerParseCallCounter<'_> {
     }
 }
 
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
     temporal_selections: &[fsl_package::TemporalClockSelection],

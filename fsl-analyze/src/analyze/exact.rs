@@ -1241,8 +1241,8 @@ fn same_mean_time_choice(
     use crate::exact_probabilistic::ProductAction;
     match (left, right) {
         (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
-        (ProductAction::PostState(_), ProductAction::PostState(_))
-        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        (ProductAction::PostState(left), ProductAction::PostState(right)) => left == right,
+        (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
         | (ProductAction::UnitDelay, ProductAction::UnitDelay)
         | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
         | (ProductAction::EnterIdleTail, ProductAction::EnterIdleTail)
@@ -1579,6 +1579,7 @@ fn run_timed_mean(
     "FSpec-FR-421-AC-10",
     "FSpec-FR-421-AC-12",
     "FSpec-FR-421-AC-13",
+    "FR-877-AC-6",
     "FR-940-AC-39"
 )]
 fn region_not_built(
@@ -1588,7 +1589,15 @@ fn region_not_built(
     // A long-run fraction keeps its own typed outcome (FR-186-AC-15: the
     // delay-weighted guard stays `unsupported` from `long_run`), so the
     // region route does not override it.
-    if matches!(request.claim.form, ProbForm::LongRunFraction { .. }) {
+    if matches!(request.claim.form, ProbForm::LongRunFraction { .. })
+        || matches!(
+            request.claim.form,
+            ProbForm::Quantile {
+                measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                ..
+            }
+        )
+    {
         return Ok(None);
     }
     let simulation = request.subject.simulation.clone();
@@ -1675,6 +1684,11 @@ fn run(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
 ) -> EngineReport {
+    // FSpec FR-420 "Windows on an idle tail": the exact routes do not read a
+    // claim predicate at a timed state's clocks, so none is read as discrete.
+    if request.claim.reads_clock() {
+        return not_yet();
+    }
     // The one reading of the route, and so of the time-lock search, per claim.
     let region = match region_not_built(&request, cancel) {
         Ok(region) => region,

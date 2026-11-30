@@ -25,7 +25,8 @@ use fsl_eval::automaton::{PolicyContext, PolicyState, PolicyStateError, StepPoli
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
 use fsl_eval::simulation::model::{read_clause, ClauseReading};
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
+use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
@@ -84,6 +85,10 @@ pub enum PlanSourceError {
     /// list.
     #[error("the model's operation `{0}` is not an operation of the plan value")]
     UnknownOperation(String),
+    /// The subject's initial records give one universe key two types, so no
+    /// policy has an instance set to monitor (FR-125 "Instancing").
+    #[error("instance key {} has conflicting object identities", .0.key)]
+    ConflictingIdentity(Box<ConflictingIdentity>),
 }
 
 /// One step argument in its canonical value order (FSpec FR-804).
@@ -160,8 +165,10 @@ impl<'a> SourcePlan<'a> {
     /// The rules of `synthesis` over `system`, evaluating under `limits`.
     ///
     /// # Errors
-    /// [`PlanSourceError`] when the declaration is not a plan synthesis or
-    /// the model has an operation its plan value does not list.
+    /// [`PlanSourceError`] when the declaration is not a plan synthesis,
+    /// the model has an operation its plan value does not list, or a policy's
+    /// subject gives one key two types.
+    #[implements("FR-1012-AC-14")]
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
@@ -308,6 +315,15 @@ impl<'a> SourcePlan<'a> {
                     form: "ambiguous grammar-object state-field projection (requires exactly one stable grammar object)".to_owned(),
                     location: body.root().location().clone(),
                 });
+            }
+        }
+
+        for node in &policies {
+            if let Err(NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(
+                conflict,
+            ))) = system.claim_instances(&node.clause().over().1)
+            {
+                return Err(PlanSourceError::ConflictingIdentity(conflict));
             }
         }
 
