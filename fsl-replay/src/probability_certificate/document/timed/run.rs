@@ -61,6 +61,7 @@ impl StepsWatch<'_> {
         }
     }
 
+    #[implements("FR-204-AC-41", "FR-204-AC-42", "FR-875-AC-9")]
     fn outcome_key(&self, key: &Keyed) -> Option<bool> {
         let monitor = key.monitor.as_ref()?.as_array()?;
         if monitor.first()?.as_str()? != "measure" {
@@ -519,12 +520,76 @@ fn digital_state_key(
         subject.grid,
         subject.bound,
     )?;
-    match subject.activation_binding {
+    let key = match subject.activation_binding {
         Some(instance) => super::window::activation_key(&key, instance)
-            .map(Some)
-            .map_err(ProbabilityDocumentError::Graph),
-        None => Ok(Some(key)),
+            .map_err(ProbabilityDocumentError::Graph)?,
+        None => key,
+    };
+    if let Some(watch) = &subject.steps {
+        return timed_steps_key(subject, reached, phase, watch, key).map(Some);
     }
+    Ok(Some(key))
+}
+
+#[implements("FR-204-AC-41", "FR-204-AC-42", "FR-875-AC-9")]
+fn timed_steps_key(
+    subject: &RunSubject<'_, '_, '_>,
+    reached: &Reached,
+    phase: Phase,
+    watch: &StepsWatch<'_>,
+    key: ProbabilityProductKey,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let mut root: JsonValue =
+        serde_json::from_slice(key.as_bytes()).map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let members = root
+        .get_mut(4)
+        .and_then(JsonValue::as_array_mut)
+        .and_then(|model| model.get_mut(1))
+        .and_then(JsonValue::as_array_mut)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    let elapsed = time_units(&reached.elapsed, subject.grid)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    let window = match phase {
+        Phase::StepsInactive => 0,
+        Phase::StepsActive(_) => elapsed,
+        Phase::StepsComplete(_) | Phase::StepsCensored(_) => elapsed,
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    }
+    .min(subject.bound.saturating_add(1));
+    let status = match phase {
+        Phase::StepsInactive => "inactive",
+        Phase::StepsActive(_) => "active",
+        Phase::StepsComplete(_) => "complete",
+        Phase::StepsCensored(_) => "censored",
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let (activated, count) = match phase {
+        Phase::StepsInactive => (false, "0".to_owned()),
+        Phase::StepsActive(count)
+        | Phase::StepsComplete(count)
+        | Phase::StepsCensored(count) => {
+            let above = Rational::from_integer(Integer::from(count)) > watch.threshold;
+            (true, if above { "above-bound".to_owned() } else { count.to_string() })
+        }
+        _ => return Err(ProbabilityDocumentError::Unsupported),
+    };
+    let model_clock = members
+        .get_mut(5)
+        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    *model_clock = json!(["window", subject.bound.to_string(), window.to_string()]);
+    *root
+        .get_mut(5)
+        .ok_or(ProbabilityDocumentError::Unsupported)? = json!(["measure", null, status]);
+    *root
+        .get_mut(6)
+        .ok_or(ProbabilityDocumentError::Unsupported)? = if count == "above-bound" {
+        json!(["steps", activated, ["above-bound"]])
+    } else {
+        json!(["steps", activated, count])
+    };
+    let bytes = fsl_foundation::canonical_json::encode(&root)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
 /// The region key of `reached`, written on the coarsest grid of the key's
