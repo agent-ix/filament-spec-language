@@ -99,7 +99,11 @@ fn a_claims_normal_form_names_its_own_packages_operations_only() {
                 .claim(&format!("C{unit}"))
                 .expect("the claim");
             assert_eq!(claim.subject.package.identity, own);
-            let bytes = claim.normal_form.as_ref().expect("a source claim").as_bytes();
+            let bytes = claim
+                .normal_form
+                .as_ref()
+                .expect("a source claim")
+                .as_bytes();
             assert!(contains(bytes, &format!("{own}/")), "{packages:?}: C{unit}");
             assert!(
                 !contains(bytes, other),
@@ -162,11 +166,14 @@ fn a_population_through_a_shared_alias_is_its_own_units_package() {
 
 /// FR-480-AC-22, FR-124: each package under a shared alias has its own
 /// terminal record: the declared one on the declaring unit's package, and
-/// one with no declaration on the other.
+/// one with no declaration on the other. A `terminal` declaration in each
+/// unit is one for each package, not a second declaration for the alias.
 #[trace("FR-480-AC-22")]
 #[test]
 fn each_package_under_a_shared_alias_has_its_own_terminal_record() {
-    let declared = "terminal Done using s on N when { self.versionNumber = 1000 };\n";
+    let declared = |name: &str| {
+        format!("terminal {name} using s on N when {{ self.versionNumber = 1000 }};\n")
+    };
     let records = |graph: &FslCheckedGraph| {
         let mut records: Vec<(String, bool)> = graph
             .terminals()
@@ -181,24 +188,43 @@ fn each_package_under_a_shared_alias_has_its_own_terminal_record() {
         records.sort();
         records
     };
-    let expected = |declaring: Option<&str>| {
+    let expected = |declaring: &[&str]| {
         let mut expected: Vec<(String, bool)> = [ORIGINAL, ALTERNATE]
             .into_iter()
-            .map(|package| (package.to_owned(), Some(package) != declaring))
+            .map(|package| (package.to_owned(), !declaring.contains(&package)))
             .collect();
         expected.sort();
         expected
     };
     for packages in ASSIGNMENTS {
         let graph = checked(packages, "type Pa = Integer;", "type Pb = Integer;");
-        assert_eq!(records(&graph), expected(None), "{packages:?}: neither declares");
-        let graph = checked(packages, declared, "type Pb = Integer;");
         assert_eq!(
             records(&graph),
-            expected(Some(packages[0])),
+            expected(&[]),
+            "{packages:?}: neither declares"
+        );
+        let graph = checked(packages, &declared("DoneA"), "type Pb = Integer;");
+        assert_eq!(
+            records(&graph),
+            expected(&[packages[0]]),
             "{packages:?}: a declares"
         );
-//RED-LATER-TERMINAL
+        let graph = checked(packages, &declared("DoneA"), &declared("DoneB"));
+        assert_eq!(
+            records(&graph),
+            expected(&packages),
+            "{packages:?}: each declares"
+        );
+        for package in packages {
+            let found = graph
+                .terminal_in("N", package)
+                .expect("the package's record");
+            assert_eq!(found.package(), package, "{packages:?}");
+        }
+        assert!(
+            graph.terminal("N").is_none(),
+            "{packages:?}: the alias alone names none"
+        );
     }
 }
 
@@ -220,6 +246,14 @@ fn each_units_timed_model_through_a_shared_alias_is_its_own_package() {
                     .any(|timed| timed.model_node().package() == package),
                 "{packages:?}: {package}"
             );
+            let found = graph
+                .timed_model_in("N", package)
+                .expect("the package's model");
+            assert_eq!(found.model_node().package(), package, "{packages:?}");
         }
+        assert!(
+            graph.timed_model("N").is_none(),
+            "{packages:?}: the alias alone names none"
+        );
     }
 }

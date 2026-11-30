@@ -354,7 +354,7 @@ fn open<'s, 'a, 'c>(
         == Some(TemporalProfile::Timed)
     {
         Some(
-            TimedSystem::new(system, &claim.subject.alias)
+            TimedSystem::for_subject(system, &claim.subject)
                 .map_err(|_| fault("timed-claim-subject-is-admitted"))?,
         )
     } else {

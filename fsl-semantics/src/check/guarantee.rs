@@ -1343,7 +1343,7 @@ impl FslCheckedGraph {
         let parts = name_parts(name, 3).ok_or_else(missing)?;
         let declaring = self
             .model_names
-            .get(parts[0].as_str())
+            .read(parts[0].as_str(), None)
             .and_then(|model| model.export(&parts[1]))
             .ok_or_else(missing)?;
         let owner = self.object_types.get(declaring).ok_or_else(missing)?;

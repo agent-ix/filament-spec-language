@@ -53,7 +53,7 @@ pub(super) fn replay(
     }
     if !claim.fairness.is_empty() && !fair_unbounded_eventual
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {

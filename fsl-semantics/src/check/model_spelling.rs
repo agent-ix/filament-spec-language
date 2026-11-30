@@ -250,6 +250,32 @@ impl ModelSpellings {
         self.package(unit, alias).map(|package| &package.selection)
     }
 
+    /// Whether `unit` (the primary unit when `None`) reads its model alias
+    /// of `model` as `model`: two units may bind one alias to two packages
+    /// (FR-480 "Selections and imports"), so an admitted model on another
+    /// package than the unit's own binding is not the unit's. A source
+    /// model, and an alias the unit does not bind, are read as before.
+    #[implements("FR-480-AC-20")]
+    pub(crate) fn reads(&self, unit: Option<&RawSourceRef>, model: &AdmittedModel) -> bool {
+        match model.alias() {
+            None | Some(super::source_model::ALIAS) => true,
+            Some(alias) => self
+                .selection(unit, alias)
+                .is_none_or(|selection| selection.identity == model.selection().identity),
+        }
+    }
+
+    /// The package identity `unit` (the primary unit when `None`) binds its
+    /// model alias `alias` to.
+    pub(crate) fn package_identity(
+        &self,
+        unit: Option<&RawSourceRef>,
+        alias: &str,
+    ) -> Option<&str> {
+        self.selection(unit, alias)
+            .map(|selection| selection.identity.as_str())
+    }
+
     /// The model of `models` that `unit` (the primary unit when `None`)
     /// reads its model alias `alias` as: the admitted model with that alias
     /// on the package the unit binds it to. Two units may bind one alias to
@@ -390,6 +416,71 @@ impl ModelSpellings {
     /// the unit's model alias.
     pub(crate) fn declares(&self, unit: Option<&RawSourceRef>, name: &str) -> bool {
         matches!(self.spelled(unit, name), Spelled::Model(Some(_)))
+    }
+}
+
+/// A table of per-model declarations keyed by the model alias and the
+/// identity of the package the alias selects. Two units may bind one alias
+/// to two packages (FR-480 "Selections and imports"), so the alias alone
+/// does not name a model; the source models of one package's several units
+/// share an alias and a package and join under that one key (FR-569).
+#[derive(Clone, Debug)]
+pub(crate) struct PackageTable<V>(BTreeMap<String, BTreeMap<String, V>>);
+
+impl<V> Default for PackageTable<V> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+impl<V> PackageTable<V> {
+    /// The entry of `alias` on `package`, created empty when absent.
+    pub(crate) fn entry(&mut self, alias: &str, package: &str) -> &mut V
+    where
+        V: Default,
+    {
+        self.0
+            .entry(alias.to_owned())
+            .or_default()
+            .entry(package.to_owned())
+            .or_default()
+    }
+
+    /// Record `value` as the entry of `alias` on `package`.
+    pub(crate) fn insert(&mut self, alias: &str, package: &str, value: V) {
+        self.0
+            .entry(alias.to_owned())
+            .or_default()
+            .insert(package.to_owned(), value);
+    }
+
+    /// The entry of `alias` on `package`.
+    pub(crate) fn get(&self, alias: &str, package: &str) -> Option<&V> {
+        self.0.get(alias)?.get(package)
+    }
+
+    /// The entry of `alias` on the package the writing unit binds it to
+    /// when `package` is known, else on the only package that binds it:
+    /// `None` when several do, since the alias alone then names no model.
+    pub(crate) fn read(&self, alias: &str, package: Option<&str>) -> Option<&V> {
+        match package {
+            Some(package) => self.get(alias, package),
+            None => {
+                let mut packages = self.0.get(alias)?.values();
+                let only = packages.next()?;
+                packages.next().is_none().then_some(only)
+            }
+        }
+    }
+
+    /// Whether some package binds `alias`.
+    pub(crate) fn contains_alias(&self, alias: &str) -> bool {
+        self.0.contains_key(alias)
+    }
+
+    /// Every alias, with its entries by package identity.
+    pub(crate) fn aliases(&self) -> impl Iterator<Item = (&String, &BTreeMap<String, V>)> {
+        self.0.iter()
     }
 }
 

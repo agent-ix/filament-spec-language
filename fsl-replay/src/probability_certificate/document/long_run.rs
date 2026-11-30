@@ -907,7 +907,7 @@ fn subject(
                 | fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
         )
     ) || !matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ProbabilityDocumentError::Unsupported);

@@ -776,6 +776,9 @@ pub struct TimedSystem<'s, 'a> {
 
 impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The timed subject of `system` under the timed model of `model`.
+    /// Two units may bind one alias to two packages (FR-480 "Selections and
+    /// imports"): the alias then names no timed model, and
+    /// [`Self::in_package`] names the package.
     ///
     /// # Errors
     ///
@@ -784,6 +787,33 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// universe.
     pub fn new(system: &'s ModelSystem<'a>, model: &str) -> Result<Self, TimedSubjectRefusal> {
         Self::with_max_clocks(system, model, DEFAULT_MAX_CLOCKS)
+    }
+
+    /// [`Self::new`] under the timed model of `model` on the package
+    /// `package`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    #[implements("FR-480-AC-22")]
+    pub fn in_package(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: &str,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, Some(package), DEFAULT_MAX_CLOCKS)
+    }
+
+    /// [`Self::in_package`] over the model a claim states its subject on.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn for_subject(
+        system: &'s ModelSystem<'a>,
+        subject: &fsl_semantics::check::ModelSubjectRef,
+    ) -> Result<Self, TimedSubjectRefusal> {
+        Self::in_package(system, &subject.alias, &subject.package.identity)
     }
 
     /// [`Self::new`] under the bound `max_clocks` on the live clocks of a
@@ -804,11 +834,24 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         model: &str,
         max_clocks: std::num::NonZeroU64,
     ) -> Result<Self, TimedSubjectRefusal> {
+        Self::build(system, model, None, max_clocks)
+    }
+
+    fn build(
+        system: &'s ModelSystem<'a>,
+        model: &str,
+        package: Option<&str>,
+        max_clocks: std::num::NonZeroU64,
+    ) -> Result<Self, TimedSubjectRefusal> {
         let input = system.input();
         let missing = || TimedSubjectRefusal::NoTimedModel {
             model: model.to_owned(),
         };
-        let timed = input.timed_model(model).ok_or_else(missing)?;
+        let timed = match package {
+            Some(package) => input.timed_model_in(model, package),
+            None => input.timed_model(model),
+        }
+        .ok_or_else(missing)?;
         let source = input
             .time_sources
             .iter()

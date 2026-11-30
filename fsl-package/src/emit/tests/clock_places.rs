@@ -1558,6 +1558,56 @@ fn two_units_timing_two_packages_under_one_alias_emit_their_own_clock_places() {
     assert_eq!(places, [1, 2]);
 }
 
+/// FR-480-AC-22 (QSL-1638), FR-322 "Timed-model nodes": AC-22's two units
+/// each time `Config` bound to a different package, and the package emits.
+/// Each package's timed model is its own node, so the two roots named
+/// `Config::Timed` are two nodes with their own clock places.
+#[trace("FR-480-AC-22")]
+#[test]
+fn two_packages_timed_under_one_alias_emit_two_timed_roots() {
+    const OTHER: &str = "example/other-config-version";
+    let first = clocked_document();
+    let second = String::from_utf8(clocked_document_with(false))
+        .expect("the document is UTF-8")
+        .replace("example/config-version", OTHER);
+    let a = clocked_unit("unit s : Time = rational(1000, 1) * ms;\n");
+    let b = "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.model.complete/v1\";\n\
+             profile t = \"filament.temporal.complete/v1\";\n"
+        .to_owned()
+        + &format!("model Config = {OTHER:?};\ntime Config dense unit s;\n");
+    let graph = assemble_units_with_models(
+        &[("a", &a), ("b", &b)],
+        &[first.as_slice(), second.as_bytes()],
+    )
+    .expect("the units assemble")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("each unit times its own package: {refusals:?}"));
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("both timed models emit");
+    let wire = wire(&emission);
+    let mut places: Vec<usize> = nodes(&wire)
+        .iter()
+        .filter(|node| node["semantic_form"] == "timed_model")
+        .map(|node| {
+            nodes(&wire)
+                .iter()
+                .filter(|place| place["semantic_form"] == "clock_place")
+                .filter(|place| {
+                    reached(&wire, node)
+                        .iter()
+                        .any(|reached| reached["node_id"] == place["node_id"])
+                })
+                .count()
+        })
+        .collect();
+    places.sort_unstable();
+    assert_eq!(places, [1, 2], "two timed roots, one per package");
+}
+
 /// FR-230-AC-60 (TC-1334), FSpec FR-322 "Population references": a time
 /// invariant, two `urgent when` declarations and a precondition that name
 /// the one population `config_history` reference one `relation`/`population`

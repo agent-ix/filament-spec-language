@@ -1234,7 +1234,7 @@ pub(in crate::probability_certificate) fn replay(
         ProbabilityDocumentError::Graph(error) => Error::Graph(error),
         _ => unsupported(),
     };
-    let timed = TimedSystem::new(system, &claim.subject.alias).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
     let document_limits = ProbabilityDocumentLimits::for_exact(limits, system.meter_limits());
     let route = super::admission::certificate_route(system, &timed, claim, document_limits, cancel)
         .map_err(from_document)?;
@@ -1370,7 +1370,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
     let Some(objective) = document.timed.clone() else {
         return Err(ProbabilityDocumentError::MalformedMember("objective").into());
     };
-    let timed = TimedSystem::new(system, &claim.subject.alias)
+    let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route =
         super::admission::certificate_route(system, &timed, claim, document_limits, cancel)?;

@@ -883,7 +883,7 @@ mod tests {
             .probabilistic_model()
             .claim("Probe")
             .expect("claim");
-        let timed = TimedSystem::new(&system, &claim.subject.alias).expect("named dense time");
+        let timed = TimedSystem::for_subject(&system, &claim.subject).expect("named dense time");
         let mut limits = ExactProbLimits::default();
         limits.model.limits.max_states = 16_384;
         limits.model.limits.max_transitions = 131_072;

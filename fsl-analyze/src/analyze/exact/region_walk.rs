@@ -78,7 +78,7 @@ pub(super) fn region_key_places(
     }
     let scale = number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
     if listed.len() != timed.places().len() {
         return None;
     }
@@ -148,7 +148,7 @@ fn holds_claim_clock(
     claim: &CheckedProbabilisticClaim,
     key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<bool> {
-    let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
     Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
 }
 
@@ -158,7 +158,7 @@ pub(super) fn initial_walk(
     claim: &CheckedProbabilisticClaim,
     key: &fsl_replay::ProbabilityProductKey,
 ) -> Option<Walk> {
-    let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
     let mut initial = timed.initial().into_iter();
     let first = initial.next()?;
     if initial.next().is_some() {

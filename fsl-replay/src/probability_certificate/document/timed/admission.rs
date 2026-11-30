@@ -93,7 +93,12 @@ pub(super) fn delays_of(
         .probabilistic
         .delays()
         .iter()
-        .filter(|delay| delay.operation().model() == claim.subject.alias.as_str())
+        .filter(|delay| {
+            let operation = delay.operation();
+            claim
+                .subject
+                .owns(operation.model(), &operation.key().package)
+        })
         .collect();
     if declared
         .iter()
@@ -659,7 +664,7 @@ pub fn timed_certificate_route(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
-    let timed = TimedSystem::new(system, &claim.subject.alias)
+    let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     certificate_route(system, &timed, claim, limits, cancel)
 }

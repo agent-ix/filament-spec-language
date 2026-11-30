@@ -128,9 +128,9 @@ fn refute_symbolic(
     values.sort_by(|left, right| left.state.cmp(&right.state));
     targets.sort();
     targets.dedup();
-    let timed = match fsl_eval::simulation::model::TimedSystem::new(
+    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(
         request.system,
-        &request.claim.subject.alias,
+        &request.claim.subject,
     ) {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
@@ -308,10 +308,8 @@ pub(super) fn run(
         Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
         None => return broken(),
     };
-    let timed = match fsl_eval::simulation::model::TimedSystem::new(
-        &system,
-        claim.subject.alias.as_str(),
-    ) {
+    let timed = match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject)
+    {
         Ok(timed) => timed,
         Err(error) => return EngineReport::Refused(subject_refusal(&error)),
     };
@@ -367,7 +365,7 @@ pub(super) fn run(
     };
     let (built, monitor, region_analysis) = if exact_kernel {
         let build_timed =
-            match fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias) {
+            match fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject) {
                 Ok(timed) => timed,
                 Err(error) => return EngineReport::Refused(subject_refusal(&error)),
             };

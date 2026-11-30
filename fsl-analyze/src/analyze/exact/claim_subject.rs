@@ -104,7 +104,7 @@ pub(super) fn claim_workload<'a>(
             .input()
             .source_probabilistic
             .and_then(|model| model.workload(name))
-            .filter(|workload| workload.model() == claim.subject.alias)
+            .filter(|workload| claim.subject.owns_workload(workload))
             .map(Some)
             .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
     }

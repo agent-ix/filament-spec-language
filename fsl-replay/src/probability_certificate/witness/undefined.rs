@@ -47,7 +47,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
     }
     if !matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());

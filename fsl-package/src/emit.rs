@@ -6405,9 +6405,7 @@ fn append_schedulability_claims(
                         .filter(|release| release.task_set() == claim.task_set)
                         .map(|release| {
                             let operation = release.operation();
-                            let selected_model_identity = graph
-                                .model_package_identity(operation.model())
-                                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {
@@ -6458,9 +6456,7 @@ fn append_schedulability_claims(
                         .filter(|mode| mode.task_set() == claim.task_set)
                         .map(|mode| {
                             let operation = mode.operation();
-                            let selected_model_identity = graph
-                                .model_package_identity(operation.model())
-                                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {

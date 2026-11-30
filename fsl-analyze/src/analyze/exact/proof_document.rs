@@ -269,7 +269,7 @@ pub(super) fn infinite_trace(claim: &CheckedProbabilisticClaim) -> bool {
 pub(super) fn untimed(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> bool {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     matches!(
-        TimedSystem::new(system, &claim.subject.alias),
+        TimedSystem::for_subject(system, &claim.subject),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     )
 }

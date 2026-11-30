@@ -395,11 +395,24 @@ impl<'a> ModelCheckInput<'a> {
             .with_clock_places(self.timed_models)
     }
 
-    /// The timed model of the model alias `model`.
+    /// The timed model of the model alias `model`; `None` when several
+    /// packages are timed under it, which the alias alone does not name
+    /// (FR-480 "Selections and imports"; see [`Self::timed_model_in`]).
     pub fn timed_model(&self, model: &str) -> Option<&'a TimedModel> {
+        let mut found = self
+            .timed_models
+            .iter()
+            .filter(|timed| timed.model() == model);
+        let only = found.next()?;
+        found.next().is_none().then_some(only)
+    }
+
+    /// The timed model of the model alias `model` on the package
+    /// `package`.
+    pub fn timed_model_in(&self, model: &str, package: &str) -> Option<&'a TimedModel> {
         self.timed_models
             .iter()
-            .find(|timed| timed.model() == model)
+            .find(|timed| timed.model() == model && timed.model_node().package() == package)
     }
 
     /// The source package, for an engine that has no package form yet
