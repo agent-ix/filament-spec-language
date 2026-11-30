@@ -1365,10 +1365,10 @@ fn deep_source_generator_keeps_format_identity(label: &str) {
     let fixture = include_str!("../../fsl-package/src/emit/tests/deep_bodies.rs");
     let header = source_literal(fixture, "HEADER");
     let mut source = fixture_text(
-        function_literal(fixture, "deep_source", "{HEADER}"),
+        function_literal(fixture, "deep_source_at", "{HEADER}"),
         &[("HEADER", &header)],
     );
-    let end = function_literal(fixture, "deep_source", "x }");
+    let end = function_literal(fixture, "deep_source_at", "x }");
     for level in 0..100_000 {
         match label {
             "sum" if level == 0 => {}
@@ -1452,11 +1452,7 @@ fn replay_large_source_generator_keeps_format_identity() {
     );
     let sum = vec!["l.head"; 100_000].join(" + ");
     let body = fixture_text(
-        function_literal(
-            fixture,
-            "tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict",
-            "record List ",
-        ),
+        function_literal(fixture, "compile", "record List "),
         &[("sum", &sum)],
     );
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{profile}{body}");
