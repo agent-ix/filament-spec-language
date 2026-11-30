@@ -1453,6 +1453,7 @@ impl Builder<'_, '_, '_, '_> {
     /// The undefined path to the contract conjunction found at swept state
     /// `last`: the path to decided node `root`, then the model steps the
     /// sweep took, which carry the decided control unchanged.
+    #[implements("FR-196-AC-21")]
     fn swept_path(
         &self,
         root: usize,

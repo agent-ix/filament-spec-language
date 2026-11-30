@@ -672,6 +672,7 @@ fn charge_undefined_materialization(
         })
 }
 
+#[implements("FR-203-AC-33")]
 fn target_matches_model(
     system: &ModelSystem<'_>,
     target: &crate::exact_probabilistic::ProbKey,

@@ -16,6 +16,7 @@ pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
 /// Replays a digital timed undefined path without consulting its probability
 /// threshold. The path itself must have positive probability and end at the
 /// exact pre-read state and clock valuation it reports.
+#[implements("FR-202-AC-24", "FR-202-AC-25", "FR-202-AC-26")]
 pub(super) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

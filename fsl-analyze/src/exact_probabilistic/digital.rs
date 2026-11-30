@@ -3031,6 +3031,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// FR-196 item 1: the quiescent state's one move to its decided
     /// tail-entry state, probability 1, elapsed 0, the key of `state` with the
     /// tail `idle-entry`.
+    #[implements("FR-196-AC-22")]
     fn enter_idle_tail(&mut self, at: usize, state: &DState, planned: &[Planned]) -> Step<Planned> {
         let reached = DState {
             tail: Tail::IdleEntry,
