@@ -149,7 +149,6 @@ impl CheckedSynthesis {
 pub(crate) struct SynthesisCheckContext<'a> {
     pub(crate) scope: &'a Scope,
     pub(crate) signatures: &'a Signatures,
-    pub(crate) named: &'a NamedScope,
     pub(crate) source: &'a fsl_foundation::source::provenance::RawSourceRef,
     pub(crate) source_owners:
         &'a std::collections::BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
@@ -169,7 +168,6 @@ pub(crate) fn check_forms(
     let SynthesisCheckContext {
         scope,
         signatures,
-        named,
         source,
         source_owners,
         package_name,
@@ -185,13 +183,21 @@ pub(crate) fn check_forms(
             super::lowering::synthesis_satisfies_location(index, &form.name.name);
         let objective_location =
             super::lowering::synthesis_objective_location(index, &form.name.name);
-        let Some(domain) = named_type(scope, &form.domain.name) else {
+        // A synthesis reads the populations of the packages its own unit binds
+        // its aliases to, as every other form of that unit does (FR-480-AC-21).
+        let named = NamedScope::of(models, scope, source_owners.get(&form.name.name));
+        let Some(domain) = named_type(scope, source_owners.get(&form.name.name), &form.domain.name)
+        else {
             return Err(vec![SemanticCheckRefusal {
                 location,
                 cause: Box::new(CheckCause::MissingQualifiedName(form.domain.clone())),
             }]);
         };
-        let Some(grammar) = named_type(scope, &form.grammar.name) else {
+        let Some(grammar) = named_type(
+            scope,
+            source_owners.get(&form.name.name),
+            &form.grammar.name,
+        ) else {
             return Err(vec![SemanticCheckRefusal {
                 location,
                 cause: Box::new(CheckCause::MissingQualifiedName(form.grammar.clone())),
@@ -223,7 +229,7 @@ pub(crate) fn check_forms(
                 Some(
                     super::plan_value::declare(
                         scope,
-                        named,
+                        &named,
                         form,
                         object,
                         source_owners.get(&form.name.name).unwrap_or(source),
@@ -332,8 +338,14 @@ pub(crate) fn check_forms(
     Ok(checked)
 }
 
-fn named_type(scope: &Scope, name: &str) -> Option<ValueType> {
-    let [value_type] = scope.named_types(None, name) else {
+/// The type `name` names in `unit`, which reads the package its own `model N`
+/// binds (FR-480-AC-21).
+fn named_type(
+    scope: &Scope,
+    unit: Option<&fsl_foundation::source::provenance::RawSourceRef>,
+    name: &str,
+) -> Option<ValueType> {
+    let [value_type] = scope.named_types(unit, name) else {
         return None;
     };
     Some(value_type.clone())

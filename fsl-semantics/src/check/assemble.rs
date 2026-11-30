@@ -6801,6 +6801,7 @@ fn state_graph_claims(
 /// declaration of the unit; a second declaration for one alias refuses at
 /// itself, naming every declaration of the alias. A `when` predicate's
 /// `self` is the one object type the model's populations range over.
+#[implements("FR-480-AC-22")]
 fn terminal_declarations(
     forms: Vec<TerminalDeclarationForm>,
     resolve: &Resolve<'_>,

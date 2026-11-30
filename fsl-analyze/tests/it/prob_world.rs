@@ -666,7 +666,11 @@ impl World {
     /// `other` is the second package under the same alias.
     pub(crate) fn alongside(analyzed: &Model, other: &Model, analyzed_first: bool) -> Self {
         let mut world = Self::new(analyzed);
-        let documents = [analyzed.document(false), other.document(false)];
+        // Two units of one package share its one document.
+        let mut documents = vec![analyzed.document(false)];
+        if other.package != analyzed.package {
+            documents.push(other.document(false));
+        }
         let packages = package_input(documents.iter().map(Vec::as_slice))
             .expect("the fixture model packages admit");
         let texts = [analyzed.unit_and_document().0, other.unit_and_document().0];
@@ -674,9 +678,12 @@ impl World {
         let units: Vec<_> = order
             .iter()
             .map(|&at| {
+                // Units sort by identity: the analyzed model's unit is the first
+                // (primary) one when `analyzed_first`, and the second otherwise.
+                let rank = usize::from((at == 0) != analyzed_first);
                 let parsed = fsl_cst::parse(
                     &fsl_cst::ParserContext::new(),
-                    fsl_foundation::SourceIdentity::new("test", format!("unit-{at}")),
+                    fsl_foundation::SourceIdentity::new("test", format!("unit-{rank}")),
                     "unit.native",
                     texts[at].as_bytes(),
                     fsl_cst::Limits::default(),

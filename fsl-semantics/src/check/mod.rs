@@ -3415,13 +3415,11 @@ impl PackageDeclarations {
             .select_declared_ieee_profile(&signatures, has_ieee_literal)
             .map_err(|refusal| vec![refusal])?;
         let signatures = Signatures::new(signatures);
-        let plan_populations = NamedScope::of(&self.models, &scope, None);
         let checked_syntheses = synthesis::check_forms(
             &self.synthesis_forms,
             synthesis::SynthesisCheckContext {
                 scope: &scope,
                 signatures: &signatures,
-                named: &plan_populations,
                 source: &self.source,
                 source_owners: &self.source_owners,
                 package_name: &self.package_name,
@@ -9452,11 +9450,11 @@ fn type_tables<'m>(
                 objects.insert(artifact, key.clone());
             }
         }
-        // The source models of a package's several units share one alias and
-        // package (FR-569), so their declarations join under that one key
-        // instead of the last unit's replacing the rest. Two units may bind
-        // one alias to two packages (FR-480-AC-20): each package keeps its
-        // own declarations.
+        // The source models of a package's several units each carry their own
+        // identity but are one model under one alias (FR-569), so the table
+        // joins their declarations under one key instead of the last unit's
+        // replacing the rest. Two units may bind one alias to two packages
+        // (FR-480-AC-20): each package keeps its own declarations.
         if let Some(alias) = model.alias() {
             by_alias
                 .entry(alias, &model.selection().identity)
@@ -10691,6 +10689,7 @@ impl FslCheckedGraph {
 
     /// FR-230, FR-480-AC-22: the checked timed model of the model alias
     /// `model` on the package `package`.
+    #[implements("FR-480-AC-22")]
     pub fn timed_model_in(&self, model: &str, package: &str) -> Option<&TimedModel> {
         self.timed_models
             .iter()
@@ -10711,6 +10710,7 @@ impl FslCheckedGraph {
 
     /// FR-124, FR-480-AC-22: the intended terminal states of the model
     /// `alias` on the package `package`.
+    #[implements("FR-480-AC-22")]
     pub fn terminal_in(&self, alias: &str, package: &str) -> Option<&CheckedTerminal> {
         self.terminals
             .iter()

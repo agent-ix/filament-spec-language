@@ -5569,6 +5569,7 @@ fn model_declares_field_path(
     true
 }
 
+#[implements("FR-480-AC-22")]
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],

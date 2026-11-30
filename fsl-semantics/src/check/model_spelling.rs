@@ -434,6 +434,17 @@ impl<V> Default for PackageTable<V> {
 }
 
 impl<V> PackageTable<V> {
+    /// The package a table keys `alias` on `package` by: the source models of a
+    /// package's several units each carry their own identity, but are one model
+    /// (FR-569), so the source alias has the one package `""`.
+    fn slot<'a>(alias: &str, package: &'a str) -> &'a str {
+        if alias == super::source_model::ALIAS {
+            ""
+        } else {
+            package
+        }
+    }
+
     /// The entry of `alias` on `package`, created empty when absent.
     pub(crate) fn entry(&mut self, alias: &str, package: &str) -> &mut V
     where
@@ -442,7 +453,7 @@ impl<V> PackageTable<V> {
         self.0
             .entry(alias.to_owned())
             .or_default()
-            .entry(package.to_owned())
+            .entry(Self::slot(alias, package).to_owned())
             .or_default()
     }
 
@@ -451,12 +462,12 @@ impl<V> PackageTable<V> {
         self.0
             .entry(alias.to_owned())
             .or_default()
-            .insert(package.to_owned(), value);
+            .insert(Self::slot(alias, package).to_owned(), value);
     }
 
     /// The entry of `alias` on `package`.
     pub(crate) fn get(&self, alias: &str, package: &str) -> Option<&V> {
-        self.0.get(alias)?.get(package)
+        self.0.get(alias)?.get(Self::slot(alias, package))
     }
 
     /// The entry of `alias` on the package the writing unit binds it to

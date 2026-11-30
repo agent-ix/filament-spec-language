@@ -260,7 +260,7 @@ fn each_units_timed_model_through_a_shared_alias_is_its_own_package() {
 
 /// FR-569 control: two units binding `N` to one package still share one
 /// model, so their workloads and rewards merge on that one package.
-#[trace("FR-480-AC-20", "FR-569")]
+#[trace("FR-480-AC-23", "FR-569")]
 #[test]
 fn two_units_binding_one_package_still_share_one_model() {
     // One model has one reward `cost`, so the second unit names its own.
@@ -277,6 +277,81 @@ fn two_units_binding_one_package_still_share_one_model() {
         for unit in ["a", "b"] {
             let claim = model.claim(&format!("C{unit}")).expect("the claim");
             assert_eq!(claim.subject.package.identity, package);
+        }
+    }
+}
+
+/// FR-480-AC-21: a plan synthesis grammar `N::ConfigVersion` collects the
+/// populations and operations of the package its own unit binds `N` to, and
+/// of no other package bound to `N` by another unit.
+#[trace("FR-480-AC-21")]
+#[test]
+fn a_plan_synthesis_through_a_shared_alias_reads_its_own_units_package() {
+    let synthesis = |unit: &str| {
+        format!(
+            "type Lengths{unit} = Int[0,2];\n\
+             synthesis R{unit} using t grammar N::ConfigVersion domain Lengths{unit} \
+             satisfies {{ true }};\n"
+        )
+    };
+    for packages in ASSIGNMENTS {
+        let graph = checked(packages, &synthesis("a"), &synthesis("b"));
+        for (unit, package) in ["a", "b"].into_iter().zip(packages) {
+            let name = format!("R{unit}");
+            let plan = graph
+                .syntheses()
+                .iter()
+                .find(|synthesis| synthesis.name() == name)
+                .and_then(|synthesis| synthesis.plan())
+                .expect("the plan synthesis");
+            let shape = plan.shape();
+            assert!(!shape.populations.is_empty(), "{packages:?}: {name}");
+            for population in &shape.populations {
+                assert_eq!(
+                    population.key.package, package,
+                    "{packages:?}: {name} population {}",
+                    population.field
+                );
+            }
+            assert!(!shape.operations.is_empty(), "{packages:?}: {name}");
+            let declaring: Vec<String> = shape
+                .operations
+                .iter()
+                .map(|operation| format!("{:?}", operation.declaring))
+                .collect();
+            let all = shape.operations.len();
+            assert_eq!(
+                declaring
+                    .iter()
+                    .filter(|declaring| declaring.contains(package))
+                    .count(),
+                all,
+                "{packages:?}: {name} operations {declaring:?}"
+            );
+        }
+    }
+}
+
+/// FR-569: the source object types of two units are one model under the
+/// source alias, so each resolves its operations, whichever unit declares it
+/// and whatever packages the units bind `N` to.
+#[trace("FR-569")]
+#[test]
+fn source_objects_of_several_units_resolve_their_operations() {
+    let object = |name: &str| {
+        format!(
+            "object {name} identity (total) {{\n  total: Int[0, 9];\n  population {name}s;\n  \
+             operation bump(): Boolean modifies self.total;\n}}\n"
+        )
+    };
+    for packages in ASSIGNMENTS {
+        let graph = checked(packages, &object("OrderA"), &object("OrderB"));
+        for name in ["OrderA", "OrderB"] {
+            let found = graph.resolve_source_operation(
+                &filament_exact::Identifier::new(name).expect("an identifier"),
+                &filament_exact::Identifier::new("bump").expect("an identifier"),
+            );
+            assert!(found.is_some(), "{packages:?}: {name}");
         }
     }
 }

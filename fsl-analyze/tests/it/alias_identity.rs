@@ -14,15 +14,29 @@ use ix_trace_rs::trace;
 /// `Server.level` in `0..=99` of the package `package`: `grow` takes 0 to 99
 /// at the cost `cost`, and the unit's claim `claim` bounds the expected cost
 /// until 99 under the workload `workload`.
-fn server(package: &'static str, cost: u32, workload: &str, claim: &str) -> Model {
+fn server(
+    package: &'static str,
+    cost: u32,
+    reward: &str,
+    workload: &str,
+    claim: &str,
+    terminal: bool,
+) -> Model {
+    // One model has one terminal declaration, so of two units on one package
+    // only one declares it.
+    let terminal = if terminal {
+        format!("terminal Done{claim} using v on M when {{ self.level = 99 }};\n")
+    } else {
+        String::new()
+    };
     let body = format!(
         "pre Live{claim} using v on M::Server::grow {{ self.level = 0 }}\n\
          post Grown{claim} using v on M::Server::grow {{ self.level = 99 }}\n\
-         reward cost on Server::grow = {cost};\n\
-         terminal Done{claim} using v on M when {{ self.level = 99 }};\n\
+         reward {reward} on Server::grow = {cost};\n\
+         {terminal}\
          workload {workload} on M {{ weight Server::grow = 1; }}\n\
          probabilistic {claim} using inf on M over (s: M::Server) under {workload} on origin \
-         {{ expected accumulate cost until holds(s.level = 99) <= 3 }}"
+         {{ expected accumulate {reward} until holds(s.level = 99) <= 3 }}"
     );
     Model {
         package,
@@ -42,8 +56,9 @@ fn server(package: &'static str, cost: u32, workload: &str, claim: &str) -> Mode
     }
 }
 
-/// The cost on the one `grow` edge of `claim`'s product in `world`.
-fn grow_cost(world: &World, claim: &str) -> i64 {
+/// The reward `reward` on the one costed `grow` edge of `claim`'s product in `world`,
+/// which carries no reward but those of `allowed`.
+fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 {
     let product = match build_product(
         world.request(claim, ModelCheckLimits::default()),
         &Cancel::new(),
@@ -56,12 +71,18 @@ fn grow_cost(world: &World, claim: &str) -> i64 {
         .iter()
         .flat_map(|edge| &edge.rewards)
         .map(|(name, value)| {
-            assert_eq!(name.as_str(), "cost", "{claim}");
-            match value {
+            assert!(
+                allowed.contains(&name.as_str()),
+                "{claim}: reward {}",
+                name.as_str()
+            );
+            let cost: i64 = match value {
                 Value::Integer(integer) => integer.to_string().parse().expect("small"),
                 other => panic!("{claim}: not an integer: {other:?}"),
-            }
+            };
+            (name.as_str() == reward).then_some(cost)
         })
+        .flatten()
         .filter(|cost| *cost != 0)
         .collect();
     let [cost] = costs[..] else {
@@ -76,12 +97,44 @@ fn grow_cost(world: &World, claim: &str) -> i64 {
 #[trace("FR-480-AC-23")]
 #[test]
 fn a_claim_is_analyzed_over_the_package_its_own_unit_binds() {
-    let a = || server("test/alias-a", 3, "WA", "CA");
-    let b = || server("test/alias-b", 5, "WB", "CB");
+    let a = || server("test/alias-a", 3, "cost", "WA", "CA", true);
+    let b = || server("test/alias-b", 5, "cost", "WB", "CB", true);
     for a_first in [true, false] {
         let of_a = World::alongside(&a(), &b(), a_first);
-        assert_eq!(grow_cost(&of_a, "CA"), 3, "a_first={a_first}");
+        assert_eq!(
+            grow_cost(&of_a, "CA", "cost", &["cost"]),
+            3,
+            "a_first={a_first}"
+        );
         let of_b = World::alongside(&b(), &a(), a_first);
-        assert_eq!(grow_cost(&of_b, "CB"), 5, "a_first={a_first}");
+        assert_eq!(
+            grow_cost(&of_b, "CB", "cost", &["cost"]),
+            5,
+            "a_first={a_first}"
+        );
+    }
+}
+
+/// The FR-569 control: two units binding `M` to one package are one model,
+/// so their rewards (named apart, as one model has one reward of a name) and
+/// claims meet on that package. A claim of each unit is analyzed with its
+/// own unit's reward, in both assignments of the units.
+#[trace("FR-480-AC-23", "FR-569")]
+#[test]
+fn two_units_binding_one_package_are_analyzed_as_one_model() {
+    let a = || server("test/alias-a", 3, "costa", "WA", "CA", true);
+    let b = || server("test/alias-a", 5, "costb", "WB", "CB", false);
+    for a_first in [true, false] {
+        let of_a = World::alongside(&a(), &b(), a_first);
+        assert_eq!(
+            grow_cost(&of_a, "CA", "costa", &["costa", "costb"]),
+            3,
+            "a_first={a_first}"
+        );
+        assert_eq!(
+            grow_cost(&of_a, "CB", "costb", &["costa", "costb"]),
+            5,
+            "a_first={a_first}"
+        );
     }
 }
