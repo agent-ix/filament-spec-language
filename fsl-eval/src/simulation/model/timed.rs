@@ -2029,6 +2029,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     ///
     /// As [`Self::guarded_steps`], except for an undefined finding.
+    #[implements("FR-249-AC-8")]
     pub fn guarded_expansion(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
         self.within_max_clocks(state)?;
         let Some(memo) = self.task_guarded.as_ref().filter(|_| {
@@ -2058,11 +2059,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Ok(steps)
     }
 
+    #[implements("FR-249-AC-8")]
     pub(super) fn with_task_source_memo(mut self) -> Self {
         self.task_guarded = Some(guarded_memo::GuardedMemo::default());
         self
     }
 
+    #[implements("FR-281-AC-12")]
     fn poll_source_cancel(&self) -> Result<(), TimedStop> {
         let cancel = self
             .system
@@ -2112,6 +2115,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .map(|entry| entry.candidates)
     }
 
+    #[implements("FR-231-AC-1")]
     fn compute_guarded_expansion(
         &self,
         state: &ModelSimState,
@@ -2385,6 +2389,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Data-enabled steps of an untimed subject: no concrete clock guards,
     /// resets, carries or placements.
+    #[implements("FR-900-AC-5")]
     fn free_delay_steps(
         &self,
         state: &ModelSimState,

@@ -640,6 +640,7 @@ pub(super) fn expand_enabled_with_clock_selectors<'s>(
     expand_enabled_counted(system, state, post_presence, clock_selectors, None)
 }
 
+#[implements("FR-249-AC-8")]
 pub(super) fn expand_enabled_counted<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,

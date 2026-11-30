@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Optional successful source expansions owned by one task product.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -39,6 +40,7 @@ impl GuardedMemo {
             .map(|(_, value)| Arc::clone(value))
     }
 
+    #[implements("FR-277-AC-1")]
     pub(super) fn retain(
         &self,
         system: &ModelSystem<'_>,
@@ -160,7 +162,9 @@ fn step_bytes(step: &GuardedStep) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
 
+    #[trace("FR-277-AC-1")]
     #[test]
     fn dropping_the_task_memo_releases_its_stored_result() {
         let memo = GuardedMemo::default();

@@ -490,16 +490,19 @@ fn reduced_en6_native_outcome(third: u32, claim: &str) {
     }
 }
 
+#[trace("TC-3008", "FR-249-AC-8")]
 #[test]
 fn b_reduced_work_three_fixed_priority_has_a_native_en6_outcome() {
     reduced_en6_native_outcome(3, "BFp");
 }
 
+#[trace("TC-3008", "FR-249-AC-8")]
 #[test]
 fn b_reduced_work_three_edf_has_a_native_en6_outcome() {
     reduced_en6_native_outcome(3, "BEdf");
 }
 
+#[trace("TC-3008", "FR-249-AC-8")]
 #[test]
 fn b_reduced_work_four_edf_has_a_native_en6_outcome() {
     reduced_en6_native_outcome(4, "BEdf");

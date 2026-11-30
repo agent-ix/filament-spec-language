@@ -2556,6 +2556,7 @@ impl<'a> ModelSystem<'a> {
         Ok(bytes)
     }
 
+    #[implements("FR-277-AC-1")]
     fn retain_model_result(&self, keys: &mut TransitionKeys, units: u64) -> bool {
         use filament_exact::{Charge, ChargePoint, Meter};
         let retained = keys.retained.get_or_insert_with(|| {

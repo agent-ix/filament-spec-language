@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-249's checked input lowering for a task-derived timed subject.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_checked::model::task::{
@@ -464,6 +465,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     ///
     /// [`TaskProductPlanRefusal`] when the source is not dense-time or the
     /// checked task claim and release bindings do not resolve to the source.
+    #[implements("FR-249-AC-8")]
     pub fn new(
         source: TimedSystem<'s, 'a>,
         claim_name: &str,

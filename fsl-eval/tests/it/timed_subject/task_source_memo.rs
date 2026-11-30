@@ -6,6 +6,7 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{GuardedSteps, TaskProductSystem};
 use fsl_semantics::model::observation::{AnchorKind, SelectedAnchor};
+use ix_trace_rs::trace;
 
 const TASK: &str =
     "taskset One { task a periodic 4 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 1 lo; }\n\
@@ -25,6 +26,7 @@ fn relation(steps: &GuardedSteps) -> String {
     format!("{steps:?}")
 }
 
+#[trace("FR-249-AC-8", "FR-101-AC-2")]
 #[test]
 fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
     let world = task_world("");
@@ -86,6 +88,7 @@ fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
     assert_eq!(timed.task_source_memo_entries(), 3);
 }
 
+#[trace("FR-231-AC-1")]
 #[test]
 fn cached_symbolic_guards_filter_each_concrete_clock_valuation() {
     let world = task_world("");
@@ -116,6 +119,7 @@ fn cached_symbolic_guards_filter_each_concrete_clock_valuation() {
     assert_eq!(timed.task_source_expansion_count(), expanded);
 }
 
+#[trace("FR-249-AC-8")]
 #[test]
 fn undefined_and_refused_source_findings_are_recomputed() {
     for (function, guard, undefined) in [
@@ -151,6 +155,7 @@ fn undefined_and_refused_source_findings_are_recomputed() {
     }
 }
 
+#[trace("FR-281-AC-12")]
 #[test]
 fn a_warm_source_memo_observes_requested_and_deadline_cancellation() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
@@ -177,6 +182,7 @@ fn a_warm_source_memo_observes_requested_and_deadline_cancellation() {
     }
 }
 
+#[trace("FR-277-AC-1")]
 #[test]
 fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
     let world = task_world("");
@@ -224,6 +230,7 @@ fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
     }
 }
 
+#[trace("FR-277-AC-1", "FR-249-AC-8")]
 #[test]
 fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
     let world = task_world("");
@@ -266,6 +273,7 @@ fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
     );
 }
 
+#[trace("FR-277-AC-1")]
 #[test]
 fn shared_request_accounting_bypasses_source_reuse() {
     let world = task_world("");
@@ -298,6 +306,7 @@ fn shared_request_accounting_bypasses_source_reuse() {
     );
 }
 
+#[trace("FR-191-AC-8")]
 #[test]
 fn probability_work_scope_bypasses_task_source_reuse_and_keeps_charging() {
     let world = task_world("");
@@ -327,6 +336,7 @@ fn probability_work_scope_bypasses_task_source_reuse_and_keeps_charging() {
     assert_eq!(timed.task_source_memo_entries(), 0);
 }
 
+#[trace("FR-191-AC-8")]
 #[test]
 fn ordered_admission_alone_bypasses_a_warm_task_source_memo() {
     let world = task_world("");

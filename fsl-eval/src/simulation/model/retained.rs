@@ -132,7 +132,9 @@ pub(super) fn effect(effect: &StepEffect) -> usize {
 mod tests {
     use super::*;
     use filament_exact::{OptionValue, ValueType};
+    use ix_trace_rs::trace;
 
+    #[trace("FR-277-AC-1")]
     #[test]
     fn nested_values_and_spare_capacity_are_counted_for_retention() {
         let key = |name: &str| DeclarationKey {
