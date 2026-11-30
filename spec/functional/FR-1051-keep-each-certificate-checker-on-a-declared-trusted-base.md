@@ -32,6 +32,10 @@ requirement names the code a checker may rely on (its trusted base), forbids
 every other sharing between producer and checker, and requires two kinds of
 evidence that a checker rejects what it should: single mutations of accepted
 certificates, and false claims whose truth a definitional reference computes.
+It also requires agreement evidence for the probabilistic and timed verdicts:
+on a named set of small cases, a value derived by hand, the verdict of
+analysis and the answer of an external tool agree. The external tools are
+test oracles only; no verdict reads their output.
 
 This requirement narrows ADR-028 CE-7 and ADR-026 CF-6. CE-7, as ADR-038 amended it, says the
 EN-5 checker shares the concrete run alone; the EN-1 translations it still
@@ -515,6 +519,95 @@ part of the fragment:
 | QSL-3445 | R-17 timed product, digital | two clocks, dense time, closed guards, a 1:1 draw | elapsed quantile `0.4 ... <= 1 ms` over every scheduler; witness `first` at `1/2` ms, value 0 |
 | QSL-3478 | R-27 `always possible`, R-28 `unique path` | two clocks, dense time | `always possible Done { c.phase >= 2 }` and `unique path Done from (c.phase = 1) to (c.phase >= 2)`; witness `first` at `1/2` ms, then the region quotient shows no run reaches phase 2 |
 
+### Agreement evidence from external tools
+
+The tools are Storm in exact mode for the probabilistic cases (PRISM, if
+Storm's exact mode does not cover a case) and TChecker for the timed cases.
+Each case has three legs: a hand answer written as a literal with its
+derivation in the test, the verdicts of analysis, and the tool's answer on a
+model exported from the definitional reference. An expected value SHALL NOT be
+copied from the output of analysis or of a tool. A hand value is committed
+with its derivation before the first run of a tool on its case; a later
+change to it carries the corrected derivation in the same commit.
+
+#### Named cases
+
+| Tool | Route | Case |
+| --- | --- | --- |
+| Storm | R-1 | step-bounded reachability under a workload |
+| Storm | R-5 | unbounded reachability on a cyclic chain |
+| Storm | R-6 | minimum and maximum reachability on a cyclic decision process |
+| Storm | R-4 | expected reward to a target on a chain |
+| Storm | R-9 | expected reward to a target on a decision process, with a finite value and with an infinite value |
+| Storm | R-15 | long-run fraction over a chain with two bottom components |
+| TChecker | R-22 | clause safety: a strict bound that is unreachable and its non-strict sibling that is reachable; an invariant that blocks a guard and its looser sibling |
+| TChecker | R-26 | `possible`: reachable through a clock reset, and unreachable in the sibling without it |
+
+Where a hand answer is 0, 1, infinite or "unreachable", the case SHALL have a
+sibling that differs in one guard, weight or bound and has a different hand
+answer, so that an empty or mislabelled export cannot agree by accident.
+
+#### Export
+
+- The exporters are code of the definitional reference crate (so the
+  dependency rule of that crate bounds them): they read the model with the
+  reference's interpreter and write PRISM-language text for Storm and a
+  TChecker system file for `tck-reach`.
+- A probabilistic export holds the states reachable from one initial state. A
+  state with no action is a terminal state and takes a self-loop of
+  probability 1 and zero reward, which is FSpec FR-406's terminal stutter step
+  ("Behaviours and their measure"); FSpec FR-407 "Time windows" counts that
+  stutter position as a position, so one step of the exported model is one
+  position for a step-bounded, a reachability, a reward and a long-run form
+  alike. Where one draw has several post-states, FSpec FR-406 adds an
+  intermediate state that is not a trace position; the export refuses it for
+  every form.
+- A timed export holds one process, one location for each data valuation
+  reachable by the data steps, one edge for each data step with the
+  operation's clock constraints and zero resets, and the invariants of its
+  location. A time-lock adds no location to a reachability answer (FSpec
+  FR-416 "Time-locks": its closing stutter repeats a position).
+- The export SHALL refuse, naming the construct, each construct of the
+  excluded table, and a target label that no state or location carries.
+
+#### Excluded from the external cross-checks
+
+| Construct or route | Reason |
+| --- | --- |
+| fairness sets (R-10, R-11 and fair profiles) | the exported language states no fairness set |
+| observation-admissible schedulers | the tool's schedulers see the whole state |
+| `on each` claims (R-14, R-21) | needs the per-instance product |
+| quantiles, measures and value bounds (R-12, R-13) | needs the monitor and accumulator product |
+| weighted long-run fraction (R-16) | the tool's weighted ratio is not shown to be this measure |
+| nested, Boolean or lower-bounded windows | needs the monitor product |
+| several post-states for one draw | the intermediate state is not a position |
+| operation parameters that are not random | not read by the reference's weighted exploration |
+| probabilistic timed claims (R-17, R-18) | digitizing here would share the theorem under test |
+| deadlock freedom, time-lock freedom, refinement, `always possible`, `unique path`, liveness, free delay, task products (R-23 to R-25, R-27 to R-31) | not a reachability question of `tck-reach` |
+| urgent operations, quantified clock families, clock collections, non-integer clock constants | not exported |
+| diagonal clock constraints | not source syntax (ADR-026 "Alternatives Considered"); no named case has one |
+
+#### Running
+
+- The pins are one file: for Storm the image digest and the version; for
+  TChecker the source commit and the SHA-256 of the `tck-reach` binary built
+  from it.
+- A tool runs only as a child process on a copy of the exported text. Storm
+  runs from the pinned image with no pull and no network, as an unprivileged
+  user, with the model mounted read-only under a memory cap. No tool is linked
+  or vendored, and the tests download nothing.
+- The cross-checks are a separate test target that `make external-oracle`
+  runs. `cargo test --workspace` does not run them and does not report them as
+  passed. Within the target there is no skip: a missing tool, image or named
+  case, a version or digest other than the pinned one, a non-zero exit, a
+  timeout, output that is not the expected exact form, or a state or
+  transition count other than the export's fails the run, naming the tool or
+  the route. This differs on purpose from FSpec FR-818, whose export oracles
+  skip an absent tool.
+- The counts are compared for Storm only: `tck-reach` counts zone-graph nodes,
+  not the locations of the export, so the label refusal and the sibling cases
+  guard its vacuous answers.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -545,6 +638,15 @@ part of the fragment:
 | FR-1051-AC-24 | On the source route (`from_checked`) and the package route (`from_package`), each check entry reached through `ProbabilityCheckSubject` gives the result its own rule states for the fixture's claim; an entry given a claim identity whose ordinal, node or owning model differs from the checked claim's, or a claim list other than the one the subject's system was built from, refuses it as an identity mismatch (`ClaimNotBound` on the reachability entry) and never checks the certificate over the subject. | Test |
 | FR-1051-AC-25 | For each member of an EN-5 certificate the checker derives with its own code (the objective's strictness, threshold, level and optimization, the ranks, the values, the binding reference and monitor context of every key, and the fairness records), a certificate the analyzer wrote, changed in that one member consistently in every row and key, is refused or rejected by the in-process check entry with the rule FR-201 or `ProbabilityDocumentError` names for it. | Test |
 | FR-1051-AC-26 | The producer's own subject readings (the expected-reward subject admission and the acyclicity reading) admit the fixture subjects with the profile written from their declarations, stop at the hand-counted state, edge and scalar ceilings with the typed limit, and refuse an identity ceiling and a cancellation with their typed causes. | Test |
+| FR-1051-AC-27 | For each Storm row of "Named cases", the test holds the hand value `v` with its derivation, and analysis settles the claim at `v` `proved` and the claim 1/1000000 past `v` (`>= v + 1/1000000` for a lower bound, `<= v - 1/1000000` for an upper bound) `refuted`; a decision-process row does this for the minimum and the maximum; the infinite-value case settles an upper bound `refuted` and its finite sibling `proved`. A test fails, naming the route, when a Storm row has no case. | Test |
+| FR-1051-AC-28 | For each Storm row of "Named cases", Storm in exact mode on the exported model returns the hand value, and the state and transition counts it reports equal the export's. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
+| FR-1051-AC-29 | The export of each named case equals a reviewed golden text; the export refuses, naming the construct, each construct of the excluded table that the source language admits and the reference reads, and a target label on no state or location; each case with a hand answer of 0, 1, infinite or "unreachable" has its sibling with a different hand answer. | Test |
+| FR-1051-AC-30 | The runner fails, naming the tool, for a program that does not exist, a `tck-reach` whose SHA-256 differs from the pin, a non-zero exit and a run past its time limit; it runs Storm by the pinned image digest with no pull, no network and a read-only mount. | Test |
+| FR-1051-AC-31 | The runner fails, naming the tool, for a version other than the pinned one, for output that is not the expected exact form (for Storm, a result with no exact rational) and for counts other than the export's. | Test |
+| FR-1051-AC-32 | No workspace crate depends on or vendors Storm, PRISM or TChecker; the cross-check target alone executes them, each as a separate program. | Inspection |
+| FR-1051-AC-33 | For each TChecker row of "Named cases", the test holds the hand answer with its derivation, and analysis settles the claim of the case as that answer requires. A test fails, naming the route, when a TChecker row has no case. | Test |
+| FR-1051-AC-34 | For each TChecker row of "Named cases", `tck-reach` on the exported system answers reachability of the target label as the hand answer. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
+| FR-1051-AC-35 | `make external-oracle` runs the cross-check target and `cargo test --workspace` does not run it; the target fails, naming the route, when a row of "Named cases" has no case. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
 
 ## Status
 
@@ -578,6 +680,11 @@ removed (QSL-3551 for the source route, QSL-3625 for the package route). The cor
 the producer fixes they need (S-2 and QSL-3445), or land as expected-fail
 with the ticket named, and QSL-3468 has no seed unless one is added (the
 reason is recorded in QSL-3550).
+
+The agreement evidence (QSL-3502) is partly built: AC-27, AC-29, AC-30,
+AC-32 and AC-33 need no external tool. AC-28, AC-31, AC-34 and AC-35 are
+PLANNED: they wait for the pinned tools on a build host, and CI does not run
+the external criteria until a workflow job provides the tools.
 
 ## Dependencies
 
