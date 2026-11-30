@@ -665,6 +665,124 @@ fn source_model_undefined_writes_guard_and_capture_loci() {
     }
 }
 
+/// Reference literals are resolved consistently in model atoms, activation
+/// guards, captures and the checked-package guard route.
+#[test]
+#[trace(
+    "TC-2957",
+    "FR-1000-AC-8",
+    "FR-1000-AC-9",
+    "FR-125-AC-18",
+    "FR-337",
+    "FR-860"
+)]
+fn temporal_model_reference_literals_work_in_guards_and_captures() {
+    const A: &str = "Config::ConfigVersion#\"a\"";
+    const B: &str = "Config::ConfigVersion#\"b\"";
+
+    // Control: temporal formula atoms already resolve both an initial-state
+    // key and a key present only in the admitted universe.
+    for (literal, expected) in [(A, "holds"), (B, "undefined")] {
+        let fixture = Fixture::with_universe(
+            &format!("always[0,0] holds(c = {literal})"),
+            "on origin",
+            false,
+            true,
+        );
+        let document = fixture.result();
+        assert_eq!(
+            document["disposition"]["temporal"]["kind"], expected,
+            "{document}"
+        );
+    }
+
+    // Source guards must use the same subject bindings as formula atoms.
+    for (literal, expected) in [(A, "holds"), (B, "undefined")] {
+        let fixture = Fixture::with_universe(
+            "always[0,0] holds(c.versionNumber = 0)",
+            &format!("on each (d: Config::ConfigVersion) when (d = {literal})"),
+            false,
+            true,
+        );
+        let document = fixture.result();
+        assert_eq!(
+            document["disposition"]["temporal"]["kind"], expected,
+            "{document}"
+        );
+    }
+
+    // Capture initializers also receive the subject's fixed or universe-only
+    // reference decision before the captured value is read by a holds atom.
+    for (literal, expected) in [(A, "holds"), (B, "undefined")] {
+        let fixture = Fixture::with_universe(
+            &format!(
+                "capture selected: Boolean = c = {literal}; \
+                 always[0,0] holds(true)"
+            ),
+            "on origin",
+            false,
+            true,
+        );
+        let document = fixture.result();
+        assert_eq!(
+            document["disposition"]["temporal"]["kind"], expected,
+            "{document}"
+        );
+    }
+
+    // The checked-package model route evaluates the same on-each guard.
+    for (literal, expected) in [(A, "holds"), (B, "undefined")] {
+        let fixture = Fixture::with_universe(
+            "always[0,0] holds(true)",
+            &format!("on each (d: Config::ConfigVersion) when (d = {literal})"),
+            false,
+            true,
+        );
+        let text = std::fs::read(fixture.directory.path().join("unit.native")).unwrap();
+        let checked = crate::support::front_end::checked(
+            SourceIdentity::new("test", "unit.native"),
+            "unit.native",
+            &text,
+            &fixture.request.packages,
+            &fixture.request.dependencies,
+        )
+        .expect("the checked model package admits the temporal guard");
+        let node = checked
+            .package()
+            .graph()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.clause().name() == "Low")
+            .expect("the model package contains Low");
+        let system = model_system(checked.package(), &fixture.request, true);
+        let state = system.initial().pop().expect("the initial model state");
+        let instance = fsl_eval::model_subject::ModelInstance {
+            population: DeclarationKey {
+                package: PACKAGE.to_owned(),
+                node: POPULATION.to_owned(),
+            },
+            key: "a".to_owned(),
+        };
+        let key = node.identity();
+        let letters = system
+            .package_clause_letters(node.clause(), &key)
+            .expect("the checked-package letters admit temporal references");
+        let mut meter = filament_exact::Meter::new(fixture.request.accounting);
+        let activation = fsl_eval::model_subject::ModelLetters::activation(
+            &letters, &instance, &state, &mut meter,
+        )
+        .expect("the checked-package guard evaluates");
+        match expected {
+            "holds" => assert!(matches!(activation, fsl_eval::temporal::AtomReading::True)),
+            "undefined" => assert!(matches!(
+                activation,
+                fsl_eval::temporal::AtomReading::Undefined(_)
+            )),
+            _ => unreachable!("the expected outcomes are a closed test table"),
+        }
+    }
+}
+
 /// The fixture's model run over the checked package, written for its selection.
 fn package_result(fixture: &Fixture) -> Value {
     let request = fixture.model_request();

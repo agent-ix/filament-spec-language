@@ -803,8 +803,23 @@ pub fn evaluate_activation_guard(
     bound: filament_exact::ObjectReference,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_activation_guard_with_reference_bindings(package, guard, current, bound, None, meter)
+}
+
+/// [`evaluate_activation_guard`] with the model subject's FR-1000 literal
+/// decisions. Temporal guards share the clause's admitted reference bindings
+/// with its formula atoms and capture initializers.
+#[implements("FR-1000-AC-8", "FR-1000-AC-9")]
+pub(crate) fn evaluate_activation_guard_with_reference_bindings(
+    package: &CheckedPackage,
+    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    bound: filament_exact::ObjectReference,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
-    Machine::with_pre(
+    let machine = Machine::with_pre(
         package.graph().scope(),
         package.graph(),
         current,
@@ -812,8 +827,12 @@ pub fn evaluate_activation_guard(
         Some(&reads),
         meter,
         package.graph().dispatch_tables(),
-    )
-    .run(
+    );
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
+    machine.run(
         guard
             .body()
             .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,
@@ -980,6 +999,22 @@ pub fn evaluate_capture(
     absent: Option<(Vec<usize>, String)>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_capture_with_reference_bindings(
+        package, capture, current, bindings, absent, None, meter,
+    )
+}
+
+/// [`evaluate_capture`] with the model subject's FR-1000 literal decisions.
+#[implements("FR-1000-AC-8", "FR-1000-AC-9")]
+pub(crate) fn evaluate_capture_with_reference_bindings(
+    package: &CheckedPackage,
+    capture: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    bindings: Vec<Value>,
+    absent: Option<(Vec<usize>, String)>,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
         package.graph().scope(),
@@ -990,6 +1025,10 @@ pub fn evaluate_capture(
         meter,
         package.graph().dispatch_tables(),
     );
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
     let machine = match absent {
         Some((slots, binding)) => machine.with_absent_parameters(slots, binding),
         None => machine,
@@ -1015,8 +1054,24 @@ pub fn evaluate_activation_guard_at_absent_key(
     binding: String,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_activation_guard_at_absent_key_with_reference_bindings(
+        package, guard, current, key, binding, None, meter,
+    )
+}
+
+/// [`evaluate_activation_guard_at_absent_key`] with the model subject's
+/// FR-1000 literal decisions.
+pub(crate) fn evaluate_activation_guard_at_absent_key_with_reference_bindings(
+    package: &CheckedPackage,
+    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    key: filament_exact::ObjectReference,
+    binding: String,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
-    Machine::with_pre(
+    let machine = Machine::with_pre(
         package.graph().scope(),
         package.graph(),
         current,
@@ -1024,9 +1079,12 @@ pub fn evaluate_activation_guard_at_absent_key(
         Some(&reads),
         meter,
         package.graph().dispatch_tables(),
-    )
-    .with_absent_parameters(vec![0, 1], binding)
-    .run(
+    );
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
+    machine.with_absent_parameters(vec![0, 1], binding).run(
         guard
             .body()
             .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,

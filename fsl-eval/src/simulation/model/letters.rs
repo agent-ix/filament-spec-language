@@ -451,6 +451,7 @@ impl ClauseLetters<'_, '_> {
 
     /// Evaluate a clause's captures at an activation and return their typed
     /// values for the following `holds` reads.
+    #[implements("FR-1000-AC-8", "FR-1000-AC-9")]
     pub(super) fn captures_with_values(
         &self,
         instance: &ModelInstance,
@@ -482,17 +483,26 @@ impl ClauseLetters<'_, '_> {
             let absent = bound
                 .is_none()
                 .then(|| ((0..binders).collect(), instance.population.node.clone()));
-            let evaluation = self
-                .system
-                .evaluator()
-                .evaluate_capture(
+            let evaluation = if let Some(package) = self.system.source_package() {
+                crate::value::evaluate_capture_with_reference_bindings(
+                    package,
+                    &capture,
+                    &observed.observation.environment,
+                    arguments,
+                    absent,
+                    Some(&self.reference_bindings),
+                    meter,
+                )
+            } else {
+                self.system.evaluator().evaluate_capture(
                     &capture,
                     &observed.observation.environment,
                     arguments,
                     absent,
                     meter,
                 )
-                .map_err(AtomStop::Fault)?;
+            }
+            .map_err(AtomStop::Fault)?;
             if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {
                 values.push(value.clone());
                 continue;
@@ -711,6 +721,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     ///
     /// As [`Self::atom`]; [`AtomStop::Fault`] also when the clause has no
     /// guard.
+    #[implements("FR-1000-AC-8", "FR-1000-AC-9")]
     fn activation(
         &self,
         instance: &ModelInstance,
@@ -750,22 +761,49 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         let observed = self.observe(state)?;
         let condition = Condition { body, slots };
         let evaluation = match self.bound(&observed.rows, instance) {
-            Some(bound) => self.system.evaluator().evaluate_activation_guard(
-                &condition,
-                &observed.observation.environment,
-                bound,
-                meter,
-            ),
-            None => self
-                .system
-                .evaluator()
-                .evaluate_activation_guard_at_absent_key(
-                    &condition,
-                    &observed.observation.environment,
-                    self.key_reference(instance)?,
-                    instance.population.node.clone(),
-                    meter,
-                ),
+            Some(bound) => {
+                if let Some(package) = self.system.source_package() {
+                    crate::value::evaluate_activation_guard_with_reference_bindings(
+                        package,
+                        &condition,
+                        &observed.observation.environment,
+                        bound,
+                        Some(&self.reference_bindings),
+                        meter,
+                    )
+                } else {
+                    self.system.evaluator().evaluate_activation_guard(
+                        &condition,
+                        &observed.observation.environment,
+                        bound,
+                        meter,
+                    )
+                }
+            }
+            None => {
+                let key = self.key_reference(instance)?;
+                if let Some(package) = self.system.source_package() {
+                    crate::value::evaluate_activation_guard_at_absent_key_with_reference_bindings(
+                        package,
+                        &condition,
+                        &observed.observation.environment,
+                        key,
+                        instance.population.node.clone(),
+                        Some(&self.reference_bindings),
+                        meter,
+                    )
+                } else {
+                    self.system
+                        .evaluator()
+                        .evaluate_activation_guard_at_absent_key(
+                            &condition,
+                            &observed.observation.environment,
+                            key,
+                            instance.population.node.clone(),
+                            meter,
+                        )
+                }
+            }
         }
         .map_err(AtomStop::Fault)?;
         reading(&evaluation.outcome)
