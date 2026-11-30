@@ -2986,29 +2986,53 @@ pub(crate) fn claim_clock_parts(
     // A read the guard reading cannot place is a misused clock only where it
     // reads a clock place of the object itself; through a reference, a
     // collection or a population it is a read not written yet.
-    let own_place = |span: Span| {
-        located.spans.iter().enumerate().any(|(at, at_span)| {
-            *at_span == span
-                && (located.clock.get(at).copied().flatten().is_some()
-                    || located.option.get(at).copied().flatten().is_some())
+    let within_body = |span: Span| {
+        located.form.expression.iter().any(|node| {
+            traversal(node.node()).is_some_and(|(_, source)| {
+                node.node().children().into_iter().any(|child| {
+                    child != source
+                        && located
+                            .spans
+                            .get(child.index())
+                            .is_some_and(|body| body.start <= span.start && span.end <= body.end)
+                })
+            })
         })
     };
-    let (dnf, _) =
-        guard(&located, &clocks, input.context, &mut budget).map_err(|cause| match &cause {
-            CheckCause::Temporal(temporal) => match temporal.as_ref() {
-                TemporalCause::ClockReadOutsideConstraint { span } if !own_place(*span) => {
-                    CheckCause::TimedNotChecked {
-                        construct: TimedConstruct::ClockReadingPredicate,
-                        span: *span,
-                    }
-                }
-                _ => cause,
-            },
+    // A traversal that reads a clock has no claim part. Only its body is
+    // tested: an own-clock constraint outside it does not make a data-only
+    // traversal a clock read.
+    if located.form.expression.iter().any(|node| {
+        traversal(node.node()).is_some_and(|(_, source)| {
+            node.node()
+                .children()
+                .into_iter()
+                .any(|child| child != source && located.reads_clock(child))
+        })
+    }) {
+        return Err(not_checked());
+    }
+    let own_place = |span: Span| {
+        !within_body(span)
+            && located.spans.iter().enumerate().any(|(at, at_span)| {
+                *at_span == span
+                    && (located.clock.get(at).copied().flatten().is_some()
+                        || located.option.get(at).copied().flatten().is_some())
+            })
+    };
+    let placed = |cause: CheckCause| match &cause {
+        CheckCause::Temporal(temporal) => match temporal.as_ref() {
+            TemporalCause::ClockReadOutsideConstraint { span } if !own_place(*span) => {
+                not_checked()
+            }
             _ => cause,
-        })?;
+        },
+        _ => cause,
+    };
+    let (dnf, _) = guard(&located, &clocks, input.context, &mut budget).map_err(placed)?;
     let mut parts = Vec::with_capacity(dnf.len());
     for (literals, constraints) in dnf {
-        let part = draft_part(&located, literals, constraints)?;
+        let part = draft_part(&located, literals, constraints).map_err(placed)?;
         let own = part.presences.is_empty()
             && part.element_presences.is_empty()
             && part.elements.is_empty()

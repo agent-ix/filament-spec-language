@@ -2686,31 +2686,13 @@ impl Pass<'_, '_> {
             for part in parts {
                 let data = match &part.data {
                     None => None,
-                    Some(data) => Some(Box::new(
-                        self.data_predicate(claim, data, location.clone(), cx, nodes)
-                            .map_err(|mut refusal| {
-                                // Own clock constraints have already been separated.
-                                // A clock read left in the data part has no admitted
-                                // claim predicate form, including a population read
-                                // whose object type only the value checker resolves.
-                                let read = match refusal.cause.as_ref() {
-                                    CheckCause::Temporal(cause) => match cause.as_ref() {
-                                        TemporalCause::ClockReadOutsideConstraint { span } => {
-                                            Some(*span)
-                                        }
-                                        _ => None,
-                                    },
-                                    _ => None,
-                                };
-                                if let Some(span) = read {
-                                    refusal.cause = Box::new(CheckCause::TimedNotChecked {
-                                        construct: super::super::refusal::TimedConstruct::ClockReadingPredicate,
-                                        span,
-                                    });
-                                }
-                                refusal
-                            })?,
-                    )),
+                    Some(data) => Some(Box::new(self.data_predicate(
+                        claim,
+                        data,
+                        location.clone(),
+                        cx,
+                        nodes,
+                    )?)),
                 };
                 checked.push(ClaimClockPart {
                     data,

@@ -393,7 +393,7 @@ fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
         // A population binder, beside and without a read of `c`.
         ("exists(d in M::calls: d.x >= 2 ms)", "d.x"),
         ("c.phase = 0 and forall(d in M::calls: d.x >= 2 ms)", "d.x"),
-        ("c.x >= 1 ms and exists(d in M::calls: d.x >= 2 ms)", "d.x"),
+        ("c.x >= 1 ms and exists(d in M::calls: d.x >= 2 ms)", "c.x"),
         // A reference.
         ("c.other.x >= 2 ms", "c.other.x"),
         // A collection.
@@ -405,6 +405,24 @@ fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
         ("c.x >= 2 ms and self.phase = 0", "c.x"),
     ] {
         refused_at(&linked_document(), &body(&mean(predicate)), read);
+    }
+}
+
+/// A traversal over data beside an own-clock constraint remains the data
+/// predicate of that part; no traversal body reads another object's clock.
+#[trace("TC-709", "FR-254-AC-14", "FR-254-AC-18")]
+#[test]
+fn a_data_only_traversal_beside_an_own_clock_constraint_checks() {
+    for predicate in [
+        "c.x >= 1 ms and exists(d in M::calls: d.phase = 0)",
+        "c.x >= 1 ms and exists(t in c.ts: t.n = 0)",
+    ] {
+        let claim = claim_on(
+            "on origin",
+            &format!("mean of (fraction holds({predicate}) over [0, 4 ms]) <= 0.25"),
+        );
+        timed_world::try_refusals(&linked_document(), PROFILES, &body(&claim))
+            .expect("a data-only traversal does not make the own-clock predicate unsupported");
     }
 }
 
