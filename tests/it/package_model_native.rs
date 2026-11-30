@@ -541,6 +541,9 @@ fn source_model_witness_reference_mutations_name_the_offending_member() {
         for (name, value) in [
             ("identity", Some(json!(17))),
             ("identity", Some(json!("a"))),
+            ("identity", Some(json!(""))),
+            ("identity", Some(json!("6A"))),
+            ("identity", Some(json!("ff"))),
             ("universe", Some(json!([]))),
             (
                 "object_type",
@@ -617,6 +620,9 @@ fn source_model_witness_checks_references_inside_sequence_arguments() {
     for (name, value) in [
         ("identity", Some(json!(false))),
         ("identity", Some(json!("a"))),
+        ("identity", Some(json!(""))),
+        ("identity", Some(json!("6A"))),
+        ("identity", Some(json!("ff"))),
         ("universe", Some(json!([]))),
         (
             "object_type",

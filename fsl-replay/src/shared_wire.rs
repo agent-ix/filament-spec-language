@@ -22,8 +22,10 @@ pub use bound::{BoundForm, ProbabilisticBound};
 pub use dbm::DbmBound;
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
-pub use transition::TransitionIdentity;
-pub(crate) use transition::{identity_from_wire, write_reference_identities};
+pub(crate) use transition::{
+    identity_digits, identity_from_wire, identity_octets, write_reference_identities,
+};
+pub use transition::{typed_value_wire, TransitionIdentity};
 
 /// Why a shared wire value is not one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

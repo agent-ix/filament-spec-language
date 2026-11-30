@@ -1458,7 +1458,8 @@ fn temporal<T: Spelling>(
         (None, _) => Json::Null,
         (Some(_), Some(found)) => {
             let mut written = reference(found)?;
-            write_reference_identities(&mut written);
+            write_reference_identities(&mut written, "")
+                .map_err(|_| CounterexampleWireError::Unspelled("over binding"))?;
             written
         }
         (Some(ModelInstance { .. }), None) => {
@@ -2726,6 +2727,67 @@ mod tests {
                 "delay": {"numerator": "3", "denominator": "2"},
             })
         );
+    }
+
+    // A temporal step with a reference receiver and argument: `c1` is written
+    // 6331 (FSpec FR-181) and reads back as `c1`.
+    #[trace("TC-1160", "FR-267-AC-32")]
+    #[test]
+    fn a_counterexample_reference_identity_reads_back_as_written() {
+        let reference = r#"{"identity":"c1","type":"reference"}"#;
+        let mut found = counterexample(1, CounterexampleKind::Formula);
+        found.lasso = Some(Lasso {
+            entry: 0,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        });
+        found.prefix[0].transition = ModelTransition::new(
+            r#""tick""#.to_owned(),
+            Some(reference.to_owned()),
+            vec![reference.to_owned()],
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("a canonical identity");
+        let wire = temporal_wire(&found, None, None).expect("lasso spelling");
+        let step = &wire["loop"][0]["transition"];
+        assert_eq!(step["receiver"]["identity"], "6331");
+        assert_eq!(step["arguments"][0]["identity"], "6331");
+        let read = read_temporal_counterexample::<ModelTransition>(&wire).expect("reads");
+        assert_eq!(read.prefix[0].transition, found.prefix[0].transition);
+    }
+
+    // A task step's `release` and `source_transition` are source transitions:
+    // `a` is written 61 and `b` 62.
+    #[trace("TC-1160", "FR-267-AC-32")]
+    #[test]
+    fn task_transition_wire_writes_reference_identities_as_hex() {
+        let source = |identity: &str| {
+            ModelTransition::new(
+                r#""tick""#.to_owned(),
+                Some(format!(r#"{{"identity":"{identity}","type":"reference"}}"#)),
+                Vec::new(),
+                quire_canonical::Limits::new(u64::MAX),
+            )
+            .expect("a canonical identity")
+        };
+        let written = task_transition_wire(&TaskTransitionIdentity {
+            action: crate::TaskTransitionAction::Release,
+            task_set: "S".to_owned(),
+            task: "T".to_owned(),
+            job: 0,
+            slot: 0,
+            generation: 0,
+            release: source("a"),
+            source_transition: Some(source("b")),
+            demand: rational(2, 1),
+            jitter: rational(0, 1),
+            deadline: rational(1, 1),
+            priority: None,
+            budget_delta: None,
+        })
+        .expect("spelled task step");
+        assert_eq!(written["release"]["receiver"]["identity"], "61");
+        assert_eq!(written["source_transition"]["receiver"]["identity"], "62");
     }
 
     /// FR-120-AC-39 (TC-471): an operation string spelled like a JSON literal
