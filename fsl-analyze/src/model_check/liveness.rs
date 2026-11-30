@@ -594,6 +594,11 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         workers: usize,
     ) -> Vec<BoundedExpansion<Tr<Self>, Self::State>>;
 
+    /// The heap storage an expansion would retain in the product's exact
+    /// model-state cache, including provider-owned payload measurements.
+    #[implements("FR-255-AC-42")]
+    fn expansion_retained_bytes(&self, expansion: &Bounded<Tr<Self>, Self::State>) -> usize;
+
     /// How the state constraint `name` reads at `state` (FR-158).
     fn constraint_value(
         &self,
@@ -733,6 +738,41 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         })
     }
 
+    #[implements("FR-255-AC-42")]
+    fn expansion_retained_bytes(
+        &self,
+        (expansion, cut): &Bounded<ModelTransition, ModelSimState>,
+    ) -> usize {
+        let mut bytes = std::mem::size_of::<Bounded<ModelTransition, ModelSimState>>()
+            .saturating_add(
+                expansion
+                    .successors
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(ModelTransition, ModelSimState)>()),
+            )
+            .saturating_add(
+                expansion
+                    .findings
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<ModelFinding>()),
+            )
+            .saturating_add(model_findings_retained_bytes(&expansion.findings))
+            .saturating_add(
+                cut.steps
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<ProtocolTransition>()),
+            );
+        for (transition, state) in &expansion.successors {
+            bytes = bytes
+                .saturating_add(transition.retained_bytes())
+                .saturating_add(
+                    self.canonical_state_key(state)
+                        .map_or(usize::MAX, |key| key.as_bytes().len()),
+                );
+        }
+        bytes
+    }
+
     fn permuter(&self) -> Option<PermuterOf<'_, Self>> {
         Some(self)
     }
@@ -834,6 +874,63 @@ where
         })
     }
 
+    #[implements("FR-255-AC-42")]
+    fn expansion_retained_bytes(
+        &self,
+        (expansion, cut): &Bounded<ProtocolTransition, Self::State>,
+    ) -> usize {
+        let mut bytes = std::mem::size_of::<Bounded<ProtocolTransition, Self::State>>()
+            .saturating_add(
+                expansion
+                    .successors
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(ProtocolTransition, Self::State)>()),
+            )
+            .saturating_add(
+                expansion
+                    .findings
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<ModelFinding>()),
+            )
+            .saturating_add(model_findings_retained_bytes(&expansion.findings))
+            .saturating_add(
+                cut.steps
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<ProtocolTransition>()),
+            );
+        for (transition, state) in &expansion.successors {
+            bytes = bytes
+                .saturating_add(
+                    transition
+                        .application()
+                        .map_or(0, ModelTransition::retained_bytes),
+                )
+                .saturating_add(
+                    transition
+                        .binder_record()
+                        .map_or(0, |value| value.retained_bytes()),
+                )
+                .saturating_add(
+                    self.canonical_state_key(state)
+                        .map_or(usize::MAX, |key| key.as_bytes().len()),
+                );
+        }
+        for transition in &cut.steps {
+            bytes = bytes
+                .saturating_add(
+                    transition
+                        .application()
+                        .map_or(0, ModelTransition::retained_bytes),
+                )
+                .saturating_add(
+                    transition
+                        .binder_record()
+                        .map_or(0, |value| value.retained_bytes()),
+                );
+        }
+        bytes
+    }
+
     fn permuter(&self) -> Option<PermuterOf<'_, Self>> {
         None
     }
@@ -881,6 +978,29 @@ struct Binding {
 
 fn widen(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
+}
+
+#[implements("FR-255-AC-42")]
+fn model_findings_retained_bytes(findings: &[ModelFinding]) -> usize {
+    findings.iter().fold(0_usize, |bytes, finding| {
+        bytes.saturating_add(match finding {
+            ModelFinding::ContractUndetermined {
+                transition,
+                candidate,
+                clause,
+                ..
+            } => transition
+                .retained_bytes()
+                .saturating_add(candidate.as_ref().map_or(0, |key| key.as_bytes().len()))
+                .saturating_add(clause.capacity()),
+            ModelFinding::ProtocolExpressionUndetermined { node, .. } => node.capacity(),
+            ModelFinding::InvariantViolated { clause, .. }
+            | ModelFinding::InvariantUndetermined { clause, .. } => clause.capacity(),
+            ModelFinding::WeakAccessShape(_)
+            | ModelFinding::WeakAccessDeferred { .. }
+            | ModelFinding::WeakAccessShared { .. } => 0,
+        })
+    })
 }
 
 fn parallel_map<State, Output>(
@@ -1457,7 +1577,7 @@ mod cache_budget_tests {
 
 /// An expansion returned to a caller, with successor keys reused separately.
 struct ExpansionReuse<T, State> {
-    expansion: Bounded<T, State>,
+    expansion: Arc<Bounded<T, State>>,
     successor_keys: Option<Vec<StateKey>>,
 }
 
@@ -1474,11 +1594,14 @@ struct LassoSystem<'r, S: LiveSubject> {
     readings: RefCell<BTreeMap<(StateKey, bool), Reading>>,
     /// One worker batch of raw expansions, consumed by model-state identity.
     prefetched: PrefetchedExpansions<S::State, Tr<S>>,
+    /// Exact raw expansions by model key, shared by all monitor states and
+    /// charged to the run's one retained-byte budget.
+    expansions: RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>,
+    retained: &'r Budget,
     /// Complete product keys reused for repeated model/property pairs in this
     /// pass. The exact bytes remain the FR-101 identity.
     product_keys: ProductKeyCache,
-    /// Exact successor keys reused within this product pass. Expansion values
-    /// are not retained because their generic payloads have no deep-size API.
+    /// Exact successor keys reused within this product pass.
     successor_keys: RefCell<ByteCache<StateKey, Vec<StateKey>>>,
     /// Where the clause fixes its captures (FR-337).
     captured: CaptureSite,
@@ -1501,10 +1624,11 @@ struct LassoSystem<'r, S: LiveSubject> {
     halt: RefCell<Option<Halt>>,
 }
 
-type RawExpansionKey = (StateKey, usize);
+type RawExpansionKey = StateKey;
 
 /// Expand missing entries from the current worker window, retaining cached
 /// entries only while their keys remain in that window.
+#[implements("FR-126-AC-3")]
 fn prefetch_window<K, State, Value>(
     prefetched: &mut BTreeMap<K, Value>,
     candidates: impl IntoIterator<Item = (K, State)>,
@@ -1627,19 +1751,28 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 
     /// The subject's expansion of `state`, and what the memory bound left of
     /// it unexpanded, recording why when it stops.
+    #[implements("FR-126-AC-3")]
     fn expand(
         &self,
         state: &LState<S::State>,
     ) -> Result<ExpansionReuse<Tr<S>, S::State>, ExpansionStop> {
         self.poll()?;
-        let expansion = self
-            .prefetched
-            .borrow_mut()
-            .remove(&Self::raw_expansion_key(state))
-            .unwrap_or_else(|| self.expand_raw(&state.model))
-            .inspect_err(|&stop| {
-                self.record(Halt::Expansion(stop));
-            })?;
+        let model_key = Self::raw_expansion_key(state);
+        let cached = self.expansions.borrow().get(&model_key).cloned();
+        let expansion = match cached {
+            Some(expansion) => expansion,
+            None => {
+                let expansion = self
+                    .prefetched
+                    .borrow_mut()
+                    .remove(&model_key)
+                    .unwrap_or_else(|| self.expand_raw(&state.model))
+                    .inspect_err(|&stop| {
+                        self.record(Halt::Expansion(stop));
+                    })?;
+                self.retain_expansion(model_key, expansion)?
+            }
+        };
         let successor_keys = self.successor_keys.borrow().get(&state.model_key).cloned();
         Ok(ExpansionReuse {
             expansion,
@@ -1648,21 +1781,65 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     }
 
     /// Expand in the model-only finding pass without retaining opaque states.
+    #[implements("FR-126-AC-3")]
     fn expand_model_only(
         &self,
         state: &S::State,
         prefetched: Option<BoundedExpansion<Tr<S>, S::State>>,
     ) -> Result<Bounded<Tr<S>, S::State>, ExpansionStop> {
         self.poll()?;
+        let model_key = self
+            .system
+            .canonical_state_key(state)
+            .map_err(|_| self.record(Halt::Refusal(fault("a-model-state-has-a-canonical-key"))))?;
+        if let Some(expansion) = self.expansions.borrow().get(&model_key).cloned() {
+            return Ok(expansion.as_ref().clone());
+        }
         let expansion = prefetched
             .unwrap_or_else(|| self.expand_raw(state))
             .inspect_err(|&stop| {
                 self.record(Halt::Expansion(stop));
             })?;
-        Ok(expansion)
+        Ok(self
+            .retain_expansion(model_key, expansion)?
+            .as_ref()
+            .clone())
     }
 
-    /// Retain exact successor keys; generic expansion payloads are not cached.
+    #[implements("FR-126-AC-3", "FR-255-AC-42")]
+    fn retain_expansion(
+        &self,
+        key: StateKey,
+        expansion: Bounded<Tr<S>, S::State>,
+    ) -> Result<Arc<Bounded<Tr<S>, S::State>>, ExpansionStop> {
+        if let Some(expansion) = self.expansions.borrow().get(&key).cloned() {
+            return Ok(expansion);
+        }
+        let bytes = widen(
+            CACHE_ENTRY_OVERHEAD_BYTES
+                .saturating_add(std::mem::size_of::<(StateKey, Arc<Bounded<Tr<S>, S::State>>)>())
+                .saturating_add(key.as_bytes().len())
+                .saturating_add(self.system.expansion_retained_bytes(&expansion)),
+        );
+        match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
+            Ok(()) => {
+                let expansion = Arc::new(expansion);
+                self.expansions
+                    .borrow_mut()
+                    .insert(key, Arc::clone(&expansion));
+                Ok(expansion)
+            }
+            Err(BudgetStop::Limit(limit)) => {
+                Err(self.record(Halt::RetainedBytes(limit.configured_bound())))
+            }
+            Err(BudgetStop::Cancelled(source)) => Err(self.record(Halt::Cancelled(source))),
+            Err(BudgetStop::Accounting(_)) => {
+                Err(self.record(Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))))
+            }
+        }
+    }
+
+    /// Retain exact successor keys.
     fn retain_successor_keys(&self, key: &StateKey, successor_keys: Vec<StateKey>) {
         cache_successor_keys(
             &mut self.successor_keys.borrow_mut(),
@@ -1683,12 +1860,17 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             .expand_live(state, self.enforce, self.stutter_closure)
     }
 
+    #[implements("FR-126-AC-3")]
     fn prefetch_expansions(&self, states: &[LState<S::State>], workers: usize) {
         let worker_batch = workers.max(1);
+        let cached = self.expansions.borrow();
         prefetch_window(
             &mut self.prefetched.borrow_mut(),
             states
                 .iter()
+                .filter(|state| matches!(&state.property, Property::After(_)))
+                .filter(|state| self.max_depth.is_none_or(|horizon| state.depth < horizon))
+                .filter(|state| !cached.contains_key(&Self::raw_expansion_key(state)))
                 .map(|state| (Self::raw_expansion_key(state), state.model.clone())),
             worker_batch,
             |states| {
@@ -1706,12 +1888,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         );
     }
 
+    #[implements("FR-126-AC-3")]
     fn raw_expansion_key(state: &LState<S::State>) -> RawExpansionKey {
-        let property = match &state.property {
-            Property::After(at) => at.index(),
-            Property::Undefined { .. } => usize::MAX,
-        };
-        (state.model_key.clone(), property)
+        state.model_key.clone()
     }
 
     fn state_key_of(&self, state: &S::State) -> Result<StateKey, ExpansionStop> {
@@ -2109,14 +2288,15 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
             }
         }
         let reuse = self.expand(state)?;
-        let (expansion, cut) = reuse.expansion;
+        let (expansion, cut) = reuse.expansion.as_ref();
         let mut findings: Vec<Self::Finding> = expansion
             .findings
-            .into_iter()
+            .iter()
             .filter(|finding| {
-                undefined_finding(std::slice::from_ref(finding)).is_some()
+                undefined_finding(std::slice::from_ref(*finding)).is_some()
                     || finding.is_refused_contract()
             })
+            .cloned()
             .map(Finding::Contract)
             .collect();
         let mut enabled: Vec<Tr<S>> = expansion
@@ -2124,7 +2304,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
             .iter()
             .map(|(transition, _)| transition.clone())
             .collect();
-        enabled.extend(S::cut_steps(&cut));
+        enabled.extend(S::cut_steps(cut));
         enabled.sort();
         enabled.dedup();
         findings.push(Finding::Enabled(enabled));
@@ -2176,7 +2356,8 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
             } else {
                 expansion
                     .successors
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .enumerate()
                     .map(|(index, (transition, model))| {
                         (
@@ -2993,6 +3174,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             start,
             readings: RefCell::new(BTreeMap::new()),
             prefetched: RefCell::new(BTreeMap::new()),
+            expansions: RefCell::new(BTreeMap::new()),
+            retained: self.retained,
             product_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
             successor_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
             captured: self.clause.capture_site(),
