@@ -450,23 +450,23 @@ fn available_source_attribute_and_reaches_have_declared_nodes_and_types() {
 }
 
 /// Successful native source assembly followed by an owned S3 refusal.
-#[trace("TC-790", "FR-300-AC-2")]
+#[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
 #[test]
 fn available_source_attribute_and_reaches_negatives_have_owned_raw_pairs_and_loci() {
     for (body, authored, mut expected_cause, expected_code) in [
         (
-            // FR-056-AC-9, FR-363: a field absent from the effective static
-            // type (deref(g).nope) is an ill_typed check refusal keeping its
+            // FR-056-AC-9, FR-363-AC-9: an absent model field after `deref`
+            // is a missing_declaration check refusal keeping its qualified
             // owner, spelling and token span. The span is the token's place
             // in the compiled source, set below.
             "function F using v(r: M::A): Boolean pure { deref(r).missing }",
             "missing",
             CheckCause::UnknownField {
-                owner: "A".into(),
+                owner: "M::A".into(),
                 field: "missing".into(),
                 span: None,
             },
-            ("ill_typed", "type-mismatch"),
+            ("missing_declaration", "missing-name"),
         ),
         (
             // FR-104-AC-4: `flag` is a declared Boolean field, so it is
