@@ -21,8 +21,9 @@ use fsl_package::CheckedPackage;
 use fsl_replay::{
     replay_hyper_trace_tuple, settle_existential, DisagreementCause, ExistentialOutcome,
     HyperCounterexampleKind, HyperOutcome, HyperReplay, HyperStep, InconclusiveCause,
-    ModelCheckLimits, ModelStep, ProductClosureClause, ProductClosureRefusal,
-    ProductClosureRequest, ResultLabel, StateGraphMethod, TerminalValue, UndecidedCause,
+    ModelCheckLimits, ModelStep, ProductClosure, ProductClosureCertificate, ProductClosureCheck,
+    ProductClosureClause, ProductClosureRefusal, ProductClosureRequest, ResultLabel,
+    StateGraphMethod, TerminalValue, UndecidedCause,
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -884,6 +885,88 @@ fn a_two_universal_run_certifies_the_admitted_instance_alone() {
         .map(|certificate| certificate.instance.clone())
         .collect();
     assert_eq!(certified, [[("v".to_owned(), "l".to_owned())].to_vec()]);
+}
+
+/// FR-163: a certificate member's key is the component state keys with the
+/// automaton state key, and the engine writes it from a state it rebuilt
+/// after releasing it. Over the one lamp `l`, which only stutters, the
+/// two-universal product pairs the same state with itself, and the
+/// single-existential product has no universal component and one witness
+/// member over `l`. The checker derives its own keys and accepts both.
+#[trace("TC-645", "FR-163-AC-1")]
+#[test]
+fn a_certificate_member_of_a_released_state_keeps_its_key() {
+    let held = Pets::LAMP.initial();
+    let listed: &[(&str, &[&str])] = &[("pets", &["l", "m"])];
+    let members = |certificate: &ProductClosureCertificate| -> Vec<Json> {
+        let ProductClosure::Product(members) = &certificate.closure else {
+            panic!("a product closure: {:?}", certificate.closure);
+        };
+        members
+            .iter()
+            .map(|member| serde_json::to_value(member).expect("a member key"))
+            .collect()
+    };
+    let accepted = |package: &CheckedPackage, certificate: &ProductClosureCertificate| {
+        let [clause] = package.graph().hyper_clauses() else {
+            panic!("one hyper clause");
+        };
+        let subjects = [held.subject(package, universes(listed))];
+        let checked = fsl_replay::check_product_closure(
+            &ProductClosureRequest {
+                package,
+                clause: ProductClosureClause::Hyper(clause),
+                subjects: &subjects,
+                meter: UNLIMITED,
+            },
+            certificate,
+            &ModelCheckLimits::default(),
+            &Cancel::new(),
+        );
+        assert_eq!(checked, Ok(ProductClosureCheck::Accepted));
+    };
+
+    let package = checked(&held, &universal("Thing", &always(GUARD)));
+    let outcome = run_universal(&held, &package, listed).expect("the run is not refused");
+    let HyperOutcome::Holds { certificates, .. } = outcome else {
+        panic!("the guard holds of the admitted key: {outcome:?}");
+    };
+    let [certificate] = certificates.as_slice() else {
+        panic!("one instance: {certificates:?}");
+    };
+    let pairs = members(certificate);
+    assert!(!pairs.is_empty());
+    for member in &pairs {
+        let states = member["states"].as_array().expect("component states");
+        assert_eq!(states.len(), 2, "{member}");
+        assert_eq!(states[0], states[1], "{member}");
+        assert!(member["automaton_state"].is_string(), "{member}");
+        assert!(member.get("witness_set").is_none(), "{member}");
+    }
+    accepted(&package, certificate);
+
+    let package = checked(&held, &exists("Thing", &always(GUARD)));
+    let run = run_single(&held, &package, listed).expect("the run is not refused");
+    let [decided] = run.instances.as_slice() else {
+        panic!("one instance: {}", run.instances.len());
+    };
+    let certificate = decided.certificate.as_ref().expect("a certificate");
+    let witnessed = members(certificate);
+    assert!(!witnessed.is_empty());
+    for member in &witnessed {
+        assert_eq!(member["states"], json!([]), "{member}");
+        let set = member["witness_set"].as_array().expect("a witness set");
+        let [witness] = set.as_slice() else {
+            panic!("one witness member: {member}");
+        };
+        assert_eq!(
+            witness["states"].as_array().map(Vec::len),
+            Some(1),
+            "{member}"
+        );
+        assert!(witness["automaton_state"].is_string(), "{member}");
+    }
+    accepted(&package, certificate);
 }
 
 /// FR-125-AC-21: the instancing outcomes the engine reports for both forms
