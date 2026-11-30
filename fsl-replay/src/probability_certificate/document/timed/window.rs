@@ -930,6 +930,7 @@ pub(super) fn rebuild(
     timed: &TimedSystem<'_, '_>,
     scale: u64,
     limits: ProbabilityDocumentLimits,
+    activation: Option<&filament_exact::ObjectReference>,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
@@ -970,7 +971,64 @@ pub(super) fn rebuild(
         cancel,
         &mut GraphWork::metered(meter),
     )?;
+    if let Some(activation) = activation {
+        let rekey = |key: &ProbabilityProductKey| {
+            activation_key(key, activation).map_err(ProbabilityDocumentError::Graph)
+        };
+        let mut states = BTreeMap::new();
+        for (key, mut state) in graph.states {
+            for choice in &mut state.choices {
+                for edge in choice {
+                    edge.target = rekey(&edge.target)?;
+                }
+            }
+            states.insert(rekey(&key)?, state);
+        }
+        graph.states = states;
+        graph.initial = rekey(&graph.initial)?;
+        graph.scheduler_actions = graph
+            .scheduler_actions
+            .into_iter()
+            .map(|(key, actions)| Ok((rekey(&key)?, actions)))
+            .collect::<Result<_, ProbabilityDocumentError>>()?;
+        if let Some(actions) = graph.actions_by_state.take() {
+            graph.actions_by_state = Some(
+                actions
+                    .into_iter()
+                    .map(|(key, actions)| Ok((rekey(&key)?, actions)))
+                    .collect::<Result<_, ProbabilityDocumentError>>()?,
+            );
+        }
+        terminals = terminals
+            .into_iter()
+            .map(|(key, terminal)| Ok((rekey(&key)?, terminal)))
+            .collect::<Result<_, ProbabilityDocumentError>>()?;
+    }
     Ok((graph, terminals))
+}
+
+#[implements("FR-875-AC-9")]
+pub(super) fn activation_key(
+    key: &ProbabilityProductKey,
+    activation: &filament_exact::ObjectReference,
+) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
+    let mut product: serde_json::Value =
+        serde_json::from_slice(key.as_bytes()).map_err(|_| ExactProbabilityGraphError::Malformed)?;
+    let members = product
+        .as_array_mut()
+        .ok_or(ExactProbabilityGraphError::Malformed)?;
+    let Some(binding) = members.get_mut(1) else {
+        return Err(ExactProbabilityGraphError::Malformed);
+    };
+    let text = fsl_eval::simulation::model::reference_canonical_text(activation)
+        .map_err(|_| ExactProbabilityGraphError::UnsupportedBinding)?;
+    let each: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| ExactProbabilityGraphError::Malformed)?;
+    let over = std::mem::replace(binding, serde_json::Value::Null);
+    *binding = serde_json::json!({"over": over, "each": each});
+    let bytes = fsl_foundation::canonical_json::encode(&product)
+        .map_err(|_| ExactProbabilityGraphError::Malformed)?;
+    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
 /// The witness of a refuting document under every scheduler, and the relation
@@ -1087,7 +1145,7 @@ pub(super) fn check_with(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let rebuilt = rebuild(
-        system, claim, &measure, timed, scale, limits, cancel, meter, storage,
+        system, claim, &measure, timed, scale, limits, None, cancel, meter, storage,
     );
     let (graph, terminals) = rebuilt?;
     let every = matches!(claim.scheduler, ProbScheduler::Every);
@@ -1274,6 +1332,47 @@ pub(in crate::probability_certificate) fn replay(
     if binding != witness.binding {
         return Err(Error::Refused);
     }
+    let activation = match &claim.activation {
+        fsl_semantics::check::ClaimActivation::Origin if witness.instance.is_none() => None,
+        fsl_semantics::check::ClaimActivation::Each {
+            value_type, guard, ..
+        } => {
+            let Some(instance) = witness.instance.as_ref() else {
+                return Err(Error::Refused);
+            };
+            let filament_exact::ValueType::Reference(object) = &**value_type else {
+                return Err(Error::Refused);
+            };
+            let members = system.instances(value_type).map_err(|_| Error::Refused)?;
+            let known = members.iter().any(|member| {
+                system
+                    .written_reference(object.clone(), member)
+                    .is_ok_and(|reference| &reference == instance)
+            });
+            if !known {
+                return Err(Error::Refused);
+            }
+            if let Some(guard) = guard {
+                use fsl_eval::simulation::model::PredicateReading;
+                let readings = system
+                    .state_predicates_bound_with_cancel(
+                        &witness.initial,
+                        &[(
+                            guard,
+                            binding.as_ref(),
+                            vec![filament_exact::Value::Reference(instance.clone())],
+                        )],
+                        cancel,
+                    )
+                    .map_err(|_| Error::Refused)?;
+                if !matches!(readings.as_slice(), [PredicateReading::True]) {
+                    return Err(Error::Refused);
+                }
+            }
+            Some(instance.clone())
+        }
+        _ => return Err(Error::Refused),
+    };
     let mut meter = work
         .map_or_else(
             || filament_exact::Meter::new(document_limits.accounting),
@@ -1287,6 +1386,7 @@ pub(in crate::probability_certificate) fn replay(
         &timed,
         scale,
         document_limits,
+        activation.as_ref(),
         cancel,
         &mut meter,
         &mut storage,

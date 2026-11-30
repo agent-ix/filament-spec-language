@@ -24,6 +24,8 @@ pub(super) struct RunSubject<'a, 'm, 's> {
     pub(super) timed: &'a TimedSystem<'s, 'm>,
     pub(super) claim: &'a CheckedProbabilisticClaim,
     pub(super) binding: Option<&'a filament_exact::ObjectReference>,
+    /// The admitted `on each` instance, when this is a per-instance claim.
+    pub(super) activation_binding: Option<&'a filament_exact::ObjectReference>,
     pub(super) route: TimedProbabilityRoute,
     /// The checker graph's key scale, and its claim clock's bound there.
     pub(super) grid: u64,
@@ -478,7 +480,7 @@ fn digital_state_key(
         tail: DigitalTail::Running,
         tied: Vec::new(),
     };
-    digital_key(
+    let key = digital_key(
         subject.system,
         subject.timed,
         subject.binding,
@@ -486,8 +488,13 @@ fn digital_state_key(
         &caps,
         subject.grid,
         subject.bound,
-    )
-    .map(Some)
+    )?;
+    match subject.activation_binding {
+        Some(instance) => super::activation_key(&key, instance)
+            .map(Some)
+            .map_err(ProbabilityDocumentError::Graph),
+        None => Ok(Some(key)),
+    }
 }
 
 /// The region key of `reached`, written on the coarsest grid of the key's

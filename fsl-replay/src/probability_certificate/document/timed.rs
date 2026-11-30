@@ -7578,6 +7578,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
         timed: &timed,
         claim,
         binding: binding.as_ref(),
+        activation_binding: witness.instance.as_ref(),
         route,
         grid,
         bound: clock_bound,
