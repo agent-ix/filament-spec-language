@@ -792,6 +792,15 @@ fn deadlock_certificate(
 
 impl ExploredStateGraph {
     /// The canonical breadth-first path's steps to `node`.
+    #[implements(
+        "FR-167-AC-3",
+        "FR-168-AC-1",
+        "FR-168-AC-2",
+        "FR-168-AC-5",
+        "FR-168-AC-11",
+        "FR-168-AC-12",
+        "FR-168-AC-13"
+    )]
     pub(super) fn path_to(&self, node: NodeIndex) -> Vec<ModelStep> {
         let mut steps = Vec::new();
         let mut cursor = node.0;
