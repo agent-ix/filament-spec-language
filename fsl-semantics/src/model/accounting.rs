@@ -557,20 +557,6 @@ impl NormalizationMeter {
         }
     }
 
-    /// Charge `units` of reference catalog or reference result work at
-    /// `point`, for a caller that spells references under its own request's
-    /// normalization limits and holds no admission owner.
-    ///
-    /// # Errors
-    /// The first limit the charge would pass; nothing is consumed.
-    pub fn charge_reference_work(
-        &mut self,
-        point: NormalizationChargePoint,
-        units: u64,
-    ) -> Result<(), NormalizationIncomplete> {
-        self.charge(Charge::new(point).work(units))
-    }
-
     /// Atomically admit `charge` or return the first unavailable counter in
     /// `ModelNormalizationLimitsV1` field order. Every counter's resulting
     /// value is computed before any counter is mutated, so a denial leaves

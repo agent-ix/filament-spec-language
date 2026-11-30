@@ -1646,7 +1646,6 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
                 max_witnesses: 0,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-                read: fsl_package::V2ReadLimits::bounded(1 << 24),
             },
             &Cancel::new(),
         );
@@ -1760,7 +1759,6 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
                     max_witnesses: 0,
                     symmetry: Vec::new(),
                     timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-                    read: fsl_package::V2ReadLimits::bounded(1 << 24),
                 },
             )
         };
@@ -2165,9 +2163,7 @@ fn a_refuted_item_names_its_claim_in_the_document_held_form() {
         &item["request"]["claim"],
         "the refuted item's claim locus",
     );
-    // The counterexample's typed `reference` values spell `object_type` as an
-    // object where the schema's `TypedValue` spells a `NodeId`: an open
-    // spelling gap. Its node paths hold no nested id.
+    // The counterexample's node paths hold no nested id.
     assert_no_nested_node_ids(&item["counterexample"]);
     assert_no_nested_node_ids(&refuted);
     let path = item["request"]["claim"]["node"]["path"]
@@ -2753,7 +2749,6 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
     );
     let records = analyze_items(
@@ -2800,7 +2795,6 @@ fn on_each_statistical_evidence_builds_no_product() {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
     );
     reset_product_construction_counts();
@@ -2978,16 +2972,17 @@ fn a_statistical_test_binding_names_the_admitted_member_type() {
     assert!(!tests.is_empty(), "{document}");
     // The verdict writes the reference as FSpec FR-181 spells it on the wire:
     // the universe is its least root type `Base`, the object type the
-    // admitted `Msg`, and the key `m` is the hex byte `6d`.
-    let node = |name: &str| {
-        json!({"package": "test/link", "ordinal": 0,
-            "path": ["model", "object_type", format!("ix://test/link/{name}")]})
-    };
+    // effective identity of the admitted `Msg`, and the key `m` is the hex
+    // byte `6d`.
+    let universe = json!({"package": "test/link", "ordinal": 0,
+        "path": ["model", "object_type", "ix://test/link/Base"]});
+    let object_type = json!({"original": {"package": "test/link",
+        "node": "ix://test/link/Msg"}, "owner_effective_type": null});
     for test in tests {
         assert_eq!(
             test["binding"],
-            json!({"type": "reference", "universe": node("Base"),
-                "object_type": node("Msg"), "identity": "6d"}),
+            json!({"type": "reference", "universe": universe,
+                "object_type": object_type, "identity": "6d"}),
             "{document}"
         );
     }

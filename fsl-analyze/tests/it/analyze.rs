@@ -699,7 +699,6 @@ fn service_request<'w>(
         max_witnesses: 3,
         symmetry: Vec::new(),
         timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-        read: fsl_package::V2ReadLimits::bounded(1 << 24),
     }
 }
 

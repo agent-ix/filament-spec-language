@@ -545,7 +545,7 @@ impl<'a> ReferenceCatalog<'a> {
         let graph = read.source().graph();
         graph.selected_exact_identities(read.admitted(), budget)?;
         Self::join(
-            Some(read.admitted()),
+            read.admitted(),
             Some(read.source()),
             model,
             graph.selected_exact_declaration_rows(),
@@ -565,7 +565,7 @@ impl<'a> ReferenceCatalog<'a> {
     ) -> Result<Self, ReferenceCatalogError> {
         models.exact_identities(package, budget)?;
         Self::join(
-            Some(package),
+            package,
             None,
             model,
             models.exact_declaration_rows(),
@@ -573,28 +573,8 @@ impl<'a> ReferenceCatalog<'a> {
         )
     }
 
-    /// Join the source checker's own rows to the model admitted for a
-    /// subject of that source, for a writer that holds no emitted bytes: a
-    /// checked subject S4 refuses to emit still spells its references.
-    ///
-    /// # Errors
-    /// Preserves work/storage and mapping refusals.
-    pub fn from_checked_subject(
-        source: &'a CheckedPackage,
-        model: &'a StateModel,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<Self, ReferenceCatalogError> {
-        Self::join(
-            None,
-            Some(source),
-            model,
-            source.graph().selected_exact_declaration_rows(),
-            budget,
-        )
-    }
-
     fn join(
-        package: Option<&'a CheckedPackageV2>,
+        package: &'a CheckedPackageV2,
         source: Option<&'a CheckedPackage>,
         model: &'a StateModel,
         rows: &'a [SelectedExactDeclarationRow],
@@ -608,11 +588,8 @@ impl<'a> ReferenceCatalog<'a> {
             }
             // Only rows retained by this package's genuine structural join
             // participate. Do not turn every model-stage row into package authority.
-            let mut admitted = package.is_none();
-            for node in package
-                .iter()
-                .flat_map(|package| &package.resolved_graph().nodes)
-            {
+            let mut admitted = false;
+            for node in &package.resolved_graph().nodes {
                 work(budget, 1)?;
                 if text_equal(&node.node_tag, "model", budget)?
                     && text_equal(&node.semantic_form, "object_type", budget)?
@@ -639,7 +616,7 @@ impl<'a> ReferenceCatalog<'a> {
             insert_declaration(&mut declarations, row, actual, key, universe, None, budget)?;
         }
         Ok(Self {
-            package,
+            package: Some(package),
             source,
             model: Some(model),
             selected_models: None,

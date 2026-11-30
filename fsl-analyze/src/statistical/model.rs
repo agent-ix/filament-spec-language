@@ -53,7 +53,6 @@ use fsl_semantics::check::{
     CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ProbScheduler,
     TemporalProfile, Weighting, Workload,
 };
-use fsl_semantics::model::observation::{normalization_limit_record, AdmissionFailure};
 use ix_trace_rs::implements;
 
 use super::claim::{reduce_quantile, Bound, Comparison, MeasureEvent, QuantileComparison};
@@ -102,9 +101,6 @@ pub struct StatisticalRequest<'a> {
     pub symmetry: Vec<SymmetryDeclaration>,
     /// The timed sampler settings (FR-254); ignored for untimed subjects.
     pub timed_sampling: TimedSampling,
-    /// The strict reader's ceilings on the subject's own package, which a
-    /// completed run reads back to spell its references (`i2.*`, FR-255).
-    pub read: fsl_package::V2ReadLimits,
 }
 
 fn fault(invariant: &'static str) -> StatisticalRefusal {
@@ -171,7 +167,6 @@ pub fn check_statistical(
         max_witnesses,
         symmetry,
         timed_sampling,
-        read: read_limits,
     } = request;
     // The one gate for an `on each` claim, before any check that assumes a
     // claim a sample can decide.
@@ -185,11 +180,6 @@ pub fn check_statistical(
     require_statistical(claim)?;
     let (statistical, reading) = reduce(claim)?;
     let scalar_limits = subject.simulation.meter;
-    let (packages, emit, normalization) = (
-        subject.simulation.packages,
-        subject.simulation.emit,
-        subject.simulation.normalization,
-    );
     let form = statistical.form();
     if !form.admits(method) {
         return Err(StatisticalRefusal::NotStatistical { method, form });
@@ -250,49 +240,17 @@ pub fn check_statistical(
         clause_meter,
     )?;
     if let StatisticalOutcome::Completed(verdict) = &mut outcome {
-        // The wire form of a reference names checked-package nodes, so it is
-        // spelled here. A package that reads back joins its catalog exactly
-        // as the emit route does; one with no admitted read has no emitted
-        // package to scope by, and joins the checked subject's own rows.
-        let read = match crate::provider::read_package(package, packages, emit, read_limits) {
-            Ok(read) => Some(read),
-            Err(
-                crate::provider::NotAdmitted::Refused(_) | crate::provider::NotAdmitted::Other(_),
-            ) => None,
-            Err(crate::provider::NotAdmitted::HostAllocationFailed(_)) => {
-                return Err(fault("the-sampled-package-read-allocates"));
-            }
-        };
-        let mut joins = read_limits.native_join_budget();
-        let model = system.reference_model();
-        let catalog = match &read {
-            Some(read) => fsl_package::ReferenceCatalog::from_source(read, model, &mut joins),
-            None => fsl_package::ReferenceCatalog::from_checked_subject(package, model, &mut joins),
-        }
-        .map_err(|_| fault("the-sampled-subject-joins-its-reference-catalog"))?;
-        let spelling = fsl_replay::SampledSpelling::new(&system, &catalog, normalization, cancel)
-            .map_err(|_| fault("the-sampled-subject-binds-its-reference-catalog"))?;
-        let denied = |spelling: &fsl_replay::SampledSpelling<'_, '_, '_>| {
-            spelling.denied().map(|cause| {
-                StatisticalRefusal::Admission(Box::new(AdmissionFailure::Incomplete(Box::new(
-                    normalization_limit_record(&cause),
-                ))))
-            })
-        };
+        // A witness's values are spelled here, where the subject's
+        // declarations are held.
+        use fsl_replay::WitnessDeclarations;
+        let spelling = fsl_replay::SampledSpelling::new(&system);
         for test in &mut verdict.provenance.tests {
-            use fsl_replay::WitnessDeclarations;
             test.binding_wire = test.reference.as_ref().and_then(|reference| {
                 spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
             });
         }
-        if let Some(refusal) = denied(&spelling) {
-            return Err(refusal);
-        }
         for witness in &mut verdict.witnesses {
             witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
-            if let Some(refusal) = denied(&spelling) {
-                return Err(refusal);
-            }
         }
     }
     Ok(outcome)

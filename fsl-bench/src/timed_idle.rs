@@ -98,7 +98,6 @@ pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, String> 
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     )

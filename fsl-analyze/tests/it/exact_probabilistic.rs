@@ -280,7 +280,6 @@ fn statistical_gate_precedence_precedes_claim_reduction_and_sampling() {
                 max_witnesses: 1,
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-                read: fsl_package::V2ReadLimits::bounded(1 << 24),
             },
             &Cancel::new(),
         );
@@ -299,7 +298,6 @@ fn statistical_gate_precedence_precedes_claim_reduction_and_sampling() {
             max_witnesses: 1,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-            read: fsl_package::V2ReadLimits::bounded(1 << 24),
         },
         &Cancel::new(),
     );

@@ -4,15 +4,12 @@
 
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::statistical::provider::{serve_items, RoutedItem};
-use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_analyze::statistical::StatisticalRequest;
 use fsl_replay::statistical::{
     read_statistical_verdict, BoundComparison, ClaimForm, Decision, StatisticalLimits,
-    StatisticalMethod, StatisticalOutcome, StatisticalRefusal, TimedSampling, VerdictBound,
+    StatisticalMethod, TimedSampling, VerdictBound,
 };
-use fsl_replay::{OutcomeItem, SampledSpelling, WitnessDeclarations};
-use fsl_semantics::model::accounting::NormalizationChargePoint;
-use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_replay::OutcomeItem;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -35,7 +32,6 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
                 max_witnesses,
                 symmetry: Vec::new(),
                 timed_sampling: TimedSampling::default(),
-                read: fsl_package::V2ReadLimits::bounded(1 << 24),
             },
         }],
         &Cancel::new(),
@@ -48,9 +44,13 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
 /// The FSpec FR-181 reference of the object whose identity bytes are `hex` and
 /// whose type is `object` of `package`, a type with no supertype.
 fn reference(package: &str, object: &str, hex: &str) -> Value {
-    let node = json!({"package": package, "ordinal": 0,
-        "path": ["model", "object_type", format!("ix://{package}/{object}")]});
-    json!({"type": "reference", "universe": node, "object_type": node, "identity": hex})
+    let name = format!("ix://{package}/{object}");
+    json!({"type": "reference",
+        "universe": {"package": package, "ordinal": 0,
+            "path": ["model", "object_type", name]},
+        "object_type": {"original": {"package": package, "node": name},
+            "owner_effective_type": null},
+        "identity": hex})
 }
 
 /// `witness` is admitted by FSpec's `SampledWitness`, receivers included.
@@ -288,121 +288,6 @@ fn a_witness_with_an_unspelled_member_is_named_by_a_note() {
                 "details": {"test": "0", "trace": trace.to_string(), "at": "/value"}})
         );
     }
-}
-
-/// The two catalog routes spell one subject's reference identically: the
-/// verdict's binding, joined through the package read back, and the same
-/// reference spelled from the checked subject without emitted bytes.
-#[trace("TC-628", "FR-193-AC-1")]
-#[test]
-fn both_reference_catalog_routes_spell_one_binding_alike() {
-    let claim = "probabilistic One using ev on M over (c: M::Cell) under Steady on origin \
-         with alpha 0.01, beta 0.01, indifference 0.05 \
-         { probability >= 0.9 [ eventually[0,1] holds(c.v = 1) ] }\n";
-    let world = World::new(&sender(claim));
-    let Ok(StatisticalOutcome::Completed(verdict)) = check_statistical(
-        StatisticalRequest {
-            workers: 1,
-            subject: world.subject(),
-            claim: world.claim("One"),
-            method: StatisticalMethod::Okamoto,
-            seed: 7,
-            sampler: crate::statistical_witness_support::sampler(),
-            limits: StatisticalLimits::default(),
-            max_witnesses: 1,
-            symmetry: Vec::new(),
-            timed_sampling: TimedSampling::default(),
-            read: fsl_package::V2ReadLimits::bounded(1 << 24),
-        },
-        &Cancel::new(),
-    ) else {
-        panic!("the run completes")
-    };
-    let test = &verdict.provenance.tests[0];
-
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
-    let mut joins = filament_contract_model::NativeJoinBudget::unlimited();
-    let catalog = fsl_package::ReferenceCatalog::from_checked_subject(
-        &world.package,
-        system.reference_model(),
-        &mut joins,
-    )
-    .expect("the checked subject joins");
-    let cancel = Cancel::new();
-    let spelling = SampledSpelling::new(
-        &system,
-        &catalog,
-        world.subject().simulation.normalization,
-        &cancel,
-    )
-    .expect("the catalog binds");
-    let reference = test.reference.clone().expect("an `over` object");
-    assert!(test.binding_wire.is_some());
-    assert_eq!(
-        spelling.typed_value(&filament_exact::Value::Reference(reference)),
-        test.binding_wire
-    );
-}
-
-/// Spelling the witnesses is charged to the request's normalization work
-/// limit: one unit under the least limit that completes the item, the run is
-/// refused at `reference result`, while the model still admits under it.
-#[trace("TC-628", "FR-193-AC-1")]
-#[test]
-fn spelling_witnesses_is_charged_to_the_normalization_work_limit() {
-    let claim = "probabilistic One using ev on M over (c: M::Cell) under Steady on origin \
-         with alpha 0.01, beta 0.01, indifference 0.05 \
-         { probability >= 0.9 [ eventually[0,1] holds(c.v = 1) ] }\n";
-    let world = World::new(&sender(claim));
-    let run = |work_units: u64| {
-        let mut subject = world.subject();
-        subject.simulation.normalization.work_units = work_units;
-        check_statistical(
-            StatisticalRequest {
-                workers: 1,
-                subject,
-                claim: world.claim("One"),
-                method: StatisticalMethod::Okamoto,
-                seed: 7,
-                sampler: crate::statistical_witness_support::sampler(),
-                limits: StatisticalLimits::default(),
-                max_witnesses: 64,
-                symmetry: Vec::new(),
-                timed_sampling: TimedSampling::default(),
-                read: fsl_package::V2ReadLimits::bounded(1 << 24),
-            },
-            &Cancel::new(),
-        )
-    };
-    let completes = |units| matches!(run(units), Ok(StatisticalOutcome::Completed(_)));
-    let (mut low, mut high) = (0, 16_777_216);
-    assert!(completes(high));
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if completes(middle) {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-
-    let Err(StatisticalRefusal::Admission(failure)) = run(low - 1) else {
-        panic!("one unit short refuses: {:?}", run(low - 1))
-    };
-    let AdmissionFailure::Incomplete(record) = *failure else {
-        panic!("a limit, not a refusal: {failure:?}")
-    };
-    assert_eq!(
-        record.fields.get("charge_point").map(String::as_str),
-        Some(NormalizationChargePoint::ReferenceResult.as_str()),
-        "{record:?}"
-    );
-    let mut subject = world.subject();
-    subject.simulation.normalization.work_units = low - 1;
-    assert!(
-        ModelSystem::new(subject.simulation).is_ok(),
-        "admission itself fits under the limit"
-    );
 }
 
 /// A reader admits a witnessed verdict written by hand from FSpec FR-410:
