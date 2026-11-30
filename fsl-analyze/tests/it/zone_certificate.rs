@@ -1093,6 +1093,16 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
         "ComponentReason",
         "RefinementPart",
         "ProbabilityProductKey",
+        "LegacyProbabilityCertificate",
+        "DelayLongRunCertificate",
+        "DelayLongRunObjective",
+        "DelayLongRunRealization",
+        "DelayLongRunAnchor",
+        "DelayLongRunValueRow",
+        "DelayLongRunPolicyRow",
+        "DelayLongRunAction",
+        "DelayLongRunPostState",
+        "DelayLongRunRawKey",
     ] {
         let definition = schema["$defs"]
             .get(definition)
