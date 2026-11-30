@@ -92,6 +92,21 @@ pub enum RecordedWarning {
     },
 }
 
+impl RecordedWarning {
+    /// Retained warning storage and payload bytes, without writing an encoding.
+    pub(super) fn measured_bytes(&self) -> u128 {
+        let fixed = u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX);
+        match self {
+            Self::LoadBufferingShape { load, store } => fixed
+                .saturating_add(load.retained_payload_bytes())
+                .saturating_add(store.retained_payload_bytes()),
+            Self::CrossCheckAbsent { tool } => {
+                fixed.saturating_add(u128::try_from(tool.len()).unwrap_or(u128::MAX))
+            }
+        }
+    }
+}
+
 /// Why a cross-check could not be settled against a record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CrossCheckRefusal {
@@ -281,6 +296,7 @@ impl TerminalRecord {
         });
         let mut record = Self::from_value(self.request_index, disagreement);
         record.backend = self.backend;
+        record.warnings = self.warnings;
         Ok(record)
     }
 

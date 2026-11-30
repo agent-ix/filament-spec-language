@@ -633,7 +633,7 @@ fn load_buffering_warnings(
                 )),
                 _ => None,
             };
-            package_load_buffering_shapes(&model, &package, over.as_ref(), &capacities)
+            package_load_buffering_shapes(&model, &package, over.as_ref(), &capacities, subject)
         }
     }
     .map_err(|refusal| match refusal {

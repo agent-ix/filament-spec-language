@@ -402,8 +402,8 @@ fn assert_source_and_package_shapes(
     use filament_exact::{Value, ValueType};
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::protocol::{
-        load_buffering_shapes, package_load_buffering_shapes, Capacities, LoadBufferingShape,
-        PackageProtocolProgram,
+        classify_package_accesses, load_buffering_shapes, package_load_buffering_shapes,
+        Capacities, LoadBufferingShape, PackageProtocolProgram,
     };
     use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -490,8 +490,19 @@ fn assert_source_and_package_shapes(
     );
     let capacities = Capacities::admit_input(&package_input, "SB", &subject.capacities)
         .expect("package capacities");
-    let package = package_load_buffering_shapes(&model, &program, Some(&over), &capacities)
-        .expect("package warning pre-check");
+    let package_accesses = classify_package_accesses(
+        &model,
+        &program,
+        &over,
+        false,
+        &capacities,
+        &package_subject,
+    )
+    .expect("package enabled classification");
+    assert_eq!(package_accesses.shared(), accesses.shared());
+    let package =
+        package_load_buffering_shapes(&model, &program, Some(&over), &capacities, &package_subject)
+            .expect("package warning pre-check");
     assert_eq!(
         package
             .into_iter()
@@ -722,4 +733,251 @@ fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
         );
     }
     assert_source_and_package_shapes(&case, Ra, &[]);
+}
+
+/// True operation preconditions do not enable an application rejected by
+/// its attempt predicate, on either input route.
+#[trace("FR-220-AC-11", "FR-226-AC-4")]
+#[test]
+fn load_buffering_attempt_constraints_decide_enabled_sharing() {
+    for admitted in [true, false] {
+        let writer = |node, cell| {
+            store(node, cell).replace("{ true }", if admitted { "{ true }" } else { "{ false }" })
+        };
+        let run = format!(
+            "parallel Both {{ branch t sequence T {{ {} {} }} \
+             branch s sequence S {{ {} {} }} }} join all [t, s];",
+            load("Lx", "X", "relaxed"),
+            store("Sy", "Y"),
+            writer("OtherSx", "X"),
+            writer("OtherSy", "Y"),
+        );
+        let source = contracts() + &protocol("SB", &run) + NO_BOTH_ZERO;
+        let case = Case::with_three_cells(&source);
+        let accesses = case.accesses(&selection(Ra));
+        assert_eq!(accesses.shared().is_empty(), !admitted);
+        for node in ["Both/s/S/OtherSx", "Both/s/S/OtherSy"] {
+            assert_eq!(
+                accesses.attempt(node).unwrap().instances.is_empty(),
+                !admitted
+            );
+        }
+        let expected = if admitted {
+            &[("Lx", "Sy")][..]
+        } else {
+            &[][..]
+        };
+        assert_source_and_package_shapes(&case, Ra, expected);
+    }
+}
+
+/// A rejected real no-write acquire application cannot clear a pending
+/// load; the over reference is supplied through its declared population.
+#[trace("FR-220-AC-11", "FR-226-AC-4")]
+#[test]
+fn load_buffering_rejects_acquire_applications_before_their_effects() {
+    use filament_checked::model::protocol::AccessClass;
+    use fsl_eval::simulation::protocol::InstanceAccess;
+
+    for admitted in [true, false] {
+        let predicate = if admitted {
+            "{ k.r2 = 3 }"
+        } else {
+            "{ k.r2 = 0 }"
+        };
+        let read = rmw("F", "Z", "acquire", "Keep").replace("{ true }", predicate);
+        let body = format!("{} {read} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+        let case = Case::with_three_cells(&rmw_unit(&body));
+        let accesses = case.accesses(&selection(Ra));
+        let instances = &accesses.attempt("Both/t/T/F").unwrap().instances;
+        if admitted {
+            let [instance] = instances.as_slice() else {
+                panic!("one real RMW receiver");
+            };
+            assert!(matches!(
+                &instance.access,
+                InstanceAccess::Access {
+                    class: AccessClass::Rmw,
+                    ..
+                }
+            ));
+        } else {
+            assert!(instances.is_empty());
+        }
+        let expected = if admitted {
+            &[][..]
+        } else {
+            &[("Lx", "Sy")][..]
+        };
+        assert_source_and_package_shapes(&case, Ra, expected);
+    }
+}
+
+/// Subject warnings survive disagreement while the primary evidence is
+/// re-settled by the existing cross-check table.
+#[trace("FR-226-AC-6", "FR-290-AC-16")]
+#[test]
+fn load_buffering_warnings_survive_cross_check_disagreement() {
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay::{CrossCheck, CrossCheckRun, CrossCheckVerdict, OutcomeItem};
+
+    let run = format!(
+        "parallel Both {{ branch t sequence T {{ {} {} }} \
+         branch s sequence S {{ {} {} }} }} join all [t, s];",
+        load("Lx", "X", "relaxed"),
+        store("Sy", "Y"),
+        attempt("OtherLy", "c", "Core::read2", "relaxed", "ReadsY2, Read2"),
+        store("OtherSx", "X"),
+    );
+    let source = contracts() + &protocol("SB", &run) + NO_BOTH_ZERO;
+    let case = Case::with_three_cells(&source);
+    let selected = selection(Ra);
+    let refuted = record(&case, Ra);
+    assert_eq!(refuted.value, TerminalValue::Refuted);
+    assert_eq!(refuted.basis, SettlementBasis::DecisiveCounterexample);
+    assert!(refuted.counterexample.is_some());
+
+    let outcome = case.check_bounded(
+        &selected,
+        ModelCheckItem::DeadlockFreedom,
+        None,
+        Some(1),
+        None,
+    );
+    let inconclusive = case.settle_with_messages(&selected, &outcome, true, None, Some(1));
+    assert!(matches!(
+        inconclusive.value,
+        TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
+    ));
+    assert_eq!(inconclusive.basis, SettlementBasis::Unsettled);
+    assert!(inconclusive.counterexample.is_none());
+    for (settled, primary) in [
+        (refuted, CrossCheckVerdict::Refuted),
+        (inconclusive, CrossCheckVerdict::Inconclusive),
+    ] {
+        assert!(!settled.warnings.is_empty());
+        let terminal = settled
+            .to_terminal(RequestIndex::new(9), BackendId::new("en-1"))
+            .unwrap();
+        let expected_warnings = terminal.warnings().collect::<Vec<_>>();
+        let disagreed = terminal
+            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".to_owned(),
+                verdict: CrossCheckVerdict::Proved,
+            }))
+            .expect("the disagreement table has a row");
+        assert_eq!(
+            disagreed.value(),
+            &TerminalValue::Inconclusive(InconclusiveCause::CrossCheckDisagreement {
+                tool: "z3".to_owned(),
+                primary,
+                cross_check: CrossCheckVerdict::Proved,
+            })
+        );
+        assert_eq!(disagreed.request_index(), RequestIndex::new(9));
+        assert_eq!(disagreed.backend(), Some(&BackendId::new("en-1")));
+        assert!(disagreed.replay_result().is_none());
+        assert!(disagreed.cross_check().is_none());
+        assert_eq!(disagreed.warnings().collect::<Vec<_>>(), expected_warnings);
+        let wire = serde_json::to_value(OutcomeItem::from_terminal(&disagreed)).unwrap();
+        assert_eq!(
+            wire["warnings"],
+            serde_json::to_value(expected_warnings).unwrap()
+        );
+        assert!(wire.get("basis").is_none());
+        assert!(wire.get("counterexample").is_none());
+    }
+}
+
+/// Warning count and both endpoint payloads participate in the reader's
+/// structural byte bound before it clones any terminal records.
+#[trace("FR-069-AC-4", "FR-226-AC-6")]
+#[test]
+fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
+    use filament_semantic_value::model_transition::ModelTransition;
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay::{
+        read_backend_provider_envelope, BackendProviderSource, BoundExceeded, ProofResultRefusal,
+        RecordedWarning, ReplayLimits,
+    };
+
+    let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+    let case = Case::with_three_cells(&unit(&shape));
+    let settled = record(&case, Ra);
+    let [warning] = settled.warnings.as_slice() else {
+        panic!("one real subject warning");
+    };
+    let source = |warnings| {
+        let mut held = settled.clone();
+        held.warnings = warnings;
+        BackendProviderSource {
+            backend_identity: "en-1".to_owned(),
+            items: vec![held
+                .to_terminal(RequestIndex::new(0), BackendId::new("en-1"))
+                .unwrap()],
+        }
+    };
+    let payload = |transition: &ModelTransition| {
+        transition.operation.len()
+            + transition.receiver.as_ref().map_or(0, String::len)
+            + transition.arguments.len() * std::mem::size_of::<String>()
+            + transition.arguments.iter().map(String::len).sum::<usize>()
+    };
+    let RecordWarning::LoadBufferingShape { load, store } = warning;
+    let base = "en-1".len() * 2
+        + std::mem::size_of::<RequestIndex>()
+        + std::mem::size_of::<TerminalValue>();
+    let warning_bytes = std::mem::size_of::<RecordedWarning>() + payload(load) + payload(store);
+    let at = base + warning_bytes;
+    let limits = ReplayLimits::default().with_input_bytes(u64::try_from(at).unwrap());
+    assert_eq!(
+        read_backend_provider_envelope(&source(vec![]), limits)
+            .unwrap()
+            .len(),
+        1,
+        "warning-only below bound"
+    );
+    let accepted = read_backend_provider_envelope(&source(vec![warning.clone()]), limits)
+        .expect("exact bound");
+    assert_eq!(accepted.len(), 1);
+    assert_eq!(accepted[0].record().value(), &settled.value);
+    assert_eq!(accepted[0].record().warnings().count(), 1);
+    let refuse = |warnings, extra: usize| {
+        let result = read_backend_provider_envelope(&source(warnings), limits);
+        assert_eq!(
+            result,
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: u64::try_from(at).unwrap(),
+                actual: u128::try_from(at + extra).unwrap(),
+            })),
+            "oversized warnings yield no complete or partial envelope"
+        );
+    };
+    refuse(vec![warning.clone(), warning.clone()], warning_bytes);
+
+    let grow_reference = |text: &mut String| {
+        let before = text.len();
+        let mut value: serde_json::Value = serde_json::from_str(text).unwrap();
+        let identity = value["identity"].as_str().expect("a reference identity");
+        value["identity"] = serde_json::json!(format!("{identity}!"));
+        *text = serde_json::to_string(&value).unwrap();
+        assert_eq!(text.len(), before + 1);
+    };
+    let mut grown_load_receiver = warning.clone();
+    let RecordWarning::LoadBufferingShape { load, .. } = &mut grown_load_receiver;
+    grow_reference(load.receiver.as_mut().unwrap());
+    refuse(vec![grown_load_receiver], 1);
+    let mut grown_store_receiver = warning.clone();
+    let RecordWarning::LoadBufferingShape { store, .. } = &mut grown_store_receiver;
+    grow_reference(store.receiver.as_mut().unwrap());
+    refuse(vec![grown_store_receiver], 1);
+    let mut grown_load_argument = warning.clone();
+    let RecordWarning::LoadBufferingShape { load, .. } = &mut grown_load_argument;
+    grow_reference(&mut load.arguments[0]);
+    refuse(vec![grown_load_argument], 1);
+    let mut grown_store_arguments = warning.clone();
+    let RecordWarning::LoadBufferingShape { load, store } = &mut grown_store_arguments;
+    store.arguments.push(load.arguments[0].clone());
+    let extra = std::mem::size_of::<String>() + load.arguments[0].len();
+    refuse(vec![grown_store_arguments], extra);
 }

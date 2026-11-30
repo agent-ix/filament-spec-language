@@ -230,6 +230,27 @@ impl<'a> TransitionIdentity<'a> {
         self.0.into_owned()
     }
 
+    /// The held operation, receiver and argument payload, including argument
+    /// storage, measured without cloning or serializing the identity.
+    pub(crate) fn retained_payload_bytes(&self) -> u128 {
+        let transition = self.0.as_ref();
+        transition.arguments.iter().fold(
+            u128::try_from(transition.operation.len())
+                .unwrap_or(u128::MAX)
+                .saturating_add(
+                    u128::try_from(transition.receiver.as_ref().map_or(0, String::len))
+                        .unwrap_or(u128::MAX),
+                ),
+            |bytes, argument| {
+                bytes
+                    .saturating_add(
+                        u128::try_from(std::mem::size_of::<String>()).unwrap_or(u128::MAX),
+                    )
+                    .saturating_add(u128::try_from(argument.len()).unwrap_or(u128::MAX))
+            },
+        )
+    }
+
     /// The transition `value` holds. The operation is one non-empty string,
     /// read by FR-120's reader rule; an object operation is refused. The receiver is
     /// null or an object and the arguments an array; a format that checks them

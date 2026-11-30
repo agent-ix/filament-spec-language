@@ -677,42 +677,75 @@ pub(crate) fn classify(
     )
 }
 
-/// FR-940 package form of EN-1 classification. The package program carries
-/// its access orderings and no source slot bodies.
-pub(crate) fn classify_package(
-    model: &ModelSystem<'_>,
-    program: &Program<'_>,
-    package: &super::PackageProtocolProgram<'_>,
-    governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
-    initial: Option<&ModelSimState>,
-    over: &Value,
-    mode: ClassificationMode,
-) -> Result<WeakAccesses, ProtocolRefusal> {
-    classify_with(
-        model,
-        ClassificationSource::Package {
-            over: &package.over_key,
-            controls: &package.controls,
-        },
-        program,
-        governing,
-        initial,
-        over,
-        mode,
-    )
-}
-
 /// The selected route's source of binders and attempt orderings.
-enum ClassificationSource<'a> {
+#[derive(Clone, Copy)]
+pub(super) enum ClassificationSource<'a> {
     Checked(&'a CheckedProtocol),
     Package {
-        over: &'a filament_exact::NodeKey,
-        controls: &'a BTreeMap<ProtocolNodeId, super::package_program::PackageControl>,
+        package: &'a super::PackageProtocolProgram<'a>,
+        subject: &'a crate::model_subject::ProtocolSubject<'a>,
     },
 }
 
+/// An application contributes only when its attempt predicate is true.
+fn admits_application(
+    model: &ModelSystem<'_>,
+    source: ClassificationSource<'_>,
+    program: &Program<'_>,
+    node: ProtocolNodeId,
+    over: &Value,
+    observed: &ModelSimState,
+    applied: &crate::simulation::model::Applied,
+) -> Result<bool, ProtocolRefusal> {
+    let attempt = program
+        .attempts
+        .get(&node)
+        .ok_or_else(|| ProtocolRefusal::fault("an-attempt-node-is-an-attempt"))?;
+    let package_constraint = match source {
+        ClassificationSource::Checked(_) => None,
+        ClassificationSource::Package { package, .. } => package
+            .controls
+            .get(&node)
+            .and_then(|control| control.constraint.as_ref()),
+    };
+    if attempt.constraint.is_none() && package_constraint.is_none() {
+        return Ok(true);
+    }
+    let mut frame = vec![None; program.slots.len()];
+    if let Some(entry) = frame.first_mut() {
+        *entry = Some(over.clone());
+    }
+    if let (Some(slot), Some(result)) = (attempt.binds, applied.result.as_ref()) {
+        if let Some(entry) = frame.get_mut(slot) {
+            *entry = Some(result.clone());
+        }
+    }
+    let verdict = match (source, attempt.constraint, package_constraint) {
+        (ClassificationSource::Checked(_), Some(body), None) => super::evaluate_source_predicate(
+            model,
+            body,
+            frame,
+            &model
+                .observation_of(observed)
+                .map_err(classification_stop)?,
+        ),
+        (ClassificationSource::Package { package, subject }, None, Some(slot)) => {
+            super::evaluate_package_predicate(
+                model, package, subject, program, slot, frame, observed,
+            )
+        }
+        _ => {
+            return Err(ProtocolRefusal::fault(
+                "an-attempt-constraint-has-its-selected-route-form",
+            ))
+        }
+    }
+    .map_err(classification_stop)?;
+    Ok(matches!(verdict, crate::simulation::model::Verdict::True))
+}
+
 #[implements("FR-226-AC-4", "FR-220-AC-11")]
-fn classify_with(
+pub(super) fn classify_with(
     model: &ModelSystem<'_>,
     source: ClassificationSource<'_>,
     program: &Program<'_>,
@@ -723,7 +756,9 @@ fn classify_with(
 ) -> Result<WeakAccesses, ProtocolRefusal> {
     let (protocol, package_constraints) = match source {
         ClassificationSource::Checked(protocol) => (Some(protocol), None),
-        ClassificationSource::Package { over, controls } => (None, Some((over, controls))),
+        ClassificationSource::Package { package, .. } => {
+            (None, Some((&package.over_key, &package.controls)))
+        }
     };
     let Some(initial) = initial else {
         return Ok(WeakAccesses::default());
@@ -861,16 +896,19 @@ fn classify_with(
                 .collect(),
             ClassificationMode::Enabled | ClassificationMode::Warning => {
                 let selected = |clause| attempt.contracts.contains(&clause);
-                model
+                let applications = model
                     .apply_operation(initial, &operation, &selected, &mut model.budget())
-                    .map_err(classification_stop)?
-                    .successors
-                    .into_iter()
-                    .map(|applied| {
-                        let post = (mode == ClassificationMode::Warning).then_some(applied.state);
-                        (applied.transition, post)
-                    })
-                    .collect()
+                    .map_err(classification_stop)?;
+                let mut admitted = Vec::new();
+                for applied in applications.successors {
+                    if !admits_application(model, source, program, *node, over, initial, &applied)?
+                    {
+                        continue;
+                    }
+                    let post = (mode == ClassificationMode::Warning).then_some(applied.state);
+                    admitted.push((applied.transition, post));
+                }
+                admitted
             }
         };
         let mut instances = BTreeMap::new();

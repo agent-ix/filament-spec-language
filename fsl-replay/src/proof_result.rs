@@ -2907,25 +2907,32 @@ pub struct BackendProviderSource {
 /// The reader's own measurement of `source`'s encoded size (FR-069-AC-4):
 /// the provider and record backend identities' byte lengths, a fixed
 /// per-item allowance for the index and terminal value, and the retained
-/// replay, cross-check and nested cause bytes. No caller-declared number can
+/// replay, cross-check, warning and nested cause bytes. No caller-declared number can
 /// understate an oversized item list past the bound (B3).
 #[implements("FR-069-AC-4")]
-fn measured_encoded_bytes(source: &BackendProviderSource) -> usize {
-    source.backend_identity.len()
-        + source
-            .items
-            .iter()
-            .map(|record| {
-                std::mem::size_of::<RequestIndex>()
-                    + std::mem::size_of::<TerminalValue>()
-                    + record.value().measured_bytes()
-                    + record.backend().map_or(0, |backend| backend.as_str().len())
-                    + record.cross_check_bytes()
-                    + record
-                        .replay_result()
-                        .map_or(0, crate::result::measured_encoded_bytes)
+fn measured_encoded_bytes(source: &BackendProviderSource) -> u128 {
+    source.items.iter().fold(
+        u128::try_from(source.backend_identity.len()).unwrap_or(u128::MAX),
+        |bytes, record| {
+            let retained = [
+                std::mem::size_of::<RequestIndex>(),
+                std::mem::size_of::<TerminalValue>(),
+                record.value().measured_bytes(),
+                record.backend().map_or(0, |backend| backend.as_str().len()),
+                record.cross_check_bytes(),
+                record
+                    .replay_result()
+                    .map_or(0, crate::result::measured_encoded_bytes),
+            ]
+            .into_iter()
+            .fold(bytes, |bytes, part| {
+                bytes.saturating_add(u128::try_from(part).unwrap_or(u128::MAX))
+            });
+            record.warnings.iter().fold(retained, |bytes, warning| {
+                bytes.saturating_add(warning.measured_bytes())
             })
-            .sum::<usize>()
+        },
+    )
 }
 
 /// FR-069's reader: read every item of `source` into its
@@ -2939,7 +2946,14 @@ pub fn read_backend_provider_envelope(
 ) -> Result<Vec<ProofResultEnvelope>, ProofResultRefusal> {
     // The bound check happens strictly first: nothing below this point
     // touches `source.items` until it has passed.
-    BoundExceeded::check(measured_encoded_bytes(source), limits)?;
+    let actual = measured_encoded_bytes(source);
+    if actual > u128::from(limits.input_bytes) {
+        return Err(BoundExceeded {
+            bound: limits.input_bytes,
+            actual,
+        }
+        .into());
+    }
 
     let backend = BackendId::new(source.backend_identity.clone());
     for record in &source.items {
