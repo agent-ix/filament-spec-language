@@ -85,7 +85,7 @@ impl<S: LiveSubject> Run<'_, S> {
     }
 
     /// The product states of `run`, indexed as its graph's vertices.
-    #[implements("FR-126-AC-27")]
+    #[implements("FR-126-AC-18", "FR-101-AC-2")]
     fn product_refs(
         &self,
         run: &Explored<'_, S>,

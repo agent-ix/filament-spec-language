@@ -684,6 +684,7 @@ fn retained<'l, S: LiveSubject>(
 impl<'a> LiveSubject for ModelSystem<'a> {
     type Reconstruction = Vec<u8>;
 
+    #[implements("FR-126-AC-32")]
     fn reconstruction(
         &self,
         _state: &ModelSimState,
@@ -826,6 +827,7 @@ where
 {
     type Reconstruction = Self::State;
 
+    #[implements("FR-126-AC-32")]
     fn reconstruction(
         &self,
         state: &Self::State,
@@ -1660,6 +1662,7 @@ fn prefetch_window<K, State, Value>(
 }
 
 impl<S: LiveSubject> LassoSystem<'_, S> {
+    #[implements("FR-101-AC-2")]
     fn encoded_key(
         &self,
         state: &LState<S::State>,
@@ -2477,6 +2480,7 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
 impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
     type Reconstruction = LStateReconstruction<S::Reconstruction>;
 
+    #[implements("FR-126-AC-32")]
     fn reconstruction(
         &self,
         state: &Self::State,
@@ -2503,6 +2507,7 @@ impl<S: LiveSubject> RetainedTransitionSystem for LassoSystem<'_, S> {
 }
 
 /// Copy canonical bytes already admitted under the caller's identity limit.
+#[implements("FR-101-AC-2")]
 fn copy_canonical_key(bytes: &[u8]) -> Result<Vec<u8>, quire_canonical::Error> {
     let mut copied = Vec::new();
     copied
@@ -3138,6 +3143,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// Explore `binding`'s product, through the request's horizon.
     /// `Err(outcome)` is a run that ended before it had a graph to examine.
+    #[implements("FR-126-AC-26")]
     fn explore(
         &self,
         binding: &'r Binding,
@@ -3325,6 +3331,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// whose letter is undefined or whose expansion evaluated a contract
     /// conjunction undefined ends the run; failing that, a refused one
     /// leaves it undecided. The finding comes with the depth it was at.
+    #[implements("FR-126-AC-9", "FR-126-AC-11")]
     fn first_phase(
         &self,
         run: &Explored<'_, S>,
@@ -3451,6 +3458,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     }
 
     /// [`Self::dead_phase`]'s walk, decrementing the budget it is given.
+    #[implements("FR-126-AC-12")]
     fn dead_walk(
         &self,
         run: &Explored<'_, S>,
@@ -4160,6 +4168,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     /// closed under the binding's group, which charges `meter`. An identity
     /// of the operation that no reachable state enables is disabled at every
     /// state, so it passes every test and leaves no verdict changed.
+    #[implements("FR-153-AC-1")]
     fn quotient(
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
@@ -4305,6 +4314,7 @@ impl FairModel {
 
     /// The fairness graph of `run`'s retained states, numbering each
     /// transition by `identity`.
+    #[implements("FR-126-AC-13", "FR-126-AC-18")]
     fn graph<S: LiveSubject>(
         run: &Explored<'_, S>,
         identity: &dyn Fn(&Tr<S>) -> Result<Identity, ModelCheckRefusal>,
