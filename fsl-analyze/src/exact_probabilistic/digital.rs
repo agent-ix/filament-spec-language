@@ -455,7 +455,24 @@ impl WindowForm<'_> {
 /// The time-window measure `claim` states, `None` for any other claim.
 fn window_form<'c>(claim: &'c CheckedProbabilisticClaim) -> Option<WindowForm<'c>> {
     use fsl_semantics::check::{ClaimActivation, Weighting};
-    if !matches!(claim.activation, ClaimActivation::Origin) {
+    let activation_supported = match &claim.activation {
+        ClaimActivation::Origin => true,
+        ClaimActivation::Each { .. } => matches!(
+            &claim.form,
+            ProbForm::Probability {
+                event: Event::Compare {
+                    measure: BoundedMeasure::Steps {
+                        timed_within: Some(_),
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        ),
+        _ => false,
+    };
+    if !activation_supported {
         return None;
     }
     let weighted = |fraction: &'_ fsl_semantics::check::FractionMeasure| match (

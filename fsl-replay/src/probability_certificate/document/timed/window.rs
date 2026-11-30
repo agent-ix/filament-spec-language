@@ -420,7 +420,24 @@ pub(super) struct WindowClaim<'a> {
 pub(super) fn claim_measure(
     claim: &CheckedProbabilisticClaim,
 ) -> Option<(Rational, WindowKind, MeasureReads<'_>, Bound, bool)> {
-    if !matches!(claim.activation, ClaimActivation::Origin) {
+    let activation_supported = match &claim.activation {
+        ClaimActivation::Origin => true,
+        ClaimActivation::Each { .. } => matches!(
+            &claim.form,
+            ProbForm::Probability {
+                event: Event::Compare {
+                    measure: BoundedMeasure::Steps {
+                        timed_within: Some(_),
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        ),
+        _ => false,
+    };
+    if !activation_supported {
         return None;
     }
     fn weighted(fraction: &FractionMeasure) -> Option<(&Identifier, Rational)> {

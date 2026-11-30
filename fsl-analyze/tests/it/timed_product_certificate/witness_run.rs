@@ -23,7 +23,7 @@ use serde_json::json;
 
 #[cfg(feature = "test-support")]
 use super::request;
-use super::{is_refuted, proved_value, ratio, settle, settle_witness_tampered, PROFILES};
+use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
 use crate::timed_world::{self, World};
 
 /// `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
@@ -149,21 +149,6 @@ fn steps_tied() -> World {
            holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
          probabilistic ZeroSteps using ev on M over (c: M::Call) under every scheduler \
            on each (q: M::Call) when (q.phase = 0) {{ probability <= 0.5 [ steps from \
-           holds(c.phase = 0) until holds(c.phase = 0) within 5 ms <= 0 ] }}\n\
-         probabilistic SchedulerMinValue using ev on M over (c: M::Call) under every scheduler \
-           on each (q: M::Call) when (q.phase = 0) {{ probability <= 0 [ steps from \
-           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
-         probabilistic SchedulerMaxValue using ev on M over (c: M::Call) under every scheduler \
-           on each (q: M::Call) when (q.phase = 0) {{ probability >= 1 [ steps from \
-           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
-         probabilistic WorkloadMinValue using ev on M over (c: M::Call) under All \
-           on each (q: M::Call) when (q.phase = 0) {{ probability >= 0.5 [ steps from \
-           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
-         probabilistic WorkloadMaxValue using ev on M over (c: M::Call) under All \
-           on each (q: M::Call) when (q.phase = 0) {{ probability <= 0.5 [ steps from \
-           holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2 ] }}\n\
-         probabilistic ZeroStepsValue using ev on M over (c: M::Call) under every scheduler \
-           on each (q: M::Call) when (q.phase = 0) {{ probability >= 1 [ steps from \
            holds(c.phase = 0) until holds(c.phase = 0) within 5 ms <= 0 ] }}\n",
         timed_world::DENSE,
     );
@@ -189,6 +174,27 @@ fn witness(world: &World, claim: &str) -> ProbabilisticCounterexample {
         .expect("the refutation carries its witness")
         .evidence()
         .clone()
+}
+
+/// The exact event probability, derived from the independently replayed mass
+/// of the paths that refute the claim's bound.
+fn refuted_probability(
+    world: &World,
+    claim: &str,
+    lower_bound: bool,
+) -> (ProbabilisticCounterexample, filament_exact::Rational) {
+    let record = settle(world, claim);
+    assert!(is_refuted(&record), "{record:#?}");
+    let witness = record
+        .probabilistic_counterexample
+        .expect("the refutation carries its witness");
+    let mass = witness.mass().clone();
+    let event_probability = if lower_bound {
+        ratio(1, 1).sub(&mass)
+    } else {
+        mass
+    };
+    (witness.evidence().clone(), event_probability)
 }
 
 fn steps(witness: &ProbabilisticCounterexample) -> impl Iterator<Item = &ProbabilityWitnessStep> {
@@ -516,13 +522,8 @@ fn a_claim_clock_wrong_on_its_own_is_refused() {
 fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
     let world = steps_tied();
 
-    assert_eq!(proved_value(&settle(&world, "SchedulerMinValue")), ratio(0, 1));
-    assert_eq!(proved_value(&settle(&world, "SchedulerMaxValue")), ratio(1, 1));
-    assert_eq!(proved_value(&settle(&world, "WorkloadMinValue")), ratio(1, 2));
-    assert_eq!(proved_value(&settle(&world, "WorkloadMaxValue")), ratio(1, 2));
-    assert_eq!(proved_value(&settle(&world, "ZeroStepsValue")), ratio(1, 1));
-
-    let scheduler_min = witness(&world, "SchedulerMin");
+    let (scheduler_min, scheduler_min_value) = refuted_probability(&world, "SchedulerMin", true);
+    assert_eq!(scheduler_min_value, ratio(0, 1));
     assert!(has_operation(&scheduler_min, "retry"));
     assert!(has_operation(&scheduler_min, "reply"));
     let scheduler_terminal = scheduler_min
@@ -532,7 +533,9 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
         .expect("the three-step refutation has a terminal key");
     assert_eq!(measure_key(scheduler_terminal), (3, "complete".to_owned()));
 
-    let scheduler_boundary = witness(&world, "SchedulerMax");
+    let (scheduler_boundary, scheduler_max_value) =
+        refuted_probability(&world, "SchedulerMax", false);
+    assert_eq!(scheduler_max_value, ratio(1, 1));
     assert!(!has_operation(&scheduler_boundary, "retry"));
     assert!(has_operation(&scheduler_boundary, "reply"));
     let boundary_terminal = scheduler_boundary
@@ -542,7 +545,8 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
         .expect("the boundary refutation has a terminal key");
     assert_eq!(measure_key(boundary_terminal), (2, "complete".to_owned()));
 
-    let workload_min = witness(&world, "WorkloadMin");
+    let (workload_min, workload_min_value) = refuted_probability(&world, "WorkloadMin", true);
+    assert_eq!(workload_min_value, ratio(1, 2));
     assert!(has_operation(&workload_min, "retry"));
     assert!(has_operation(&workload_min, "reply"));
     let workload_terminal = workload_min
@@ -557,7 +561,9 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
         .expect("the workload's retry-first tie is a three-step refutation");
     assert_eq!(measure_key(workload_terminal), (3, "complete".to_owned()));
 
-    let workload_boundary = witness(&world, "WorkloadMax");
+    let (workload_boundary, workload_max_value) =
+        refuted_probability(&world, "WorkloadMax", false);
+    assert_eq!(workload_max_value, ratio(1, 2));
     assert!(has_operation(&workload_boundary, "reply"));
     let workload_boundary_key = workload_boundary
         .paths
@@ -574,7 +580,8 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
         (2, "complete".to_owned())
     );
 
-    let zero = witness(&world, "ZeroSteps");
+    let (zero, zero_value) = refuted_probability(&world, "ZeroSteps", false);
+    assert_eq!(zero_value, ratio(1, 1));
     assert!(zero.paths.iter().all(|path| path.steps.is_empty()));
     assert_eq!(measure_key(&zero.initial_key), (0, "complete".to_owned()));
 }
