@@ -1555,11 +1555,13 @@ fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_
         &unit,
         &package,
         &[snapshot.to_string().into_bytes()],
+        // Two Okamoto tests each draw 23,026 bounded traces. This fixture
+        // checks their completed provenance rather than the default work stop.
         json!({"items": [{"claim": "P95", "probabilistic": {
             "evidence": "statistical",
             "method": {"type": method},
             "seed": seed.to_string(),
-        }}]}),
+        }}], "limits": {"accounting": {"work_units": 100_000_000}}}),
     );
     let document = analyze_source(&request).document();
     let [item] = document["items"]

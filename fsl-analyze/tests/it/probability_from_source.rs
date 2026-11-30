@@ -827,10 +827,7 @@ fn probabilistic_on_each_reports_conditional_certificate_and_instance() {
     assert_eq!(label(item), "refuted", "{item}");
     let counterexample = &item["counterexample"];
     assert_eq!(counterexample["binding"], Value::Null, "{item}");
-    assert!(
-        counterexample["instance"].to_string().contains("\"m\""),
-        "{item}"
-    );
+    assert_eq!(counterexample["instance"]["identity"], "6d", "{item}");
 }
 
 /// FR-196-AC-15 (TC-3060): the checked two-object Link source emits the
