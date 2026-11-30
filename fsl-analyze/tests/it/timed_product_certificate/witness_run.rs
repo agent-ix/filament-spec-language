@@ -222,21 +222,35 @@ fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
 }
 
 fn operation_count(witness: &ProbabilisticCounterexample) -> usize {
-    let mut operations = steps(witness)
-        .filter_map(|step| match &step.choice {
+    let mut operations = Vec::new();
+    for step in steps(witness) {
+        if let Some(action) = &step.action {
+            if let Ok(action) = serde_json::from_str::<serde_json::Value>(&action.operation) {
+                if let Some(operation) = action.get("node").and_then(serde_json::Value::as_str) {
+                    operations.push(operation.to_owned());
+                }
+            }
+        }
+        let schedule = match &step.choice {
             ProductAction::Identity(schedule)
             | ProductAction::WorkloadResolve { schedule, .. } => Some(schedule),
             _ => None,
-        })
-        .filter_map(|schedule| serde_json::from_slice::<serde_json::Value>(schedule.as_bytes()).ok())
-        .filter_map(|schedule| {
-            schedule
-                .get(0)
-                .and_then(|operation| operation.get("node"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-        .collect::<Vec<_>>();
+        };
+        if let Some(operation) = schedule
+            .and_then(|schedule| {
+                serde_json::from_slice::<serde_json::Value>(schedule.as_bytes()).ok()
+            })
+            .and_then(|schedule| schedule.get(0).cloned())
+            .and_then(|operation| {
+                operation
+                    .get("node")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+        {
+            operations.push(operation);
+        }
+    }
     operations.sort();
     operations.dedup();
     operations.len()
