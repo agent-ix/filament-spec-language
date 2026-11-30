@@ -1792,7 +1792,7 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
         1 => pool,
         2 => {
             let predecessor = pool - 1;
-            if pool % 2 == 0 {
+            if pool.is_multiple_of(2) {
                 (pool / 2).saturating_mul(predecessor)
             } else {
                 pool.saturating_mul(predecessor / 2)
@@ -1800,9 +1800,9 @@ fn small_binomial(pool: u128, count: u128) -> u128 {
         }
         3 => {
             let factors = [pool, pool - 1, pool - 2];
-            let (a, b, c) = if factors[0] % 2 == 0 {
+            let (a, b, c) = if factors[0].is_multiple_of(2) {
                 (factors[0] / 2, factors[1], factors[2])
-            } else if factors[1] % 2 == 0 {
+            } else if factors[1].is_multiple_of(2) {
                 (factors[0], factors[1] / 2, factors[2])
             } else {
                 (factors[0], factors[1], factors[2] / 2)
