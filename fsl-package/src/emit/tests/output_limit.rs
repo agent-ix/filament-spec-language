@@ -321,10 +321,20 @@ fn a_bound_below_the_source_map_refuses_before_the_typed_rows_are_built() {
     // Initialize the measurement machinery before observing the emitter.
     let _ = allocation_counter::measure(|| {});
 
+    let first = allocations(1);
     let early = allocations(bytes / 10);
     let late = allocations(bytes - 1);
+    // A bound of one byte refuses at the first charge, so it is the whole cost
+    // of building the source map. A refusal at N/10 must cost the same: nothing
+    // after the source-map charge ran.
     assert!(
-        early.saturating_mul(3) < late.saturating_mul(2),
+        early.abs_diff(first).saturating_mul(100) < first,
+        "a refusal at the source map stops at its charge: {early} against {first}"
+    );
+    // The work an early refusal skips (typed rows and the final encode) is a
+    // fixed fraction of the emission, not a rounding error.
+    assert!(
+        late.saturating_sub(early).saturating_mul(4) > early,
         "an early refusal skips the typed rows: {early} against {late}"
     );
 }
