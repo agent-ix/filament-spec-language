@@ -232,6 +232,7 @@ impl<'a> TransitionIdentity<'a> {
 
     /// The held operation, receiver and argument payload, including argument
     /// storage, measured without cloning or serializing the identity.
+    #[implements("FR-069-AC-4", "FR-226-AC-6")]
     pub(crate) fn retained_payload_bytes(&self) -> u128 {
         let transition = self.0.as_ref();
         transition.arguments.iter().fold(

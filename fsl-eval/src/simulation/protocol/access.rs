@@ -657,6 +657,7 @@ fn classification_stop(stop: ExpansionStop) -> ProtocolRefusal {
 /// [`ProtocolRefusal`] when an application has no footprint;
 /// [`ProtocolRefusal::InitialStop`] when listing the identities stops on a
 /// budget, and [`ProtocolRefusal::Fault`] when it breaks an invariant.
+#[implements("FR-220-AC-11", "FR-226-AC-4")]
 pub(crate) fn classify(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -688,6 +689,7 @@ pub(super) enum ClassificationSource<'a> {
 }
 
 /// An application contributes only when its attempt predicate is true.
+#[implements("FR-220-AC-11", "FR-226-AC-4")]
 fn admits_application(
     model: &ModelSystem<'_>,
     source: ClassificationSource<'_>,

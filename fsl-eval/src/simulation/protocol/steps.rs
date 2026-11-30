@@ -347,6 +347,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// EN-1 MA-1: classify the applications admitted at each live thread's
     /// current observation. Potential footprints are used only to enumerate
     /// memory-model reads that may back a later enabled application.
+    #[implements("FR-220-AC-11")]
     pub(super) fn state_accesses(
         &self,
         state: &ProtocolState<M>,
@@ -357,6 +358,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// [`Self::state_accesses`], each observation of `state`'s model
     /// identified through `identities`.
+    #[implements("FR-220-AC-11")]
     fn state_accesses_observing(
         &self,
         state: &ProtocolState<M>,

@@ -2909,7 +2909,7 @@ pub struct BackendProviderSource {
 /// per-item allowance for the index and terminal value, and the retained
 /// replay, cross-check, warning and nested cause bytes. No caller-declared number can
 /// understate an oversized item list past the bound (B3).
-#[implements("FR-069-AC-4")]
+#[implements("FR-069-AC-4", "FR-226-AC-6")]
 fn measured_encoded_bytes(source: &BackendProviderSource) -> u128 {
     source.items.iter().fold(
         u128::try_from(source.backend_identity.len()).unwrap_or(u128::MAX),
@@ -2939,6 +2939,7 @@ fn measured_encoded_bytes(source: &BackendProviderSource) -> u128 {
 /// [`ProofResultEnvelope`], refusing before any `results`/`dispositions`/
 /// `counterexamples`/`accounting` member is read if the encoded size is over
 /// the configured reader bound (FR-069-AC-4).
+#[implements("FR-069-AC-4", "FR-226-AC-6")]
 #[ix_trace_rs::string_edge]
 pub fn read_backend_provider_envelope(
     source: &BackendProviderSource,

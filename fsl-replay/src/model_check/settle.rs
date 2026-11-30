@@ -600,6 +600,7 @@ pub fn settle_protocol_check(
 ///
 /// The stop when the pre-check stops on a budget (FR-220), and `None` when
 /// it cannot classify the subject otherwise, which the run already did.
+#[implements("FR-226-AC-4")]
 fn load_buffering_warnings(
     subject: &ProtocolSubject<'_>,
 ) -> Result<Vec<RecordWarning>, Option<ExpansionStop>> {

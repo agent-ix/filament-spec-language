@@ -94,6 +94,7 @@ pub enum RecordedWarning {
 
 impl RecordedWarning {
     /// Retained warning storage and payload bytes, without writing an encoding.
+    #[implements("FR-069-AC-4", "FR-226-AC-6")]
     pub(super) fn measured_bytes(&self) -> u128 {
         let fixed = u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX);
         match self {
@@ -239,6 +240,7 @@ impl TerminalRecord {
         })
     }
 
+    #[implements("FR-290-AC-16", "FR-226-AC-6")]
     fn settle_beside(mut self, run: CrossCheckRun) -> Result<Self, CrossCheckRefusal> {
         let (CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) = &run;
         if tool.is_empty() {

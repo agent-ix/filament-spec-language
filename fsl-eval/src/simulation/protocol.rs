@@ -1417,6 +1417,7 @@ fn over_values(
 /// application has no footprint; and [`ProtocolRefusal::NodeFootprint`] when
 /// the constraint of an `event`, `effect`, `commit`, `send` or `receive`
 /// node of a weak `parallel` reads through a form with no footprint rule.
+#[implements("FR-220-AC-11")]
 pub fn classify_accesses(
     model: &ModelSystem<'_>,
     protocol: &CheckedProtocol,
@@ -1499,6 +1500,7 @@ pub fn load_buffering_shapes(
 /// FR-220, FR-940: classify weak-memory accesses from an admitted package
 /// protocol program, without a source `CheckedProtocol`. The subject supplies
 /// the predicate's admission context and the declared `over` population.
+#[implements("FR-220-AC-11")]
 pub fn classify_package_accesses(
     model: &ModelSystem<'_>,
     program: &PackageProtocolProgram<'_>,
@@ -3280,6 +3282,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// `body` with `frame`, read over `observation`.
+    #[implements("FR-220-AC-11")]
     fn evaluate_in(
         &self,
         body: &fsl_semantics::source::CheckedBody,
@@ -3377,6 +3380,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     }
 
     /// Evaluate an admitted package predicate, including a choice case guard.
+    #[implements("FR-220-AC-11")]
     pub(super) fn evaluate_package_slot(
         &self,
         slot: &crate::value::ProtocolSlot,
@@ -3463,6 +3467,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Package live-frame and FIFO payload values without inferring their
     /// reference origins from population membership.
+    #[implements("FR-220-AC-11")]
     fn package_supplied_binders<'b>(
         &self,
         binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,
@@ -3895,6 +3900,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 }
 
 /// The existing source predicate rule over one supplied observation and frame.
+#[implements("FR-220-AC-11")]
 fn evaluate_source_predicate(
     model: &ModelSystem<'_>,
     body: &fsl_semantics::source::CheckedBody,
@@ -3914,6 +3920,7 @@ fn evaluate_source_predicate(
 }
 
 /// Admit the model observation using the subject's explicit domain selection.
+#[implements("FR-882-AC-3")]
 fn admitted_package_observation(
     model: &ModelSystem<'_>,
     subject: &ProtocolSubject<'_>,
@@ -3957,6 +3964,7 @@ fn admitted_package_observation(
 }
 
 /// Project the live frame without guessing reference population provenance.
+#[implements("FR-220-AC-11")]
 fn supplied_package_binders<'b>(
     evaluator: &dyn ModelEvaluator,
     package: &PackageProtocolProgram<'_>,
@@ -3998,6 +4006,7 @@ fn supplied_package_binders<'b>(
 }
 
 /// The package predicate rule shared by runtime and initial classification.
+#[implements("FR-220-AC-11")]
 fn evaluate_package_predicate(
     model: &ModelSystem<'_>,
     package: &PackageProtocolProgram<'_>,
