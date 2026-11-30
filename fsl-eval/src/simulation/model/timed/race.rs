@@ -198,7 +198,7 @@ pub fn sample_timed(
 ///
 /// The first position is at time zero. The run ends when the next position
 /// would pass the window's end, keeping that step as the crossing step; at an
-/// idle tail ([`quiescent_end`]); or at a time-lock, where delay is bounded and no identity
+/// idle tail (`quiescent_end`); or at a time-lock, where delay is bounded and no identity
 /// races. Tied transitions are retained in their race order; only the first
 /// has a positive delay and every later tied transition has delay zero. A
 /// tick subject runs no race: each step is FR-408's untimed step, stamps move
@@ -213,6 +213,7 @@ pub fn sample_timed(
 #[implements("FR-254-AC-4")]
 #[implements("FR-254-AC-9")]
 #[implements("FSpec-FR-420-AC-4")]
+#[implements("FR-191-AC-8")]
 #[allow(clippy::too_many_arguments)]
 pub fn sample_timed_from(
     system: &TimedSystem<'_, '_>,
@@ -243,9 +244,9 @@ pub fn sample_timed_from(
             };
             // A tick subject admits no delay of its own: its terminal states
             // stutter (FSpec FR-420 "Tick subjects") and are no time-lock.
-            let Some((step, guarded, next, advance)) =
-                tick_step(system, &state, workload, step_at)?
-            else {
+            let tick =
+                admit_timed_operation(system, || tick_step(system, &state, workload, step_at))?;
+            let Some((step, guarded, next, advance)) = tick? else {
                 if let (Some(period), Some(end)) = (ticking, &window_end) {
                     let mut stutter = stamp.add(period);
                     while stutter <= *end {
@@ -282,14 +283,18 @@ pub fn sample_timed_from(
             choice: 0,
             ..at
         };
-        let race = sample_timed_race(system, &state, workload, point, q)?;
+        let race = admit_timed_operation(system, || {
+            sample_timed_race(system, &state, workload, point, q)
+        })??;
         if let Some(choice) = &race.scheduler_choice {
             return Err(free_delay(choice)?.into());
         }
         let mut advanced = false;
         for race_step in race.steps {
             let next_stamp = stamp.add(&race_step.delay);
-            let rewards = step_rewards(system, &state, &race_step.transition)?;
+            let rewards = admit_timed_operation(system, || {
+                step_rewards(system, &state, &race_step.transition)
+            })??;
             let passes = window_end.as_ref().is_some_and(|end| next_stamp > *end);
             if !passes && positions(&steps) >= max_sample_steps {
                 return Err(TimedSampleStop::MaxSampleSteps);
@@ -319,7 +324,27 @@ pub fn sample_timed_from(
             advanced = true;
         }
         if !advanced {
-            break quiescent_end(system, &state, &stamp, window_end.as_ref(), opens)?;
+            let remaining = window_end.as_ref().map(|end| end.sub(&stamp));
+            if let Some((locked, delay)) =
+                admit_timed_operation(system, || time_locked(system, &state, remaining.as_ref()))??
+            {
+                break SampleEnd::TimeLock {
+                    state: system
+                        .state_key(&locked)
+                        .map_err(|_| TimedRaceStop::StateKey)?,
+                    stamp: stamp.add(&delay),
+                };
+            }
+            let open = window_end.as_ref().is_some_and(|end| stamp < *end);
+            if open {
+                let quiescent =
+                    admit_timed_operation(system, || system.is_quiescent(state.discrete()))?
+                        .map_err(TimedRaceStop::Timed)?;
+                if quiescent {
+                    break SampleEnd::DenseIdleTail;
+                }
+            }
+            break SampleEnd::Complete;
         }
     };
     Ok(TimedSample {
@@ -330,6 +355,17 @@ pub fn sample_timed_from(
         window_end,
         end,
     })
+}
+
+#[implements("FR-191-AC-8")]
+fn admit_timed_operation<T>(
+    system: &TimedSystem<'_, '_>,
+    operation: impl FnOnce() -> T,
+) -> Result<T, TimedSampleStop> {
+    system
+        .model_system()
+        .with_probability_admission(operation)
+        .map_err(|stop| TimedRaceStop::Timed(TimedStop::from(stop)).into())
 }
 
 /// The end of a dense-time run whose last race at `state`, stamped `stamp`,

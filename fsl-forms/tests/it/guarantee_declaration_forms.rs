@@ -5,9 +5,10 @@
 //! (FSpec TC-984, the parse half). Names, spans and Rust spellings stay
 //! unchecked.
 
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_forms::{
-    build_unit, DeclarationForm, FairnessGranularity, FairnessKind, GuaranteeDeclarationForm,
-    GuaranteeMeasureForm, GuaranteeMemberForm, GuaranteeSuppliesForm, ParsedUnit,
+    build_unit, DeclarationForm, GuaranteeDeclarationForm, GuaranteeMeasureForm,
+    GuaranteeMemberForm, GuaranteeSuppliesForm, ParsedUnit,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;

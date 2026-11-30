@@ -1567,8 +1567,11 @@ fn a_converted_quantity_equality_converts_the_quantity_operand() {
             None,
             Expression::binary(operator, left, right),
         );
-        let mut declarations =
-            PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+        let mut declarations = PackageDeclarations::new(
+            source(),
+            "pkg",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
         declarations.types = TypeEnvironment::default().with_units(units.clone());
         declarations.aliases = vec![
             ("Length".to_owned(), metre.clone()),

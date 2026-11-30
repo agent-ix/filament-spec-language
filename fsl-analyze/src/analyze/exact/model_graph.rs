@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, ObjectReference, Rational};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading, Unsteppable};
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityKeyAdmission,

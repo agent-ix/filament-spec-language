@@ -40,8 +40,8 @@ mod sim_state;
 pub use sim_state::ModelSimState;
 mod outcome;
 pub use outcome::{
-    admitted_refutation, admitted_start, claim_start, states_non_zeno, TimedVacuity,
-    LOCKED_RUN_TERMINAL,
+    admitted_refutation, admitted_start, claim_start, states_non_zeno, TimedVacuity, WindowLock,
+    WindowLockValue, LOCKED_RUN_TERMINAL, LOCKED_WINDOW_MEASURE,
 };
 mod operation_coverage;
 pub use operation_coverage::{
@@ -93,13 +93,15 @@ use filament_exact::{
     Meter, NodeKey, ObjectReference, Refusal, Reservation, ReservationDenied, ScalarLimits,
     Undefined, UniverseId, ValueType,
 };
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use filament_semantic_value::selection::DefinitionRef;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::OperationKey;
 use fsl_semantics::family::ClassifyFailure;
@@ -945,6 +947,7 @@ pub struct ModelSystem<'a> {
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     probability_cancel: Option<filament_exact::Cancel>,
+    probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
     shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
     shared_accounting: std::sync::atomic::AtomicBool,
     shared_limits: std::sync::Mutex<ScalarLimits>,
@@ -1157,6 +1160,68 @@ impl ModelSystem<'_> {
             Some(cancel) => meter.with_cancel(cancel.clone()),
             None => meter,
         }
+    }
+
+    /// Set the ordered admission for the sample currently using this worker.
+    #[implements("FR-191-AC-8")]
+    pub fn set_probability_admission(&self, admission: Option<filament_exact::WorkScopeAdmission>) {
+        *self
+            .probability_admission
+            .lock()
+            .expect("probability admission lock") = admission;
+    }
+
+    /// The ordered admission for this worker's current sample, if any.
+    #[implements("FR-191-AC-8")]
+    pub(crate) fn probability_admission(&self) -> Option<filament_exact::WorkScopeAdmission> {
+        self.probability_admission
+            .lock()
+            .expect("probability admission lock")
+            .clone()
+    }
+
+    /// Run one model operation under its ticket's ordered work admission.
+    #[implements("FR-191-AC-8")]
+    pub fn with_probability_admission<T>(
+        &self,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, crate::simulation::ExpansionStop> {
+        let Some(admission) = self.probability_admission() else {
+            return Ok(operation());
+        };
+        let turn = loop {
+            if self
+                .probability_cancel
+                .as_ref()
+                .is_some_and(filament_exact::Cancel::poll)
+            {
+                return Err(crate::simulation::ExpansionStop {
+                    cause: EXHAUSTED,
+                    limit: Some(crate::simulation::ExpansionLimit::EvaluationMeter(
+                        filament_exact::LimitKind::WorkUnits,
+                    )),
+                });
+            }
+            match admission.try_enter() {
+                Ok(turn) => break turn,
+                Err(filament_exact::WorkScopeTicketError::Pending) => {
+                    std::thread::yield_now();
+                }
+                Err(
+                    filament_exact::WorkScopeTicketError::Passed
+                    | filament_exact::WorkScopeTicketError::OutOfRange
+                    | filament_exact::WorkScopeTicketError::Cancelled,
+                ) => {
+                    return Err(crate::simulation::ExpansionStop {
+                        cause: BROKEN,
+                        limit: None,
+                    });
+                }
+            }
+        };
+        let result = operation();
+        drop(turn);
+        Ok(result)
     }
 }
 
@@ -1509,6 +1574,21 @@ impl<'a> ModelSystem<'a> {
         let selections = request.input.model_inputs();
         let system = Self::over_scoped(request, selections, Some(cancel), None, Some(scope))?;
         system.check_rewards_metered(Some(cancel))?;
+        Ok(system)
+    }
+
+    /// Admit an independent probability worker system whose sample work
+    /// shares `scope`; reward admission was already charged by the owner.
+    #[implements("FR-191-AC-8")]
+    pub fn new_probability_worker(
+        request: ModelSimulationRequest<'a>,
+        scope: filament_exact::WorkScope,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, AdmissionFailure> {
+        let selections = request.input.model_inputs();
+        let mut system = Self::over(request, selections, Some(cancel), None)?;
+        system.probability_work = Some(scope);
+        system.probability_cancel = Some(cancel.clone());
         Ok(system)
     }
 
@@ -2040,6 +2120,7 @@ impl<'a> ModelSystem<'a> {
             meter: request.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
             probability_work,
+            probability_admission: std::sync::Mutex::new(None),
             shared_meter: std::sync::Arc::new(std::sync::Mutex::new(filament_exact::Meter::new(
                 request.meter,
             ))),
@@ -3772,7 +3853,7 @@ pub(super) fn clock_reference_domains(
     roots: &[(NodeKey, Vec<u32>, ValueType)],
     selectors: Option<&domain::ClockSelectorMaxima>,
 ) -> Vec<crate::simulation::ClockReferenceDomain> {
-    use fsl_foundation::bound::DomainKey;
+    use filament_semantic_value::bound::DomainKey;
     // Use original member types: finite composite roots may have been reduced
     // to Boolean by the ordinary classifier, while still carrying references.
     let generated = system.generation_domains();
@@ -4124,7 +4205,10 @@ fn rebuild_model_trace(
                 let state_findings = system.findings_at_stop(&current);
                 if !state_findings.is_empty() {
                     let (_, state_key) = system
-                        .state_key(&current, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &current,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|refusal| {
                             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                         })?;
@@ -4140,7 +4224,10 @@ fn rebuild_model_trace(
         };
         if !at_state.is_empty() {
             let (_, state_key) = system
-                .state_key(&current, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &current,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|refusal| {
                     ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                 })?;

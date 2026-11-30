@@ -201,7 +201,7 @@ struct Context<'a, 'control> {
     reward: bool,
     reward_control: Option<&'a super::super::reward::RewardControl<'control>>,
     work: Option<&'a filament_exact::WorkScope>,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     observe: Option<&'a mut dyn FnMut(CyclicMdpProbabilityPhase)>,
 }
 
@@ -316,7 +316,7 @@ impl<'a, 'control> Context<'a, 'control> {
             reward: false,
             reward_control: None,
             work,
-            identity: fsl_foundation::IdentityLimits::default(),
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             observe,
         }
     }
@@ -390,7 +390,7 @@ fn reward_subject(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     control: &super::super::reward::RewardControl<'_>,
@@ -1828,7 +1828,7 @@ pub(crate) fn check_cyclic_mdp_probability_certificate_with_identity(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut cx = Context::new(limits, cancel, None);
     cx.identity = identity;

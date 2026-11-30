@@ -7,7 +7,8 @@ use filament_semantic_value::checking::CheckMode;
 use std::time::{Duration, Instant};
 
 use filament_exact::Origin;
-use fsl_foundation::source::provenance::{OccurrenceKey, PackageSourceMap};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::PackageSourceMap;
 
 use super::*;
 use filament_contract_model::CheckedNodePathSegment;
@@ -325,7 +326,7 @@ fn canonical_record_field_debug_keeps_complete_keys_as_the_body_grows() {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types();
         declarations.functions = vec![FunctionDeclaration::new(

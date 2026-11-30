@@ -81,7 +81,7 @@ AC-14).
   result (see "Workers"). `explore_request` has no worker count and runs
   as `workers` 1 does.
 - For sampling: a `u64` seed, a `u64` trace index, a `usize` step ceiling
-  and the sampler's `DefinitionRef` (`fsl_foundation::selection`), whose
+  and the sampler's `DefinitionRef` (`filament_semantic_value::selection`), whose
   identity names the generator.
 
 ## Outputs

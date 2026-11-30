@@ -34,6 +34,7 @@
 //! lasso (FR-241, [`super::lasso`]) until one is.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::num::NonZeroUsize;
 
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::fairness::FairnessGranularity;
@@ -45,8 +46,8 @@ use fsl_eval::simulation::model::{GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::Permutation;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_replay::{
-    CounterexampleKind, FairnessMember, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    Combined, CounterexampleKind, FairnessMember, InstanceFold, InstanceVerdict, Lasso, ModelStep,
+    Step, TemporalCounterexample, TimedPoint, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::CaptureSite;
 use ix_trace_rs::implements;
@@ -404,8 +405,11 @@ impl Run<'_, '_, '_> {
             }
             subject = Some(std::mem::take(&mut live.product));
         }
-        let mut not_concretised = false;
-        let mut proofs = Vec::with_capacity(instances.len());
+        // FR-621: one verdict for each instance in canonical order, settled
+        // by the shared fold.
+        let count = NonZeroUsize::new(instances.len())
+            .ok_or(Halt::Refusal(ZoneCheckRefusal::Fault("liveness-instances")))?;
+        let mut fold = InstanceFold::new(count);
         for instance in &instances {
             let mut live = Live {
                 instance,
@@ -420,17 +424,32 @@ impl Run<'_, '_, '_> {
                 upper: most.clone(),
                 product: Product::default(),
             };
-            match self.decide(&mut live)? {
-                Found::Counterexample(counterexample) => {
-                    return Ok(Liveness::Violated(counterexample))
-                }
-                Found::NotConcretised => not_concretised = true,
-                Found::Nothing(proof) => proofs.push(*proof),
+            let verdict = match self.decide(&mut live)? {
+                found @ Found::Counterexample(_) => InstanceVerdict::Refuted(found),
+                found @ Found::NotConcretised => InstanceVerdict::NotProved(found),
+                found @ Found::Nothing(_) => InstanceVerdict::Proved(found),
+            };
+            if fold.push(verdict) == Step::Stop {
+                break;
             }
         }
-        if not_concretised {
-            return Err(self.undecided(ZoneUndecided::LassoNotConcretized));
-        }
+        let proofs: Vec<InstanceProof> = match fold.finish() {
+            Ok(Combined::Refuted {
+                outcome: Found::Counterexample(counterexample),
+                ..
+            }) => return Ok(Liveness::Violated(counterexample)),
+            Ok(Combined::NotProved { .. }) => {
+                return Err(self.undecided(ZoneUndecided::LassoNotConcretized));
+            }
+            Ok(Combined::Proved { proofs }) => proofs
+                .into_iter()
+                .filter_map(|found| match found {
+                    Found::Nothing(proof) => Some(*proof),
+                    Found::Counterexample(_) | Found::NotConcretised => None,
+                })
+                .collect(),
+            _ => return Err(Halt::Refusal(ZoneCheckRefusal::Fault("liveness-fold"))),
+        };
         // The certificate's `admitted` part walks the first instance's
         // product, which holds only the runs the claim's negation keeps: a
         // claim every run satisfies leaves none that diverges in time. The
@@ -622,7 +641,10 @@ impl Run<'_, '_, '_> {
         let (state_key, _) = self
             .timed
             .system()
-            .state_key(&vertex.state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &vertex.state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ZoneCheckRefusal::Fault("state-key"))?;
         let present: Vec<Rational> = self
             .timed

@@ -7,11 +7,12 @@
 //! does, FR-337), so the atoms read `c.versionNumber` and `c.healthy` as
 //! text only here; [`node_identity`] runs the whole package check.
 
+use filament_semantic_value::bound::{DomainKey, TemporalInterval, TemporalUpper};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, PropertyForm,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind, TemporalInterval, TemporalUpper};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_foundation::Span;
 use fsl_semantics::check::{

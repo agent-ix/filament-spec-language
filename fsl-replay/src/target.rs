@@ -12,7 +12,7 @@ use std::fmt;
 
 use crate::identity::QualifiedName;
 use crate::witness::FrameOperation;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::library::LibraryName;
 
 /// One of FSpec FR-323's replay target members, in FR-323's order.

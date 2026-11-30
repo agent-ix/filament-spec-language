@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use filament_exact::{Cancel, Meter, Rational, Undefined};
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::{
     certificate_item, check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits,
     ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
@@ -17,7 +18,6 @@ use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, InsufficientData, LetterStop, TemporalLetters, TemporalOutcome,
     TemporalPosition, TimedTrace, UndefinedCause,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     check_zone_certificate, CertEdge, CertificateCheckLimits, CertifiedItem, CounterexampleKind,
     DivergentTarget, TemporalCounterexample, TimedPoint, UndefinedLocus, ZoneCertificate,

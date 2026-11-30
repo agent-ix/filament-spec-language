@@ -12,7 +12,7 @@
 //! member of a key.
 
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::check::{Activation, CheckedTemporalClause, TemporalProfile};
 use quire_canonical::{Node, NodeRef};
 

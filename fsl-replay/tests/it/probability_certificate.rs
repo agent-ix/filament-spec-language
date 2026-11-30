@@ -122,7 +122,10 @@ fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityPr
     .expect("model admits");
     let initial = system.initial().into_iter().next().expect("one initial");
     let model_key = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("model key")
         .0;
     let product = ProbabilityProductKey::for_model_state(None, &model_key)

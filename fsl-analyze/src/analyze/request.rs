@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::{Candidate, EvidenceKind};
@@ -406,7 +407,7 @@ pub struct ProtocolBinding {
     /// The request's `memory` selection (FR-219).
     pub memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     /// The effective model of each outermost `parallel`, by scoped path.
-    pub effective: Vec<(String, fsl_foundation::MemoryModelName)>,
+    pub effective: Vec<(String, filament_semantic_value::memory::MemoryModelName)>,
 }
 
 /// One Quire RoleAssignment carried beside its FSL role binding.
@@ -462,7 +463,7 @@ pub struct ProbabilisticItem {
     /// Statistical seed; absent for exact evidence.
     pub seed: Option<u64>,
     /// Statistical sampler; absent for exact evidence.
-    pub sampler: Option<fsl_foundation::selection::DefinitionRef>,
+    pub sampler: Option<filament_semantic_value::selection::DefinitionRef>,
     /// Maximum sampled witnesses retained.
     pub max_witnesses: Option<u32>,
     /// Number of workers requested for a statistical run (FR-331), when set.
@@ -2033,7 +2034,7 @@ mod tests {
                 method: Some(fsl_replay::statistical::StatisticalMethod::Okamoto),
                 seed: Some(7),
                 sampler: Some(
-                    fsl_foundation::selection::DefinitionRef::new(
+                    filament_semantic_value::selection::DefinitionRef::new(
                         "agent-ix",
                         "filament.simulation.sampler/v1",
                     )

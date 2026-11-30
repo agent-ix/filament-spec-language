@@ -762,7 +762,7 @@ enum IntervalKey {
 
 /// The operation identity of `node` and its interval.
 fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>)> {
-    use fsl_foundation::bound::TemporalUpper;
+    use filament_semantic_value::bound::TemporalUpper;
     use fsl_semantics::check::{BinaryTemporal, CheckedInterval, UnaryTemporal};
     let key = |interval: &Option<CheckedInterval>| {
         interval.as_ref().map(|interval| match interval {

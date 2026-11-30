@@ -18,11 +18,13 @@ use std::collections::{BTreeMap, VecDeque};
 
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_exact::{Integer, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PopulationUniverse, TerminalClass};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     CallerLimits, CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit,
@@ -588,7 +590,10 @@ fn positions(
             .find(|(transition, state)| {
                 *transition == step.transition
                     && system
-                        .state_key(state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("encodes")
                         .0
                         .as_slice()
@@ -748,7 +753,10 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
     while let Some(state) = queue.pop_front() {
         if !seen.insert(
             system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .expect("key")
                 .0,
         ) {
@@ -1127,7 +1135,7 @@ fn an_undefined_atom_refutes_at_the_first_position_it_is_undefined() {
     let state_key = system(&world, &["c"])
         .state_key(
             last.last().expect("a state"),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("encodes")
         .1;

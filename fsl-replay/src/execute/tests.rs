@@ -6,7 +6,9 @@ use filament_semantic_value::catalog::Category;
 use std::collections::BTreeMap;
 
 use filament_exact::{Identifier, Integer, ScalarLimits};
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use filament_semantic_value::bound::DomainKey;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::package_input;
@@ -2037,7 +2039,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types = types(ValueType::Int(
         IntegerInterval::new(Integer::zero(), Integer::from(9_i64)).unwrap(),
@@ -2211,7 +2213,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types =
         TypeEnvironment::new([], [ObjectTypeDeclaration::new(owner, "M::A", vec![])]).unwrap();
@@ -2300,7 +2302,7 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
         AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
     };
     use fsl_semantics::value::{NodeOwner, OwnerSelection, OwnerSubject};
-    let limits = fsl_foundation::IdentityLimits::default();
+    let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
     let owner = NodeOwner::Definition(OwnerSubject {
         authority: "test".to_owned(),
         identity: "nested-cause".to_owned(),

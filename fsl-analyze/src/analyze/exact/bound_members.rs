@@ -28,7 +28,7 @@ const BOTH: BoundMembers = BoundMembers {
 /// The members a proof document keeps as the `side` document.
 ///
 /// # Errors
-/// As [`members`].
+/// As `members`.
 pub fn proof_members(
     document: &ProbabilityProofDocument,
     side: SubsystemBoundKind,

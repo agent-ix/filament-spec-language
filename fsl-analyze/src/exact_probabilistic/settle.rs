@@ -2,6 +2,7 @@
 //! FR-203's map from FR-196 product-build refusals.
 
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::simulation::model::RegionCause;
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
@@ -51,9 +52,12 @@ pub fn settle_product_refusal(
             claim,
             member,
         }),
-        request @ (ProductRefusal::NotStochastic { .. } | ProductRefusal::RegionTie { .. }) => {
-            return Err(request)
+        ProductRefusal::NestedWindowNotBuilt => {
+            ExactProbBuildIssue::RegionNotBuilt(RegionCause::OtherFormula)
         }
+        request @ (ProductRefusal::NotStochastic { .. }
+        | ProductRefusal::RegionTie { .. }
+        | ProductRefusal::ZeroWeightWindow { .. }) => return Err(request),
         request @ ProductRefusal::WorkloadFreeDelays(_) => return Err(request),
         ProductRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
             match classify_extent_failure(&failure) {

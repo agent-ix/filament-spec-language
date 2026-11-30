@@ -186,7 +186,10 @@ fn canonicalise_is_permutation_invariant_on_each_fairness_quotient() {
             .expect("state canonicalises")
             .0;
         let canonical_key = system
-            .state_key(&canonical, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &canonical,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("canonical key")
             .0;
         for shuffle in shuffles {
@@ -209,7 +212,7 @@ fn canonicalise_is_permutation_invariant_on_each_fairness_quotient() {
                 system
                     .state_key(
                         &canonical_permuted,
-                        fsl_foundation::IdentityLimits::default()
+                        filament_semantic_value::identity_limits::IdentityLimits::default()
                     )
                     .expect("permuted canonical key")
                     .0,
@@ -252,11 +255,17 @@ fn canonicalise_is_idempotent_on_each_fairness_quotient() {
             .0;
         assert_eq!(
             system
-                .state_key(&once, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &once,
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
                 .expect("canonical key")
                 .0,
             system
-                .state_key(&twice, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &twice,
+                    filament_semantic_value::identity_limits::IdentityLimits::default()
+                )
                 .expect("twice canonical key")
                 .0,
         );

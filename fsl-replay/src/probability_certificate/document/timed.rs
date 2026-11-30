@@ -19,7 +19,9 @@ mod chain;
 mod chain_replay;
 mod elapsed;
 mod region;
+mod run;
 mod tail;
+mod window;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
@@ -135,8 +137,42 @@ pub(super) fn check(
     if !fairness_records.is_empty() || !claim.fairness.is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
+    if objective.form == TimedProbabilityForm::TimeWindowMeasure {
+        let mut checked = window::check_with(
+            system,
+            claim,
+            document,
+            &timed,
+            route,
+            scale,
+            None,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        )?;
+        if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut checked {
+            accepted.document = Some(bytes.into());
+        }
+        return Ok(checked);
+    }
     if objective.form == TimedProbabilityForm::ElapsedQuantile {
         return elapsed::check(
+            system,
+            claim,
+            bytes,
+            document,
+            &timed,
+            route,
+            scale,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        );
+    }
+    if objective.form == TimedProbabilityForm::BoundedMeasure {
+        return elapsed::check_event(
             system,
             claim,
             bytes,
@@ -155,6 +191,10 @@ pub(super) fn check(
     }
     let grid = grid_scale(&timed, claim, route, objective.scale)?;
     let Some((bound, watch)) = bounded_event(claim, grid) else {
+        // A deadline document for a time-window measure names the wrong form.
+        if window::claim_measure(claim).is_some() {
+            return Err(ProbabilityDocumentError::ObjectiveMismatch);
+        }
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let optimization = match (&claim.scheduler, &bound) {
@@ -1329,13 +1369,13 @@ fn enumerate_region_mean_time(
                 let Some((step, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -1468,7 +1508,7 @@ fn mean_region_key(
     let (discrete_bytes, _) = system
         .state_key(
             state.timed.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     let discrete: JsonValue =
@@ -1533,6 +1573,7 @@ fn mean_region_key(
                 .collect(),
             deadline: None,
             elapsed: None,
+            window: None,
             tail: crate::DigitalTail::Running,
             monitor: None,
             accumulator: None,
@@ -2027,7 +2068,53 @@ fn deadline_event(
 /// positions are retained so nested occurrences remain distinct in the key.
 #[implements("FR-204-AC-21")]
 fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound, Watch<'_>)> {
-    use fsl_semantics::check::ProbForm;
+    use fsl_semantics::check::{BoundedMeasure, Event, ProbForm};
+    let measure_bound_value = |bound: &Bound| match bound {
+        Bound::AtLeast(value) | Bound::AtMost(value) => value.clone(),
+    };
+    if let ProbForm::Probability {
+        bound,
+        event: Event::Compare {
+            measure,
+            bound: measure_bound,
+        },
+    } = &claim.form
+    {
+        return match measure {
+            BoundedMeasure::Elapsed {
+                from,
+                until,
+                within: _,
+                ..
+            } => Some((
+                bound.clone(),
+                Watch::Elapsed(ElapsedWatch {
+                    from,
+                    until,
+                    q: zero(),
+                    threshold: time_units(&measure_bound_value(measure_bound), scale)?,
+                    strict: false,
+                    event_at_least: Some(matches!(measure_bound, Bound::AtLeast(_))),
+                }),
+            )),
+            BoundedMeasure::Steps {
+                from,
+                until,
+                timed_within: Some(within),
+                ..
+            } => Some((
+                bound.clone(),
+                Watch::Steps(StepsWatch {
+                    from,
+                    until,
+                    threshold: measure_bound_value(measure_bound),
+                    at_least: matches!(measure_bound, Bound::AtLeast(_)),
+                    horizon: time_units(within, scale)?,
+                }),
+            )),
+            _ => None,
+        };
+    }
     let ProbForm::Probability {
         bound,
         event:
@@ -2054,7 +2141,9 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
             .flatten()
     };
     let timed_operator =
-        |occurrence: usize, kind: DeadlineKind, interval: &fsl_foundation::bound::TimedInterval| {
+        |occurrence: usize,
+         kind: DeadlineKind,
+         interval: &filament_semantic_value::bound::TimedInterval| {
             let lower = time_units(interval.lower(), scale)?;
             let upper = time_units(interval.upper()?, scale)?;
             Some(TimedOperatorState {
@@ -2171,6 +2260,14 @@ enum Phase {
     Complete,
     /// The elapsed clock passed the window first.
     Censored,
+    /// A timed Steps measure before `A` has held.
+    StepsInactive,
+    /// A timed Steps measure after `A`, before `B`; carries discrete steps.
+    StepsActive(u64),
+    /// `B` ended a timed Steps measure; carries its discrete step count.
+    StepsComplete(u64),
+    /// The time horizon passed before `B`; carries steps reached so far.
+    StepsCensored(u64),
     /// An unbounded `until` whose predicate has held at no position.
     Unmeasured,
     /// An unbounded `until` whose predicate holds at this position.
@@ -2185,16 +2282,24 @@ enum Phase {
         fsl_eval::probabilistic::TimedOperatorState,
         fsl_eval::probabilistic::TimedOperatorState,
     ),
+    /// A time-window measure's window clock and monitor (FR-920).
+    Window(Box<window::Keyed>),
 }
 
 impl Phase {
     #[implements("FR-204-AC-21")]
     fn decided(&self) -> bool {
         match self {
-            Self::Pending | Self::Inactive | Self::Active | Self::Unmeasured => false,
+            Self::Pending
+            | Self::Inactive
+            | Self::Active
+            | Self::StepsInactive
+            | Self::StepsActive(_)
+            | Self::Unmeasured => false,
             Self::Bounded(operator) | Self::NestedBounded(operator, _) => {
                 operator.phase != fsl_eval::probabilistic::DeadlinePhase::Pending
             }
+            Self::Window(keyed) => !keyed.window.open(),
             _ => true,
         }
     }
@@ -2242,6 +2347,7 @@ fn locked_terminal(phase: &Phase) -> bool {
     .is_some_and(|(_, verdict)| *verdict == MonitorVerdict::Accept)
 }
 
+#[implements("FR-204-AC-21")]
 fn monitor_json(phase: &Phase) -> JsonValue {
     use fsl_eval::probabilistic::{DeadlineKind, DeadlinePhase, TimedOperatorState};
     let kind_name = |kind| match kind {
@@ -2285,6 +2391,10 @@ fn monitor_json(phase: &Phase) -> JsonValue {
         Phase::Pending => json!(["deadline", "eventually", "pending"]),
         Phase::Accepted => json!(["deadline", "eventually", "accept"]),
         Phase::Rejected => json!(["deadline", "eventually", "reject"]),
+        Phase::StepsInactive => json!(["measure", 0, "inactive"]),
+        Phase::StepsActive(steps) => json!(["measure", steps, "active"]),
+        Phase::StepsComplete(steps) => json!(["measure", steps, "complete"]),
+        Phase::StepsCensored(steps) => json!(["measure", steps, "censored"]),
         _ => JsonValue::Null,
     }
 }
@@ -2297,6 +2407,16 @@ struct ElapsedWatch<'a> {
     q: Rational,
     threshold: u64,
     strict: bool,
+    /// An event comparison's direction; absent for a quantile transform.
+    event_at_least: Option<bool>,
+}
+
+struct StepsWatch<'a> {
+    from: &'a fsl_semantics::check::CheckedPredicate,
+    until: &'a fsl_semantics::check::CheckedPredicate,
+    threshold: Rational,
+    at_least: bool,
+    horizon: u64,
 }
 
 /// What the enumerator observes along a run: FR-204's deadline event, or
@@ -2315,8 +2435,13 @@ enum Watch<'a> {
         horizon: u64,
     },
     Elapsed(ElapsedWatch<'a>),
+    /// A timed Steps measure; `Phase::Steps*` retains the discrete count.
+    Steps(StepsWatch<'a>),
     /// An unbounded `until`, read at every position and never closed.
     Until(&'a fsl_semantics::check::CheckedPredicate),
+    /// A time-window measure (FR-204 "Time-window measures"), read only on
+    /// the digital route under a workload.
+    Window(&'a window::WindowWatch<'a>),
 }
 
 impl Watch<'_> {
@@ -2333,7 +2458,10 @@ impl Watch<'_> {
                 Phase::NestedBounded(root, *nested)
             }
             Self::Elapsed(_) => Phase::Inactive,
+            Self::Steps(_) => Phase::StepsInactive,
             Self::Until(_) => Phase::Unmeasured,
+            // A window measure starts from its own first reading.
+            Self::Window(_) => Phase::Pending,
         }
     }
 
@@ -2341,6 +2469,8 @@ impl Watch<'_> {
     fn horizon(&self) -> u64 {
         match self {
             Self::Bounded { horizon, .. } | Self::Nested { horizon, .. } => *horizon,
+            Self::Steps(watch) => watch.horizon,
+            Self::Window(watch) => watch.query.horizon,
             _ => 0,
         }
     }
@@ -2377,9 +2507,20 @@ impl Watch<'_> {
             )),
             // A delay changes no discrete state, so no reading changes.
             Self::Until(_) => Ok((previous, 0)),
-            Self::Nested { .. } | Self::Elapsed(_) => {
-                self.observe(system, binding, state, previous, elapsed, deadline, cancel)
+            Self::Steps(_) => {
+                let phase = match previous {
+                    Phase::StepsActive(steps) if elapsed > deadline => Phase::StepsCensored(steps),
+                    other => other,
+                };
+                Ok((phase, elapsed))
             }
+            Self::Window(watch) => match &previous {
+                Phase::Window(keyed) => Ok(watch.delay(keyed)),
+                _ => Err(ProbabilityDocumentError::Malformed),
+            },
+            Self::Nested { .. } | Self::Elapsed(_) => self.observe(
+                system, binding, state, previous, elapsed, deadline, false, cancel,
+            ),
         }
     }
 
@@ -2400,9 +2541,15 @@ impl Watch<'_> {
     ) -> Result<(Phase, u64), ProbabilityDocumentError> {
         match self {
             Self::Nested { .. } => Ok((previous, elapsed)),
-            Self::Deadline(_) | Self::Bounded { .. } | Self::Elapsed(_) | Self::Until(_) => {
-                self.observe(system, binding, state, previous, elapsed, deadline, cancel)
-            }
+            Self::Deadline(_)
+            | Self::Bounded { .. }
+            | Self::Elapsed(_)
+            | Self::Steps(_)
+            | Self::Until(_) => self.observe(
+                system, binding, state, previous, elapsed, deadline, false, cancel,
+            ),
+            // Entering the idle tail decides every admitted window measure.
+            Self::Window(_) => Err(ProbabilityDocumentError::Unsupported),
         }
     }
 
@@ -2419,6 +2566,7 @@ impl Watch<'_> {
         previous: Phase,
         elapsed: u64,
         deadline: u64,
+        stepped: bool,
         cancel: &Cancel,
     ) -> Result<(Phase, u64), ProbabilityDocumentError> {
         let watch = match self {
@@ -2485,6 +2633,37 @@ impl Watch<'_> {
                 return Ok((phase, 0));
             }
             Self::Elapsed(watch) => watch,
+            Self::Steps(watch) => {
+                let holds = |predicate| -> Result<bool, ProbabilityDocumentError> {
+                    let readings = system
+                        .state_predicates_with_cancel(state, &[(predicate, binding)], cancel)
+                        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+                    match readings.as_slice() {
+                        [fsl_eval::simulation::model::PredicateReading::True] => Ok(true),
+                        [fsl_eval::simulation::model::PredicateReading::False] => Ok(false),
+                        _ => Err(ProbabilityDocumentError::Unsupported),
+                    }
+                };
+                let next = match previous {
+                    Phase::StepsInactive if !holds(watch.from)? => Phase::StepsInactive,
+                    Phase::StepsInactive if holds(watch.until)? => Phase::StepsComplete(0),
+                    Phase::StepsInactive => Phase::StepsActive(0),
+                    Phase::StepsActive(steps) if elapsed > deadline => Phase::StepsCensored(steps),
+                    Phase::StepsActive(steps) => {
+                        let steps = steps.saturating_add(u64::from(stepped));
+                        if holds(watch.until)? {
+                            Phase::StepsComplete(steps)
+                        } else {
+                            Phase::StepsActive(steps)
+                        }
+                    }
+                    other => other,
+                };
+                return Ok((next, elapsed));
+            }
+            // A window measure reads a discrete step with its reward
+            // (`fire`); no other reading of it is admitted.
+            Self::Window(_) => return Err(ProbabilityDocumentError::Unsupported),
         };
         let holds = |predicate| -> Result<bool, ProbabilityDocumentError> {
             let readings = system
@@ -2519,12 +2698,70 @@ impl Watch<'_> {
         })
     }
 
+    /// The phase and the clock after a discrete step to `state` whose draw
+    /// has `rewards`: a window measure weighs the step by its reward; every
+    /// other watch reads the position as [`Self::observe`] does.
+    #[allow(clippy::too_many_arguments)]
+    fn fire(
+        &self,
+        system: &ModelSystem<'_>,
+        binding: Option<&filament_exact::ObjectReference>,
+        state: &ModelSimState,
+        previous: Phase,
+        elapsed: u64,
+        deadline: u64,
+        rewards: &[(filament_exact::Identifier, filament_exact::Value)],
+        cancel: &Cancel,
+    ) -> Result<(Phase, u64), ProbabilityDocumentError> {
+        match (self, &previous) {
+            (Self::Window(watch), Phase::Window(keyed)) => {
+                watch.fire(system, binding, keyed, state, rewards, cancel)
+            }
+            (Self::Window(_), _) => Err(ProbabilityDocumentError::Malformed),
+            (Self::Steps(_), _) => self.observe(
+                system, binding, state, previous, elapsed, deadline, true, cancel,
+            ),
+            _ => self.observe(
+                system, binding, state, previous, elapsed, deadline, false, cancel,
+            ),
+        }
+    }
+
     /// FR-877's terminal reward `[M <= c] - q` (`[M < c] - q` when strict) of
     /// a decided elapsed measure; a censored measure exceeds every threshold.
+    #[implements("FR-204-AC-21")]
     fn reward(&self, phase: &Phase, elapsed: u64) -> Option<(Rational, bool)> {
+        if let Self::Steps(watch) = self {
+            let holds = match phase {
+                Phase::StepsComplete(steps) => {
+                    let count = Rational::from_integer((*steps).into());
+                    if watch.at_least {
+                        count >= watch.threshold
+                    } else {
+                        count <= watch.threshold
+                    }
+                }
+                Phase::StepsCensored(_) | Phase::Rejected => false,
+                Phase::Accepted => true,
+                _ => return None,
+            };
+            let value = if holds { one() } else { zero() };
+            return Some((value, holds));
+        }
         let Self::Elapsed(watch) = self else {
             return None;
         };
+        if let Some(at_least) = watch.event_at_least {
+            let holds = match phase {
+                Phase::Accepted => true,
+                Phase::Rejected | Phase::Censored => false,
+                Phase::Complete if at_least => elapsed >= watch.threshold,
+                Phase::Complete => elapsed <= watch.threshold,
+                _ => return None,
+            };
+            let value = if holds { one() } else { zero() };
+            return Some((value, holds));
+        }
         let within = match phase {
             Phase::Complete if watch.strict => elapsed < watch.threshold,
             Phase::Complete => elapsed <= watch.threshold,
@@ -2533,6 +2770,17 @@ impl Watch<'_> {
         };
         let hit = if within { one() } else { zero() };
         Some((hit.sub(&watch.q), within))
+    }
+
+    #[implements("FR-204-AC-21")]
+    fn event_outcome(&self, phase: &Phase, elapsed: u64) -> Option<bool> {
+        match self {
+            Self::Elapsed(watch) if watch.event_at_least.is_some() => {
+                self.reward(phase, elapsed).map(|(_, holds)| holds)
+            }
+            Self::Steps(_) => self.reward(phase, elapsed).map(|(_, holds)| holds),
+            _ => None,
+        }
     }
 }
 
@@ -2663,15 +2911,19 @@ fn enumerate_digital_deadline(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let state = initial.pop().ok_or(ProbabilityDocumentError::Unsupported)?;
-    let (phase, elapsed) = watch.observe(
-        system,
-        binding,
-        state.discrete(),
-        watch.start(),
-        0,
-        deadline,
-        cancel,
-    )?;
+    let (phase, elapsed) = match watch {
+        Watch::Window(window) => window.first(system, binding, state.discrete(), cancel)?,
+        _ => watch.observe(
+            system,
+            binding,
+            state.discrete(),
+            watch.start(),
+            0,
+            deadline,
+            false,
+            cancel,
+        )?,
+    };
     let first = RegionState {
         timed: state,
         elapsed,
@@ -2702,6 +2954,29 @@ fn enumerate_digital_deadline(
             .get(&key)
             .cloned()
             .ok_or(ProbabilityDocumentError::Malformed)?;
+        if let (Watch::Window(window), Phase::Window(keyed)) = (watch, &current.phase) {
+            // FR-920: a decided window state is terminal with its payoff; an
+            // open one keeps its time-lock value for the lock pre-pass.
+            if let Some((value, accepting)) = window::settled(keyed)? {
+                terminals.insert(key.clone(), (value, accepting));
+                insert_checker_state(
+                    key,
+                    CheckerState {
+                        terminal: Some(accepting),
+                        choices: Vec::new(),
+                    },
+                    &mut states,
+                    storage,
+                    limits,
+                )?;
+                continue;
+            }
+            let (value, _) = window::locked_value(keyed)?;
+            window
+                .open
+                .borrow_mut()
+                .insert(key.clone(), window::Payoff::Value(value));
+        }
         if matches!(
             current.phase,
             Phase::Active | Phase::Complete | Phase::Censored
@@ -2748,14 +3023,21 @@ fn enumerate_digital_deadline(
                 )?;
                 continue;
             }
-            Phase::Complete | Phase::Censored => {
+            Phase::Complete
+            | Phase::Censored
+            | Phase::StepsComplete(_)
+            | Phase::StepsCensored(_) => {
                 if let Some(reward) = watch.reward(&current.phase, current.elapsed) {
                     terminals.insert(key.clone(), reward);
                 }
                 insert_checker_state(
                     key,
                     CheckerState {
-                        terminal: Some(false),
+                        terminal: Some(
+                            watch
+                                .event_outcome(&current.phase, current.elapsed)
+                                .unwrap_or(false),
+                        ),
                         choices: Vec::new(),
                     },
                     &mut states,
@@ -2770,8 +3052,11 @@ fn enumerate_digital_deadline(
             | Phase::Passed
             | Phase::Inactive
             | Phase::Active
+            | Phase::StepsInactive
+            | Phase::StepsActive(_)
             | Phase::Bounded(_)
-            | Phase::NestedBounded(_, _) => {}
+            | Phase::NestedBounded(_, _)
+            | Phase::Window(_) => {}
         }
         if !current.tied.is_empty() {
             let (choices, admitted_edges) = digital_tie_choices(
@@ -2916,6 +3201,23 @@ fn enumerate_digital_deadline(
             }
             if choices.is_empty() && current.phase == Phase::Active {
                 return Err(ProbabilityDocumentError::Unsupported);
+            }
+            if let (true, Phase::Window(keyed)) = (choices.is_empty(), &current.phase) {
+                // A time-lock: no step and no delay. FR-920 reads it from the
+                // state's own window clock and monitor.
+                let (value, accepting) = window::locked_value(keyed)?;
+                terminals.insert(key.clone(), (value, accepting));
+                insert_checker_state(
+                    key,
+                    CheckerState {
+                        terminal: Some(accepting),
+                        choices,
+                    },
+                    &mut states,
+                    storage,
+                    limits,
+                )?;
+                continue;
             }
             insert_checker_state(
                 key,
@@ -3091,13 +3393,13 @@ fn enumerate_digital_deadline(
                 let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -3116,6 +3418,7 @@ fn enumerate_digital_deadline(
                     current.phase.clone(),
                     current.elapsed,
                     deadline,
+                    true,
                     cancel,
                 )?;
                 let reached_state = RegionState {
@@ -3222,6 +3525,7 @@ fn enumerate_region_deadline(
         watch.start(),
         0,
         deadline,
+        false,
         cancel,
     )?;
     let first = RegionState {
@@ -3328,7 +3632,10 @@ fn enumerate_region_deadline(
                 )?;
                 continue;
             }
-            Phase::Complete | Phase::Censored => {
+            Phase::Complete
+            | Phase::Censored
+            | Phase::StepsComplete(_)
+            | Phase::StepsCensored(_) => {
                 activated.insert(key.clone());
                 if let Some(reward) = watch.reward(&current.phase, current.elapsed) {
                     terminals.insert(key.clone(), reward);
@@ -3336,7 +3643,11 @@ fn enumerate_region_deadline(
                 insert_checker_state(
                     key,
                     CheckerState {
-                        terminal: Some(false),
+                        terminal: Some(
+                            watch
+                                .event_outcome(&current.phase, current.elapsed)
+                                .unwrap_or(false),
+                        ),
                         choices: Vec::new(),
                     },
                     &mut states,
@@ -3345,12 +3656,16 @@ fn enumerate_region_deadline(
                 )?;
                 continue;
             }
+            // A time-window measure is decided on the digital route only.
+            Phase::Window(_) => return Err(ProbabilityDocumentError::Unsupported),
             Phase::Pending
             | Phase::Unmeasured
             | Phase::Reached
             | Phase::Passed
             | Phase::Inactive
             | Phase::Active
+            | Phase::StepsInactive
+            | Phase::StepsActive(_)
             | Phase::Bounded(_)
             | Phase::NestedBounded(_, _) => {
                 if current.phase == Phase::Active {
@@ -3515,13 +3830,13 @@ fn enumerate_region_deadline(
                 let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -3540,6 +3855,7 @@ fn enumerate_region_deadline(
                     current.phase.clone(),
                     current.elapsed,
                     deadline,
+                    true,
                     cancel,
                 )?;
                 let reached_state = RegionState {
@@ -3833,10 +4149,26 @@ fn phase_at(
     }
 }
 
+#[implements("FR-204-AC-21")]
 fn time_bound(
     claim: &CheckedProbabilisticClaim,
     scale: u64,
 ) -> Result<u64, ProbabilityDocumentError> {
+    if let fsl_semantics::check::ProbForm::Probability {
+        event: fsl_semantics::check::Event::Compare { measure, .. },
+        ..
+    } = &claim.form
+    {
+        let within = match measure {
+            fsl_semantics::check::BoundedMeasure::Steps {
+                timed_within: Some(within),
+                ..
+            }
+            | fsl_semantics::check::BoundedMeasure::Elapsed { within, .. } => within,
+            _ => return Err(ProbabilityDocumentError::Unsupported),
+        };
+        return time_units(within, scale).ok_or(ProbabilityDocumentError::Unsupported);
+    }
     let fsl_semantics::check::ProbForm::Probability {
         event:
             fsl_semantics::check::Event::Formula {
@@ -3911,7 +4243,7 @@ fn region_key(
     let (discrete_bytes, _) = system
         .state_key(
             state.timed.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     let discrete: JsonValue =
@@ -4049,7 +4381,7 @@ fn digital_key(
     let (discrete_bytes, _) = system
         .state_key(
             state.timed.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     let discrete: JsonValue =
@@ -4100,6 +4432,26 @@ fn digital_key(
             cap: *cap,
         });
     }
+    if let Phase::Window(keyed) = &state.phase {
+        // FR-920: a time-window measure keys its window clock in the claim
+        // clock slot, with its own monitor and accumulator members.
+        return digital_probability_product_key(DigitalProductKeyInput {
+            binding,
+            discrete,
+            unit,
+            scale,
+            clocks,
+            deadline: None,
+            tail: state.tail,
+            monitor: Some(keyed.monitor_json()),
+            accumulator: Some(keyed.accumulator_json()?),
+            pending: tied_pending_member(system, &state.tied)
+                .map_err(ProbabilityDocumentError::Graph)?,
+            elapsed: None,
+            window: Some((deadline, keyed.window.w)),
+        })
+        .map_err(ProbabilityDocumentError::Graph);
+    }
     let measure = match state.phase.clone() {
         Phase::Inactive => Some(("inactive", None)),
         Phase::Active => Some(("active", Some(state.elapsed))),
@@ -4126,16 +4478,18 @@ fn digital_key(
         unit,
         scale,
         clocks,
-        deadline: (measure.is_none() && !untimed).then_some(DigitalDeadlineKey {
-            limit: deadline,
-            elapsed: state.elapsed,
-        }),
+        deadline: (measure.is_none() && !untimed && !matches!(state.phase, Phase::StepsInactive))
+            .then_some(DigitalDeadlineKey {
+                limit: deadline,
+                elapsed: state.elapsed,
+            }),
         tail: state.tail,
         monitor,
         accumulator: None,
         pending: tied_pending_member(system, &state.tied)
             .map_err(ProbabilityDocumentError::Graph)?,
         elapsed: measure.map(|(_, value)| (deadline, value)),
+        window: None,
     })
     .map_err(ProbabilityDocumentError::Graph)
 }
@@ -4199,7 +4553,11 @@ fn next_digital_delay(
     let current_key = digital_key(system, timed, binding, current, caps, scale, deadline)?;
     let delta = rational_units(1, scale)?;
     let mut state = current.clone();
-    while state.elapsed <= deadline {
+    // An undecided window measure stays open at its cap `w = H + 1` (a
+    // weighted fraction awaiting the step that leaves its last position), and
+    // the delays a model clock still takes there are admissible (FR-204).
+    let open_window = |phase: &Phase| matches!(phase, Phase::Window(keyed) if keyed.window.open());
+    while state.elapsed <= deadline || open_window(&state.phase) {
         if let Some(cause) = cancel.tripped() {
             return Err(ProbabilityDocumentError::Cancelled(cause));
         }
@@ -4239,6 +4597,11 @@ fn next_digital_delay(
         // time, so a key one delay leaves unchanged stays unchanged: no later
         // delay differs, and the elapsed bound would never end the loop.
         if matches!(reached.phase, Phase::Inactive | Phase::Unmeasured) {
+            return Ok(None);
+        }
+        // A window clock at its cap with every model clock unchanged: no
+        // later delay changes the key either.
+        if matches!(reached.phase, Phase::Window(_)) && reached.elapsed > deadline {
             return Ok(None);
         }
         state = reached;
@@ -4297,7 +4660,7 @@ fn idle_delayed_state(
         delayed.discrete().clone(),
         ClockValuation::new(quantized_clocks(&delayed, caps, scale)?),
     );
-    let (phase, elapsed) = watch.delay(
+    let (mut phase, elapsed) = watch.delay(
         system,
         binding,
         delayed.discrete(),
@@ -4306,6 +4669,12 @@ fn idle_delayed_state(
         deadline,
         cancel,
     )?;
+    if let (Watch::Window(window), Phase::Window(keyed), DigitalTail::Running) =
+        (watch, &phase, current.tail)
+    {
+        // FR-920: entering the idle tail decides a window measure.
+        phase = window.tail(keyed);
+    }
     Ok(Some(RegionState {
         timed: delayed,
         elapsed,
@@ -4907,13 +5276,13 @@ fn digital_fire_chain(
                 let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -4925,13 +5294,14 @@ fn digital_fire_chain(
                     timed_post.discrete().clone(),
                     ClockValuation::new(quantized_clocks(timed_post, caps, scale)?),
                 );
-                let (phase, elapsed) = watch.observe(
+                let (phase, elapsed) = watch.fire(
                     system,
                     binding,
                     post.discrete(),
                     state.phase.clone(),
                     state.elapsed,
                     deadline,
+                    &draw.rewards,
                     cancel,
                 )?;
                 next.push((
@@ -5823,14 +6193,14 @@ fn digital_enabled_actions(
                             && system
                                 .state_key(
                                     timed_post.discrete(),
-                                    fsl_foundation::IdentityLimits::default(),
+                                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                                 )
                                 .ok()
                                 .zip(
                                     system
                                         .state_key(
                                             discrete_post,
-                                            fsl_foundation::IdentityLimits::default(),
+                                            filament_semantic_value::identity_limits::IdentityLimits::default(),
                                         )
                                         .ok(),
                                 )
@@ -6305,6 +6675,10 @@ fn certificate_scale(
     {
         denominators.push(horizon.denominator().as_big().clone());
     }
+    // FR-204 "Time-window measures": the horizon `h` is a time constant.
+    if let Some((horizon, ..)) = window::claim_measure(claim) {
+        denominators.push(horizon.denominator().as_big().clone());
+    }
     if let Some(query) = elapsed::query(claim) {
         denominators.push(query.within.denominator().as_big().clone());
         denominators.push(
@@ -6361,6 +6735,26 @@ fn certificate_scale(
         .ok_or(ProbabilityDocumentError::Unsupported)
 }
 
+/// Whether `claim` is a time-window measure (FR-204 "Time-window measures").
+pub(in crate::probability_certificate) fn is_window_claim(
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    window::claim_measure(claim).is_some()
+}
+
+/// FSpec FR-413's subsystem replay of a refuted time-window measure (FR-204
+/// "Time-window measures").
+pub(in crate::probability_certificate) fn replay_window_subsystem(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    witness: &super::super::ProbabilisticCounterexample,
+    limits: &crate::ExactProbLimits,
+    cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
+) -> Result<super::super::ProbabilityWitnessReplay, super::super::ProbabilityWitnessError> {
+    window::replay_subsystem(system, claim, witness, limits, cancel, work)
+}
+
 /// FR-923: replay a path-set refutation of a timed deadline claim, or of an
 /// elapsed-quantile claim (FR-877) through [`elapsed::replay`].
 ///
@@ -6402,6 +6796,9 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     if let Some(query) = elapsed::query(claim) {
         return elapsed::replay(system, claim, &query, witness, limits, cancel, work);
     }
+    if window::claim_measure(claim).is_some() {
+        return window::replay(system, claim, witness, limits, cancel, work);
+    }
     if !claim.fairness.is_empty() {
         return Err(unsupported());
     }
@@ -6432,7 +6829,8 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     // check does: a nested window ends past its root operator's upper bound.
     let clock_bound = match &watch {
         Watch::Bounded { .. } | Watch::Nested { .. } => watch.horizon(),
-        Watch::Deadline(_) | Watch::Elapsed(_) | Watch::Until(_) => {
+        Watch::Steps(_) => watch.horizon(),
+        Watch::Deadline(_) | Watch::Elapsed(_) | Watch::Until(_) | Watch::Window(_) => {
             time_bound(claim, grid).map_err(from_document)?
         }
     };
@@ -6522,6 +6920,19 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     else {
         return Ok(Replay::Parity);
     };
+    // The graph prices the keys; the stated delays have to run them.
+    let subject = run::RunSubject {
+        system,
+        timed: &timed,
+        claim,
+        binding: binding.as_ref(),
+        route,
+        grid,
+        bound: clock_bound,
+    };
+    if !run::paths_run(&subject, witness, &kept, cancel, &mut meter).map_err(from_document)? {
+        return Ok(Replay::Parity);
+    }
     let mut validated = witness.clone();
     validated.paths = kept
         .into_iter()
@@ -6950,7 +7361,7 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
-    if elapsed::query(claim).is_some() {
+    if elapsed::query(claim).is_some() || window::claim_measure(claim).is_some() {
         return TimedSystem::new(system, &claim.subject.alias).is_ok();
     }
     TimedSystem::new(system, &claim.subject.alias)

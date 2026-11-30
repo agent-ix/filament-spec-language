@@ -5,6 +5,7 @@ use filament_checked::key::DeclarationKey;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{Cancel, Integer, Value};
 use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     analyze, analyze_item, AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, Diagnostic,
     Engines, ItemCounterexample, ItemForm, ItemOptions, NegotiatedItem, Payload, ProbabilisticItem,
@@ -19,7 +20,6 @@ use fsl_eval::execution::{
 use fsl_eval::simulation::model::PopulationUniverse;
 use fsl_eval::value::QualifiedName;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_replay::backends::run_with_backends;
 use fsl_replay::spine::{
@@ -626,7 +626,7 @@ impl Subject {
                     method: Some(fsl_replay::statistical::StatisticalMethod::Okamoto),
                     seed: Some(parameters.statistical_seed),
                     sampler: Some(
-                        fsl_foundation::selection::DefinitionRef::new(
+                        filament_semantic_value::selection::DefinitionRef::new(
                             parameters.sampler.0,
                             parameters.sampler.1,
                         )

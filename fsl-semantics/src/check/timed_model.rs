@@ -36,9 +36,10 @@ use filament_exact::{
     Charge, ChargePoint, EffectiveId, Integer, Meter, NodeKey, Rational, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_forms::{
-    BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, StateClauseKind,
-    TimeInvariantForm, TypeFormHead, UrgentForm, UrgentTarget,
+    BinaryOperator, ExprId, ExprNode, ExpressionForm, QuantityForm, TimeInvariantForm,
+    TypeFormHead, UrgentForm, UrgentTarget,
 };
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::Span;

@@ -5,7 +5,7 @@
 //! source is compiled.
 
 use filament_exact::{Origin, Role};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

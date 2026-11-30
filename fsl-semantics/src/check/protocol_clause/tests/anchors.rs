@@ -2,7 +2,8 @@
 //! FR-113 anchor resolution: nested scopes, missing and ambiguous names,
 //! wrong-kind and channel-mismatch refusals, and refusal ordering.
 
-use fsl_forms::{AnchorSite, ProtocolNodeKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::AnchorSite;
 use ix_trace_rs::trace;
 
 use super::{

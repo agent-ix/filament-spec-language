@@ -968,7 +968,7 @@ fn changing_only_the_independent_checked_claim_node_role_or_ordinal_refuses_clai
         let claim = fsl_replay::MonitorSubject::new(
             original.package().clone(),
             selected_node.clone(),
-            fsl_foundation::source::provenance::OccurrenceKey::new(selected_node, occurrence),
+            filament_semantic_value::provenance::OccurrenceKey::new(selected_node, occurrence),
             original.clause_name(),
         );
         let mut budget = native_budget(&root);
