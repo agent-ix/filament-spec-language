@@ -588,12 +588,27 @@ fn a_nested_window_over_free_delays_needs_regions() {
          (holds(c.inflight and not c.late) and eventually[0 ms, 1 ms] holds(c.late)) ]",
     ));
     assert_region_not_built(&world, "Nested", RegionCause::OtherFormula);
-    // The dual punctual shape the product parser accepts reads the same row.
+    // A nested window proper is read by FR-196's window monitor over the
+    // region process, on both sides. By hand: `late` is set by `left` at 2 ms
+    // (lost) or by `right` at `t + 2` in [2, 3] ms (kept), each a position
+    // whose same-instant successors keep `late`, so `always[0, 0] late` holds
+    // there and the value is 1 on every behaviour.
     let dual = models::skew(&every(
         "Dual",
         "probability >= 0.4 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ]",
     ));
-    assert_region_not_built(&dual, "Dual", RegionCause::OtherFormula);
+    assert_region(&dual, "Dual");
+    let record = settle(&dual, "Dual");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved {
+                basis: fsl_replay::ProofBasis::ExactValue { value, .. },
+                ..
+            }) if value.value() == &filament_exact::Rational::from_integer(1_i64.into())
+        ),
+        "Dual: {record:#?}"
+    );
 }
 
 #[trace("TC-2490", "FR-921-AC-5")]

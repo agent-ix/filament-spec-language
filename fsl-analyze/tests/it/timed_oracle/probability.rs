@@ -370,8 +370,10 @@ fn empty_window(drawn: bool) -> Row {
             one(),
         )
         .exact_expects(single_window),
-        claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(Expect::Incomplete),
-        claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(Expect::Incomplete),
+        // A nested window is built over free delays by FR-196's window
+        // monitor; over a drawn delay it is not built yet.
+        claim("N", Payoff::Holds("FN"), low(), zero(), zero()).exact_expects(single_window),
+        claim("L", Payoff::Holds("FL"), low(), zero(), zero()).exact_expects(single_window),
     ];
     if drawn {
         claims = claims
@@ -540,8 +542,7 @@ fn nested_inside_a_delay() -> Row {
         world: models::send_at(2, &text),
         space: Space::new(3, Lock::Frozen),
         claims: vec![
-            claim("Nested", Payoff::Holds("F"), AtMost(half()), zero(), zero())
-                .exact_expects(Expect::Incomplete),
+            claim("Nested", Payoff::Holds("F"), AtMost(half()), zero(), zero()),
         ],
     }
 }
@@ -564,8 +565,8 @@ fn row_3324_nested_inside_a_delay_routes() {
 /// draw, so the walk's equal weighting of the two outcomes does not change
 /// them.
 ///
-/// A nested window is decided over the region MDP (FSL FR-204-AC-26), and may
-/// stop `incomplete` while that is not built; never `unsupported`.
+/// A nested window is decided over the region MDP (FSL FR-204-AC-26) by
+/// FR-196's window monitor.
 fn retx_offsets() -> Row {
     let form = "always[0 ms, 4 ms] always[2 ms, 2 ms] holds(false)";
     let mut space = Space::new(2, Lock::Frozen);
@@ -576,10 +577,7 @@ fn retx_offsets() -> Row {
         name: "3324-retx-offsets",
         world: models::retx(&(extrema_claims(form) + &formula("F", form))),
         space,
-        claims: extrema_rows(&Payoff::Holds("F"))
-            .into_iter()
-            .map(|claim| claim.exact_expects(Expect::Incomplete))
-            .collect(),
+        claims: extrema_rows(&Payoff::Holds("F")),
     }
 }
 
