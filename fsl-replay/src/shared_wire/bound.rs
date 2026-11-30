@@ -195,7 +195,7 @@ mod tests {
     use filament_exact::{Integer, Rational};
     use fsl_semantics::check::Bound;
 
-    #[trace("FR-1042-AC-11", "FSpec-FR-413-AC-7")]
+    #[trace("FR-1042-AC-11", "FSpec-FR-413-AC-20")]
     #[test]
     fn expected_elapsed_claim_bound_uses_its_wire_form() {
         let bound = ProbabilisticBound::expected_elapsed(&Bound::AtMost(Rational::from_integer(
