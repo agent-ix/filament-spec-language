@@ -443,7 +443,7 @@ fn requests_for(
         if counterexample && matches!(claim.form, fsl_semantics::check::ProbForm::MeanTime { .. }) {
             crate::provider_schema_support::assert_valid(
                 &crate::provider_schema_support::provider_definition("ProbabilisticCounterexample"),
-                record
+                token
                     .wire
                     .as_ref()
                     .expect("the native clock refutation retains its wire witness"),

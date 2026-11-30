@@ -60,13 +60,22 @@ impl super::super::ProbabilisticSchedulerChoice {
             limits,
         )?;
         let mut choices = Vec::with_capacity(wire.choices.len());
+        let mut seen = std::collections::BTreeSet::new();
         let mut total = rational(0);
         for row in wire.choices {
             charge_work(meter, cancel, 1)?;
             let action = crate::ProductAction::parse(row.choice.get().as_bytes())
                 .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
             let weight = ratio(row.probability, limits.scalar_bits, meter, cancel)?;
-            if weight <= rational(0) || choices.iter().any(|(seen, _)| seen == &action) {
+            reserve_storage(
+                storage,
+                row.choice
+                    .get()
+                    .len()
+                    .saturating_add(std::mem::size_of::<Vec<u8>>()),
+                limits,
+            )?;
+            if weight <= rational(0) || !seen.insert(row.choice.get().as_bytes().to_vec()) {
                 return Err(ProbabilityDocumentError::MalformedMember("policy"));
             }
             total = arithmetic(
