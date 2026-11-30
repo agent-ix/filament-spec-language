@@ -2,8 +2,8 @@
 //! Independent replay of a timed path ending at its first undefined read.
 
 use super::*;
+use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::simulation::model::TimedState;
-use fsl_foundation::bound::TimedInterval;
 use fsl_semantics::check::Event;
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
@@ -250,7 +250,7 @@ pub(super) fn replay(
     let (raw, state_key) = system
         .state_key(
             current.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let live_clocks = timed
@@ -375,7 +375,10 @@ fn untimed_key(
     let mut root: serde_json::Value = serde_json::from_slice(timed_key.as_bytes())
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let (raw, _) = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     root[4] = serde_json::from_slice(&raw).map_err(|_| ProbabilityWitnessError::Refused)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(
@@ -734,11 +737,17 @@ fn same_model_state(
     right: &ModelSimState,
 ) -> Result<bool, ProbabilityWitnessError> {
     Ok(system
-        .state_key(left, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            left,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
         .0
         == system
-            .state_key(right, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                right,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
             .0)
 }
@@ -755,7 +764,10 @@ fn key_matches_timed_state(
     let root: serde_json::Value =
         serde_json::from_slice(key.as_bytes()).map_err(|_| ProbabilityWitnessError::Refused)?;
     let (raw, _) = system
-        .state_key(state.discrete(), fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state.discrete(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let discrete: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|_| ProbabilityWitnessError::Refused)?;
