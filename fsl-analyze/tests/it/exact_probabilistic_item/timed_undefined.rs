@@ -49,7 +49,7 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
          random Call::drop(b) ~ {{ 0: 1, 1: 1 }};\n\
          reward R on M::Call::drop = 0;\n\
          delay M::Call::drop ~ discrete {{ 1 ms: 1 }};\n\
-         delay M::Call::keep ~ discrete {{ 1 ms: 1 }};\n\
+         delay M::Call::keep ~ discrete {{ 2 ms: 1 }};\n\
          workload Even on M {{ weight Call::drop = 1; weight Call::keep = 0; }}\n\
          probabilistic UndefinedHalf using timed on M over (c: M::Call) under Even on origin\n\
              with alpha 0.4, beta 0.4, indifference 0.005\n\
@@ -435,7 +435,7 @@ fn timed_undefined_replays_every_hop_of_a_tied_race() {
          workload Tied on M {{ weight Call::aa_keep = 1; weight Call::zz_drop = 1; }}\n\
          probabilistic TiedUndefined using timed on M over (c: M::Call) under Tied on origin\n\
              with alpha 0.4, beta 0.4, indifference 0.005\n\
-             {{ probability >= 0.5 [ always[0 ms, 3 ms) holds(c.phase = 0) ] }}\n",
+             {{ probability >= 0.5 [ always[0 ms, 3 ms] holds(c.phase = 0) ] }}\n",
         crate::timed_world::DENSE,
     );
     let world = crate::timed_world::world(
@@ -548,7 +548,7 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
          workload Tied on M {{ weight Call::aa_drop = 1; weight Call::zz_keep = 1; }}\n\
          probabilistic FirstUndefined using timed on M over (c: M::Call) under Tied on origin\n\
              with alpha 0.4, beta 0.4, indifference 0.005\n\
-             {{ probability >= 0.5 [ always[0 ms, 3 ms) holds(c.phase = 0) ] }}\n",
+             {{ probability >= 0.5 [ always[0 ms, 3 ms] holds(c.phase = 0) ] }}\n",
         crate::timed_world::DENSE,
     );
     let world = crate::timed_world::world(
@@ -733,11 +733,12 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
          post Drop using v on M::Call::drop {{ (b = 0 and count(o in M::calls where true) = 0) or (b = 1 and count(o in M::calls where true) = 1) }}\n\
          random Call::drop(b) ~ {{ 0: 1, 1: 1 }};\n\
          delay M::Call::drop ~ discrete {{ rational(1, 2) ms: 1 }};\n\
-         delay M::Call::keep ~ discrete {{ rational(1, 2) ms: 1 }};\n\
+         delay M::Call::keep ~ discrete {{ rational(1, 1) ms: 1 }};\n\
+         pre Drop using v on M::Call::drop {{ self.x > 0 ms }}\n\
          workload Even on M {{ weight Call::drop = 1; weight Call::keep = 0; }}\n\
          probabilistic RegionUndefined using timed on M over (c: M::Call) under Even on origin\n\
              with alpha 0.4, beta 0.4, indifference 0.005\n\
-             {{ probability >= 0.5 [ always[0 ms, 3 ms) holds(c.phase = 0) ] }}\n",
+             {{ probability >= 0.5 [ always[0 ms, 3 ms] holds(c.phase = 0) ] }}\n",
         crate::timed_world::DENSE,
     );
     let world = crate::timed_world::world(
@@ -793,18 +794,18 @@ fn timed_region_undefined_replays_its_exact_clock_key() {
     );
 }
 
-/// Infinite timed paths may revisit the same digital product key under a
-/// workload. The checked replay admits that cycle, while an every-scheduler
-/// witness must reject the repeated key as parity.
+/// A bounded timed path may revisit the same digital product key at a
+/// zero-delay step under a workload. The checked replay admits that cycle,
+/// while an every-scheduler witness must reject the repeated key as parity.
 #[trace(
     "TC-3153",
-    "FR-202-AC-26",
-    "FR-203-AC-5",
+    "FR-202-AC-24",
+    "FR-202-AC-25",
     "FSpec-FR-411-AC-12",
     "FSpec-FR-413-AC-7"
 )]
 #[test]
-fn timed_infinite_undefined_replay_checks_repeated_product_keys() {
+fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     use fsl_eval::simulation::model::TransitionId;
     use fsl_replay::ProbabilityWitnessReplay;
 
@@ -829,15 +830,15 @@ fn timed_infinite_undefined_replay_checks_repeated_product_keys() {
          workload Even on M {{ weight Call::drop = 1; weight Call::keep = 1; }}\n\
          probabilistic Work using timed on M over (c: M::Call) under Even on origin\n\
              with alpha 0.4, beta 0.4, indifference 0.005\n\
-             {{ probability >= 0.5 [ eventually holds(c.phase = 1) ] }}\n\
+             {{ probability >= 0.5 [ always[0 ms, 3 ms] holds(c.phase = 0) ] }}\n\
          probabilistic Every using timed on M over (c: M::Call) under every scheduler on origin\n\
              with alpha 0.4, beta 0.4, indifference 0.005\n\
-             {{ probability >= 0.5 [ eventually holds(c.phase = 1) ] }}\n",
+             {{ probability >= 0.5 [ always[0 ms, 3 ms] holds(c.phase = 0) ] }}\n",
         crate::timed_world::DENSE,
     );
     let world = crate::timed_world::world(
         &document.to_string().into_bytes(),
-        "profile timed = \"filament.temporal.timed/v1\";\nprofile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        "profile timed = \"filament.temporal.timed/v1\";\n",
         &body,
     );
     let engines = Engines::fsl().expect("the linked engines are admitted");
@@ -881,7 +882,10 @@ fn timed_infinite_undefined_replay_checks_repeated_product_keys() {
     let (mut workload, every) = (witnesses.remove(0), witnesses.remove(0));
     let pre_read: Value = serde_json::from_slice(workload.product_state.as_bytes()).unwrap();
     assert_eq!(pre_read[4][1][0], "digital");
-    assert!(pre_read[5].is_null(), "infinite monitor is null");
+    assert_eq!(
+        pre_read[5],
+        serde_json::json!(["deadline", "always", "pending"])
+    );
     assert!(pre_read[6].is_null(), "infinite accumulator is null");
     let system = world.system();
     let initial = system.initial().remove(0);
