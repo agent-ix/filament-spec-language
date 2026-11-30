@@ -172,7 +172,7 @@ fn enumeration_references_are_checked_against_the_bundle() {
     ));
     source_clauses.push((
         "unsupported_sequence_query",
-        "count<Integer>(x in sequence[1]: true) = 1",
+        "count<Integer>(x in ints(sequence[1]): true) = 1",
     ));
     let entries = inventory(account(&source_clauses, false), Some(tier()));
     let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
@@ -194,8 +194,18 @@ fn enumeration_references_are_checked_against_the_bundle() {
         );
     };
     let diagnostic = &diagnostic.diagnostic;
-    assert_eq!(diagnostic.code(), "unsupported_construct");
-    assert_eq!(diagnostic.cause(), Some("expression-form"));
+    assert_eq!(
+        diagnostic.code(),
+        "unsupported_construct",
+        "unexpected sequence-query result: {:#?}",
+        report.fences[3]
+    );
+    assert_eq!(
+        diagnostic.cause(),
+        Some("expression-form"),
+        "unexpected sequence-query cause: {:#?}",
+        report.fences[3]
+    );
 }
 
 #[test]
