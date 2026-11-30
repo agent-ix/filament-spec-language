@@ -317,7 +317,7 @@ fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
 fn shared_request_accounting_bypasses_source_reuse() {
     let world = task_world(
         "function work using v(x: Integer): Integer pure { x + 1 }\n\
-         pre ZGuard using v on M::Call::send { work(self.phase) >= 0 }",
+         invariant ZWork using v on M::Call at current { work(self.phase) >= 0 }",
     );
     let system = system(&world);
     let product = product(&system);
@@ -405,9 +405,6 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
     let control = system(&world);
     let ordinary = TimedSystem::new(&control, "M").expect("ordinary");
     let initial = ordinary.initial().remove(0);
-    let expected = ordinary
-        .guarded_expansion(initial.discrete())
-        .expect("fresh");
     let (bytes, _) = control
         .state_key(initial.discrete(), IdentityLimits::default())
         .expect("source key");
@@ -419,6 +416,12 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
     for bound in [bytes.len() - 1, publication_bytes - 1] {
         let mut limits = METER;
         limits.result_units = u64::try_from(bound).expect("key storage size");
+        let ordinary_system = system_metered(&world, &["c"], 1_000_000, limits);
+        let ordinary = TimedSystem::new(&ordinary_system, "M").expect("ordinary");
+        let ordinary_initial = ordinary.initial().remove(0);
+        let expected = ordinary
+            .guarded_expansion(ordinary_initial.discrete())
+            .expect("ordinary expansion under the same retention bound");
         let system = system_metered(&world, &["c"], 1_000_000, limits);
         let product = product(&system);
         let timed = product.source();
@@ -428,6 +431,11 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
             .expect("key preparation is optional");
         assert_eq!(relation(&first), relation(&expected));
         assert_eq!(timed.task_source_memo_entries(), 0);
+        assert_eq!(
+            system.optional_result_retention_units(),
+            ordinary_system.optional_result_retention_units(),
+            "refused optional preparation adds no retention beyond ordinary transition keys"
+        );
         let before = system.canonical_encode_count();
         system
             .state_key(initial.discrete(), IdentityLimits::default())
@@ -436,7 +444,14 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
             system.canonical_encode_count() > before,
             "the refused optional key, including padded storage, was not published"
         );
-        assert_eq!(system.optional_result_retention_units(), 0);
+        ordinary_system
+            .state_key(ordinary_initial.discrete(), IdentityLimits::default())
+            .expect("the ordinary owner's identity works too");
+        assert_eq!(
+            system.optional_result_retention_units(),
+            ordinary_system.optional_result_retention_units(),
+            "normal identity reads preserve the same shared-ledger accounting"
+        );
     }
 }
 
