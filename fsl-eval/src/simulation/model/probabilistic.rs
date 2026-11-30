@@ -1190,8 +1190,8 @@ impl ModelSystem<'_> {
         Ok(Ok(steps.into_iter().map(|(_, step)| step).collect()))
     }
 
-    /// Capture the refusal's first two post-state keys in canonical order
-    /// without ordering every successor.
+    /// Capture two deterministic post-state keys in canonical order without
+    /// ordering every successor.
     pub(crate) fn not_markov_post_keys(&self, draw: &Draw) -> Result<Vec<StateKey>, ExpansionStop> {
         self.not_markov_post_keys_impl(draw, None, None)
     }
@@ -1203,9 +1203,11 @@ impl ModelSystem<'_> {
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Vec<StateKey>, ExpansionStop> {
+        // The successor expansion order is deterministic; retain and order
+        // only its first two keys for the refusal payload.
         let mut keys: Vec<StateKey> = Vec::new();
         super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
-        for (_, post) in &draw.successors {
+        for (_, post) in draw.successors.iter().take(2) {
             if cancel.is_some_and(filament_exact::Cancel::poll) {
                 return Err(exhausted(ExpansionLimit::EvaluationMeter(
                     filament_exact::LimitKind::WorkUnits,
@@ -1215,39 +1217,22 @@ impl ModelSystem<'_> {
                 Some(policy) => policy.key(self, post.state())?,
                 None => self.canonical_state_key(post).map_err(|_| stop(BROKEN))?,
             };
-            let compare = |left: &StateKey, right: &StateKey| match key_policy {
-                Some(policy) => policy.compare(left.as_bytes(), right.as_bytes()),
-                None => Ok(left.cmp(right)),
-            };
-            match keys.len() {
-                0 => keys.push(key),
-                1 => {
-                    let order = compare(&keys[0], &key)?;
-                    if order.is_eq() {
-                        return Err(stop(BROKEN));
-                    }
-                    if order.is_gt() {
-                        let first = std::mem::replace(&mut keys[0], key);
-                        keys.push(first);
-                    } else {
-                        keys.push(key);
-                    }
+            if let Some(first) = keys.first() {
+                let order = match key_policy {
+                    Some(policy) => policy.compare(first.as_bytes(), key.as_bytes())?,
+                    None => first.cmp(&key),
+                };
+                if order.is_eq() {
+                    return Err(stop(BROKEN));
                 }
-                2 => {
-                    let first_order = compare(&keys[0], &key)?;
-                    if first_order.is_eq() {
-                        return Err(stop(BROKEN));
-                    }
-                    if first_order.is_gt() {
-                        let first = std::mem::replace(&mut keys[0], key);
-                        keys[1] = first;
-                        continue;
-                    }
-                    if compare(&keys[1], &key)?.is_gt() {
-                        keys[1] = key;
-                    }
+                if order.is_gt() {
+                    let first = std::mem::replace(&mut keys[0], key);
+                    keys.push(first);
+                } else {
+                    keys.push(key);
                 }
-                _ => return Err(stop(BROKEN)),
+            } else {
+                keys.push(key);
             }
         }
         Ok(keys)
