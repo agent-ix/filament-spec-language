@@ -62,7 +62,10 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
                 witness.prefix[0].post_state,
                 StateKey::from_canonical_bytes(
                     system
-                        .state_key(state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default()
+                        )
                         .expect("a key")
                         .0
                 )
@@ -110,7 +113,10 @@ fn a_returned_counterexample_rejects_a_different_real_post_state_as_content_mism
     let mut wrong_target = returned;
     wrong_target.prefix[0].post_state = StateKey::from_canonical_bytes(
         system
-            .state_key(&initial[0], fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &initial[0],
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("initial key")
             .0,
     );
@@ -204,7 +210,10 @@ fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity
         .map(|(_, state)| {
             StateKey::from_canonical_bytes(
                 system
-                    .state_key(state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("a key")
                     .0,
             )

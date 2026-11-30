@@ -302,7 +302,10 @@ fn closure_of<S: Borrow<ModelSimState>>(
         let (index, state) = initial?;
         let state = state.borrow();
         let (key, _) = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(ClosureRefusal::Encoding)?;
         missing.remove(&key);
         if !keys.insert(key) {
@@ -313,7 +316,10 @@ fn closure_of<S: Borrow<ModelSimState>>(
                 .permute(state, generator)
                 .map_err(|_| ClosureRefusal::Unordered)?;
             let (key, _) = system
-                .state_key(&image, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &image,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(ClosureRefusal::Encoding)?;
             if !keys.contains(&key) {
                 missing.entry(key).or_insert((index, order));

@@ -1594,7 +1594,10 @@ fn decide_listing(
             fsl_replay::CertNode {
                 state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
                     system
-                        .state_key(&node.state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &node.state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .expect("state key")
                         .0,
                 ),

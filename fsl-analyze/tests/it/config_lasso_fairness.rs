@@ -11,8 +11,8 @@
 //! looped update is taken, the other is enabled throughout and never taken.
 
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     replay_model_trace, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
     ModelTraceValue, ReplayLimits, ReplayRefusal, TemporalCounterexample,

@@ -380,7 +380,7 @@ impl<O> Checker<'_, '_, O> {
                 .iter()
                 .find(|(place, _)| *place == bound.place())
             {
-                if !bound.op().holds(value, bound.bound()) {
+                if !clock_op_holds(bound.op(), value, bound.bound()) {
                     return Ok(Vec::new());
                 }
                 continue;
@@ -1136,6 +1136,21 @@ impl<O> Checker<'_, '_, O> {
             }
         }
         Ok(false)
+    }
+}
+
+fn clock_op_holds(
+    op: filament_checked::model::task::ClockOp,
+    value: &Rational,
+    bound: &Rational,
+) -> bool {
+    use filament_checked::model::task::ClockOp;
+    match op {
+        ClockOp::Less => value < bound,
+        ClockOp::LessOrEqual => value <= bound,
+        ClockOp::Equal => value == bound,
+        ClockOp::GreaterOrEqual => value >= bound,
+        ClockOp::Greater => value > bound,
     }
 }
 

@@ -416,7 +416,7 @@ fn a_real_node_from_another_parse_reaches_the_foreign_node_host_cause() {
 #[test]
 #[trace("FR-111-AC-2", "FR-111-AC-3", "FR-111-AC-4", "FR-111-AC-7")]
 fn exact_definition_inputs_reach_bundle_refusal_producers() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageLimits, ResolutionCause,
     };
@@ -659,7 +659,7 @@ fn source_lexer_and_parser_limits_reach_actual_stage_limit_causes() {
 #[test]
 #[trace("FR-111-AC-3")]
 fn real_bundle_budget_and_authority_inputs_keep_distinct_codes() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, DefinitionCatalog, ExtensionDefinitionSource, PackageLimits, ResolutionCause,
     };
@@ -1682,7 +1682,7 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
 #[test]
 /// Provenance: QSL-2079; FR-122's stale-identity Behavior, not its missing-name AC-3.
 fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admission() {
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::{
         AnchorKind, ClauseSelectionInput, DocumentRef, SelectedAnchor, SelectedObject,
@@ -1836,7 +1836,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
 #[test]
 #[trace("FR-111-AC-4", "FR-111-AC-7")]
 fn an_original_definition_closure_reaches_missing_required_capability() {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{
         link_bundle, CapabilityId, DefinitionCatalog, ExtensionDefinitionSource, PackageError,
         PackageLimits, ResolutionCause,

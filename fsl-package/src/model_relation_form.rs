@@ -23,7 +23,7 @@ pub struct ModelRelationSubject {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageModelRelationForm {
     claim: ClaimOccurrence,
-    occurrence: fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence: filament_semantic_value::provenance::OccurrenceKey,
     name: String,
     span: Span,
     subjects: Vec<ModelRelationSubject>,
@@ -38,7 +38,7 @@ impl PackageModelRelationForm {
         &self.claim
     }
     /// The structural claim key used by the engine and evaluator.
-    pub fn occurrence(&self) -> &fsl_foundation::source::provenance::OccurrenceKey {
+    pub fn occurrence(&self) -> &filament_semantic_value::provenance::OccurrenceKey {
         &self.occurrence
     }
     /// The declaration's display name.
@@ -166,7 +166,7 @@ pub(crate) fn model_relation_form(
         .map_err(|_| malformed())?
         .key(&node.node_id)
         .map_err(|_| malformed())?;
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         key,
         filament_exact::Origin::new(filament_exact::Role::new("claim"), claim.occurrence.ordinal),
     );

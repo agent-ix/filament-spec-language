@@ -51,6 +51,7 @@ thiserror = "2.0.20"
 # (FR-217-AC-5, FR-217-AC-6). Only a dev-dependency enables it; no shipped
 # build has the methods.
 test-support = []
+engine-probe = []
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -92,6 +93,9 @@ filament-semantic-value = { workspace = true, features = ["test-support"] }
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+# The protocol restoration assertion reads ProtocolSystem's test-support
+# construction counter; compile this target only when that feature is enabled.
+required-features = ["test-support"]
 
 [lints.rust]
 unsafe_code = "forbid"

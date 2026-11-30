@@ -703,7 +703,10 @@ fn walk(system: &fsl_eval::simulation::model::ModelSystem<'_>, inputs: &[i64]) -
             })
             .expect("the step is enabled");
         let (_, post_state) = system
-            .state_key(&next, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &next,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("the state has a key");
         steps.push(ClosedStep {
             transition,
@@ -739,8 +742,9 @@ fn first_read(a_inputs: &[i64], b_inputs: &[i64]) -> (ClosedLocus, u64) {
     let b = walk(systems[1], b_inputs);
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
+    let evaluator_clause = world.clause.evaluator_view();
     let inputs = ClosedInputs {
-        clause: &world.clause,
+        clause: &evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &seams,
@@ -803,8 +807,9 @@ fn partner_search(partners_first: bool) -> (usize, u64) {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
+    let evaluator_clause = world.clause.evaluator_view();
     let inputs = ClosedInputs {
-        clause: &world.clause,
+        clause: &evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &seams,
@@ -949,8 +954,9 @@ fn partner_search_with_incomplete(incomplete_first: bool) -> (usize, u64) {
     let matcher = IncompleteOnZero(world.seams());
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
+    let evaluator_clause = world.clause.evaluator_view();
     let inputs = ClosedInputs {
-        clause: &world.clause,
+        clause: &evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &matcher,
@@ -1051,8 +1057,9 @@ fn partner_search_refused_before_undefined(refused_first: bool) -> String {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
+    let evaluator_clause = world.clause.evaluator_view();
     let inputs = ClosedInputs {
-        clause: &world.clause,
+        clause: &evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &matcher,
@@ -1110,8 +1117,9 @@ fn a_refused_match_does_not_hide_a_body_atom_undefined_at_an_earlier_position() 
     let matcher = IncompleteOnZero(world.seams());
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
+    let evaluator_clause = world.clause.evaluator_view();
     let inputs = ClosedInputs {
-        clause: &world.clause,
+        clause: &evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &matcher,
@@ -1191,8 +1199,9 @@ fn two_stopped_partners(late_first: bool) -> String {
     let matcher = RefusedAtEveryOne(world.seams());
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
+    let evaluator_clause = world.clause.evaluator_view();
     let inputs = ClosedInputs {
-        clause: &world.clause,
+        clause: &evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &matcher,
@@ -1228,7 +1237,7 @@ struct IncompleteOn<'w> {
 impl fsl_eval::hyper::HyperLetters for IncompleteOn<'_> {
     fn atom(
         &self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&fsl_eval::simulation::model::ModelSimState],
         meter: &mut filament_exact::Meter,
@@ -1280,8 +1289,9 @@ fn body_stop_before_later_undefined(stopped_first: bool) -> String {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
+    let evaluator_clause = world.clause.evaluator_view();
     let inputs = ClosedInputs {
-        clause: &world.clause,
+        clause: &evaluator_clause,
         instance: &instance,
         letters: &letters,
         matcher: &seams,
@@ -1362,8 +1372,9 @@ fn a_body_meter_stop_ranks_before_an_undefined_match_at_joint_1() {
     };
     let instance = crate::hyper_world::instance();
     let cancel = Cancel::new();
+    let evaluator_clause = world.clause.evaluator_view();
     let inputs = ClosedInputs {
-        clause: &world.clause,
+        clause: &evaluator_clause,
         instance: &instance,
         letters: &letters,
         matcher: &matcher,
@@ -1436,7 +1447,10 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
         .next()
         .expect("an initial state");
     let (_, initial_key) = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("the state has a key");
     for wrong in [
         |undefined: &mut fsl_replay::HyperUndefined, _: &fsl_eval::simulation::StateKey| {

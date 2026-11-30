@@ -19,9 +19,11 @@ pub use fsl_replay::{
 use std::collections::BTreeMap;
 
 use filament_exact::NodeKey;
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{EmitLimits, EmittedPackage};
 use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};

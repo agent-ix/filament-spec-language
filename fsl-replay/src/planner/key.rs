@@ -11,8 +11,8 @@
 
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::fairness::FairnessConstraint;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json, NodeWireError};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use serde_json::{json, Map, Value};
 
 use super::declaration::SlotRole;

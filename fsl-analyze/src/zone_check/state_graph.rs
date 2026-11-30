@@ -191,7 +191,10 @@ pub fn decide_timed_state_graph_with_constraint(
             continue;
         };
         let (_, state_key) = system
-            .state_key(&graph_node.state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &graph_node.state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ZoneCheckRefusal::Fault("state-graph-key"))?;
         undefined.push((
             node,
@@ -273,8 +276,10 @@ fn prefer_undefined(
         let Some(state) = graph.nodes.get(entry.node).map(|node| &node.state) else {
             continue;
         };
-        let Ok((_, state_key)) = system.state_key(state, fsl_foundation::IdentityLimits::default())
-        else {
+        let Ok((_, state_key)) = system.state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        ) else {
             continue;
         };
         candidates.push((
@@ -334,7 +339,10 @@ fn predicate(
         [PredicateReading::False] => Ok(false),
         [PredicateReading::Undefined { cause, location }] => {
             let (_, state_key) = system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| ZoneCheckRefusal::Fault("state-graph-key"))?;
             undefined.push((
                 index,

@@ -41,7 +41,7 @@ use crate::model::clause_observation::Observation;
 use super::StepRead;
 
 /// The text a `String` label holds at a stutter step, and `stutter` lowers to.
-pub const STUTTER_TEXT: &str = "stutter";
+pub use crate::evaluator::STUTTER_TEXT;
 
 /// A slot no local carries: a condition has no `self`.
 const NO_SLOT: usize = usize::MAX;
@@ -372,7 +372,7 @@ fn typer<'a>(
     bind_parameters(&mut typer, bound, location)?;
     typer.enter_state_clause(StateContext {
         parent_projections: BTreeMap::new(),
-        kind: fsl_forms::StateClauseKind::Invariant,
+        kind: filament_semantic_value::temporal::StateClauseKind::Invariant,
         operation: None,
         authored_operation: None,
         self_slot: NO_SLOT,

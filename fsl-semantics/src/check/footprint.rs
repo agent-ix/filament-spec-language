@@ -14,7 +14,7 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use crate::check::observation::Observations;
-use crate::check::{CheckedGraph, CheckedNode, CheckedStateClause};
+use crate::check::{CheckedNode, CheckedStateClause, FslCheckedGraph};
 use crate::model::clause_observation::Observation;
 use crate::model::operation::OperationDeclaration;
 use crate::model::state::StateModel;
@@ -137,7 +137,7 @@ pub enum FootprintRefusal {
 /// [`FootprintRefusal::Unresolved`] when the model does not declare a type
 /// the derivation needs.
 pub fn derive_footprint(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -164,7 +164,7 @@ pub fn derive_footprint(
 ///
 /// As [`derive_footprint`].
 pub fn derive_selected_footprint(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -192,7 +192,7 @@ pub fn derive_selected_footprint(
     reason = "the plain variant's arguments plus the subject-bound literals and the population selector"
 )]
 pub fn derive_selected_footprint_with_reference_literals(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -223,7 +223,7 @@ pub fn derive_selected_footprint_with_reference_literals(
 /// back to the call's receiver or arguments. Reads in call arguments remain in
 /// the caller's checked body.
 pub fn derive_attempt_footprint_fallback(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -250,7 +250,7 @@ pub fn derive_attempt_footprint_fallback(
     reason = "the plain variant's arguments plus the subject-bound literals and the population selector"
 )]
 pub fn derive_attempt_footprint_fallback_with_reference_literals(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     receiver_type: EffectiveId,
     declaring: EffectiveId,
@@ -302,7 +302,7 @@ pub(crate) fn derive_from(
     types: &TypeEnvironment,
     clauses: &[CheckedStateClause],
     model: &StateModel,
-    graph: Option<&CheckedGraph>,
+    graph: Option<&FslCheckedGraph>,
     reference_literals: Option<&ReferenceLiterals>,
     operation: Operation<'_>,
     select: &dyn Fn(NodeKey) -> bool,
@@ -414,7 +414,7 @@ pub(crate) fn parameter_target(value_type: &ValueType) -> Option<EffectiveId> {
 /// when the model does not declare a type the derivation needs.
 #[implements("FR-156-AC-6")]
 pub fn derive_atom_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     over: &(String, ValueType),
     condition: CheckedNode<'_>,
@@ -444,7 +444,7 @@ pub fn derive_atom_reads(
 ///
 /// As [`derive_atom_reads`].
 pub fn derive_guard_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     parameters: &[(String, ValueType)],
     condition: CheckedNode<'_>,
@@ -489,7 +489,7 @@ pub fn derive_guard_reads(
 ///
 /// As [`derive_atom_reads`].
 pub fn derive_slot_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     name: &str,
     parameters: &[(String, ValueType)],
@@ -526,7 +526,7 @@ pub fn derive_slot_reads(
 ///
 /// As [`derive_atom_reads`].
 pub fn derive_node_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     name: &str,
     parameters: &[(String, ValueType)],
@@ -563,7 +563,7 @@ pub fn derive_node_reads(
 ///
 /// As [`derive_atom_reads`].
 pub fn derive_constraint_reads(
-    graph: &CheckedGraph,
+    graph: &FslCheckedGraph,
     model: &StateModel,
     clause: &CheckedStateClause,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
@@ -663,7 +663,7 @@ struct Reader<'a> {
     types: &'a TypeEnvironment,
     model: &'a StateModel,
     populations: Vec<PopulationTypes>,
-    graph: Option<&'a CheckedGraph>,
+    graph: Option<&'a FslCheckedGraph>,
     reference_literals: Option<&'a ReferenceLiterals>,
 }
 
@@ -681,7 +681,7 @@ impl<'a> Reader<'a> {
     fn over(
         types: &'a TypeEnvironment,
         model: &'a StateModel,
-        graph: Option<&'a CheckedGraph>,
+        graph: Option<&'a FslCheckedGraph>,
         reference_literals: Option<&'a ReferenceLiterals>,
     ) -> Result<Self, FootprintRefusal> {
         Ok(Self {
@@ -693,7 +693,10 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn for_graph(graph: &'a CheckedGraph, model: &'a StateModel) -> Result<Self, FootprintRefusal> {
+    fn for_graph(
+        graph: &'a FslCheckedGraph,
+        model: &'a StateModel,
+    ) -> Result<Self, FootprintRefusal> {
         Ok(Self {
             types: graph.scope().types(),
             model,
@@ -704,7 +707,7 @@ impl<'a> Reader<'a> {
     }
 
     fn for_graph_with_reference_literals(
-        graph: &'a CheckedGraph,
+        graph: &'a FslCheckedGraph,
         model: &'a StateModel,
         reference_literals: &'a ReferenceLiterals,
     ) -> Result<Self, FootprintRefusal> {

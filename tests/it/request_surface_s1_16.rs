@@ -29,7 +29,7 @@ const PLAN_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
        (result implies convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1)\n\
        and (not result implies self.versionNumber = pre(self.versionNumber)) }\n";
 
-const MODEL_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
+pub(crate) const MODEL_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.model.complete/v1\";\n\
      model Config = \"example/config-version\";\n";
 
@@ -46,7 +46,7 @@ const BRAKING: &str = "language \"ix:native\" edition \"1-draft\";\n\
      temporal SlowEnough using p over (h: Braking) clock \"model-time\" \
      on origin { always holds(h.v < 30) }\n";
 
-fn source(file: &str) -> Value {
+pub(crate) fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:s1-16:{file}"),
         "document": "S116", "formal_revision": 1})
 }
@@ -129,7 +129,7 @@ fn run_plan(unit: &str, mut synthesis: Value) -> (u8, Value) {
     )
 }
 
-fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
+pub(crate) fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
     match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
@@ -4244,7 +4244,8 @@ fn package_window_adapter_controls(
     label: &str,
     support_count: usize,
 ) {
-    use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef, SourceRegion};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use fsl_foundation::{Source, SourceIdentity};
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};
     let limits = replay::SpineLimits::default();
@@ -4284,8 +4285,8 @@ fn package_window_adapter_controls(
         key.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
     );
-    let clause = model
-        .temporal_run_clause(&claim, limits.checking.nodes())
+    let (source_clause, clause) = model
+        .temporal_run_clause_with_source(&claim, limits.checking.nodes())
         .unwrap();
     let source_identity = SourceIdentity::new("agent-ix", "test:s1-16:unit.native");
     let source = |identity: SourceIdentity, bytes: &[u8]| {
@@ -4337,7 +4338,7 @@ fn package_window_adapter_controls(
         .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
         .unwrap();
     let projected = bare.project_holds(&key, first_atom).unwrap();
     let projection = projected.projection();
@@ -4418,7 +4419,7 @@ fn package_window_adapter_controls(
                 progress_capacity: capacity,
                 evaluator: (&bare).into(),
                 name: "StampedPulse",
-                clause: Some((&clause, &key)),
+                clause: Some((&source_clause, &key)),
                 types: model.input().types,
                 trace: &trace,
                 accounting,

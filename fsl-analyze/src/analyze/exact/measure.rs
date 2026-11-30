@@ -347,7 +347,7 @@ pub(super) fn run(
                     .pending_key_bytes_with_budget(
                         &pending.identity,
                         &pending.random,
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                         &mut admission,
                         cancel,
                     )
@@ -1159,7 +1159,10 @@ fn refute_mean(
                 ),
                 &|state| {
                     system
-                        .state_key(state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .ok()
                         .map(|(_, key)| key)
                 },

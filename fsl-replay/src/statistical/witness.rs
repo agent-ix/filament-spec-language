@@ -15,6 +15,7 @@
 //! so it reaches this module through the [`WitnessReader`] seam, as FR-128's
 //! replay reaches its `holds` atoms through `ModelLetters`.
 
+use filament_checked::model::task::Workload;
 use filament_exact::Cancel;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::catalog::CatalogCode;
@@ -23,7 +24,7 @@ use fsl_eval::simulation::{
     replay_record, SampleEnd, SampleStop, SampledDisagreement, SampledPosition, SampledRecord,
     SampledReplay, SampledReplayRefusal, SampledStep, TransitionSystem,
 };
-use fsl_semantics::check::{NegotiationOutcome, Workload};
+use fsl_semantics::check::NegotiationOutcome;
 
 use super::{SampledWitness, StatisticalProvenance, TestProvenance, WitnessValue};
 use crate::model_check::counterexample::{CounterexampleKind, ModelStep, TemporalCounterexample};
@@ -465,8 +466,8 @@ impl SampledWitness {
 #[cfg(test)]
 mod tests {
     use filament_exact::{CancelCause, ObjectId, ObjectReference};
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_eval::simulation::model::{NotMarkov, ScheduledIdentity};
-    use fsl_foundation::selection::DefinitionRef;
 
     use super::*;
 

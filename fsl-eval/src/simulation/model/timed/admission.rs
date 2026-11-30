@@ -10,7 +10,7 @@
 //! wrong row is a specification defect. The one exception is
 //! [`workload_mean_time`], read from the claim shape by both sides.
 
-use fsl_semantics::check::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
+use filament_checked::model::probabilistic::{CheckedProbabilisticClaim, ProbForm, ProbScheduler};
 use ix_trace_rs::implements;
 
 /// Whether `claim` is an expected elapsed time under a workload, the one
@@ -20,8 +20,8 @@ use ix_trace_rs::implements;
 /// every other condition each side still reads for itself.
 #[implements("FR-204-AC-24")]
 pub fn workload_mean_time(claim: &CheckedProbabilisticClaim) -> bool {
-    matches!(claim.form, ProbForm::MeanTime { .. })
-        && matches!(claim.scheduler, ProbScheduler::Workload(_))
+    matches!(claim.form(), ProbForm::MeanTime { .. })
+        && matches!(claim.scheduler(), ProbScheduler::Workload(_))
 }
 
 /// How a subject's delays are given.
@@ -306,12 +306,11 @@ pub fn en5_admission(conditions: RouteConditions) -> Admission {
             Admission::Region(RegionCause::Strict)
         }
         Admission::DigitalIfNoTimeLock => open,
-        // The nested producer handles the admitted punctual nested fragment
-        // on the same region successor route. Other unsupported shapes are
-        // refused by the product form parser.
-        Admission::Region(_) if conditions.form == ClaimForm::NestedWindow => {
-            Admission::Region(RegionCause::Strict)
-        }
+        // QSL-3324: the grid walk reads a nested window's monitor at every
+        // tick inside a delay, which FR-196 makes no predicate position, so
+        // a strict nested window keeps its closed outcome (no verdict) until
+        // the window monitor is built (QSL-3820).
+        Admission::Region(_) if conditions.form == ClaimForm::NestedWindow => open,
         Admission::Region(cause) if walks(cause) => Admission::Region(RegionCause::Strict),
         Admission::Region(_) => open,
     }
@@ -664,12 +663,12 @@ mod tests {
                 Region(RegionCause::Strict)
             );
         }
-        // A strict nested window enters the product's region route under
-        // either delay class; the product parser narrows admitted shapes.
+        // QSL-3324: a nested window is no grid-walk form; strict, it keeps the
+        // closed outcome under either delay class.
         for delays in [DelayClass::Given, DelayClass::Free] {
             assert_eq!(
                 en5_admission(strict(closed(delays, F::NestedWindow, Origin))),
-                Region(RegionCause::Strict)
+                Region(RegionCause::OtherFormula)
             );
         }
         assert_eq!(

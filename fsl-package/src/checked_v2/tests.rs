@@ -21,9 +21,9 @@ use std::collections::BTreeMap;
 
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{Code, LimitExceeded, LimitKind, Locus};
 use fsl_foundation::node_wire::node_key_from_json;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Setting;
 use fsl_semantics::check::imports::ImportedNames;
 use fsl_semantics::check::wire_id::WireGraph;

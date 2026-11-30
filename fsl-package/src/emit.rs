@@ -39,25 +39,25 @@ use filament_contract_model::{
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
-use fsl_foundation::source::provenance::{
-    OccurrenceKey, PackageSourceMap, RawSourceRef, SourceRegion,
-};
+use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
-    AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedGraph,
-    CheckedRefinement, CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies,
-    FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry,
-    MemberTerm, NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy,
-    SemanticNode, SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember,
-    TupleTerm, Wcet,
+    AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedRefinement,
+    CheckedScheduleClaim, CheckedTaskSets, FrameDeletesScoped, FrameModifies, FrameScope,
+    FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue, MeasureEntry, MemberTerm,
+    NodeRef, NodeTag, OperationLaw, Operator, Owner, ScheduleClaim, SchedulingPolicy, SemanticNode,
+    SuppliesEntry, TemporalProfile, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    Wcet,
 };
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use fsl_semantics::value::{
     native_diagnostics_catalog, DefinitionReference, DefinitionRole, HeaderLayer, Member,
     ModelRole, NodeOwner, TemporalRole,
 };
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::{implements, string_edge};
 
 use super::{CheckedPackage, EmittedPackage};
@@ -3089,8 +3089,10 @@ fn member_value(
             interval: interval.map(|interval| ir::CheckedOperationInterval::Integer {
                 lower: integer(interval.lower()),
                 upper: match interval.upper() {
-                    fsl_foundation::bound::TemporalUpper::Finite(value) => Some(integer(value)),
-                    fsl_foundation::bound::TemporalUpper::Open => None,
+                    filament_semantic_value::bound::TemporalUpper::Finite(value) => {
+                        Some(integer(value))
+                    }
+                    filament_semantic_value::bound::TemporalUpper::Open => None,
                 },
             }),
         },
@@ -3746,7 +3748,7 @@ fn source_artifact(source: &RawSourceRef) -> CheckedSourceRef {
 fn catalog_selections(
     layers: &[HeaderLayer],
     laws: &[DefinitionReference],
-    extensions: &[fsl_foundation::selection::DefinitionRef],
+    extensions: &[filament_semantic_value::selection::DefinitionRef],
 ) -> (CheckedSelection, Vec<CheckedArtifactRef>) {
     // A law's `DefinitionRef` is also part of the application-node keys that
     // name the law.
@@ -7122,7 +7124,7 @@ fn append_model_roots<'a>(
     roots: impl Iterator<
         Item = (
             (
-                &'a fsl_semantics::model::domain_package::DomainPackageRef,
+                &'a filament_checked::model::domain_package::DomainPackageRef,
                 NodeKey,
             ),
             Option<SourceRegion>,
@@ -7276,7 +7278,7 @@ fn normalize_model_declaration_occurrences(
 /// names.
 fn model_root_node(
     ids: &StructuralIds,
-    selection: &fsl_semantics::model::domain_package::DomainPackageRef,
+    selection: &filament_checked::model::domain_package::DomainPackageRef,
     key: NodeKey,
 ) -> CheckedSemanticNodeV2 {
     let id = node_id(ids, key);
@@ -7346,7 +7348,7 @@ fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNo
 /// alias to two packages (FR-480 "Selections and imports"), so a time
 /// source names its models through the model node, never the alias.
 pub(crate) fn timed_models_of<'g>(
-    graph: &'g fsl_semantics::check::CheckedGraph,
+    graph: &'g fsl_semantics::CheckedGraph,
     source: &'g fsl_semantics::check::ModelTimeSource,
 ) -> impl Iterator<Item = &'g fsl_semantics::check::TimedModel> {
     graph
@@ -8601,7 +8603,7 @@ fn emit_package_nodes(
             role: CheckedSelectionRole::TemporalProfile,
             definition: CheckedArtifactRef {
                 authority: "agent-ix".into(),
-                identity: refinement.profile().identity.as_str().into(),
+                identity: refinement.profile().selection.identity.as_str().into(),
             },
         };
         if !profile_selections.contains(&selection) {
@@ -9259,7 +9261,7 @@ fn model_union_rows(
                     original_type,
                 } => Payload::Data {
                     node: emitted
-                        .get(node)
+                        .get(&node)
                         .cloned()
                         .ok_or(EmitRefusal::SourceMapInvariant)?,
                     original_type: original_type.clone(),
@@ -9550,7 +9552,7 @@ fn source_object_rows(
                 .ok_or(EmitRefusal::SourceMapInvariant)?;
             let optional = record.presence == filament_exact::Presence::Optional;
             let collections = collection_layers(&record.multiplicity);
-            let rendering = fsl_semantics::check::clock_field_member_type(record);
+            let rendering = fsl_semantics::check::clock_field_member_type(&record);
             let mut member = SelectedSourceObjectMember::clock(name, rendering);
             member.collections = collections;
             member.optional = optional;
@@ -10354,7 +10356,7 @@ fn temporal_clock_invalid_field(
     clock_name: &str,
     clock: &filament_contract_model::ClockConfiguration,
 ) -> Option<&'static str> {
-    if !fsl_foundation::selection::valid_selection_identity(clock_name) {
+    if !filament_semantic_value::selection::valid_selection_identity(clock_name) {
         return Some("clock_name");
     }
     clock_configuration_invalid_field(clock)
@@ -10368,7 +10370,8 @@ pub fn clock_configuration_invalid_field(
 ) -> Option<&'static str> {
     use filament_contract_model::ClockConfiguration;
 
-    let valid_name = |value: &str| fsl_foundation::selection::valid_selection_identity(value);
+    let valid_name =
+        |value: &str| filament_semantic_value::selection::valid_selection_identity(value);
     match clock {
         ClockConfiguration::EventPosition { sequence_authority } => {
             (!valid_name(sequence_authority)).then_some("sequence_authority")

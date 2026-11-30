@@ -328,7 +328,7 @@ impl ClockStart<'_, '_, '_> {
         TimedReading::Clocked(if holds {
             vec![vec![PlaceConstraint::new(
                 place,
-                self.op,
+                evaluator_clock_op(self.op),
                 self.bound.clone(),
             )]]
         } else {
@@ -351,6 +351,18 @@ impl WindowStart for ClockStart<'_, '_, '_> {
 
 fn ms(value: i64) -> Rational {
     Rational::from_integer(Integer::from(value))
+}
+
+fn evaluator_clock_op(op: ClockOp) -> filament_checked::model::task::ClockOp {
+    use filament_checked::model::task::ClockOp as EvaluatorClockOp;
+
+    match op {
+        ClockOp::Less => EvaluatorClockOp::Less,
+        ClockOp::LessOrEqual => EvaluatorClockOp::LessOrEqual,
+        ClockOp::Equal => EvaluatorClockOp::Equal,
+        ClockOp::GreaterOrEqual => EvaluatorClockOp::GreaterOrEqual,
+        ClockOp::Greater => EvaluatorClockOp::Greater,
+    }
 }
 
 /// `Wake` with a claim over the discrete `phase` only, whose `A` is the data
@@ -406,7 +418,7 @@ fn run_and_replay(
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("W")
         .expect("the workload checks");
     let object = match &world

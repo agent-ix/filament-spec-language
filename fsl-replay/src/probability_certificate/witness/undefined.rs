@@ -83,7 +83,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             let context = probabilistic_formula_monitor_context(claim, reference)?;
             Some(
                 QualifiedBoundedMonitor::for_observations(
-                    formula.formula(),
+                    &formula.formula().evaluator_view(),
                     &context,
                     limits.model.max_automaton_states,
                 )
@@ -138,7 +138,10 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             }
         }
         let (raw, state_key) = system
-            .state_key(&state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let pre_key = match monitor.as_ref() {
             Some(monitor) => {
@@ -176,7 +179,9 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                         formula
                             .condition(atom.index())
                             .ok_or(ProbabilityWitnessError::Refused)?,
-                        crate::UndefinedLocus::Atom(atom),
+                        crate::UndefinedLocus::Atom(
+                            fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                        ),
                     )]
                 }
                 ProbForm::Reach {

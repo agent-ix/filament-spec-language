@@ -15,13 +15,13 @@
 //! refused until the spec rulings R-5 and R-2.
 
 use filament_exact::{Origin, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     Atom, BuchiPhase, BuchiState, BuchiStates, Configuration, ContextActivation, DistanceBucket,
     HistoryOperand, KeyRefusal, Letter, Monitor, Obligation, Occurrence, PastMemory, PastOperator,
     Polarity, SafetyState, SafetyStates, SafetyTranslation, StateContext, SubjectKind,
     TranslationRefusal, Window,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_semantics::check::ProtocolNodeId;
 use ix_trace_rs::trace;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1958,7 +1958,7 @@ fn a_timed_clause_is_not_keyed() {
 fn a_model_subject_is_keyed_by_its_checked_property_form() {
     let keyed = |body: &str| {
         let model = crate::temporal_trace::modelled(body);
-        assert!(model.clause.property_form().is_some(), "{body}");
+        assert!(model.source_clause.property_form().is_some(), "{body}");
         let context = StateContext::clause(&model.clause, occurrence(0), Vec::new());
         (
             SafetyStates::clause(&model.clause, &context, SubjectKind::Ordinary).is_ok(),

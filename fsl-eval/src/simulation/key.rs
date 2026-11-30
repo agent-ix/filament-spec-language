@@ -7,12 +7,11 @@
 //! contains is the `TransitionSystem` implementer's concern (FSpec FR-181's
 //! typed canonical form, in a real caller).
 
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::LimitExceeded;
-use fsl_foundation::{IdentityLimits, Setting};
+use fsl_foundation::Setting;
 use quire_canonical::{Encode, Limits};
 use std::sync::Arc;
-
-use crate::simulation::model::encode::{Canonicalizer, Enc};
 
 /// The limit the sampler's own draw preimage encodes under. A draw preimage
 /// is five bounded decimal strings this crate builds itself, so it needs no
@@ -127,19 +126,6 @@ pub(crate) fn canonical_state_key(
     identity: IdentityLimits,
 ) -> Result<StateKey, EncodingRefusal> {
     quire_canonical::to_vec(value, Limits::new(identity.input_bytes))
-        .map(StateKey::from_canonical_bytes)
-        .map_err(|error| EncodingRefusal::of(&error, identity))
-}
-
-/// [`canonical_state_key`] of the typed canonical form `value`, written by
-/// `canonical`.
-pub(crate) fn canonical_state_key_of(
-    canonical: &Canonicalizer,
-    value: &Enc,
-    identity: IdentityLimits,
-) -> Result<StateKey, EncodingRefusal> {
-    canonical
-        .to_vec(value, Limits::new(identity.input_bytes))
         .map(StateKey::from_canonical_bytes)
         .map_err(|error| EncodingRefusal::of(&error, identity))
 }

@@ -11,8 +11,9 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_semantics::check::{CheckedGraph, CheckedNode, CheckedStateClause};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::source::{CheckedNode, CheckedStateClause};
+use fsl_semantics::CheckedGraph;
 
 use fsl_eval::value::{ClauseEvaluation, StopReport};
 

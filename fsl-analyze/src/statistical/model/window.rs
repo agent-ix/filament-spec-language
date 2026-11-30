@@ -3,11 +3,12 @@
 //! run, and each formula and measure is read from its positions by the
 //! reference evaluator (ADR-038 RL-1).
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Integer, Meter, ObjectReference, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{
-    sample_timed_from, ClockValuation, PredicateReading, TimedRaceStop, TimedReading, TimedSample,
-    TimedSampleStop, TimedState, TimedStop, TimedSystem, WindowStart,
+    sample_timed_from, ClockValuation, ModelSystem, PredicateReading, TimedRaceStop, TimedReading,
+    TimedSample, TimedSampleStop, TimedState, TimedStop, TimedSystem, WindowStart,
 };
 use fsl_eval::simulation::{
     replay_timed_record, ChoicePoint, ExpansionStop, SampleEnd, SampledDisagreement,
@@ -74,10 +75,10 @@ fn zero() -> Rational {
 /// The atoms of a claim formula, each read by `read`.
 struct FormulaLetters<F>(F);
 
-impl<F: FnMut(FormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaLetters<F> {
+impl<F: FnMut(EvaluatorFormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaLetters<F> {
     fn atom(
         &mut self,
-        atom: FormulaNodeId,
+        atom: EvaluatorFormulaNodeId,
         position: TemporalPosition,
         _meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
@@ -110,6 +111,7 @@ pub(super) struct TimedWindow<'c> {
 /// its start predicate under its `over` binding, read at each position's
 /// clocks, and the first stop a reading met, which ends the sample.
 struct ClaimStart<'r, 's, 'a> {
+    system: &'r ModelSystem<'s>,
     timed: &'r TimedSystem<'s, 'a>,
     predicate: Option<&'r CheckedPredicate>,
     over: Option<&'r ObjectReference>,
@@ -117,14 +119,17 @@ struct ClaimStart<'r, 's, 'a> {
 }
 
 impl ClaimStart<'_, '_, '_> {
+    #[implements("FR-191-AC-8")]
     fn reading(
         &mut self,
         predicate: &CheckedPredicate,
         state: &TimedState,
     ) -> Option<TimedReading> {
-        match self.timed.claim_readings(state, &[(predicate, self.over)]) {
-            Ok(mut readings) => readings.pop(),
-            Err(stop) => {
+        match self.system.with_probability_admission(|| {
+            self.timed.claim_readings(state, &[(predicate, self.over)])
+        }) {
+            Ok(Ok(mut readings)) => readings.pop(),
+            Ok(Err(stop)) | Err(stop) => {
                 self.stopped.get_or_insert(stop);
                 None
             }
@@ -223,6 +228,7 @@ impl Shared<'_, '_, '_> {
     /// predicate that reads a clock can still start it where it holds after
     /// some delay. The writer and the replayer of a timed run share this one
     /// rule.
+    #[implements("FR-191-AC-8")]
     fn with_window_start<R>(
         &self,
         binding: usize,
@@ -231,6 +237,7 @@ impl Shared<'_, '_, '_> {
     ) -> Result<R, SampleHalt> {
         let timed = self.timed_system.as_ref().ok_or_else(broken)?;
         let mut start = ClaimStart {
+            system: self.system,
             timed,
             predicate: window.starts,
             over: self.over(binding),
@@ -251,6 +258,7 @@ impl Shared<'_, '_, '_> {
     }
 
     /// Each of `predicates` at `state`, at its own clocks.
+    #[implements("FR-191-AC-8")]
     fn readings_at(
         &self,
         state: &TimedState,
@@ -263,8 +271,9 @@ impl Shared<'_, '_, '_> {
             .iter()
             .map(|predicate| (*predicate, over))
             .collect();
-        timed
-            .claim_readings(state, &predicates)
+        self.system
+            .with_probability_admission(|| timed.claim_readings(state, &predicates))
+            .map_err(SampleHalt::Expansion)?
             .map_err(SampleHalt::Expansion)
     }
 
@@ -415,7 +424,10 @@ impl Shared<'_, '_, '_> {
             position: u64::try_from(position).map_err(|_| broken())?,
             state_key: self
                 .system
-                .state_key(state.discrete(), fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| broken())?
                 .1,
             locus,
@@ -1114,7 +1126,7 @@ impl Shared<'_, '_, '_> {
             ))
         };
         let last = run.run.last();
-        let mut letters = FormulaLetters(|atom: FormulaNodeId, position: usize| {
+        let mut letters = FormulaLetters(|atom: EvaluatorFormulaNodeId, position: usize| {
             let (state, clocks) = match run.run.positions().get(position) {
                 Some(at) => (at.state(), None),
                 None => {
@@ -1144,7 +1156,8 @@ impl Shared<'_, '_, '_> {
                 Some(PredicateReading::True) => AtomReading::True,
                 Some(PredicateReading::False) => AtomReading::False,
                 Some(PredicateReading::Undefined { cause, .. }) => {
-                    first_undefined.get_or_insert((position, atom));
+                    first_undefined
+                        .get_or_insert((position, FormulaNodeId::from_arena_index(atom.index())));
                     AtomReading::Undefined(cause.clone())
                 }
                 Some(PredicateReading::Refused(outcome)) => {
@@ -1157,8 +1170,9 @@ impl Shared<'_, '_, '_> {
                 }
             }
         });
+        let evaluator_formula = formula.formula().evaluator_view();
         let outcome = evaluate_timed_formula_at(
-            formula.formula(),
+            &evaluator_formula,
             &timed,
             TemporalPosition::new(0),
             &mut letters,

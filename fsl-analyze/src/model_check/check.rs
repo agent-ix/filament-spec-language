@@ -77,12 +77,14 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::num::NonZeroUsize;
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[cfg(test)]
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
@@ -112,17 +114,17 @@ use fsl_eval::simulation::{
     InitialStateRefusal, Location, NotSimulated, Permutation, RequiresBound, SubjectSystem,
     SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress, ZeroProgressError,
 };
-use fsl_eval::temporal::{AtomReading, CaptureReading};
+use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;
 use fsl_replay::{
-    AppliedReduction, ClauseRootRefusal, ClosureCertificate, CounterexampleKind, IncompleteCause,
-    Instance, InstanceBound, ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep,
-    ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
-    SymmetryRefusal, TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
+    IncompleteCause, Instance, InstanceBound, InstanceFold, InstanceVerdict, ItemRefusal, Lasso,
+    MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
+    ModelCheckOutcome, ModelStep, ProductStateRef, ProofCertificate, Proviso, Race, ReachedLimit,
+    ReductionCause, RunStats, Step as FoldStep, SymmetryRefusal, TemporalCounterexample,
+    Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::{Activation, CaptureSite, FormulaNodeId, TemporalProfile};
 use fsl_semantics::family::ClassifyFailure;
@@ -348,7 +350,7 @@ enum Item<'a> {
         letters: &'a dyn ModelLetters,
         fairness: Vec<FairnessConstraint>,
         /// Authored targets over protocol identities.
-        protocol_fairness: Vec<fsl_semantics::check::CheckedProtocolFairness>,
+        protocol_fairness: Vec<filament_checked::model::protocol::CheckedProtocolFairness>,
         /// The `holds` atom each letter atom reads: atom `i` is `atoms[i]`.
         atoms: Vec<FormulaNodeId>,
         /// The atom true where a guarded `on each` clause's `when`
@@ -413,7 +415,7 @@ impl Item<'_> {
     }
 
     /// The item's authored protocol-node targets.
-    fn protocol_fairness(&self) -> &[fsl_semantics::check::CheckedProtocolFairness] {
+    fn protocol_fairness(&self) -> &[filament_checked::model::protocol::CheckedProtocolFairness] {
         match self {
             Self::Clause {
                 protocol_fairness, ..
@@ -515,6 +517,82 @@ type Finding = (CounterexampleKind, usize);
 /// Each instance's monitor state and canonical bounded state after reading a
 /// position, and what the read found.
 type Reading = (Vec<StateId>, Vec<BoundedState>, Option<Finding>);
+
+/// Each instance's atom observations by canonical model state.
+type AtomReadings = BTreeMap<StateKey, BTreeMap<usize, Vec<Option<AtomReading>>>>;
+
+const ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES: usize = 128;
+
+#[implements("FR-255-AC-40")]
+fn atom_reading_retained_bytes(reading: &AtomReading) -> usize {
+    let mut bytes = std::mem::size_of::<AtomReading>();
+    if let AtomReading::Undefined(cause) = reading {
+        bytes = bytes.saturating_add(match cause {
+            UndefinedCause::Kernel(_) => 0,
+            UndefinedCause::Family(record) => {
+                record.fields.iter().fold(0_usize, |total, (name, value)| {
+                    total
+                        .saturating_add(std::mem::size_of::<(&'static str, String)>())
+                        .saturating_add(name.len())
+                        .saturating_add(value.capacity())
+                        .saturating_add(64)
+                })
+            }
+            UndefinedCause::InsufficientData(_) => 0,
+        });
+    }
+    bytes
+}
+
+/// Charge and retain one atom reading before exposing it to a later cache
+/// lookup. A denied charge leaves `atom_readings` untouched.
+#[implements("FR-255-AC-40")]
+fn retain_atom_reading(
+    atom_readings: &mut AtomReadings,
+    retained: &Budget,
+    state_key: &StateKey,
+    instance: usize,
+    index: usize,
+    atom_count: usize,
+    reading: AtomReading,
+) -> Result<AtomReading, AtomReadingCacheStop> {
+    let has_state = atom_readings.contains_key(state_key);
+    let has_instance = atom_readings
+        .get(state_key)
+        .is_some_and(|instances| instances.contains_key(&instance));
+    let bytes = ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES
+        .saturating_add(if has_state {
+            0
+        } else {
+            std::mem::size_of::<(StateKey, AtomReadings)>()
+                .saturating_add(state_key.as_bytes().len())
+        })
+        .saturating_add(if has_instance {
+            0
+        } else {
+            std::mem::size_of::<(usize, Vec<Option<AtomReading>>)>().saturating_add(
+                atom_count.saturating_mul(std::mem::size_of::<Option<AtomReading>>()),
+            )
+        })
+        .saturating_add(atom_reading_retained_bytes(&reading));
+    retained
+        .charge(Setting::AnalysisRetainedBytes, widen(bytes))
+        .map_err(AtomReadingCacheStop::Budget)?;
+    let slot = atom_readings
+        .entry(state_key.clone())
+        .or_default()
+        .entry(instance)
+        .or_insert_with(|| vec![None; atom_count])
+        .get_mut(index)
+        .ok_or(AtomReadingCacheStop::MissingSlot)?;
+    *slot = Some(reading.clone());
+    Ok(reading)
+}
+
+enum AtomReadingCacheStop {
+    Budget(BudgetStop),
+    MissingSlot,
+}
 
 /// One successor of an expansion: the transition identity's order bytes, the
 /// successor's state-key bytes and state key, the transition (none for the
@@ -634,7 +712,25 @@ pub fn check_model(
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(&request.subject, cancel);
-    check_model_with_stutter_closure(request, cancel, false, &retained)
+    check_model_with_probe(
+        request,
+        cancel,
+        false,
+        &retained,
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
+}
+
+/// Decide a model item while recording engine work in `probe`.
+#[cfg(feature = "engine-probe")]
+pub fn check_model_with_probe_counters(
+    request: ModelCheckRequest<'_>,
+    cancel: &Cancel,
+    probe: &super::ModelCheckProbe,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    let retained = published_budget(&request.subject, cancel);
+    check_model_with_probe(request, cancel, false, &retained, Some(probe))
 }
 
 /// The allowance of a run whose caller set no engine setting.
@@ -649,6 +745,23 @@ pub(crate) fn check_model_with_stutter_closure(
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    check_model_with_probe(
+        request,
+        cancel,
+        stutter_closure,
+        retained,
+        #[cfg(feature = "engine-probe")]
+        None,
+    )
+}
+
+fn check_model_with_probe(
+    request: ModelCheckRequest<'_>,
+    cancel: &Cancel,
+    stutter_closure: bool,
+    retained: &Budget,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
@@ -669,7 +782,14 @@ pub(crate) fn check_model_with_stutter_closure(
                     }));
                 }
             }
-            return super::liveness::check(request, cancel, stutter_closure, retained);
+            return super::liveness::check(
+                request,
+                cancel,
+                stutter_closure,
+                retained,
+                #[cfg(feature = "engine-probe")]
+                probe,
+            );
         }
     }
     if !request.reductions.is_empty() {
@@ -678,7 +798,16 @@ pub(crate) fn check_model_with_stutter_closure(
         });
     }
     first_refuted_instance(request.limits, |cap, limits, listed| {
-        check_safety(&request, cancel, cap, limits, listed, retained)
+        check_safety(
+            &request,
+            cancel,
+            cap,
+            limits,
+            listed,
+            retained,
+            #[cfg(feature = "engine-probe")]
+            probe,
+        )
     })
 }
 
@@ -689,9 +818,9 @@ pub(crate) fn check_model_with_stutter_closure(
 /// to keep, the limits left, and lists the instances it ran over), until none
 /// of them is refuted. The re-searches are charged to the same budget as the
 /// first search, and their work is counted in the outcome's stats. A
-/// re-search that ends undecided (a limit, a horizon, a memory bound) settles
-/// the item with that typed outcome: the later instance is never reported as
-/// the first refuted one.
+/// re-search that ends undecided (a limit, a horizon, a memory bound) keeps
+/// the later refutation already found, and a cancelled one stops the item
+/// ([`combine_with_earlier`]).
 #[implements("FR-161-AC-5")]
 fn first_refuted_instance(
     mut limits: ModelCheckLimits,
@@ -747,37 +876,58 @@ fn first_refuted_instance(
         let Some(earlier) = kept else {
             return Ok(outcome);
         };
-        let work = outcome.stats();
-        return Ok(match outcome {
-            // The instances before the kept one were searched to the end and
-            // none is refuted: the kept refutation is the first.
-            ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
-                restat(earlier, |stats| sum(stats, work))
-            }
-            // A refutation of an earlier instance replaces the kept one.
-            ModelCheckOutcome::Violated { .. } => {
-                let kept_work = earlier.stats();
-                restat(outcome, |stats| sum(stats, kept_work))
-            }
-            // Only a cancellation overrides a refutation the run found
-            // (FR-126 "Bindings and ranking", ADR-023 HV-8): an earlier
-            // instance that ends undecided, at a bound or on a limit does
-            // not discard it.
-            ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { .. },
-                ..
-            } => {
-                let kept_work = earlier.stats();
-                restat(outcome, |stats| sum(stats, kept_work))
-            }
-            ModelCheckOutcome::Reduction { .. }
-            | ModelCheckOutcome::Memory { .. }
-            | ModelCheckOutcome::RecoveryView { .. }
-            | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
-            | ModelCheckOutcome::BoundReached { .. }
-            | ModelCheckOutcome::Undecided { .. }
-            | ModelCheckOutcome::Stopped { .. } => restat(earlier, |stats| sum(stats, work)),
-        });
+        return combine_with_earlier(outcome, earlier);
+    }
+}
+
+/// FR-621 over a refutation `kept` and the search of the instances before
+/// its own, `earlier`, combined by the shared [`InstanceFold`] in canonical
+/// order: an earlier refutation replaces the kept one, a cancellation
+/// overrides it, and an earlier instance that ends undecided does not
+/// discard it. The outcome counts the work of both searches.
+#[implements("FR-161-AC-5", "FR-126-AC-27", "FR-126-AC-28", "FR-125-AC-16")]
+fn combine_with_earlier(
+    earlier: ModelCheckOutcome,
+    kept: ModelCheckOutcome,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    let (earlier_work, kept_work) = (earlier.stats(), kept.stats());
+    let verdict = match earlier {
+        ModelCheckOutcome::Violated { .. } => InstanceVerdict::Refuted(earlier),
+        ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
+            InstanceVerdict::Proved(earlier)
+        }
+        ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::Cancelled { .. },
+            ..
+        } => InstanceVerdict::RunStop {
+            outcome: earlier,
+            cancel: true,
+        },
+        // A limit here is not a run stop: the later refutation is already
+        // found.
+        ModelCheckOutcome::Reduction { .. }
+        | ModelCheckOutcome::Memory { .. }
+        | ModelCheckOutcome::RecoveryView { .. }
+        | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
+        | ModelCheckOutcome::BoundReached { .. }
+        | ModelCheckOutcome::Undecided { .. }
+        | ModelCheckOutcome::Stopped { .. } => InstanceVerdict::NotProved(earlier),
+    };
+    let both = NonZeroUsize::MIN.saturating_add(1);
+    let mut fold = InstanceFold::new(both);
+    if fold.push(verdict) == FoldStep::Next {
+        fold.push(InstanceVerdict::Refuted(kept));
+    }
+    match fold.finish() {
+        Ok(Combined::Refuted { index: 0, outcome } | Combined::Stopped { outcome, .. }) => {
+            Ok(restat(outcome, |stats| sum(stats, kept_work)))
+        }
+        Ok(Combined::Refuted { outcome, .. }) => {
+            Ok(restat(outcome, |stats| sum(stats, earlier_work)))
+        }
+        Ok(Combined::NotProved { .. } | Combined::Proved { .. }) | Err(_) => {
+            Err(fault("a-kept-refutation-settles-the-item"))
+        }
     }
 }
 
@@ -849,6 +999,7 @@ fn check_safety(
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
+    #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
@@ -932,10 +1083,13 @@ fn check_safety(
         max_depth: request.max_depth,
         meter,
         max_candidates,
+        #[cfg(feature = "engine-probe")]
+        probe,
         cancel,
         retained,
         nodes: Vec::new(),
         canonical: Vec::new(),
+        atom_readings: BTreeMap::new(),
         known: BTreeMap::new(),
         uncounted_edges: Vec::new(),
         enabled: BTreeMap::new(),
@@ -1579,10 +1733,13 @@ impl ProtocolRun<'_> {
             max_depth: self.max_depth,
             meter: self.meter,
             max_candidates: self.max_candidates,
+            #[cfg(feature = "engine-probe")]
+            probe: None,
             cancel: self.cancel,
             retained: self.retained,
             nodes: Vec::new(),
             canonical: Vec::new(),
+            atom_readings: BTreeMap::new(),
             known: BTreeMap::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
@@ -1827,10 +1984,13 @@ fn check_reduced(
             max_depth: request.max_depth,
             meter,
             max_candidates,
+            #[cfg(feature = "engine-probe")]
+            probe: None,
             cancel,
             retained,
             nodes: Vec::new(),
             canonical: Vec::new(),
+            atom_readings: BTreeMap::new(),
             known: BTreeMap::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
@@ -2401,9 +2561,10 @@ fn prepare(
             return Err(ModelCheckRefusal::FormNotDecided { form });
         }
     };
+    let evaluator_clause = clause.evaluator_view();
     let automaton = match counting {
-        Counting::Every => translate(clause, max_automaton_states),
-        Counting::ByKind => translate_counted(clause, max_automaton_states),
+        Counting::Every => translate(&evaluator_clause, max_automaton_states),
+        Counting::ByKind => translate_counted(&evaluator_clause, max_automaton_states),
     }
     .map_err(ModelCheckRefusal::Translation)?;
     if automaton.kind() == AutomatonKind::Liveness {
@@ -2424,27 +2585,28 @@ fn prepare(
     // before the run settles `Holds` (`zero_progress`), so its certificate is
     // one the checker accepts only when that search finds none.
     let monitored = form == Some(PropertyForm::Safety)
-        && invariant_atom(clause).is_none()
-        && is_safety_translated(clause);
+        && invariant_atom(&evaluator_clause).is_none()
+        && is_safety_translated(&evaluator_clause);
     let certified = (!guarded
         && form == Some(PropertyForm::ReachableInvariant)
         && clause.profile() == TemporalProfile::InfiniteTrace)
-        || (closure_shape(clause).is_some() && (!each || counting == Counting::Every))
+        || (closure_shape(&evaluator_clause).is_some() && (!each || counting == Counting::Every))
         || monitored;
     let last_read = match clause.activation() {
         Activation::Origin if bounded => clause.horizon(),
-        Activation::Origin => closure_shape(clause).map(|(_, upper, _)| upper),
+        Activation::Origin => closure_shape(&evaluator_clause).map(|(_, upper, _)| upper),
         Activation::Each { .. } => None,
     };
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
         fairness: clause.fairness().to_vec(),
-        protocol_fairness: clause
-            .protocol_fairness()
-            .map(|(fairness, _)| fairness.clone())
+        protocol_fairness: evaluator_clause.protocol_fairness().to_vec(),
+        atoms: automaton
+            .atoms()
+            .iter()
+            .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
             .collect(),
-        atoms: automaton.atoms().to_vec(),
         when: automaton.when(),
         captured: clause.capture_site(),
         live: automaton.live(),
@@ -2557,6 +2719,8 @@ struct Run<'r, S: SubjectSystem> {
     max_depth: Option<usize>,
     meter: filament_exact::ScalarLimits,
     max_candidates: u64,
+    #[cfg(feature = "engine-probe")]
+    probe: Option<&'r super::probe::ModelCheckProbe>,
     cancel: &'r Cancel,
     /// The item's allowance for the states this run stores.
     retained: &'r Budget,
@@ -2564,6 +2728,8 @@ struct Run<'r, S: SubjectSystem> {
     /// For each node, each instance's canonical bounded state after reading
     /// its position; empty unless the item has canonical translations.
     canonical: Vec<Vec<BoundedState>>,
+    /// Atom values already read, by model state and instance.
+    atom_readings: AtomReadings,
     /// Each product state's index by its key: the model state's key bytes
     /// and the monitor state of each instance.
     known: BTreeMap<ProductKey, usize>,
@@ -2918,6 +3084,44 @@ where
         )
     }
 
+    /// Retain an atom reading only after charging its key, map nodes, slot
+    /// vector, and owned undefined cause to the run's shared byte budget.
+    #[implements("FR-126-AC-7", "FR-255-AC-40")]
+    fn retain_atom_reading(
+        &mut self,
+        state_key: &StateKey,
+        instance: usize,
+        index: usize,
+        atom_count: usize,
+        reading: AtomReading,
+    ) -> Step<AtomReading> {
+        match retain_atom_reading(
+            &mut self.atom_readings,
+            self.retained,
+            state_key,
+            instance,
+            index,
+            atom_count,
+            reading,
+        ) {
+            Ok(reading) => Ok(reading),
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Limit(limit))) => Err(Self::stopped(
+                ModelCheckLimit::AnalysisRetainedBytes,
+                limit.configured_bound(),
+            )
+            .into()),
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
+                Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None).into())
+            }
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Accounting(_))) => {
+                Err(fault("a-byte-charge-is-no-kernel-charge").into())
+            }
+            Err(AtomReadingCacheStop::MissingSlot) => {
+                Err(fault("a-clause-atom-has-a-cache-slot").into())
+            }
+        }
+    }
+
     fn automaton(error: AutomatonError) -> Halt {
         match error {
             AutomatonError::StateLimit { limit } => {
@@ -3125,7 +3329,7 @@ where
     }
 
     /// The breadth-first first phase.
-    #[implements("FR-126-AC-26")]
+    #[implements("FR-126-AC-26", "FR-101-AC-1")]
     fn explore(&mut self) -> Step<()> {
         self.poll()?;
         let start = self.monitor.initial().map_err(Self::automaton)?;
@@ -3835,6 +4039,11 @@ where
             }
         }
         self.retain(&product, &node, &canonical)?;
+        #[cfg(feature = "engine-probe")]
+        if let Some(probe) = self.probe {
+            probe.product_state();
+            probe.model_key(node.state_key.as_bytes());
+        }
         let at = self.nodes.len();
         self.nodes.push(node);
         self.canonical.push(canonical);
@@ -3975,6 +4184,7 @@ where
     /// from `from`, evaluating every atom of the clause when the claim reads
     /// `node`'s position and none otherwise, and what the read found: an
     /// undefined atom, or a rejecting monitor state.
+    #[implements("FR-126-AC-7")]
     fn read(
         &mut self,
         node: &Node<S::State, S::TransitionId>,
@@ -4086,28 +4296,51 @@ where
         for (index, formula_atom) in read.iter().enumerate() {
             let atom = Atom::new(index).map_err(|_| fault("clause-atom-in-range"))?;
             self.poll()?;
-            let mut meter = Meter::new(self.meter);
-            let reading = letters
-                .atom(
-                    *formula_atom,
-                    binding,
-                    &self.system.atom_state(
-                        node.state
-                            .as_ref()
-                            .expect("new nodes retain their state while read"),
-                    ),
-                    &mut meter,
-                )
-                .map_err(|stop| match atom_refusal(stop) {
-                    Ok(refusal) => Halt::Refusal(refusal),
-                    Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter {
-                            counter: incomplete.limit_kind,
-                        },
-                        incomplete.limit,
-                    )
-                    .into(),
-                })?;
+            let cached = self
+                .atom_readings
+                .get(&node.state_key)
+                .and_then(|instances| instances.get(&instance))
+                .and_then(|readings| readings.get(index))
+                .and_then(Option::as_ref)
+                .cloned();
+            let reading = match cached {
+                Some(reading) => reading,
+                None => {
+                    let mut meter = Meter::new(self.meter);
+                    #[cfg(feature = "engine-probe")]
+                    if let Some(probe) = self.probe {
+                        probe.safety_atom();
+                    }
+                    let reading = letters
+                        .atom(
+                            EvaluatorFormulaNodeId::from_arena_index(formula_atom.index()),
+                            binding,
+                            &self.system.atom_state(
+                                node.state
+                                    .as_ref()
+                                    .expect("new nodes retain their state while read"),
+                            ),
+                            &mut meter,
+                        )
+                        .map_err(|stop| match atom_refusal(stop) {
+                            Ok(refusal) => Halt::Refusal(refusal),
+                            Err(incomplete) => Self::stopped(
+                                ModelCheckLimit::EvaluationMeter {
+                                    counter: incomplete.limit_kind,
+                                },
+                                incomplete.limit,
+                            )
+                            .into(),
+                        })?;
+                    self.retain_atom_reading(
+                        &node.state_key,
+                        instance,
+                        index,
+                        atoms.len(),
+                        reading,
+                    )?
+                }
+            };
             match reading {
                 AtomReading::True => {
                     letter = letter.with(atom);
@@ -4552,6 +4785,50 @@ mod worker_determinism_tests {
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
 
+    /// FR-126-AC-27: a search of the earlier instances that stops on a limit
+    /// keeps the later refutation; a cancelled one does not.
+    #[trace("FR-126-AC-27", "FR-125-AC-16")]
+    #[test]
+    fn only_a_cancellation_of_the_earlier_search_discards_a_kept_refutation() {
+        let stats = |product_states| fsl_replay::RunStats {
+            product_states,
+            ..Default::default()
+        };
+        let kept = || ModelCheckOutcome::BoundReached {
+            depth: 7,
+            stats: stats(1),
+        };
+        let stopped = |cause| ModelCheckOutcome::Stopped {
+            cause,
+            limit: None,
+            stats: stats(2),
+        };
+        let limited = combine_with_earlier(stopped(IncompleteCause::ResourceExhausted), kept())
+            .expect("combined");
+        let ModelCheckOutcome::BoundReached {
+            depth: 7,
+            stats: total,
+        } = limited
+        else {
+            panic!("the kept outcome, got {limited:?}");
+        };
+        assert_eq!(total.product_states, 3);
+        let cause = IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Requested,
+        };
+        let cancelled = combine_with_earlier(stopped(cause.clone()), kept()).expect("combined");
+        let ModelCheckOutcome::Stopped {
+            cause: found,
+            stats: total,
+            ..
+        } = cancelled
+        else {
+            panic!("the cancellation, got {cancelled:?}");
+        };
+        assert_eq!(found, cause);
+        assert_eq!(total.product_states, 3);
+    }
+
     const MAKE: &str = "pre CanMake using v on M::Counter::make { self.value = 1 }\n\
                         post Make using v on M::Counter::make { self.value = 2 }\n";
 
@@ -4826,5 +5103,74 @@ mod worker_determinism_tests {
             frontier_fingerprint(&sequential_frontier),
             0x4af4_e346_6be5_c4e7
         );
+    }
+}
+
+#[cfg(test)]
+mod atom_reading_cache_tests {
+    use super::{retain_atom_reading, AtomReadingCacheStop, AtomReadings, StateKey};
+    use filament_exact::{Cancel, ScalarLimits};
+    use fsl_eval::temporal::AtomReading;
+    use fsl_foundation::budget::{Budget, BudgetStop};
+    use fsl_foundation::{Setting, SettingLimits};
+    use ix_trace_rs::trace;
+
+    struct RetainedLimit(u64);
+
+    impl SettingLimits for RetainedLimit {
+        fn bounds(&self) -> Vec<(Setting, u64)> {
+            vec![(Setting::AnalysisRetainedBytes, self.0)]
+        }
+
+        fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+            if setting == Setting::AnalysisRetainedBytes {
+                self.0 = bound;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-255-AC-40")]
+    fn denied_atom_reading_charge_leaves_the_cache_empty() {
+        let cancel = Cancel::new();
+        let budget = Budget::from_settings(
+            &RetainedLimit(0),
+            ScalarLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+                work_units: u64::MAX,
+                result_units: u64::MAX,
+            },
+            &cancel,
+        );
+        let state_key = StateKey::from_canonical_bytes(b"model-state".to_vec());
+        let mut readings = AtomReadings::new();
+
+        let result = retain_atom_reading(
+            &mut readings,
+            &budget,
+            &state_key,
+            0,
+            0,
+            1,
+            AtomReading::True,
+        );
+
+        assert!(matches!(
+            result,
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == Setting::AnalysisRetainedBytes
+        ));
+        assert!(readings.is_empty());
+        assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), 0);
     }
 }

@@ -48,10 +48,9 @@ use std::sync::{PoisonError, RwLock};
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 #[cfg(feature = "std")]
 use fsl_foundation::Code;
-use fsl_semantics::check::{
-    AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation, CheckedGraph,
-};
+use fsl_semantics::check::{AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation};
 use fsl_semantics::library::LibraryName;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 /// The caller-owned ceiling of one `filament.checked-package/v2` emission
@@ -540,7 +539,7 @@ impl CheckedPackage {
     ///     )
     ///     .expect("the fixture type has a structural key");
     ///     let mut declarations =
-    ///         PackageDeclarations::new(source, "test/package", fsl_foundation::IdentityLimits::default());
+    ///         PackageDeclarations::new(source, "test/package", filament_semantic_value::identity_limits::IdentityLimits::default());
     ///     declarations.types = TypeEnvironment::new(
     ///         [CompositeDeclaration::new(
     ///             key,
@@ -943,7 +942,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             source,
             "test/package",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = TypeEnvironment::new(
             [CompositeDeclaration::new(
@@ -1066,12 +1065,14 @@ mod tests {
     #[test]
     fn model_correspondence_is_recorded_by_a_real_check_run() {
         use filament_checked::key::DeclarationKey;
+        use filament_checked::model::domain_package::DomainPackageRef;
         use filament_semantic_value::declaration::{ObjectTypeDeclaration, TypeEnvironment};
         use fsl_semantics::check::{AdmittedModel, NodeTag};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
         use fsl_semantics::model::domain_package::{
-            DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+            DomainPackage, DomainPackageRecord, ObjectTypeRecord,
         };
+        use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
         use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
         let declaration = DeclarationKey::fixture("model.A");
@@ -1094,7 +1095,7 @@ mod tests {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "test/package",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types =
             TypeEnvironment::new([], [ObjectTypeDeclaration::new(a, "M::A", vec![])])

@@ -15,7 +15,9 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
-use fsl_semantics::check::{CheckedGraph, CheckedNode, ClockId, Written};
+use fsl_semantics::source::{ClockId, Written};
+use fsl_semantics::CheckedGraph;
+use fsl_semantics::CheckedNode;
 
 use super::evaluate::Machine;
 use super::{CallFailure, ClauseSetup, Meter};
@@ -154,16 +156,16 @@ impl Walk<'_, '_, '_> {
             .map(|(location, observation)| (location.clone(), observation))
             .collect();
         let evaluation = Machine::with_pre(
-            graph.scope(),
+            graph.evaluator_scope(),
             graph,
             self.setup.current,
             self.setup.pre,
             Some(&reads),
             self.meter,
-            graph.dispatch_tables(),
+            graph.evaluator_dispatch_tables(),
         )
         .with_reference_origins(self.setup.reference_origins.clone())
-        .run_frame(node, self.frame.clone())
+        .run_frame(node.evaluator_node(), self.frame.clone())
         .map_err(|_| Short::Fault("collection-write-evaluation-fault"))?;
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(value),

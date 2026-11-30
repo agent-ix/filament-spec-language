@@ -138,7 +138,7 @@ fn each_claim<'a>(
     item: &ObligationIdentity,
     cancel: &Cancel,
 ) -> Result<&'a CheckedProbabilisticClaim, ProbabilityDocumentError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
@@ -270,7 +270,10 @@ fn phase_key(
         storage_bytes: limits.storage_bytes,
     };
     let (model, _) = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
     ProbabilityProductKey::for_model_state_with_limits(over, &model, io, cancel)
         .and_then(|key| key.with_activation(instance, phase, io, cancel))
@@ -701,11 +704,17 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
             && root.walk.root == evidence.initial_key
             && root.over.as_ref().map(|(_, reference)| reference) == evidence.binding.as_ref()
             && system
-                .state_key(&root.start, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &root.start,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .ok()
                 .map(|(model, _)| model)
                 == system
-                    .state_key(&evidence.initial, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &evidence.initial,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .ok()
                     .map(|(model, _)| model)
     }) else {
@@ -745,11 +754,17 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
                 return Ok(ProbabilityWitnessReplay::Parity);
             };
             let named_state = system
-                .state_key(&step.post, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &step.post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map(|(model, _)| model);
             let walked = root.walk.models.get(&edge.to).map(|model| {
                 system
-                    .state_key(model, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        model,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map(|(model, _)| model)
             });
             if !matches!((named_state, walked), (Ok(left), Some(Ok(right))) if left == right) {

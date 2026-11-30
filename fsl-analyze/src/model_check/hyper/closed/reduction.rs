@@ -108,10 +108,10 @@ impl Run<'_, '_> {
         let mut next = 0;
         while let Some(member) = members.get(next).cloned() {
             let mut following = Vec::new();
-            for generator in &self.copy.generators {
+            for generator in self.copy.generators() {
                 charge(meter, self.cancel)?;
                 let mut image = member.clone();
-                image.positions.swap(generator.first, generator.second);
+                image.positions.swap(generator.first(), generator.second());
                 following.push(image);
             }
             for (_, generator) in &generators {
@@ -292,16 +292,16 @@ impl Run<'_, '_> {
         let mut next = 0;
         while let Some(member) = orbit.get(next) {
             let mut found = Vec::new();
-            for generator in &self.copy.generators {
+            for generator in self.copy.generators() {
                 charge(meter, self.cancel)?;
                 let mut positions = member.positions.clone();
                 let (Some(_), Some(_)) = (
-                    positions.get(generator.first),
-                    positions.get(generator.second),
+                    positions.get(generator.first()),
+                    positions.get(generator.second()),
                 ) else {
                     return Err(fault("a-copy-generator-names-two-closed-components").into());
                 };
-                positions.swap(generator.first, generator.second);
+                positions.swap(generator.first(), generator.second());
                 let exchanged = ClosedOrderMember {
                     positions,
                     renaming: member.renaming.clone(),
@@ -369,7 +369,10 @@ impl Run<'_, '_> {
                 .permute(state, renaming)
                 .map_err(|_| fault("a-closed-key-permutation-preserves-state-encoding"))?;
             let key = system
-                .state_key(&state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(ModelCheckRefusal::Encoding)?
                 .0;
             let incoming = position

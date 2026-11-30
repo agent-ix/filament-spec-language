@@ -739,7 +739,7 @@ impl ModelBasedTestResultRecord {
 ///
 /// [`NativeRunReadError`] for another label, a refused bound, or an unknown,
 /// missing or mistyped member, naming that member.
-#[implements("FR-752-AC-21")]
+#[implements("FR-752-AC-21", "FSpec-FR-190-AC-24", "FSpec-FR-190-AC-36")]
 pub fn read_model_based_test_result(
     bytes: &[u8],
     limits: NativeRunLimits,

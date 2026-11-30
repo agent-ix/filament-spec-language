@@ -2,8 +2,8 @@
 //! Independent replay of a timed path ending at its first undefined read.
 
 use super::*;
+use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::simulation::model::TimedState;
-use fsl_foundation::bound::TimedInterval;
 use fsl_semantics::check::Event;
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
@@ -137,8 +137,10 @@ pub(super) fn replay(
             current.discrete(),
             witness,
             binding.as_ref().map(|binding| &binding.reference),
-            &elapsed_total,
-            elapsed_phase.as_deref(),
+            &Elapsed {
+                total: &elapsed_total,
+                measure_phase: elapsed_phase.as_deref(),
+            },
             cancel,
         )? {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -250,7 +252,7 @@ pub(super) fn replay(
     let (raw, state_key) = system
         .state_key(
             current.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let live_clocks = timed
@@ -375,12 +377,22 @@ fn untimed_key(
     let mut root: serde_json::Value = serde_json::from_slice(timed_key.as_bytes())
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let (raw, _) = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     root[4] = serde_json::from_slice(&raw).map_err(|_| ProbabilityWitnessError::Refused)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(
         serde_json::to_vec(&root).map_err(|_| ProbabilityWitnessError::Refused)?,
     ))
+}
+
+/// The time accumulated before one read.
+struct Elapsed<'a> {
+    total: &'a Rational,
+    /// The elapsed measure's phase, for a measure over elapsed time.
+    measure_phase: Option<&'a str>,
 }
 
 fn source_claim_undecided(
@@ -389,8 +401,7 @@ fn source_claim_undecided(
     state: &ModelSimState,
     witness: &ProbabilityUndefinedWitness,
     binding: Option<&filament_exact::ObjectReference>,
-    elapsed: &Rational,
-    elapsed_measure_phase: Option<&str>,
+    elapsed: &Elapsed<'_>,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityWitnessError> {
     if claim.bounded_measure() {
@@ -399,9 +410,10 @@ fn source_claim_undecided(
             // and accumulator for this pre-read state.
             return Ok(true);
         }
-        return Ok(matches!(elapsed_measure_phase, Some("inactive" | "active")));
+        return Ok(matches!(elapsed.measure_phase, Some("inactive" | "active")));
     }
     if let Some((first, second, operator, interval)) = timed_formula(claim, witness)? {
+        let elapsed = elapsed.total;
         if elapsed < interval.lower() || (elapsed == interval.lower() && !interval.lower_closed()) {
             return Ok(true);
         }
@@ -513,18 +525,18 @@ enum TimedOperator {
     Until,
 }
 
+/// A timed formula's operands, operator and interval.
+type TimedFormula<'a> = (
+    Option<&'a fsl_semantics::check::CheckedPredicate>,
+    Option<&'a fsl_semantics::check::CheckedPredicate>,
+    TimedOperator,
+    &'a TimedInterval,
+);
+
 fn timed_formula<'a>(
     claim: &'a CheckedProbabilisticClaim,
     witness: &ProbabilityUndefinedWitness,
-) -> Result<
-    Option<(
-        Option<&'a fsl_semantics::check::CheckedPredicate>,
-        Option<&'a fsl_semantics::check::CheckedPredicate>,
-        TimedOperator,
-        &'a TimedInterval,
-    )>,
-    ProbabilityWitnessError,
-> {
+) -> Result<Option<TimedFormula<'a>>, ProbabilityWitnessError> {
     let ProbForm::Probability {
         event:
             Event::Formula {
@@ -734,11 +746,17 @@ fn same_model_state(
     right: &ModelSimState,
 ) -> Result<bool, ProbabilityWitnessError> {
     Ok(system
-        .state_key(left, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            left,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
         .0
         == system
-            .state_key(right, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                right,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
             .0)
 }
@@ -755,7 +773,10 @@ fn key_matches_timed_state(
     let root: serde_json::Value =
         serde_json::from_slice(key.as_bytes()).map_err(|_| ProbabilityWitnessError::Refused)?;
     let (raw, _) = system
-        .state_key(state.discrete(), fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state.discrete(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let discrete: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|_| ProbabilityWitnessError::Refused)?;

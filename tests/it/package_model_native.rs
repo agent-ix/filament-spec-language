@@ -181,7 +181,10 @@ impl Fixture {
             let mut state = system.initial().pop().expect("one authored initial state");
             let mut keys = vec![
                 system
-                    .state_key(&state, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .unwrap()
                     .1,
             ];
@@ -192,7 +195,10 @@ impl Fixture {
                     break;
                 };
                 let key = system
-                    .state_key(&successor, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &successor,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .unwrap()
                     .1;
                 keys.push(key.clone());
@@ -352,7 +358,7 @@ fn replay_read_witness(
     fsl_replay::evaluate_model_trace(
         &system,
         &payload,
-        node.clause(),
+        &node.clause().evaluator_view(),
         &letters,
         request.accounting,
     )

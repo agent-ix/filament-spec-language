@@ -13,12 +13,13 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, TemporalProfile};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Charge, ChargePoint, Meter, ObjectReference, Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{AggregateWindow, FormulaNode, FormulaNodeId, TemporalClauseNode};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::{self, AggregateWindow, TemporalClauseNode};
 
 use super::engine::DecisiveSearch;
 use super::finite_window::{evaluate_finite_window, TimestampedTrace, Valuation, WindowEvaluation};
@@ -197,7 +198,7 @@ pub(super) trait NoteUndefined {
 /// The outcome of the timed clause `clause` over the stamps of a trace, its
 /// letters read through `letters` (FR-234, FR-283).
 fn timed_result<L: TemporalLetters + NoteUndefined>(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
     (stamps, loop_start, through): (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
     meter: &mut Meter,
@@ -214,20 +215,17 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
     };
     trace.and_then(|trace| {
         let activation_positions: Vec<usize> = match (clause.activation(), loop_start.as_ref()) {
-            (fsl_semantics::check::Activation::Origin, _) => vec![0],
-            (fsl_semantics::check::Activation::Each { .. }, Some((start, _))) => (0
-                ..usize::try_from(*start).unwrap_or(usize::MAX))
+            (Activation::Origin, _) => vec![0],
+            (Activation::Each { .. }, Some((start, _))) => (0..usize::try_from(*start)
+                .unwrap_or(usize::MAX))
                 .chain(
                     (0..represented.saturating_sub(usize::try_from(*start).unwrap_or(0)))
                         .map(|offset| represented.saturating_add(offset)),
                 )
                 .collect(),
-            (fsl_semantics::check::Activation::Each { .. }, None) => (0..represented).collect(),
+            (Activation::Each { .. }, None) => (0..represented).collect(),
         };
-        let guarded = matches!(
-            clause.activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
-        );
+        let guarded = matches!(clause.activation(), Activation::Each { guarded: true });
         let mut pending = false;
         for index in activation_positions {
             let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
@@ -324,9 +322,10 @@ pub fn evaluate_observed_timed(
 ) -> ObservedRun {
     let shape = timed_shape(&stamps, loop_start.as_ref());
     let mut letters = ObservedLetters::over(package, clause, positions, shape);
+    let evaluator_clause = clause.clause().evaluator_view();
     let closed = loop_start.is_some() || through.is_some();
     let result = timed_result(
-        clause.clause(),
+        &evaluator_clause,
         &mut letters,
         (stamps, loop_start, through),
         meter,
@@ -337,8 +336,8 @@ pub fn evaluate_observed_timed(
     };
     let inactive = closed
         && matches!(
-            clause.clause().activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
+            clause.clause().evaluator_view().activation(),
+            Activation::Each { guarded: true }
         )
         && matches!(result, Ok(TemporalOutcome::Holds))
         && !letters.activated;
@@ -358,7 +357,7 @@ pub fn evaluate_observed_timed(
 /// captures is not read.
 pub fn evaluate_package_timed(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     positions: PackagePositions<'_>,
     (stamps, loop_start, through): (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
@@ -385,10 +384,7 @@ pub fn evaluate_package_timed(
         (stopped, _) => stopped,
     };
     let inactive = closed
-        && matches!(
-            clause.activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
-        )
+        && matches!(clause.activation(), Activation::Each { guarded: true })
         && matches!(result, Ok(TemporalOutcome::Holds))
         && !letters.activated;
     ObservedRun {
@@ -513,8 +509,9 @@ fn evaluate_observed_goal(
         windows: None,
         activated: false,
     };
+    let evaluator_clause = clause.clause().evaluator_view();
     let (result, decisive, inactive) = super::engine::run_seeking(
-        super::engine::Subject::of_clause(clause.clause()),
+        super::engine::Subject::of_clause(&evaluator_clause),
         trace,
         goal,
         seek,
@@ -648,8 +645,8 @@ fn evaluate_window_over(
     // A window aggregate is read as an atom of its own (FR-194 "Evaluation"):
     // a clause that holds one reads its duration window against the stamps of
     // the admitted trace.
-    let aggregated = clause
-        .clause()
+    let evaluator_clause = clause.clause().evaluator_view();
+    let aggregated = evaluator_clause
         .formula()
         .nodes()
         .iter()
@@ -667,15 +664,15 @@ fn evaluate_window_over(
         }
     }
     let facts = match positions {
-        ObservedPositions::Tape(_) => {
-            crate::temporal::facts::ClauseFacts::of_checked_letters(clause.clause())
-        }
+        ObservedPositions::Tape(_) => crate::temporal::facts::ClauseFacts::of_checked_letters(
+            &clause.clause().evaluator_view(),
+        ),
         ObservedPositions::Objects { .. } | ObservedPositions::ObjectTape { .. } => {
-            crate::temporal::facts::ClauseFacts::of_checked(clause.clause())
+            crate::temporal::facts::ClauseFacts::of_checked(&clause.clause().evaluator_view())
         }
-        ObservedPositions::Samples(_) => {
-            crate::temporal::facts::ClauseFacts::of_checked_letters(clause.clause())
-        }
+        ObservedPositions::Samples(_) => crate::temporal::facts::ClauseFacts::of_checked_letters(
+            &clause.clause().evaluator_view(),
+        ),
     };
     let result = evaluate_finite_window(&facts, trace, &mut letters, meter);
     // As `evaluate_observed`: a refusal the result passed over is dropped.
@@ -728,13 +725,13 @@ impl CarriedWindow {
         meter: &mut Meter,
     ) -> ObservedWindowRun {
         let facts = match positions {
-            ObservedPositions::Tape(_) => {
-                crate::temporal::facts::ClauseFacts::of_checked_letters(clause.clause())
-            }
+            ObservedPositions::Tape(_) => crate::temporal::facts::ClauseFacts::of_checked_letters(
+                &clause.clause().evaluator_view(),
+            ),
             ObservedPositions::Objects { .. }
             | ObservedPositions::ObjectTape { .. }
             | ObservedPositions::Samples(_) => {
-                crate::temporal::facts::ClauseFacts::of_checked(clause.clause())
+                crate::temporal::facts::ClauseFacts::of_checked(&clause.clause().evaluator_view())
             }
         };
         let mut state = match self.state.clone() {
@@ -781,10 +778,9 @@ impl CarriedWindow {
         // FR-194 "Evaluation": a window aggregate reads the stamps of the
         // admitted trace, so a carried run reads the contents the one-shot
         // run reads.
-        if clause.clause().profile()
-            == fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
-            && clause
-                .clause()
+        let evaluator_clause = clause.clause().evaluator_view();
+        if evaluator_clause.profile() == TemporalProfile::TimestampedEventFiniteWindow
+            && evaluator_clause
                 .formula()
                 .nodes()
                 .iter()
@@ -1123,7 +1119,9 @@ impl TemporalLetters for ObservedLetters<'_> {
                     ))
                 });
         }
-        if self.windows.is_some() && self.clause.aggregate_conditions(atom).is_some() {
+        if self.windows.is_some()
+            && source::temporal_aggregate_conditions(self.clause, atom.index()).is_some()
+        {
             let mut visit = |meter: &mut Meter| {
                 meter
                     .charge(Charge::new(ChargePoint::TemporalVisit))
@@ -1165,7 +1163,7 @@ impl TemporalLetters for ObservedLetters<'_> {
         visit: &mut dyn FnMut(&mut Meter) -> Result<(), LetterStop>,
     ) -> Result<Valuation, LetterStop> {
         if self.windows.is_some()
-            && self.clause.aggregate_conditions(atom).is_some()
+            && source::temporal_aggregate_conditions(self.clause, atom.index()).is_some()
             && !self.is_silent(position)
             && self.taped(position).is_none()
         {
@@ -1182,7 +1180,7 @@ impl TemporalLetters for ObservedLetters<'_> {
     }
 
     fn aggregate_lag(&self, atom: FormulaNodeId) -> Option<i128> {
-        let checked = self.clause.clause().aggregates().get(&atom.index())?;
+        let checked = source::temporal_aggregate(self.clause, atom.index())?;
         let AggregateWindow::Duration(window) = &checked.window else {
             return None;
         };
@@ -1269,7 +1267,7 @@ impl TemporalLetters for ObservedLetters<'_> {
     }
 
     fn reads_captures(&self, atom: FormulaNodeId) -> bool {
-        self.clause.atom_reads_captures(atom)
+        source::temporal_atom_reads_captures(self.clause, atom.index())
     }
 
     fn select_activation(&mut self, activation: TemporalPosition) -> Result<(), LetterStop> {
@@ -1309,15 +1307,9 @@ impl ObservedLetters<'_> {
         ) else {
             return Err(stop("aggregate-reads-samples-with-a-stamped-trace"));
         };
-        let expressions = self
-            .clause
-            .aggregate_conditions(atom)
+        let expressions = source::temporal_aggregate_conditions(self.clause, atom.index())
             .ok_or_else(|| stop("atom-is-an-aggregate"))?;
-        let checked = self
-            .clause
-            .clause()
-            .aggregates()
-            .get(&atom.index())
+        let checked = source::temporal_aggregate(self.clause, atom.index())
             .ok_or_else(|| stop("aggregate-term-retained"))?;
         let sample = usize::try_from(position.index())
             .ok()
@@ -1476,12 +1468,12 @@ const CAPTURE_CODES: [&str; 2] = [
 
 /// One capture's initializer as a predicate of the clause evaluator.
 struct Capture<'n> {
-    body: fsl_semantics::check::CheckedNode<'n>,
+    body: fsl_semantics::source::CheckedNode<'n>,
     slots: usize,
 }
 
-impl fsl_semantics::check::StatePredicate for Capture<'_> {
-    fn body(&self) -> Option<fsl_semantics::check::CheckedNode<'_>> {
+impl fsl_semantics::source::StatePredicate for Capture<'_> {
+    fn body(&self) -> Option<fsl_semantics::source::CheckedNode<'_>> {
         Some(self.body)
     }
 
@@ -1585,7 +1577,7 @@ fn push_position(
     let mut letters =
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
     stream.push(
-        clause.clause(),
+        &clause.clause().evaluator_view(),
         &mut letters,
         TemporalPosition::new(0),
         meter,
@@ -1641,7 +1633,7 @@ fn read_position_stop(
 ) -> SampleStop {
     let mut letters =
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
-    let checked = clause.clause();
+    let checked = clause.clause().evaluator_view();
     let plan = match super::plan::Plan::new(checked.formula()) {
         Ok(plan) => plan,
         Err(_) => return SampleStop::default(),
@@ -1649,10 +1641,7 @@ fn read_position_stop(
     let reader = super::engine::PositionReader {
         formula: checked.formula(),
         atoms: &plan.atoms,
-        guarded: matches!(
-            checked.activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
-        ),
+        guarded: matches!(checked.activation(), Activation::Each { guarded: true }),
         captured: checked.capture_site(),
         deferred: &[],
     };
@@ -1873,7 +1862,8 @@ pub fn observed_valuation(
         windows: None,
         activated: false,
     };
-    letters_valuation(clause.clause(), &mut letters, trace, meter)
+    let evaluator_clause = clause.clause().evaluator_view();
+    letters_valuation(&evaluator_clause, &mut letters, trace, meter)
 }
 
 /// The represented snapshot objects or record samples of a package run.
@@ -1895,7 +1885,7 @@ pub enum PackagePositions<'a> {
 /// own evaluator.
 struct PackageLetters<'a> {
     evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
-    clause: &'a fsl_semantics::check::CheckedTemporalClause,
+    clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
     key: &'a filament_exact::NodeKey,
     positions: PackagePositions<'a>,
     activated: bool,
@@ -2009,7 +1999,7 @@ impl TemporalLetters for PackageLetters<'_> {
         }
         let (objects, over) = self.subject(position)?;
         let mut values = Vec::with_capacity(self.clause.captures().len());
-        for (index, (name, _)) in self.clause.captures().enumerate() {
+        for (index, (name, _)) in self.clause.captures().iter().enumerate() {
             let evaluation = self.evaluator.evaluate_package_capture(
                 self.key,
                 index,
@@ -2089,7 +2079,7 @@ impl PackageLetters<'_> {
 /// through the package evaluator, without reconstructing checked source.
 pub fn evaluate_package_finite_window(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     positions: PackagePositions<'_>,
     trace: &TimestampedTrace,
@@ -2208,7 +2198,7 @@ impl TemporalLetters for PackageWindowLetters<'_> {
 /// [`ValuationStop`], as for [`observed_valuation`].
 pub fn package_observed_valuation(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     samples: &[Value],
     trace: TemporalTrace,
@@ -2236,7 +2226,7 @@ pub fn package_observed_valuation(
 /// captures is not read.
 pub fn evaluate_package_positions(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     samples: &[Value],
     trace: TemporalTrace,
@@ -2257,7 +2247,7 @@ pub fn evaluate_package_positions(
 /// violation (FR-330 "The decisive atom") on the same evaluator and meter.
 pub fn evaluate_package_positions_decisive(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     positions: PackagePositions<'_>,
     trace: TemporalTrace,
@@ -2268,7 +2258,7 @@ pub fn evaluate_package_positions_decisive(
 
 fn package_positions_run(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     key: &filament_exact::NodeKey,
     positions: PackagePositions<'_>,
     trace: TemporalTrace,
@@ -2323,7 +2313,7 @@ fn package_positions_run(
 ///
 /// [`ValuationStop`], as for [`observed_valuation`].
 pub fn letters_valuation<L: TemporalLetters>(
-    clause: &fsl_semantics::check::CheckedTemporalClause,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
     trace: TemporalTrace,
     meter: &mut Meter,
@@ -2350,7 +2340,12 @@ pub fn letters_valuation<L: TemporalLetters>(
         .nodes()
         .iter()
         .enumerate()
-        .filter(|(_, node)| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .filter(|(_, node)| {
+            matches!(
+                node,
+                filament_checked::model::temporal::FormulaNode::Holds { .. }
+            )
+        })
         .map(|(index, _)| FormulaNodeId::from_arena_index(index))
         .collect();
     let mut readings = Vec::new();
@@ -2367,10 +2362,7 @@ pub fn letters_valuation<L: TemporalLetters>(
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(ValuationStop::Letter)?;
             readings.push(row);
-            if matches!(
-                clause.activation(),
-                fsl_semantics::check::Activation::Each { guarded: true }
-            ) {
+            if matches!(clause.activation(), Activation::Each { guarded: true }) {
                 guards.push(matches!(
                     letters
                         .activation(position, meter)
@@ -2380,9 +2372,9 @@ pub fn letters_valuation<L: TemporalLetters>(
             }
         }
         let active = match clause.activation() {
-            fsl_semantics::check::Activation::Origin => index == 0,
-            fsl_semantics::check::Activation::Each { guarded: false } => true,
-            fsl_semantics::check::Activation::Each { guarded: true } => {
+            Activation::Origin => index == 0,
+            Activation::Each { guarded: false } => true,
+            Activation::Each { guarded: true } => {
                 let represented = match trace {
                     TemporalTrace::Lasso { prefix, loop_len } if index >= len => {
                         prefix + (index - prefix) % loop_len
@@ -2434,12 +2426,9 @@ pub fn read_anchor_letter(
     absent: &[(u64, u64)],
     meter: &mut Meter,
 ) -> Option<TapeLetter> {
-    let checked = clause.clause();
+    let checked = clause.clause().evaluator_view();
     if checked.captures().len() != 0
-        || matches!(
-            checked.activation(),
-            fsl_semantics::check::Activation::Each { guarded: true }
-        )
+        || matches!(checked.activation(), Activation::Each { guarded: true })
     {
         return None;
     }
@@ -2453,7 +2442,8 @@ pub fn read_anchor_letter(
     );
     letters.absent = absent;
     letters.windows = Some(trace.timed_window_trace().ok()?);
-    let formula = checked.formula();
+    let evaluator_clause = clause.clause().evaluator_view();
+    let formula = evaluator_clause.formula();
     let mut atoms = Vec::new();
     for (index, node) in formula.nodes().iter().enumerate() {
         if matches!(

@@ -109,7 +109,7 @@ fn unit_prelude_repetitions_preserve_selections_and_utf8_spans() {
         selections
             .profiles
             .iter()
-            .map(|s| (s.alias.as_str(), s.identity.as_str()))
+            .map(|s| (s.selection.alias.as_str(), s.selection.identity.as_str()))
             .collect::<Vec<_>>(),
         [("v", "filament.value.complete/v1"), ("other", "acme/other")]
     );

@@ -41,9 +41,9 @@
 
 use std::collections::VecDeque;
 
+use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_exact::{Charge, ChargePoint, Meter};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_semantics::check::{Activation, CheckedTemporalClause, TemporalProfile};
 use serde::{Deserialize, Serialize};
 
 use super::engine::{PositionReader, PositionStop, Stop, Tri};

@@ -11,8 +11,8 @@
 //! request's own assertion is kept for the report and the result identity.
 
 use crate::temporal::facts::ClauseFacts;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
-use fsl_semantics::check::TemporalProfile;
 
 use super::cover::ClockCover;
 use super::run::reaches;

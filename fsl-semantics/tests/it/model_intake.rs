@@ -45,12 +45,13 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::selection::ModelSelection;
 use fsl_foundation::{Code, Span};
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind, NormalizationMeter,
 };
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
     admit, admit_unit, lift_document, meaning, package_input, read_domain_package, read_records,
@@ -2989,9 +2990,10 @@ mod float_members {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::CompositeShape;
     use fsl_foundation::Code;
-    use fsl_semantics::check::{AssemblyRefusal, CheckCause, CheckedGraph, PackageDeclarations};
+    use fsl_semantics::check::{AssemblyRefusal, CheckCause, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::intake::{admit_unit, meaning};
+    use fsl_semantics::CheckedGraph;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 

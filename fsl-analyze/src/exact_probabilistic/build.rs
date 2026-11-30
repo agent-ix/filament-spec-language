@@ -3,17 +3,19 @@
 //! "Behavior"): the product, its state numbering and its edge order are
 //! functions of the subject, the claim and the limits.
 
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{
     ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, UndecidedSuccessor,
 };
-use fsl_foundation::IdentityLimits;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::task::Workload;
 use filament_exact::{
     Cancel, Identifier, Integer, ObjectReference, Rational, Value, ValueType, WorkScope,
 };
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{AutomatonError, Monitor, PropertyAutomaton};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
@@ -24,9 +26,8 @@ use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::ModelCheckLimit;
-use fsl_semantics::check::{CheckedPredicate, Workload};
+use fsl_semantics::check::CheckedPredicate;
 use ix_trace_rs::implements;
 
 use super::plan::{Plan, PlanFault, Reads};
@@ -418,6 +419,7 @@ mod tests {
         ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind,
     };
     use filament_exact::{Integer, Rational};
+    use ix_trace_rs::trace;
 
     /// FR-204-AC-4 (TC-639): the exact planner keeps the timed form refusal's source span.
     #[ix_trace_rs::trace("TC-639", "FR-204-AC-4")]
@@ -433,7 +435,7 @@ mod tests {
         assert_eq!(actual, span);
 
         // The plan path carries the selected claim's identity.
-        let key = fsl_foundation::source::provenance::OccurrenceKey::generated(
+        let key = filament_semantic_value::provenance::OccurrenceKey::generated(
             filament_exact::NodeKey::new(
                 "p",
                 vec![filament_exact::PathSegment::Text("k".into())],
@@ -449,6 +451,7 @@ mod tests {
         assert_eq!(claim, Some(key));
     }
 
+    #[trace("FSpec-FR-412-AC-5")]
     #[test]
     fn partial_completion_preserves_omitted_successor_mass() {
         let key = |model| ProbKey {
@@ -505,7 +508,7 @@ mod tests {
         assert_eq!(completed.labels[2], vec![false]);
         assert_eq!(completed.edges[1].to, ProbStateId(2));
         assert_eq!(completed.edges[2].from, ProbStateId(1));
-        assert_eq!(completed.edges.len(), 3);
+        assert_eq!(completed.edges.len(), 4);
     }
 
     /// The error types the exact build returns directly as `Err` stay under
@@ -715,7 +718,7 @@ struct Hit {
 /// omitted edge keeps its original probability and action, so rows are never
 /// renormalized and each omitted successor contributes exactly its original
 /// mass at the least continuation value.
-#[implements("FR-1042-AC-25")]
+#[implements("FR-1042-AC-25", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -> ProbProduct {
     let mut completed = product.clone();
     if omitted.is_empty() {
@@ -736,6 +739,7 @@ fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -
         }),
         monitor => monitor,
     };
+    let unbounded = key.monitor.is_none();
     completed.states.push(key);
     if !completed.labels.is_empty() {
         let width = completed.labels.first().map_or(0, Vec::len);
@@ -765,6 +769,21 @@ fn lower_completion(product: &ProbProduct, omitted: Vec<(usize, OmittedEdge)>) -
         completed.edges.push(edge);
     }
     completed.edges.extend(omitted.map(to_sink));
+    // An unbounded continuation needs its stutter to be a fair end component
+    // when no source action is enabled. Bounded sinks already have decided
+    // control and keep the acyclic representation used by backward induction.
+    if unbounded {
+        completed.edges.push(ProbEdge {
+            from: ProbStateId(sink),
+            choice: ProductAction::TerminalStutter,
+            action: None,
+            draw: None,
+            to: ProbStateId(sink),
+            probability: Rational::from_integer(Integer::one()),
+            elapsed: Rational::from_integer(Integer::zero()),
+            rewards: Vec::new(),
+        });
+    }
     completed
 }
 
@@ -922,7 +941,10 @@ impl Builder<'_, '_, '_, '_> {
                 .map_err(Halt::Key),
             None => self
                 .system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map(|(bytes, _)| bytes)
                 .map_err(|_| fault("state-key-encodes").into()),
         }
@@ -954,7 +976,10 @@ impl Builder<'_, '_, '_, '_> {
         } else {
             let (model, key) = self
                 .system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| fault("state-key-encodes"))?;
             (model, Some(key))
         };

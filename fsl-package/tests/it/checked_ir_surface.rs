@@ -8,7 +8,8 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::{
     export_bindings, BoundItem, CheckedPackage, ExportRefusal, ResolvedDependency, UnboundElement,
 };
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 fn empty_graph() -> CheckedGraph {
@@ -21,8 +22,11 @@ fn empty_graph() -> CheckedGraph {
     .expect("an empty source reads")
     .reference()
     .clone();
-    let mut declarations =
-        PackageDeclarations::new(source, "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source,
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
         [
             filament_semantic_value::declaration::CompositeDeclaration::new(

@@ -6,8 +6,9 @@
 //! selects a `temporal_profile`. A `compensate` template reads a clock
 //! role too, so it needs the same selection.
 
-use fsl_forms::{IntervalUpper, ProtocolDeclarationForm, ProtocolNodeKind};
-use fsl_foundation::selection::ProfileSelection;
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{IntervalUpper, ProtocolDeclarationForm};
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
 use super::refusal;
@@ -28,7 +29,7 @@ pub struct Selections<'a> {
     pub temporal: &'a [(&'a str, TemporalProfile)],
     /// All header profile selections, used to distinguish a missing alias
     /// from a present alias selecting the wrong kind.
-    pub profiles: &'a [ProfileSelection],
+    pub profiles: &'a [AuthoredProfileSelection],
 }
 
 /// Every `await` of `protocol` checked, in source order, with each
@@ -47,7 +48,7 @@ pub(super) fn check(
             && !selections
                 .profiles
                 .iter()
-                .any(|profile| profile.alias == form.using.alias)
+                .any(|profile| profile.selection.alias == form.using.alias)
         {
             refusals.push((
                 at,
@@ -116,7 +117,7 @@ pub(super) fn check(
             && !selections
                 .profiles
                 .iter()
-                .any(|profile| profile.alias == template.using.alias)
+                .any(|profile| profile.selection.alias == template.using.alias)
         {
             let at = template.name.span;
             refusals.push((

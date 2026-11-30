@@ -1252,7 +1252,7 @@ fn the_bound_reference_is_part_of_the_product_key() {
     let model = system
         .state_key(
             &system.initial()[0],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("the owner encodes its initial state")
         .0;
@@ -1801,10 +1801,16 @@ fn rekey_undefined(
     else {
         panic!("bounded formula");
     };
-    let mut monitor =
-        QualifiedBoundedMonitor::for_observations(formula.formula(), &context, 100).unwrap();
+    let mut monitor = QualifiedBoundedMonitor::for_observations(
+        &formula.formula().evaluator_view(),
+        &context,
+        100,
+    )
+    .unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
-    witness.evaluation.site.locus = fsl_replay::UndefinedLocus::Atom(monitor.atom());
+    witness.evaluation.site.locus = fsl_replay::UndefinedLocus::Atom(
+        fsl_semantics::check::FormulaNodeId::from_arena_index(monitor.atom().index()),
+    );
     let mut control = None;
     for position in 0..=witness.path.paths[0].steps.len() {
         let state = if position == 0 {
@@ -1837,7 +1843,10 @@ fn rekey_undefined(
         }
         .unwrap();
         let raw = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0;
         let key = ProbabilityProductKey::for_formula_state(
@@ -1975,11 +1984,14 @@ fn assert_same_horizon_zero_witness(
         system
             .state_key(
                 &reproduced.initial,
-                fsl_foundation::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default()
             )
             .unwrap(),
         system
-            .state_key(&expected.initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &expected.initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default()
+            )
             .unwrap()
     );
     assert_eq!(reproduced.initial_key, expected.initial_key);
@@ -2014,14 +2026,18 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     else {
         panic!("bounded formula");
     };
-    let mut monitor =
-        QualifiedBoundedMonitor::for_observations(formula.formula(), &context, 100).unwrap();
+    let mut monitor = QualifiedBoundedMonitor::for_observations(
+        &formula.formula().evaluator_view(),
+        &context,
+        100,
+    )
+    .unwrap();
     let control = monitor.start(true).unwrap();
     let monitor_key = monitor.key(control).unwrap();
     let raw = system
         .state_key(
             &system.initial()[0],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()
         .0;

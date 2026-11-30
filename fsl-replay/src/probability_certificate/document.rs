@@ -1702,6 +1702,7 @@ type SubjectGraph = (
 /// explored part of a partial product, those states and their successors,
 /// which only a base `partial` admits.
 #[implements("FR-203-AC-30", "FR-201-AC-66", "FR-201-AC-68")]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
 #[allow(clippy::too_many_arguments)]
 fn subject_graph_with_identity(
     system: &ModelSystem<'_>,
@@ -1709,7 +1710,7 @@ fn subject_graph_with_identity(
     item: &ObligationIdentity,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     cyclic_dtmc: bool,
     allow_fair: bool,
     expand: Option<&BTreeSet<ProbabilityProductKey>>,
@@ -1718,7 +1719,7 @@ fn subject_graph_with_identity(
     control: &super::reward::RewardControl<'_>,
 ) -> Result<SubjectGraph, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !super::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let claim = bind_claim(claims, item, cancel)?;
@@ -1744,7 +1745,7 @@ fn subject_graph_with_identity(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    if expand.is_some() && (allow_fair || !partial::admits(claim, cyclic_dtmc)) {
+    if expand.is_some() && (allow_fair || !partial::admits(claim)) {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if allow_fair {
@@ -2267,6 +2268,7 @@ impl Offer<'_> {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1042-AC-11", "FSpec-FR-412-AC-5")]
 #[implements(
     "FR-203-AC-30",
     "FR-1042-AC-19",
@@ -2424,7 +2426,7 @@ fn check_document_bytes(
     let explored = bound_side == Some(SubsystemBoundKind::Lower)
         && offer.role == CertificateRole::Claim
         && fairness_records.is_empty()
-        && partial::admits(claim, document.cyclic_dtmc);
+        && partial::admits(claim);
     let subject = if explored {
         let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
         partial::explored_subject(
@@ -2452,7 +2454,7 @@ fn check_document_bytes(
             item,
             limits,
             cancel,
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             document.cyclic_dtmc,
             !fairness_records.is_empty(),
             None,

@@ -13,11 +13,12 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{IntakeLimits, Span};
 use fsl_semantics::check::{
-    CheckCause, CheckedGraph, IdentityForm, IdentityNode, IdentityObserving, SemanticCheckRefusal,
+    CheckCause, IdentityForm, IdentityNode, IdentityObserving, SemanticCheckRefusal,
 };
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::intake::{read_records, PackageDocument};
 use fsl_semantics::model::refusal::{MemberSegment, ModelRefusalCause};
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::json;
 

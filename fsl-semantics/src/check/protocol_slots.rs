@@ -41,10 +41,11 @@ use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{
     ActivationForm, BinaryOperator, BinderKind, ExprNode, ExprRef, ExpressionForm,
-    ProtocolDeclarationForm, ProtocolMemberForm, ProtocolNodeKind, ReplicatedRoleForm, RoleForm,
-    RoleLifetime, TerminalForm,
+    ProtocolDeclarationForm, ProtocolMemberForm, ReplicatedRoleForm, RoleForm, RoleLifetime,
+    TerminalForm,
 };
 use fsl_foundation::{diagnostic::Locus, Span};
 

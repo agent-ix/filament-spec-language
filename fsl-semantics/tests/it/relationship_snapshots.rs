@@ -18,7 +18,7 @@ use filament_exact::ObjectReference;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
+use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::OperationEffect;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
@@ -28,6 +28,7 @@ use fsl_semantics::model::observation::{
     ObservationRole, Provisions, SelectedAnchor, SelectedObject,
 };
 use fsl_semantics::model::operation::OperationDeclaration;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

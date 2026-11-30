@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
+use filament_checked::model::function::CallableFunction;
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
     EffectiveId, Identifier, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome,
@@ -13,11 +14,12 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Setting;
-use fsl_semantics::check::{AbstractionKey, CallableFunction, OperationKey, TemporalClauseNode};
+use fsl_semantics::check::{AbstractionKey, OperationKey};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::TemporalClauseNode;
 use serde::{Deserialize, Serialize};
 
 use crate::simulation::order::Expanded;
@@ -653,7 +655,7 @@ pub type ModelBasedTestRecord = ModelBasedTestResult;
 pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 
 /// FR-752's single public model-based test entry.
-#[implements("FSpec-FR-190-AC-9")]
+#[implements("FSpec-FR-190-AC-9", "FSpec-FR-190-AC-29", "FSpec-FR-190-AC-37")]
 pub fn run_model_based_test(
     package: &fsl_package::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,
@@ -699,12 +701,30 @@ fn run_selected_clause(
         return Err(refuse("max_value_bits", "invalid-value"));
     }
     let graph = package.graph();
-    let is_state = graph.state_clause_by_identity(identity.clone()).is_some()
+    // FSpec FR-485 "Forms": an operation's `frame` clause is named by its
+    // `state`/`operation_anchor` node, when its frame has an effect set.
+    let frame = graph
+        .operation_frame_by_anchor(identity.clone())
+        .map(|frame| frame.operation())
+        .filter(|operation| !operation.declaration.effect().is_empty());
+    let is_state = frame.is_some()
+        || graph.state_clause_by_identity(identity.clone()).is_some()
         || graph
             .temporal_clauses()
             .iter()
             .any(|clause| clause.identity() == *identity);
-    let is_value = graph.callable_by_identity(identity.clone()).is_some();
+    // A value clause of a directly imported package runs over the package
+    // that declares it.
+    let value_package = std::iter::once(package)
+        .chain(package.dependencies().values().map(|library| &**library))
+        .find(|declaring| {
+            declaring
+                .graph()
+                .evaluator_functions()
+                .callable_by_identity(&identity)
+                .is_some()
+        });
+    let is_value = value_package.is_some();
     if !is_state && !is_value {
         return Err(refuse("clause", "unknown-member"));
     }
@@ -729,12 +749,12 @@ fn run_selected_clause(
         .is_some_and(|length| length > request.max_steps)
         .then_some(request.max_steps);
 
-    if is_value {
+    if let Some(declaring) = value_package {
         if cancel.cause().is_some() {
             return Err(cancelled());
         }
         return run_model_based_value_function_entry(
-            package,
+            declaring,
             identity,
             &request.profile,
             request.seed,
@@ -770,10 +790,26 @@ fn run_selected_clause(
     if cancel.cause().is_some() {
         return Err(cancelled());
     }
-    if bound_postcondition(package, &system, identity) {
-        let Some(name) = clause_name(&system, identity) else {
-            return Err(refuse("clause", "unknown-member"));
-        };
+    // A `frame` clause with no implementation binding has no contract-level
+    // reading; a bound one is not selectable. A bound `postcondition` has no
+    // implementation engine. Both settle before any case.
+    let caseless = match frame {
+        Some(operation) => {
+            let name = operation.declaration.name();
+            if bound_operation(package, operation.declaring.clone(), name) {
+                return Err(refuse("clause", "unknown-member"));
+            }
+            Some((name.to_owned(), ModelBasedTestCause::NoContractLevelReading))
+        }
+        None if bound_postcondition(package, &system, identity) => {
+            let Some(name) = clause_name(&system, identity) else {
+                return Err(refuse("clause", "unknown-member"));
+            };
+            Some((name, ModelBasedTestCause::NoImplementationEngine))
+        }
+        None => None,
+    };
+    if let Some((name, cause)) = caseless {
         let max_trace_length = usize::try_from(max_trace_length.unwrap_or(1))
             .map_err(|_| refuse("max_trace_length", "invalid-value"))?;
         return Ok(caseless_record(
@@ -785,7 +821,7 @@ fn run_selected_clause(
             max_trace_length,
             request.max_value_bits,
             ModelBasedTestEvidence::Unsupported,
-            ModelBasedTestCause::NoImplementationEngine,
+            cause,
         ));
     }
     let result = run_model_based_test_with_system_and_admission(
@@ -815,9 +851,6 @@ fn bound_postcondition(
     system: &ModelSystem<'_>,
     clause: &NodeKey,
 ) -> bool {
-    let Some(relation) = package.abstraction() else {
-        return false;
-    };
     system
         .contract_clauses()
         .into_iter()
@@ -825,18 +858,31 @@ fn bound_postcondition(
             found.identity == *clause && found.kind == ContractClauseKind::Postcondition
         })
         .filter_map(|found| found.operation)
-        .any(|(declaring, name)| {
-            let declaring = package.graph().object_type_key(declaring).cloned();
-            declaring
-                .zip(Identifier::new(&name).ok())
-                .is_some_and(|(declaring, operation)| {
-                    relation
-                        .get(&AbstractionKey::Frame(OperationKey {
-                            declaring,
-                            operation,
-                        }))
-                        .is_some()
-                })
+        .any(|(declaring, name)| bound_operation(package, declaring, &name))
+}
+
+/// Whether the operation `name` that `declaring` declares has an FSpec FR-353
+/// implementation binding.
+fn bound_operation(
+    package: &fsl_package::CheckedPackage,
+    declaring: EffectiveId,
+    name: &str,
+) -> bool {
+    let Some(relation) = package.abstraction() else {
+        return false;
+    };
+    package
+        .graph()
+        .object_type_key(declaring)
+        .cloned()
+        .zip(Identifier::new(name).ok())
+        .is_some_and(|(declaring, operation)| {
+            relation
+                .get(&AbstractionKey::Frame(OperationKey {
+                    declaring,
+                    operation,
+                }))
+                .is_some()
         })
 }
 
@@ -1332,10 +1378,10 @@ fn dispatch_model_based_test(
             step_cut,
         );
     }
-    if let Some(function) = graph.callable_by_identity(identity.clone()) {
+    if let Some(function) = graph.evaluator_functions().callable_by_identity(identity) {
         validate_case_limit(max_cases)?;
         let parameter_types: Vec<ValueType> = function
-            .parameters
+            .parameters()
             .iter()
             .map(|(_, value_type)| value_type.clone())
             .collect();
@@ -1693,7 +1739,8 @@ fn run_model_based_value_function_entry(
     validate_case_limit(max_cases)?;
     let function = package
         .graph()
-        .callable_by_identity(identity.clone())
+        .evaluator_functions()
+        .callable_by_identity(identity)
         .ok_or_else(|| ModelBasedTestError::InvalidClause {
             clause: format!("{identity:?}"),
         })?;
@@ -1705,7 +1752,7 @@ fn run_model_based_value_function_entry(
             clause: format!("{identity:?}"),
         })?;
     let requires_value_bits = function
-        .parameters
+        .parameters()
         .iter()
         .any(|(_, value_type)| matches!(value_type, ValueType::Integer));
     match (requires_value_bits, max_value_bits) {
@@ -1731,7 +1778,7 @@ fn run_model_based_value_function_entry(
     })?;
     let mut meter = Meter::new(accounting);
     if let Err(stop) = prepare_text_roots(
-        function.parameters.iter().map(|(_, ty)| ty.clone()),
+        function.parameters().iter().map(|(_, ty)| ty.clone()),
         &mut meter,
     ) {
         return Ok(limit_record(
@@ -1806,12 +1853,12 @@ fn run_model_based_value_function(
             clause: name.clone(),
         }
     })?;
-    let mut domains = Vec::with_capacity(function.parameters.len());
+    let mut domains = Vec::with_capacity(function.parameters().len());
     let mut text_cache = super::domain::TextCache::default();
     let types = package.graph().scope().types();
     let orders = BTreeMap::new();
     let mut partitions = Vec::new();
-    for (index, (parameter, value_type)) in function.parameters.iter().enumerate() {
+    for (index, (parameter, value_type)) in function.parameters().iter().enumerate() {
         let bits = max_value_bits.and_then(|bits| u8::try_from(bits).ok());
         // A Clock reference is a place of an admitted object: a bare function
         // parameter has no population or declaration table to range it over,
@@ -2038,11 +2085,9 @@ fn run_model_based_value_function(
             | super::ModelBoundaryKind::SizeUnit
             | super::ModelBoundaryKind::SizeExtremeLow
             | super::ModelBoundaryKind::SizeExtremeHigh
-            | super::ModelBoundaryKind::TextEmpty
-            | super::ModelBoundaryKind::TextLowerEndpoint
-            | super::ModelBoundaryKind::TextSingleton
-            | super::ModelBoundaryKind::TextUpperEndpoint
-            | super::ModelBoundaryKind::TextNormalization => {
+            | super::ModelBoundaryKind::Empty
+            | super::ModelBoundaryKind::Singleton
+            | super::ModelBoundaryKind::Normalization => {
                 if !admitted {
                     return Err(ModelBasedTestError::OracleDisagreement {
                         parameter: parameter.clone(),
@@ -2089,7 +2134,7 @@ fn run_model_based_value_function(
     while case_index < max_cases && counterexample.is_none() {
         let mut assignment = Vec::with_capacity(domains.len());
         for (parameter_index, ((parameter, _), domain)) in
-            function.parameters.iter().zip(&domains).enumerate()
+            function.parameters().iter().zip(&domains).enumerate()
         {
             let count = domain
                 .exact_len_with_cache(&mut text_cache)
@@ -2165,7 +2210,7 @@ fn run_model_based_value_function(
     let cause = (evidence == ModelBasedTestEvidence::Inconclusive)
         .then_some(ModelBasedTestCause::NoEvaluatedCase);
     let size_bounded = function
-        .parameters
+        .parameters()
         .iter()
         .enumerate()
         .filter_map(|(index, (_, value_type))| {
@@ -3273,7 +3318,7 @@ fn contract_result(
                 let post_key = system
                     .state_key(
                         &states[index + 1],
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )?
                     .1;
                 let mut undefined_here = false;
@@ -3873,17 +3918,17 @@ fn shortest_partition_path(
                 }) => {
                     if !findings.is_empty() {
                         current
-                            .findings
-                            .push(crate::simulation::expansion::StateFindings {
-                                state: system
-                                    .state_key(
-                                        &current.state,
-                                        fsl_foundation::IdentityLimits::default(),
-                                    )?
-                                    .1,
-                                depth: current.depth,
-                                findings,
-                            });
+                        .findings
+                        .push(crate::simulation::expansion::StateFindings {
+                        state: system
+                            .state_key(
+                                &current.state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )?
+                            .1,
+                        depth: current.depth,
+                        findings,
+                    });
                     }
                     successors
                 }
@@ -4090,7 +4135,10 @@ fn build_partition_trace(
     if !final_findings.is_empty() {
         findings.push(crate::simulation::expansion::StateFindings {
             state: system
-                .state_key(&final_state, fsl_foundation::IdentityLimits::default())?
+                .state_key(
+                    &final_state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )?
                 .1,
             depth: steps.len(),
             findings: final_findings,
@@ -4447,14 +4495,14 @@ fn temporal_result(
         let mut meter = Meter::new(system.meter_limits());
         let outcome = if open {
             crate::temporal::evaluate_open_prefix(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 len,
                 &mut temporal_letters,
                 &mut meter,
             )?
         } else if terminal {
             crate::temporal::evaluate(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 crate::temporal::TemporalTrace::Lasso {
                     prefix: len.saturating_sub(1),
                     loop_len: 1,
@@ -4464,7 +4512,7 @@ fn temporal_result(
             )?
         } else {
             crate::temporal::evaluate(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
                 &mut meter,
@@ -4590,10 +4638,11 @@ pub fn read_clause(
             capture_values: BTreeMap::new(),
         };
         let outcome = if closed
-            && node.clause().profile() == fsl_semantics::check::TemporalProfile::InfiniteTrace
+            && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
+                == filament_checked::model::temporal::TemporalProfile::InfiniteTrace
         {
             crate::temporal::evaluate(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 crate::temporal::TemporalTrace::Lasso {
                     prefix: len.saturating_sub(1),
                     loop_len: 1,
@@ -4603,13 +4652,18 @@ pub fn read_clause(
             )?
         } else if closed {
             crate::temporal::evaluate(
-                node.clause(),
+                &node.clause().evaluator_view(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
                 meter,
             )?
         } else {
-            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)?
+            crate::temporal::evaluate_open_prefix(
+                &node.clause().evaluator_view(),
+                len,
+                &mut temporal_letters,
+                meter,
+            )?
         };
         if let crate::temporal::TemporalOutcome::Incomplete(incomplete) = &outcome {
             return Ok(ClauseReading::Incomplete {
@@ -4666,14 +4720,14 @@ impl ModelTemporalLetters<'_, '_, '_> {
 impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     fn atom(
         &mut self,
-        atom: fsl_semantics::check::FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         position: crate::temporal::TemporalPosition,
         meter: &mut Meter,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         let capture_position = match self.node.clause().capture_site() {
-            fsl_semantics::check::CaptureSite::Origin => 0,
-            fsl_semantics::check::CaptureSite::Never
-            | fsl_semantics::check::CaptureSite::Activations => position.index(),
+            fsl_semantics::source::CaptureSite::Origin => 0,
+            fsl_semantics::source::CaptureSite::Never
+            | fsl_semantics::source::CaptureSite::Activations => position.index(),
         };
         let captures = self
             .capture_values
@@ -4711,8 +4765,8 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         Ok(reading)
     }
 
-    fn reads_captures(&self, atom: fsl_semantics::check::FormulaNodeId) -> bool {
-        self.node.atom_reads_captures(atom)
+    fn reads_captures(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
+        fsl_semantics::source::temporal_atom_reads_captures(self.node, atom.index())
     }
 }
 
@@ -4853,8 +4907,10 @@ fn operation_reachability(
     let mut stopped = None;
     let mut candidate_stop = None;
     for (initial_state, initial) in ordered_initial_states(system)?.into_iter().enumerate() {
-        let (key, _) =
-            system.state_key(&initial.state, fsl_foundation::IdentityLimits::default())?;
+        let (key, _) = system.state_key(
+            &initial.state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )?;
         if visited.contains_key(&key) {
             continue;
         }
@@ -4927,8 +4983,10 @@ fn operation_reachability(
                 queue.clear();
                 break;
             }
-            let (key, _) =
-                system.state_key(&successor.state, fsl_foundation::IdentityLimits::default())?;
+            let (key, _) = system.state_key(
+                &successor.state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )?;
             let depth = current.steps.len().saturating_add(1);
             if visited.contains_key(&key) {
                 continue;
@@ -5017,8 +5075,10 @@ fn first_value_bound_cut(
     let mut visited = HashSet::<Vec<u8>>::new();
     let mut queue = VecDeque::new();
     for (initial_state, initial) in ordered_initial_states(system)?.into_iter().enumerate() {
-        let (key, _) =
-            system.state_key(&initial.state, fsl_foundation::IdentityLimits::default())?;
+        let (key, _) = system.state_key(
+            &initial.state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )?;
         if visited.len() >= limits.max_states || !visited.insert(key) {
             continue;
         }
@@ -5068,8 +5128,10 @@ fn first_value_bound_cut(
                 0
             };
             previous = Some(successor.transition.clone());
-            let (key, _) =
-                system.state_key(&successor.state, fsl_foundation::IdentityLimits::default())?;
+            let (key, _) = system.state_key(
+                &successor.state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )?;
             if visited.len() >= limits.max_states || !visited.insert(key) {
                 continue;
             }

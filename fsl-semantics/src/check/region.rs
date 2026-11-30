@@ -27,7 +27,7 @@ use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
-use super::{CheckCause, CheckedGraph, PackageDeclarations, SemanticCheckRefusal};
+use super::{CheckCause, FslCheckedGraph, PackageDeclarations, SemanticCheckRefusal};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -252,7 +252,7 @@ pub struct DeclarationRegions {
     /// Each protocol's own attempts' declared name spans,
     /// index-aligned with the package's own `protocols`/`protocol_attempts`.
     /// `pub(super)`: `check::mod`'s own pipeline copies it onto the final
-    /// `CheckedGraph`, which needs the same table `Self::region` reads.
+    /// `FslCheckedGraph`, which needs the same table `Self::region` reads.
     pub(super) attempt_spans: Vec<Vec<Option<Span>>>,
 }
 
@@ -515,7 +515,7 @@ impl PackageDeclarations {
     }
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FR-375: the full declaration occurrence of a checked refinement.
     /// Its source span is retained by the checker rather than reconstructed
     /// from the refinement's normalized body.
@@ -766,7 +766,11 @@ mod tests {
         let source = admitted_source(SourceIdentity::new("a", "u"), UNIT.as_bytes());
         PackageDeclarations {
             functions: vec![function_f()],
-            ..PackageDeclarations::new(source, "fixture", fsl_foundation::IdentityLimits::default())
+            ..PackageDeclarations::new(
+                source,
+                "fixture",
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
         }
     }
 
@@ -1484,7 +1488,11 @@ mod tests {
         let source = admitted_source(SourceIdentity::new("a", "u"), TWO_FUNCTIONS.as_bytes());
         let declarations = PackageDeclarations {
             functions: vec![not_not_a("g1", 0), not_not_a("g2", g2_from)],
-            ..PackageDeclarations::new(source, "fixture", fsl_foundation::IdentityLimits::default())
+            ..PackageDeclarations::new(
+                source,
+                "fixture",
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
         };
         let regions = declarations.regions();
         // One past g1's own count: g1 fully types (3 <= 4); g2 is under 4 in

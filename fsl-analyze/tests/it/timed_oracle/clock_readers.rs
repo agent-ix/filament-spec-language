@@ -15,13 +15,13 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, Integer, Rational};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_statistical, monotone, witness_reader, Monotone, StatisticalRequest,
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_eval::simulation::{SampleEnd, StateKey};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_foundation::Span;
 use fsl_replay::statistical::{
     replay_sampled_witness, Decision, IdleTailReason, SampledWitnessReplay, StatisticalLimits,
@@ -535,7 +535,7 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("W")
         .expect("the workload checks");
     let cancel = Cancel::new();

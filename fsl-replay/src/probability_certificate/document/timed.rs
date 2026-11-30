@@ -46,7 +46,7 @@ pub(super) fn check(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
@@ -327,7 +327,7 @@ pub(super) fn check_chain_refutation(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<Rational, ProbabilityDocumentError> {
-    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
@@ -1369,13 +1369,13 @@ fn enumerate_region_mean_time(
                 let Some((step, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -1508,7 +1508,7 @@ fn mean_region_key(
     let (discrete_bytes, _) = system
         .state_key(
             state.timed.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     let discrete: JsonValue =
@@ -2133,12 +2133,7 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
     } = &claim.form
     {
         return match measure {
-            BoundedMeasure::Elapsed {
-                from,
-                until,
-                within: _,
-                ..
-            } => Some((
+            BoundedMeasure::Elapsed { from, until, .. } => Some((
                 bound.clone(),
                 Watch::Elapsed(ElapsedWatch {
                     from,
@@ -2193,7 +2188,9 @@ fn bounded_event(claim: &CheckedProbabilisticClaim, scale: u64) -> Option<(Bound
             .flatten()
     };
     let timed_operator =
-        |occurrence: usize, kind: DeadlineKind, interval: &fsl_foundation::bound::TimedInterval| {
+        |occurrence: usize,
+         kind: DeadlineKind,
+         interval: &filament_semantic_value::bound::TimedInterval| {
             let lower = time_units(interval.lower(), scale)?;
             let upper = time_units(interval.upper()?, scale)?;
             Some(TimedOperatorState {
@@ -3452,13 +3449,13 @@ fn enumerate_digital_deadline(
                 let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -3889,13 +3886,13 @@ fn enumerate_region_deadline(
                 let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -4302,7 +4299,7 @@ fn region_key(
     let (discrete_bytes, _) = system
         .state_key(
             state.timed.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     let discrete: JsonValue =
@@ -4440,7 +4437,7 @@ fn digital_key(
     let (discrete_bytes, _) = system
         .state_key(
             state.timed.discrete(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(ProbabilityDocumentError::KeyEncoding)?;
     let discrete: JsonValue =
@@ -4901,7 +4898,7 @@ fn admit_workload(
     for action in actions {
         let weighted = workload.weights().iter().any(|(weighted, weight)| {
             !weight.is_zero()
-                && system.operation_text(weighted.declaring(), weighted.name())
+                && system.operation_text(weighted.declaring().clone(), weighted.name())
                     == Some(action.identity.operation.as_str())
         });
         if !weighted {
@@ -4919,10 +4916,12 @@ fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rati
         .iter()
         .find(|delay| {
             let named = delay.operation();
-            system.operation_text(named.declaring(), named.name()) == Some(operation)
+            system.operation_text(named.declaring().clone(), named.name()) == Some(operation)
         })
         .and_then(|delay| match delay.distribution() {
-            fsl_semantics::check::DelayDistribution::Discrete(values) => Some(values.clone()),
+            filament_checked::model::probabilistic::DelayDistribution::Discrete(values) => {
+                Some(values.clone())
+            }
             _ => None,
         })
 }
@@ -5395,13 +5394,13 @@ fn digital_fire_chain(
                 let Some((_, timed_post)) = clocked_steps.iter().find(|(step, post)| {
                     step.transition() == transition
                         && system
-                            .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                            .state_key(post.discrete(), filament_semantic_value::identity_limits::IdentityLimits::default())
                             .ok()
                             .zip(
                                 system
                                     .state_key(
                                         discrete_post,
-                                        fsl_foundation::IdentityLimits::default(),
+                                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                                     )
                                     .ok(),
                             )
@@ -6312,14 +6311,14 @@ fn digital_enabled_actions(
                             && system
                                 .state_key(
                                     timed_post.discrete(),
-                                    fsl_foundation::IdentityLimits::default(),
+                                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                                 )
                                 .ok()
                                 .zip(
                                     system
                                         .state_key(
                                             discrete_post,
-                                            fsl_foundation::IdentityLimits::default(),
+                                            filament_semantic_value::identity_limits::IdentityLimits::default(),
                                         )
                                         .ok(),
                                 )
@@ -6835,7 +6834,9 @@ fn certificate_scale(
         denominators.push(value.denominator().as_big().clone());
     }
     for delay in system.input().probabilistic.delays() {
-        if let fsl_semantics::check::DelayDistribution::Discrete(values) = delay.distribution() {
+        if let filament_checked::model::probabilistic::DelayDistribution::Discrete(values) =
+            delay.distribution()
+        {
             denominators.extend(
                 values
                     .iter()
@@ -6935,7 +6936,14 @@ pub(in crate::probability_certificate) fn replay_elapsed_subsystem(
 /// [`ProbabilityWitnessError`] when the claim is not a timed deadline claim,
 /// the product cannot be enumerated within the limits, or the witness names a
 /// state, step or choice the checker's product does not have.
-#[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
+#[implements(
+    "FR-202-AC-47",
+    "FR-203-AC-32",
+    "FR-204-AC-1",
+    "FR-204-AC-5",
+    "FR-204-AC-30",
+    "FR-204-AC-38"
+)]
 pub(in crate::probability_certificate) fn replay_timed_witness(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -7094,6 +7102,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
         route,
         grid,
         bound: clock_bound,
+        steps: run::steps_watch(claim),
     };
     if !run::paths_run(&subject, witness, &kept, cancel, &mut meter).map_err(from_document)? {
         return Ok(Replay::Parity);

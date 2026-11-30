@@ -22,7 +22,7 @@ use filament_contract_model::{
 
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::WireGraph;
 
 /// One declaration of an admitted temporal clause: its identity triple and

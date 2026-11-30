@@ -11,7 +11,7 @@
 //! | `mc/observation` | [`observation`] | [`run_observation`] | unrelated records `R` |
 //! | `reach/workers` | [`protocol`] | [`run_reach`] | parallel branches `b`, workers |
 //! | `key/encode` | [`keys`] | [`run_encode`] | objects `n`, fields `f` |
-//! | `en4/sample` | [`service`] | [`run_sample`] | indifference in ten-thousandths |
+//! | `en4/sample` | [`service`] | [`run_sample`] | indifference in ten-thousandths and workers |
 //!
 //! Every generator builds its [`World`] through the layers' public API. A
 //! refusal of a generated unit is a defect of the generator and is returned
@@ -27,7 +27,9 @@ use std::num::NonZeroUsize;
 use fsl_cst::ParserContext;
 use ix_trace_rs::implements;
 
+use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
     check_model, check_state_graph, ModelCheckRequest, StateGraphItem, StateGraphRequest,
 };
@@ -39,10 +41,8 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::selection::DefinitionRef;
 use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalOutcome};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
-use fsl_semantics::check::FormulaNodeId;
 
 type Reads = Result<
     BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
@@ -50,6 +50,9 @@ type Reads = Result<
 >;
 
 use crate::world::{Model, Operation, World, WorldError, BOOLEAN};
+
+/// Solved assignments and their enumerated reference forms, measured per expansion.
+pub mod frame_candidates;
 
 /// Why an axis did not run: the generator and a layer disagree.
 #[derive(Debug)]
@@ -252,6 +255,14 @@ pub fn ring_state_graph(
 ///
 /// [`AxisError`] when the run does not complete the graph.
 pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError> {
+    run_state_graph_subject(world, symmetric, world.subject())
+}
+
+fn run_state_graph_subject(
+    world: &World,
+    symmetric: bool,
+    subject: fsl_eval::model_subject::ModelSubject<'_>,
+) -> Result<Work, AxisError> {
     let claim = world
         .package
         .graph()
@@ -280,7 +291,7 @@ pub fn run_state_graph(world: &World, symmetric: bool) -> Result<Work, AxisError
     };
     let run = check_state_graph(
         StateGraphRequest {
-            subject: world.subject(),
+            subject,
             temporal_clock_selections: Vec::new(),
             items: vec![StateGraphItem::new(claim)],
             reductions,
@@ -431,6 +442,63 @@ pub fn run_liveness(world: &World) -> Result<(Work, u64), AxisError> {
         },
     )?;
     model_work(&outcome, letters.evaluations())
+}
+
+/// Run a two-atom safety or liveness clause while collecting engine-owned
+/// counters for one focused measurement.
+#[cfg(feature = "engine-probe")]
+pub fn run_engine_probe(
+    axis: &str,
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<fsl_analyze::model_check::ModelCheckProbeSnapshot, AxisError> {
+    use fsl_analyze::model_check::{
+        check_model_with_probe_counters, ModelCheckProbe, ModelCheckRequest,
+    };
+
+    let top = values.saturating_sub(1);
+    let declarations = match axis {
+        "safety" => format!(
+            "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+             {{ always (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
+        ),
+        "liveness" => format!(
+            "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+             {{ fair weak each M::Cell::step; always eventually (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
+        ),
+        _ => return Err(fail("engine probe axis", axis)),
+    };
+    let world = World::build_with_context(&ring(objects, values, false, &declarations), parser)?;
+    let clause = first_clause(&world)?;
+    let letters = FieldLetters::new(&world, "Cell", "v", |_| true);
+    let item = ModelCheckItem::Clause {
+        clause,
+        letters: &letters,
+    };
+    let probe = std::sync::Arc::new(ModelCheckProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
+    let outcome = check_model_with_probe_counters(
+        ModelCheckRequest {
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject,
+            item,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: Default::default(),
+        },
+        &Cancel::new(),
+        &probe,
+    )
+    .map_err(|refusal| fail("check_model engine probe", refusal))?;
+    if !matches!(&outcome, ModelCheckOutcome::Holds { .. }) {
+        return Err(fail("check_model engine probe outcome", outcome));
+    }
+    Ok(probe.snapshot())
 }
 
 /// One object whose operation `scramble` writes `fields` fields `f0 ..` each
@@ -634,7 +702,10 @@ pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
         .first()
         .ok_or_else(|| fail("initial", "the subject has no initial state"))?;
     let (bytes, _) = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|refusal| fail("state_key", refusal))?;
     Ok(Work {
         states: 1,
@@ -720,13 +791,14 @@ pub fn service(epsilon_ten_thousandths: u32, parser: &ParserContext) -> Result<W
     Ok(World::build_with_context(&model, parser)?)
 }
 
-/// `en4/sample`: `check_statistical` of `P95` by the Okamoto method. The
-/// work's `samples` is the counted samples.
+/// `en4/sample`: `check_statistical` of `P95` by the Okamoto method with the
+/// requested sample worker count. The work's `samples` is the counted samples.
 ///
 /// # Errors
 ///
 /// [`AxisError`] when the claim does not complete.
-pub fn run_sample(world: &World) -> Result<Work, AxisError> {
+#[implements("FR-191-AC-6")]
+pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
     let claim = world
         .package
         .graph()
@@ -737,7 +809,7 @@ pub fn run_sample(world: &World) -> Result<Work, AxisError> {
         .map_err(|e| fail("sampler", e))?;
     let outcome = check_statistical(
         StatisticalRequest {
-            workers: 1,
+            workers,
             subject: world.subject(),
             claim,
             method: StatisticalMethod::Okamoto,
@@ -760,6 +832,69 @@ pub fn run_sample(world: &World) -> Result<Work, AxisError> {
     }
 }
 
+/// Run an existing model-check/key axis once with the shared engine probe.
+/// Timing measurements use the ordinary observer-free entry points.
+#[cfg(feature = "engine-probe")]
+pub fn run_identity_probe(
+    axis: &str,
+    objects: usize,
+    values: usize,
+    parser: &ParserContext,
+) -> Result<(Work, fsl_analyze::model_check::ModelCheckProbeSnapshot), AxisError> {
+    use fsl_analyze::model_check::{check_model_with_probe_counters, ModelCheckProbe};
+    let world = match axis {
+        "state_graph" | "state_graph_symmetric" => {
+            ring_state_graph(objects, values, axis == "state_graph_symmetric", parser)?
+        }
+        "liveness" => ring_liveness(objects, values, parser)?,
+        "encode" => keys(objects, values, parser)?,
+        _ => return Err(fail("identity probe axis", axis)),
+    };
+    let probe = std::sync::Arc::new(ModelCheckProbe::default());
+    let mut subject = world.subject();
+    subject.simulation.input = subject.simulation.input.with_work_observer(probe.clone());
+    let work = match axis {
+        "state_graph" | "state_graph_symmetric" => {
+            run_state_graph_subject(&world, axis == "state_graph_symmetric", subject)?
+        }
+        "liveness" => {
+            let letters = FieldLetters::new(&world, "Cell", "v", |value| value == 0);
+            let outcome = check_model_with_probe_counters(
+                ModelCheckRequest {
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    subject,
+                    item: ModelCheckItem::Clause {
+                        clause: first_clause(&world)?,
+                        letters: &letters,
+                    },
+                    max_depth: None,
+                    limits: ModelCheckLimits::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                    reductions: Default::default(),
+                },
+                &Cancel::new(),
+                &probe,
+            )
+            .map_err(|error| fail("identity probe", error))?;
+            model_work(&outcome, letters.evaluations())?.0
+        }
+        "encode" => {
+            let system = ModelSystem::new(subject.simulation)
+                .map_err(|error| fail("identity probe", error))?;
+            let first = run_encode(&system)?;
+            let second = run_encode(&system)?;
+            if first != second {
+                return Err(fail("identity probe", "warm and cold identities differ"));
+            }
+            second
+        }
+        _ => unreachable!("validated axis"),
+    };
+    Ok((work, probe.snapshot()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -771,6 +906,91 @@ mod tests {
             edges,
             ..Work::default()
         }
+    }
+
+    #[cfg(feature = "engine-probe")]
+    #[test]
+    #[trace("FR-101-AC-2")]
+    fn identity_probe_observes_the_actual_explorers_and_warm_key_reuse() {
+        let parser = ParserContext::new();
+        for (axis, n, k, expected) in [
+            ("state_graph", 2, 2, (4, 8)),
+            ("state_graph_symmetric", 3, 3, (18, 54)),
+            ("liveness", 2, 2, (12, 28)),
+        ] {
+            let (work, counts) = run_identity_probe(axis, n, k, &parser).expect("axis completes");
+            assert_eq!(
+                (work.states, work.edges),
+                expected,
+                "{axis}: canonical graph"
+            );
+            assert!(
+                counts.model_expansions > 0,
+                "{axis}: model expansion observed"
+            );
+            assert!(
+                counts.generated_successors > 0,
+                "{axis}: successors observed"
+            );
+            assert!(
+                counts.raw_state_encodes > 0,
+                "{axis}: raw provider observed"
+            );
+            if axis == "liveness" {
+                let initial_writes = u64::try_from(n).expect("one initial state per bound object");
+                let state_writes = counts.raw_state_encodes
+                    + counts.budgeted_state_encodes
+                    + counts.tree_state_encodes;
+                assert!(
+                    state_writes <= counts.generated_successors + initial_writes,
+                    "{state_writes} state writes exceed one per generated successor plus {initial_writes} initial writes"
+                );
+                assert_eq!(
+                    counts.budgeted_state_encodes, 0,
+                    "metadata-only proof passes do not restore and re-encode model states"
+                );
+                assert_eq!(
+                    counts.tree_state_encodes, 0,
+                    "reconstruction reuses the admitted raw identity"
+                );
+            }
+            if axis == "state_graph" {
+                assert!(
+                    counts.raw_state_encodes <= counts.generated_successors + 1,
+                    "at most one initial write and one write per generated successor"
+                );
+                assert_eq!(
+                    counts.budgeted_state_encodes + counts.tree_state_encodes,
+                    0,
+                    "plain graph consumers reuse the raw identity"
+                );
+            }
+            if axis == "state_graph_symmetric" {
+                assert!(
+                    counts.symmetry_object_encodes > 0,
+                    "symmetry object writes observed"
+                );
+            }
+        }
+        let (work, counts) = run_identity_probe("encode", 1, 1, &parser).expect("key encodes");
+        assert!(work.key_bytes > 0);
+        assert_eq!(
+            counts.raw_state_encodes, 1,
+            "two public reads share one raw write"
+        );
+        let world = keys(1, 1, &parser).expect("key fixture builds");
+        let system = ModelSystem::new(world.simulation()).expect("model admits");
+        let state = system.initial().remove(0);
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let expected = quire_canonical::to_vec(
+            &system.key(&state),
+            quire_canonical::Limits::new(identity.input_bytes),
+        )
+        .expect("reference identity encodes");
+        let first = system.state_key(&state, identity).expect("cold identity");
+        let second = system.state_key(&state, identity).expect("warm identity");
+        assert_eq!(first.0, expected, "cold identity preserves canonical bytes");
+        assert_eq!(second, first, "warm identity preserves bytes and state key");
     }
 
     #[test]
@@ -868,7 +1088,7 @@ mod tests {
     fn sample_smallest_size_draws_the_okamoto_sample_count() {
         let parser = ParserContext::new();
         let world = service(400, &parser).expect("the model builds");
-        let drawn = run_sample(&world).expect("runs").samples;
+        let drawn = run_sample(&world, 1).expect("runs").samples;
         assert_eq!(drawn, 1_440);
     }
 }

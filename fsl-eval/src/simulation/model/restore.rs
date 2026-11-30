@@ -9,8 +9,8 @@ use filament_exact::{
     Value, ValueType,
 };
 use filament_semantic_value::declaration::CompositeShape;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::relationship_extent::{RelationshipInstance, RelationshipPositions};
-use fsl_foundation::IdentityLimits;
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};

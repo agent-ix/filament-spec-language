@@ -4,7 +4,7 @@
 //!
 //! A relation is a set of bindings, at most one per key: an object type's
 //! [`ObjectBinding`], a population's [`PopulationBinding`] and an
-//! operation's [`FrameBinding`]. [`CheckedGraph::check_abstraction`] checks
+//! operation's [`FrameBinding`]. [`FslCheckedGraph::check_abstraction`] checks
 //! the authored bindings against the admitted domain packages the unit
 //! selects and produces the one [`CheckedAbstractionRelation`], or every
 //! refusal; the relation's constructor is private to this module, so the
@@ -28,8 +28,8 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{AbstractionBindingForm, NameForm};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Code, Span};
 use ix_trace_rs::string_edge;
 
@@ -38,7 +38,7 @@ use super::lowering::{
 };
 use super::node_key::{AbstractionTerm, FrameEntry, NodeKeyRefusal, ObjectEntry, PopulationEntry};
 use super::node_key::{ModelOwner, NodeTag};
-use super::CheckedGraph;
+use super::FslCheckedGraph;
 use crate::model::key::{object_type_node_key, population_node_key};
 use crate::model::operation::OperationLookup;
 use filament_checked::key::DeclarationKey;
@@ -571,7 +571,7 @@ pub(super) fn name_parts(name: &NameForm, count: usize) -> Option<Vec<Identifier
     (parts.len() == count).then_some(parts)
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FR-304: the relation the unit's `abstraction` declarations check to,
     /// when it holds any.
     pub fn abstraction(&self) -> Option<&CheckedAbstractionRelation> {
@@ -1408,7 +1408,7 @@ struct Support {
     nodes: BTreeMap<NodeKey, SemanticNode>,
 }
 
-impl CheckedGraph {
+impl FslCheckedGraph {
     /// FSpec FR-451, FR-306: the nodes the emitter writes for `relation`. The
     /// relation node's key is derived from the package and the nodes its
     /// bindings target, so a change of a bound Rust spelling changes the

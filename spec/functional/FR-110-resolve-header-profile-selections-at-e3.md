@@ -49,8 +49,9 @@ FR-361 states what a unit that selects `filament.model.complete/v1` gains.
 ## Inputs
 
 - The unit's profile selections as S2 carries them
-  (`fsl_foundation::selection::ProfileSelection`: alias, `DefinitionRef`
-  identity, declaration span, identity-literal span).
+  (`fsl_foundation::selection::AuthoredProfileSelection`: SV's span-free
+  `ProfileSelection` of alias and identity, with the declaration span and
+  identity-literal span).
 - The closed typed roles for definitions the FSpec prose names, each resolved
   by `{authority, identity}`, including header-selectable layers (each
   layer's identity, direct requirements and admitted forms). There is no

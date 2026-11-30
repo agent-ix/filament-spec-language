@@ -49,6 +49,186 @@ fn rational_rows(document: &Value) -> Vec<String> {
     rows
 }
 
+/// A fair minimum lower over the explored states remains a lower of the
+/// source fair objective, including the omitted zero-valued continuation.
+#[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5", "FR-201-AC-67")]
+#[test]
+fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
+    let source = fair_w_source()
+        .replace("rational(1,2)", "rational(2,5)")
+        .replace(
+            "(if lost then 1 else 2) = 0 and self.delivered = lost",
+            "(if lost then 2 else 1) = 0 and self.delivered = (not lost)",
+        );
+    let mut limits = ExactProbLimits::default();
+    limits.model.limits.max_states = 2;
+    let mut accounting = fsl_replay::AccountingLimits::default().0;
+    accounting.work_units = CHECKER_FIXTURE_WORK;
+    let (requests, settlement) =
+        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let Settlement::Terminal(record) = &settlement else {
+        panic!("a partial fair lower settles terminal: {settlement:?}");
+    };
+    assert!(
+        matches!(
+            record.value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::ValueBounds {
+                    upper: fsl_replay::ExactBound::Finite(upper),
+                    exploration: fsl_replay::BoundsExploration::Partial,
+                    ..
+                },
+                certification: fsl_replay::Certification::Certified,
+            } if upper.value() == &filament_exact::Rational::from_integer(1_i64.into())
+        ),
+        "a fair partial proof has no invented exact value: {record:?}"
+    );
+    let [request] = requests.as_slice() else {
+        panic!("one fair lower without a counterpart: {requests:?}");
+    };
+    let mut too_small = request.clone();
+    too_small["limits"]["states"] = json!(1);
+    let (code, output) = run(&too_small);
+    assert_eq!(code, 2, "two named rows exceed the state ceiling: {output}");
+    assert_eq!(
+        output["limit"]["setting"], "exact_prob.max_states",
+        "{output}"
+    );
+    let doc = document(request);
+    assert_eq!(doc["kind"], "lower");
+    assert_eq!(
+        doc["objective"]["base"]["profile"],
+        "filament.probability-objective/cyclic-mdp-fair-eventual/v1"
+    );
+    assert_eq!(
+        doc["objective"]["base"]["fairness"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let initial = doc["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["value"] == json!({"numerator":"1", "denominator":"2"}))
+        .expect("the initial fair value is one half")["state"]
+        .clone();
+    assert!(
+        doc.get("ranking").is_none(),
+        "fair minimum lower needs no ranking"
+    );
+    for states in [2, 100] {
+        let mut request = request.clone();
+        request["limits"]["states"] = json!(states);
+        let (code, output) = run(&request);
+        assert_eq!(code, 0, "the fair lower checks at {states}: {output}");
+        let forged = mutate(&request, |doc| {
+            let row = doc["values"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["state"] == initial)
+                .unwrap();
+            row["value"] = json!({"numerator":"3", "denominator":"4"});
+        });
+        let (code, output) = run(&forged);
+        assert_eq!(code, 1, "false fair lower rejects at {states}: {output}");
+        assert_eq!(output["at"]["product_key"], initial, "{output}");
+        let stripped = mutate(&request, |doc| {
+            doc["objective"]["base"]["fairness"] = json!([])
+        });
+        assert_ne!(run(&stripped).0, 0, "source fairness cannot be erased");
+    }
+}
+
+/// When the target is the omitted branch, its least continuation is zero.
+/// A synthetic dead end must not be mistaken for the absence of fair runs.
+#[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
+#[test]
+fn a_partial_fair_lower_cannot_credit_an_omitted_target() {
+    let source = fair_w_source().replace("rational(1,2)", "rational(2,5)");
+    let mut limits = ExactProbLimits::default();
+    limits.model.limits.max_states = 2;
+    let mut accounting = fsl_replay::AccountingLimits::default().0;
+    accounting.work_units = CHECKER_FIXTURE_WORK;
+    let (requests, settlement) =
+        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let Settlement::Terminal(record) = settlement else {
+        panic!("the unproved prefix settles terminal: {settlement:?}");
+    };
+    assert_eq!(
+        record.value(),
+        &TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+            limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
+            value: 2,
+            required: None,
+        }),
+        "the omitted target supplies no lower value: {record:?}"
+    );
+    assert!(requests.is_empty(), "no unproved document is emitted");
+}
+
+/// Fairness on `wait` permits its closed self-loop, so the minimum is zero.
+/// The forged positive lower meets both Bellman inequalities; the checker's
+/// own fair-end-component classification must still reject it.
+#[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
+#[test]
+fn a_partial_fair_lower_cannot_hide_a_fair_zero_component() {
+    let source = fair_w_source()
+        .replace("strong M::Msg::send_b", "strong M::Msg::send_a")
+        .replace(
+            "probability >= rational(1,2)",
+            "probability <= rational(3,5)",
+        );
+    let (request, settlement) = request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
+    let mut request =
+        request.unwrap_or_else(|| panic!("the fair maximum is one half: {settlement:?}"));
+    super::bounded::replace_source_and_rebind(
+        &mut request,
+        &source.replace(
+            "probability <= rational(3,5)",
+            "probability >= rational(2,5)",
+        ),
+    );
+    let exact = document(&request);
+    let initial = exact["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["value"] == json!({"numerator":"1", "denominator":"2"}))
+        .expect("the initial maximum is one half")["state"]
+        .clone();
+    let mut base = exact["objective"].clone();
+    base["optimization"] = json!("minimum");
+    let mut lower = json!({
+        "identity": exact["identity"],
+        "objective": {"profile":"filament.probability-objective/value-bounds/v1", "base":base},
+        "kind":"lower",
+        "values":exact["values"],
+    });
+    lower["values"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["value"]["numerator"] != "0");
+    for row in lower["values"].as_array_mut().unwrap() {
+        if row["state"] == initial {
+            row["value"] = json!({"numerator":"2", "denominator":"5"});
+        }
+    }
+    request["certificate"] = json!(serde_json::to_string(&lower).unwrap());
+    for states in [2, 100] {
+        request["limits"]["states"] = json!(states);
+        let (code, output) = run(&request);
+        assert_eq!(
+            code, 1,
+            "a fair zero component rejects the positive lower: {output}"
+        );
+        assert_eq!(output["rule"], "inequality-fails", "{output}");
+        assert_eq!(output["at"]["product_key"], initial, "{output}");
+    }
+}
+
 /// The literal fair-minimum W document is admitted in a fresh checker process.
 #[trace("TC-3150", "FR-1041-AC-1")]
 #[test]

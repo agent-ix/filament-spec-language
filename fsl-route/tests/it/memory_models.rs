@@ -6,8 +6,8 @@
 use std::collections::BTreeSet;
 
 use filament_semantic_value::fairness::FairnessKind::Weak;
+use filament_semantic_value::memory::MemoryModelName::{self, Ra, Sc, Tso};
 use fsl_foundation::BackendId;
-use fsl_foundation::MemoryModelName::{self, Ra, Sc, Tso};
 use fsl_route::{
     descriptor_from_manifest, descriptor_from_manifest_with_dynamics, BackendDescriptor, Candidate,
     CandidateOutcome, DynamicsMember, FairnessKindsMember, FairnessLabel, ManifestMembers,

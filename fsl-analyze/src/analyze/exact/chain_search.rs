@@ -185,13 +185,19 @@ impl Query<'_, '_, '_> {
             };
             let wanted = self
                 .system
-                .state_key(discrete_post, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    discrete_post,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| Stop::Declined)?;
             let reached = steps.iter().find_map(|(step, post)| {
                 let same = step.transition() == transition
                     && self
                         .system
-                        .state_key(post.discrete(), fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            post.discrete(),
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .is_ok_and(|key| key.0 == wanted.0);
                 same.then_some(post)
             });
@@ -768,8 +774,14 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
             Ok(bytes) => bytes,
             Err(error) => return Some(document_failure(error, request.subject)),
         };
+    let Some(source_probabilistic) = request.system.input().source_probabilistic else {
+        return Some(document_failure(
+            ProbabilityDocumentError::IdentityMismatch,
+            request.subject,
+        ));
+    };
     let checked = request.checker.reproduce_timed_chain_refutation(
-        request.system.input().probabilistic.claims(),
+        source_probabilistic.claims(),
         request.identity,
         &bytes,
         request.document_limits,

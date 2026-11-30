@@ -509,7 +509,7 @@ fn check_unit(
     mode: CheckMode,
     source_identity: &str,
     checked_package: &str,
-) -> Result<fsl_semantics::check::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+) -> Result<fsl_semantics::CheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -540,9 +540,9 @@ fn check_unit(
     )
     .expect("the unit assembles");
     if !select_protocol_profile {
-        declarations
-            .profile_selections
-            .retain(|selection| selection.identity != "filament.protocol.finite-global/v1");
+        declarations.profile_selections.retain(|selection| {
+            selection.selection.identity != "filament.protocol.finite-global/v1"
+        });
         declarations.protocol_profile = None;
     }
     declarations.with_unwritten_timed_members().check(

@@ -693,7 +693,7 @@ pub fn admit_parsed_unit_list(
         .selections()
         .profiles
         .iter()
-        .map(|selection| selection.identity.as_str())
+        .map(|selection| selection.selection.identity.as_str())
         .collect();
     for (index, unit) in units.iter().enumerate().skip(1) {
         let profiles: Vec<_> = unit
@@ -701,7 +701,7 @@ pub fn admit_parsed_unit_list(
             .selections()
             .profiles
             .iter()
-            .map(|selection| selection.identity.as_str())
+            .map(|selection| selection.selection.identity.as_str())
             .collect();
         if !headers_match(
             units[0].unit().edition(),
@@ -1154,14 +1154,14 @@ impl TypeDeclaration {
 /// A requirement occurrence retained with its checked record.
 #[derive(Clone, Debug)]
 pub struct TypeRequirement {
-    occurrence: fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence: filament_semantic_value::provenance::OccurrenceKey,
     record: fsl_semantics::check::RequirementRecord,
     span: fsl_foundation::Span,
 }
 
 impl TypeRequirement {
     /// The requirement's structural occurrence.
-    pub fn occurrence(&self) -> &fsl_foundation::source::provenance::OccurrenceKey {
+    pub fn occurrence(&self) -> &filament_semantic_value::provenance::OccurrenceKey {
         &self.occurrence
     }
 
@@ -1180,7 +1180,7 @@ impl TypeRequirement {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingObligation {
     node: filament_exact::NodeKey,
-    occurrence: fsl_foundation::source::provenance::OccurrenceKey,
+    occurrence: filament_semantic_value::provenance::OccurrenceKey,
     capability_kind: String,
     span: fsl_foundation::Span,
 }
@@ -1192,7 +1192,7 @@ impl PendingObligation {
     }
 
     /// The claim's checked occurrence.
-    pub fn occurrence(&self) -> &fsl_foundation::source::provenance::OccurrenceKey {
+    pub fn occurrence(&self) -> &filament_semantic_value::provenance::OccurrenceKey {
         &self.occurrence
     }
 
@@ -1220,7 +1220,7 @@ pub enum ObligationState {
 }
 
 #[implements("FR-514-AC-1")]
-fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef) -> TypeReport {
+fn type_report(graph: &fsl_semantics::CheckedGraph, source: &RawSourceRef) -> TypeReport {
     use fsl_semantics::check::Owner;
 
     let owner = fsl_semantics::check::SourceOwner::from(source);
@@ -1278,12 +1278,9 @@ fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef
         .collect();
     for protocol in graph.protocols() {
         if let Some(keys) = graph.protocol_node_keys(&protocol.name) {
-            for control in protocol
-                .controls
-                .controls
-                .iter()
-                .filter(|control| control.kind == fsl_forms::ProtocolNodeKind::Check)
-            {
+            for control in protocol.controls.controls.iter().filter(|control| {
+                control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+            }) {
                 let Some(node) = keys.nodes.get(&control.node) else {
                     continue;
                 };
@@ -1309,7 +1306,7 @@ fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef
                     continue;
                 };
                 let occurrence =
-                    fsl_foundation::source::provenance::OccurrenceKey::declaration(node.clone());
+                    filament_semantic_value::provenance::OccurrenceKey::declaration(node.clone());
                 obligations.push(PendingObligation {
                     node: node.clone(),
                     occurrence,
@@ -1330,7 +1327,7 @@ fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef
                 continue;
             }
             let occurrence =
-                fsl_foundation::source::provenance::OccurrenceKey::new(key.clone(), claim_origin);
+                filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), claim_origin);
             obligations.push(PendingObligation {
                 node: key,
                 occurrence,
@@ -1364,7 +1361,7 @@ fn type_report(graph: &fsl_semantics::check::CheckedGraph, source: &RawSourceRef
 
 fn protocol_check_sites(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
     report: &TypeReport,
 ) -> Vec<ProtocolCheckSite> {
     parsed
@@ -1382,7 +1379,9 @@ fn protocol_check_sites(
                     .controls
                     .controls
                     .iter()
-                    .filter(|control| control.kind == fsl_forms::ProtocolNodeKind::Check)
+                    .filter(|control| {
+                        control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Check
+                    })
                     .filter_map(|control| {
                         let key = keys.nodes.get(&control.node)?;
                         let obligation = report.obligations.iter().find(|obligation| {
@@ -1589,7 +1588,7 @@ fn select_extensions(
     })
     .map_err(|diagnostic| Box::new(CompileRefusal::Source(diagnostic)))?;
     let held_by_catalog = |identity: &str| held_extension_of(catalog, identity);
-    let mut selections: Vec<fsl_foundation::selection::DefinitionRef> = Vec::new();
+    let mut selections: Vec<filament_semantic_value::selection::DefinitionRef> = Vec::new();
     let mut profile_refusals = Vec::new();
     for profile in &header.selections().profiles {
         match resolve_profiles(std::slice::from_ref(profile), &held_by_catalog) {
@@ -1622,7 +1621,7 @@ fn select_extensions(
 fn held_extension_of(
     catalog: ProfileCatalogInput<'_>,
     identity: &str,
-) -> Option<fsl_foundation::selection::DefinitionRef> {
+) -> Option<filament_semantic_value::selection::DefinitionRef> {
     catalog
         .catalog
         .definition(identity)
@@ -1989,8 +1988,8 @@ fn resolve_protocol_profile_uses(
             let using = &protocol.using;
             let selection = selections
                 .iter()
-                .find(|selection| selection.alias == using.alias);
-            let selected = selection.map(|selection| selection.identity.clone());
+                .find(|selection| selection.selection.alias == using.alias);
+            let selected = selection.map(|selection| selection.selection.identity.clone());
             let (closure, admission) = match selected.as_deref() {
                 None => (
                     super::ProfileClosureStatus::NotSelected,
@@ -3385,7 +3384,7 @@ fn forms_protocol_results(
 #[implements("FR-503-AC-6")]
 fn protocol_check_outcome(
     parsed: &ParsedUnitSource,
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> (Vec<super::ProtocolResult>, Option<ProtocolFailure>) {
     use fsl_cst::Production;
     let declarations: Vec<_> = parsed
@@ -3947,7 +3946,7 @@ thread_local! {
     /// The `declaration` occurrence of each function of each composed
     /// package, by the callable's own node key: the key a `function` replay
     /// request carries for the predicate claim (FR-098).
-    static DECLARATIONS: std::cell::RefCell<BTreeMap<filament_exact::NodeKey, fsl_foundation::source::provenance::OccurrenceKey>> =
+    static DECLARATIONS: std::cell::RefCell<BTreeMap<filament_exact::NodeKey, filament_semantic_value::provenance::OccurrenceKey>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
@@ -3955,7 +3954,7 @@ thread_local! {
 #[cfg(test)]
 fn record_declarations(package: &pkg::CheckedPackage) {
     use filament_exact::{Origin, Role};
-    use fsl_foundation::source::provenance::OccurrenceKey;
+    use filament_semantic_value::provenance::OccurrenceKey;
     let graph = package.graph();
     for state in (0..).map_while(|index| graph.function_state(index)) {
         if let Some(callable) = graph.callable(state.name) {
@@ -3977,7 +3976,7 @@ fn record_declarations(package: &pkg::CheckedPackage) {
 #[cfg(test)]
 pub(crate) fn composed_declaration(
     callable: &filament_exact::NodeKey,
-) -> Option<fsl_foundation::source::provenance::OccurrenceKey> {
+) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
     DECLARATIONS.with(|declarations| declarations.borrow().get(callable).cloned())
 }
 

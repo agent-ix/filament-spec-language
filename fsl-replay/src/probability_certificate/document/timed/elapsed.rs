@@ -575,6 +575,7 @@ pub(super) fn replay(
         route,
         grid: scale,
         bound: time_units(&query.within, scale).ok_or_else(unsupported)?,
+        steps: None,
     };
     if !super::run::paths_run(&subject, witness, &kept, cancel, &mut meter)
         .map_err(from_document)?

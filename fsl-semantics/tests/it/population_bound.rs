@@ -8,12 +8,13 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AssemblyCause, AssemblyRefusal, CheckCause, CheckedGraph, PackageDeclarations,
-    SemanticCheckRefusal, TypeFormFault,
+    AssemblyCause, AssemblyRefusal, CheckCause, PackageDeclarations, SemanticCheckRefusal,
+    TypeFormFault,
 };
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::SelectedModels;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::trace;
 
 use crate::relationship_navigation::assert_refusal;

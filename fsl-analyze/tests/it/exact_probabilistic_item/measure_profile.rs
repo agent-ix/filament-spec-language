@@ -2176,7 +2176,10 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
         );
         let first = &witness.paths[0].steps[0];
         let original = system
-            .state_key(&first.post, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                &first.post,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .unwrap()
             .0;
         let alternate = system
@@ -2193,7 +2196,10 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
             .map(|(_, post)| post)
             .find(|post| {
                 system
-                    .state_key(post, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        post,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .unwrap()
                     .0
                     != original
