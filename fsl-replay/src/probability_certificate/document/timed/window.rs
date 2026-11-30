@@ -1359,7 +1359,7 @@ pub(in crate::probability_certificate) fn replay(
                     .state_predicates_bound_with_cancel(
                         &witness.initial,
                         &[(
-                            guard,
+                            &guard,
                             binding.as_ref(),
                             vec![filament_exact::Value::Reference(instance.clone())],
                         )],
