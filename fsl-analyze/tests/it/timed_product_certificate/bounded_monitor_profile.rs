@@ -1246,26 +1246,21 @@ fn a_conjunction_of_windows_needs_a_delivery_after_one_and_by_four_ms() {
 ///   not the delivery), as in the conjunction.
 ///
 /// `T <= 4` or `T > 1` holds for every `T`, including a run that never
-/// delivers, so the value is `1` under every scheduler: minimum and maximum
-/// are both `1`. (The conjunction of the same two windows has minimum
-/// `9/100`, so the combinator is read, not an operand alone.)
+/// delivers, so the minimum over every scheduler is `1`, and so is the maximum
+/// (a probability is at most `1`; an upper threshold of `1` is refused as
+/// qualitative, so only the minimum is claimed). The conjunction of the same
+/// two windows has minimum `9/100`, so the combinator is read, not an operand.
 #[trace("FR-204-AC-21")]
 #[test]
 fn a_disjunction_of_windows_holds_whatever_the_delivery_time() {
-    let claims = low_and_high(
-        "Disjunction",
-        "0.999",
-        "1",
+    let claims = claim_under(
+        "DisjunctionLow",
+        "under every scheduler",
+        ">= 0.999",
         "eventually[1 ms, 4 ms] holds(c.late) or always[0 ms, 1 ms] holds(not c.late)",
     );
     let world = retx(GUARD, true, "", &claims);
-    assert_proved_values(
-        &world,
-        &[
-            ("DisjunctionLow", ratio(1, 1)),
-            ("DisjunctionHigh", ratio(1, 1)),
-        ],
-    );
+    assert_proved_values(&world, &[("DisjunctionLow", ratio(1, 1))]);
 }
 
 /// `Retx` as above; `eventually[1 ms, 4 ms] D or eventually[0 ms, 0 ms] D`:
