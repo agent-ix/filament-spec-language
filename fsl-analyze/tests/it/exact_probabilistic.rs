@@ -2493,12 +2493,12 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
         &ExactProbLimits::default(),
         fsl_replay::AccountingLimits::default().0,
     );
-    let system = ModelSystem::new(world.subject().simulation).expect("checked W model");
+    let _system = ModelSystem::new(world.subject().simulation).expect("checked W model");
     let subject = world.checker();
     let identity = claim_identity(world.claim("FairMin")).expect("AC-1 identity");
     let check = |bytes: &[u8]| {
         subject.check_document(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             bytes,
             limits,
@@ -2523,7 +2523,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
         .expect("AC-4 fair-maximum document");
     assert!(matches!(
         subject.check_document(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &max_identity,
             max_bytes,
             limits,
@@ -2545,7 +2545,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
     let weak_identity = claim_identity(world.claim("WeakFairMin")).expect("weak fairness identity");
     assert!(matches!(
         subject.check_document(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &weak_identity,
             weak_bytes,
             limits,
@@ -2716,7 +2716,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     assert!(lower_value <= &ratio(1, 2) && &ratio(1, 2) <= upper_value);
     assert!(lower_value >= &ratio(2, 5));
 
-    let system = ModelSystem::new(world.subject().simulation).expect("checked fair model");
+    let _system = ModelSystem::new(world.subject().simulation).expect("checked fair model");
     let subject = world.checker();
     let identity = claim_identity(world.claim("FairBound")).expect("claim identity");
     let doc_limits =
@@ -2737,7 +2737,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     ] {
         assert!(matches!(
             subject.check_document_as(
-                system.input().probabilistic.claims(),
+                world.package.graph().probabilistic_model().claims(),
                 &identity,
                 bytes,
                 role,
@@ -2771,7 +2771,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
     assert_ne!(rows[0]["value"], old);
     assert!(matches!(
         subject.check_document_as(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&forged).unwrap(),
             fsl_replay::CertificateRole::Claim,
@@ -2838,7 +2838,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
         fsl_replay::ProbabilityDocumentLimits::for_interval(&limits, prob_world::UNLIMITED);
     let check = |bytes: &[u8], role| {
         subject.check_document_as(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             bytes,
             role,
@@ -2929,7 +2929,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     assert!(lower.get("policy").is_none());
     let lower_replay = subject
         .check_document_as(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&lower).unwrap(),
             fsl_replay::CertificateRole::Claim,
@@ -2943,7 +2943,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     ));
     let upper_replay = subject
         .check_document_as(
-            system.input().probabilistic.claims(),
+            world.package.graph().probabilistic_model().claims(),
             &identity,
             &serde_json::to_vec(&upper).unwrap(),
             fsl_replay::CertificateRole::Counterpart,
@@ -2957,7 +2957,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     ));
     upper["policy"] = serde_json::json!([{"state": root, "choice": go}]);
     let supplied_go = subject.check_document_as(
-        system.input().probabilistic.claims(),
+        world.package.graph().probabilistic_model().claims(),
         &identity,
         &serde_json::to_vec(&upper).unwrap(),
         fsl_replay::CertificateRole::Counterpart,
@@ -3585,7 +3585,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
         .expect("independent reader accepts the fair-MDP certificate");
     assert!(
         matches!(
-            subject.check_document(system.input().probabilistic.claims(),
+            subject.check_document(world.package.graph().probabilistic_model().claims(),
                 &item,
                 &bytes,
                 limits,
@@ -3635,7 +3635,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
             .expect("the forged rank is syntactically admitted");
     assert!(
         matches!(
-            subject.check_document(system.input().probabilistic.claims(),
+            subject.check_document(world.package.graph().probabilistic_model().claims(),
                 &item,
                 &forged_rank_bytes,
                 limits,

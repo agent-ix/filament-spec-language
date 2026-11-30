@@ -14,7 +14,9 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_semantics::check::{operation_text, FormulaNode, FormulaNodeId, StepRead};
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::hyper::StepRead as EvaluatorStepRead;
+use fsl_semantics::check::{operation_text, FormulaNode, StepRead as SourceStepRead};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
@@ -36,11 +38,7 @@ fn atom(world: &World, index: usize) -> FormulaNodeId {
         .nth(index)
         .expect("the atom exists")
         .0;
-    world
-        .clause
-        .body()
-        .node_id(position)
-        .expect("the atom is in the arena")
+    FormulaNodeId::from_arena_index(position)
 }
 
 fn system(world: &World) -> ModelSystem<'_> {
@@ -55,8 +53,9 @@ fn read(
     meter: &mut Meter,
 ) -> Result<AtomReading, AtomStop> {
     let system = system(world);
-    let systems = vec![&system; world.clause.quantifiers().len()];
-    CheckedHyperLetters::new(&world.package, &world.clause, systems)
+    let evaluator_clause = &world.evaluator_clause;
+    let systems = vec![&system; evaluator_clause.quantifiers().len()];
+    CheckedHyperLetters::new(&world.package, evaluator_clause, systems)
         .expect("the letters admit")
         .atom(atom, &instance(), states, meter)
 }
@@ -108,7 +107,7 @@ fn an_atom_is_evaluated_over_its_components_and_is_deterministic() {
     let environments = [ObjectEnvironment::default(), ObjectEnvironment::default()];
     let mut untouched = Meter::new(UNLIMITED);
     let fault = world.package.evaluate_hyper_holds(
-        &world.clause,
+        &world.clause.evaluator_view(),
         at,
         vec![HyperSlot::Bound(filament_exact::Value::Boolean(true))],
         &[&environments[0], &environments[1]],
@@ -231,7 +230,8 @@ fn universal(
     labels: &[StepLabel<'_>],
     meter: &mut Meter,
 ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-    CheckedStepMatch::new(&world.package, &world.clause).universal(&instance(), labels, meter)
+    CheckedStepMatch::new(&world.package, &world.clause.evaluator_view())
+        .universal(&instance(), labels, meter)
 }
 
 /// FR-487-AC-4: the `match` conjuncts read the labels of a joint step in
@@ -489,13 +489,22 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
     let state = system.initial()[0].clone();
     let successors = system.successors(&state).expect("expands").successors;
     assert!(!successors.is_empty());
-    let Some(StepRead::Argument(read)) = world.clause.mu_universal()[1].slots().first() else {
+    let Some(SourceStepRead::Argument(source_read)) =
+        world.clause.mu_universal()[1].slots().first()
+    else {
+        panic!("an argument read");
+    };
+    let evaluator_clause = &world.evaluator_clause;
+    let Some(EvaluatorStepRead::Argument(read)) = evaluator_clause.mu_universal()[1]
+        .slots()
+        .first()
+    else {
         panic!("an argument read");
     };
     let text = system
-        .operation_text_of(&read.operation)
+        .operation_text_of(read.operation())
         .expect("the model declares the operation");
-    assert_eq!(operation_text(&read.operation), text);
+    assert_eq!(operation_text(&source_read.operation), text);
     assert!(successors
         .iter()
         .any(|(transition, _)| transition.operation() == text));

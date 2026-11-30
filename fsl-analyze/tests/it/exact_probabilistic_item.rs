@@ -1801,10 +1801,16 @@ fn rekey_undefined(
     else {
         panic!("bounded formula");
     };
-    let mut monitor =
-        QualifiedBoundedMonitor::for_observations(formula.formula(), &context, 100).unwrap();
+    let mut monitor = QualifiedBoundedMonitor::for_observations(
+        &formula.formula().evaluator_view(),
+        &context,
+        100,
+    )
+    .unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
-    witness.evaluation.site.locus = fsl_replay::UndefinedLocus::Atom(monitor.atom());
+    witness.evaluation.site.locus = fsl_replay::UndefinedLocus::Atom(
+        fsl_semantics::check::FormulaNodeId::from_arena_index(monitor.atom().index()),
+    );
     let mut control = None;
     for position in 0..=witness.path.paths[0].steps.len() {
         let state = if position == 0 {
@@ -2020,8 +2026,12 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     else {
         panic!("bounded formula");
     };
-    let mut monitor =
-        QualifiedBoundedMonitor::for_observations(formula.formula(), &context, 100).unwrap();
+    let mut monitor = QualifiedBoundedMonitor::for_observations(
+        &formula.formula().evaluator_view(),
+        &context,
+        100,
+    )
+    .unwrap();
     let control = monitor.start(true).unwrap();
     let monitor_key = monitor.key(control).unwrap();
     let raw = system

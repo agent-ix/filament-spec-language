@@ -470,8 +470,8 @@ mod tests {
     #[test]
     fn a_law_with_no_mass_in_the_window_draws_nothing() {
         let two_to_six = DelayDistribution::UniformRange {
-            a: exact(2, 1),
-            b: exact(6, 1),
+            lower: exact(2, 1),
+            upper: exact(6, 1),
         };
         // [0, 2) excludes 2; [0, 2] meets [2, 6] in one point of no mass.
         for window in [range((0, true), (2, false)), closed(0, 2)] {
@@ -481,8 +481,8 @@ mod tests {
             );
         }
         let at_two = DelayDistribution::UniformRange {
-            a: exact(2, 1),
-            b: exact(2, 1),
+            lower: exact(2, 1),
+            upper: exact(2, 1),
         };
         assert_eq!(draw_at_zero(&at_two, closed(0, 2)), Ok(exact(2, 1)));
         assert_eq!(
@@ -512,8 +512,8 @@ mod tests {
         let two_points = [closed(1, 1), closed(3, 3)];
         let three_points = [closed(1, 1), closed(3, 3), closed(5, 5)];
         let at_two = DelayDistribution::UniformRange {
-            a: exact(2, 1),
-            b: exact(2, 1),
+            lower: exact(2, 1),
+            upper: exact(2, 1),
         };
         let rate = DelayDistribution::Exponential { rate: exact(1, 1) };
         for q in [0, 8] {
