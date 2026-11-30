@@ -128,7 +128,9 @@ fn truncating_a_returned_path_preserves_admission_but_disagrees_on_its_target() 
     );
 }
 
-#[trace("FR-170-AC-4")]
+/// The reader refuses a witness list that is not one path per initial state
+/// and a path from no initial state, naming the member, before any replay.
+#[trace("FR-170-AC-4", "FSpec-FR-393-AC-3")]
 #[test]
 fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
     let (world, over, paths) = returned(&[vec![0], vec![1]], false);
@@ -143,21 +145,15 @@ fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
             .expect_err("malformed evidence must not settle");
         assert_eq!(error.code().as_str(), "invalid_runtime_input");
         assert_eq!(error.cause(), Some("invalid-value"));
-        let ReplayRefusal::ModelTrace(reason) = error else {
-            panic!("expected typed model trace refusal")
+        let ReplayRefusal::ModelGraphEvidence { pointer } = error else {
+            panic!("expected a graph-evidence reader refusal")
         };
-        reason
+        pointer
     };
-    assert!(matches!(
-        *refused(&paths[..1]),
-        ModelTraceRefusal::InitialState { index: 1, count: 2 }
-    ));
+    assert_eq!(refused(&paths[..1]), "/paths");
     let mut bad = paths.clone();
     bad[0].path.initial = 2;
-    assert!(matches!(
-        *refused(&bad),
-        ModelTraceRefusal::InitialState { index: 2, count: 2 }
-    ));
+    assert_eq!(refused(&bad), "/paths/0/path/initial");
 }
 
 #[trace("FR-170-AC-4")]

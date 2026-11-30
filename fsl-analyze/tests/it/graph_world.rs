@@ -443,6 +443,7 @@ impl World {
         limits: ReplayLimits,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let document = crate::fixture_ids::evidence_document(
+            &self.package,
             self.subject(keys, UNLIMITED).simulation,
             claim,
             &evidence,

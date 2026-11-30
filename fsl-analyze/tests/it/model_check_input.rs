@@ -393,6 +393,7 @@ fn dense_replay_rejects_incomplete_certificate_coverage() {
             Vec::new(),
             fsl_foundation::BackendId::new("en-1"),
             crate::fixture_ids::evidence_document(
+                &world.package,
                 request.clone(),
                 claim,
                 &GraphEvidence::Trap {
@@ -1467,6 +1468,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
             Vec::new(),
             fsl_foundation::BackendId::new("en-1"),
             crate::fixture_ids::evidence_document(
+                &world.package,
                 request.clone(),
                 claim,
                 &GraphEvidence::Trap {

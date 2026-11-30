@@ -42,6 +42,7 @@ pub(crate) fn obligation_identity() -> fsl_package::ObligationIdentity {
 /// The RFC 8785 bytes of FSpec FR-393's document for `evidence` of `claim`
 /// over `simulation`: what the replay boundary reads back.
 pub(crate) fn evidence_document(
+    package: &fsl_package::CheckedPackage,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
     claim: &fsl_semantics::check::CheckedStateGraphClaim,
     evidence: &fsl_replay::GraphEvidence,
@@ -69,7 +70,7 @@ pub(crate) fn evidence_document(
         form,
         parameter.map(|over| over.name.as_str()),
         over.as_ref(),
-        claim.occurrence(),
+        fsl_replay::graph_undefined_occurrence(package, evidence, claim.occurrence()).as_ref(),
     )
     .expect("the evidence spells");
     quire_canonical::to_vec(&wire, quire_canonical::Limits::new(u64::MAX))
