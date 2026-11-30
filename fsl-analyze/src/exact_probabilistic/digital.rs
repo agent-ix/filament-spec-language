@@ -4338,7 +4338,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 first_draw,
                 summed,
                 weights,
-                mut hops,
+                hops,
                 pending_factor,
             ) in chains
             {
@@ -4402,7 +4402,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     } else {
                         pending_factor.mul(&draw.probability)
                     };
-                    hops.push(TraceHop {
+                    // Each draw extends its own copy of the chain's hops: a
+                    // sibling draw's post-state is no position of this run.
+                    let mut drawn = hops.clone();
+                    drawn.push(TraceHop {
                         action: identity.clone(),
                         draw: draw.random.clone(),
                         probability: hop_probability,
@@ -4424,7 +4427,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         first_draw.clone().or_else(|| Some(draw.random.clone())),
                         add_rewards(&summed, &draw.rewards)?,
                         weights,
-                        hops.clone(),
+                        drawn,
                         one(),
                     ));
                 }
