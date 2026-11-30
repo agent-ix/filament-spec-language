@@ -2982,7 +2982,26 @@ pub(crate) fn claim_clock_parts(
         meter,
         locate: input.locate,
     };
-    let (dnf, _) = guard(&located, &clocks, input.context, &mut budget)?;
+    // A read the guard reading cannot place is a misused clock only where it
+    // reads a clock place of the object itself; through a reference, a
+    // collection or a population it is a read not written yet.
+    let own_place = |span: Span| {
+        located.spans.iter().enumerate().any(|(at, at_span)| {
+            *at_span == span
+                && (located.clock.get(at).copied().flatten().is_some()
+                    || located.option.get(at).copied().flatten().is_some())
+        })
+    };
+    let (dnf, _) =
+        guard(&located, &clocks, input.context, &mut budget).map_err(|cause| match &cause {
+            CheckCause::Temporal(temporal) => match temporal.as_ref() {
+                TemporalCause::ClockReadOutsideConstraint { span } if !own_place(*span) => {
+                    not_checked()
+                }
+                _ => cause,
+            },
+            _ => cause,
+        })?;
     let mut parts = Vec::with_capacity(dnf.len());
     for (literals, constraints) in dnf {
         let part = draft_part(&located, literals, constraints)?;

@@ -324,6 +324,99 @@ fn a_clock_read_with_no_package_form_is_refused() {
     }
 }
 
+/// The unit `body` over `document` emits no package and is refused
+/// `unsupported_construct`/`not-yet-implemented` at the clock read `read`.
+fn refused_at(document: &[u8], body: &str, read: &str) {
+    let refusals = timed_world::try_refusals(document, PROFILES, body)
+        .expect_err("the clock-reading claim must be refused, not checked");
+    let refusal = refusals
+        .iter()
+        .find(|refusal| is_clock_predicate_refusal(refusal))
+        .unwrap_or_else(|| panic!("{body}: {refusals:?}"));
+    assert_eq!(
+        (refusal.cause.code(), refusal.cause.cause()),
+        (
+            fsl_foundation::diagnostic::Code::UnsupportedConstruct,
+            Some("not-yet-implemented")
+        ),
+        "{refusal:?}"
+    );
+    let CheckCause::TimedNotChecked { span, .. } = refusal.cause.as_ref() else {
+        panic!("{refusal:?}");
+    };
+    let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, body);
+    assert_eq!(&unit[span.start..span.end], read, "{body}");
+}
+
+/// `Wake`'s document whose `Call` also holds `ts: Timer [0, 2]` (`Timer {
+/// x: Clock; n: Phase }`), `other: Call` and `v: Option<Clock>`.
+fn linked_document() -> Vec<u8> {
+    let timers = timed_world::timers_document(2, &[("go", &["phase"])]);
+    let mut document: serde_json::Value = serde_json::from_slice(&timers).expect("JSON");
+    let other = timed_world::wire_field("other", &timed_world::ident("Call"));
+    let x = timed_world::wire_field("x", "ix://filament/native/Clock");
+    let mut v = timed_world::wire_field("v", "ix://filament/native/Clock");
+    v["presence"] = serde_json::json!("optional");
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields")
+        .extend([x, other, v]);
+    document.to_string().into_bytes()
+}
+
+/// FR-254-AC-18: foreign clocks and authored `self` have no predicate part.
+/// The refusal mapping preserves an own clock's invalid scalar use.
+#[trace("TC-709", "FR-254-AC-18")]
+#[test]
+fn an_over_claim_reading_a_clock_other_than_its_own_is_refused() {
+    let mean = |predicate: &str| {
+        claim_on(
+            "on origin",
+            &format!("mean of (fraction holds({predicate}) over [0, 4 ms]) <= 0.25"),
+        )
+    };
+    for (predicate, read) in [
+        // A population binder, beside and without a read of `c`.
+        ("exists(d in M::calls: d.x >= 2 ms)", "d.x"),
+        ("c.phase = 0 and forall(d in M::calls: d.x >= 2 ms)", "d.x"),
+        ("c.x >= 1 ms and exists(d in M::calls: d.x >= 2 ms)", "c.x"),
+        // A reference.
+        ("c.other.x >= 2 ms", "c.other.x"),
+        // A collection.
+        ("exists(t in c.ts: t.x >= 2 ms)", "t.x"),
+        // A presence, of the object's own and of another object's place.
+        ("present(c.v) and value(c.v) >= 1 ms", "present(c.v)"),
+        ("present(c.other.v) and c.x >= 1 ms", "present(c.other.v)"),
+        // An authored `self`.
+        ("c.x >= 2 ms and self.phase = 0", "c.x"),
+    ] {
+        refused_at(&linked_document(), &body(&mean(predicate)), read);
+    }
+
+    let own_scalar = body(&mean("c.x + 1 ms >= 2 ms"));
+    let refusals = timed_world::try_refusals(&linked_document(), PROFILES, &own_scalar)
+        .expect_err("an own clock cannot be read as a scalar");
+    let [refusal] = refusals.as_slice() else {
+        panic!("one scalar misuse refusal: {refusals:?}");
+    };
+    assert_eq!(
+        (refusal.cause.code(), refusal.cause.cause()),
+        (
+            fsl_foundation::diagnostic::Code::InvalidTimedModel,
+            Some("clock-read-outside-constraint")
+        ),
+        "{refusal:?}"
+    );
+    let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
+        panic!("an own-clock scalar misuse is a timed-model error: {refusal:?}");
+    };
+    let TemporalCause::ClockReadOutsideConstraint { span } = cause.as_ref() else {
+        panic!("the specific own-clock scalar cause is retained: {cause:?}");
+    };
+    let unit = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &own_scalar);
+    assert_eq!(&unit[span.start..span.end], "c.x");
+}
+
 /// FSpec TC-353 PF-34: no package route reads a `clock_predicate` yet, so a
 /// claim holding one reads back typed pending.
 #[trace("TC-709", "FR-254-AC-16", "FSpec-TC-353")]
