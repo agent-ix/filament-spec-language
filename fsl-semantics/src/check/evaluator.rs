@@ -84,7 +84,7 @@ pub fn fairness_preserving_copy_group(
     clause: &filament_checked::model::hyper::CheckedHyperClause,
 ) -> filament_checked::model::hyper::CopyGroup {
     use filament_checked::construct;
-    use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
+    use filament_checked::model::hyper::CopyGenerator;
 
     let group = clause.copy_group();
     let quantifiers = clause.quantifiers();
