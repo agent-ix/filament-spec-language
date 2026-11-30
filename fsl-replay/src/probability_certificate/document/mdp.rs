@@ -1485,7 +1485,7 @@ fn check_with_context(
 
 /// The offered `ranking` covers exactly the named states of a partial lower,
 /// or the whole graph otherwise. Boundary ranks are zero internally.
-#[implements("FSpec-FR-412-AC-5")]
+#[implements("FSpec-FR-412-AC-5", "FR-1042-AC-8")]
 fn offered_ranks(
     graph: &CheckerGraph,
     ranking: Vec<(ProbabilityProductKey, u64)>,
