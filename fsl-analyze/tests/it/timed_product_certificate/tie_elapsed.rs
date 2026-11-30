@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-204 "Ties under a workload" with an elapsed measure (FSpec FR-421
-//! "Time-window measures"): the measure clock a tied step starts is the clock
-//! the later tied steps of the same instant read.
+//! FR-204-AC-40: under a workload every fired identity of one race outcome is
+//! at the same elapsed time, so the measure clock a tied step starts is the
+//! clock the later tied steps of that instant read.
 //!
 //! `arm` sets `inflight` and `land` sets `late`, each drawn at 1 ms, so the
 //! two always tie at 1 ms and fire once in each order with probability `1/2`
@@ -38,7 +38,7 @@ fn tied(claim: &str) -> World {
 /// `arm` it starts and completes at `arm`'s position: elapsed 0. So
 /// `elapsed <= 1 ms` holds on every run and the value is `1`, which the
 /// independent checker accepts.
-#[trace("FR-204-AC-20")]
+#[trace("FR-204-AC-40")]
 #[test]
 fn a_measure_started_inside_a_tie_keeps_its_clock_to_the_tie_end() {
     let world = tied(
