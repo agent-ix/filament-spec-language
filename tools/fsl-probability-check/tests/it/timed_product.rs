@@ -129,6 +129,34 @@ fn elapsed_quantile_certificate_passes_the_separate_checker() {
     );
 }
 
+/// FR-877-AC-6 and FR-921-AC-16/20: the separate checker accepts the producer's
+/// value-free certificate when activation is unreachable in a cyclic product.
+#[trace("FR-877-AC-6", "FR-921-AC-16", "FR-921-AC-20")]
+#[test]
+fn unreachable_elapsed_quantile_vacuity_passes_the_separate_checker() {
+    for comparison in [">= 2 ms", "<= 2 ms"] {
+        let source = retx(
+            ">= 3 ms",
+            TOGGLE,
+            &format!(
+                "quantile 0.5 of (elapsed from holds(m.delivered) until \
+                 holds(m.delivered) within 4 ms) {comparison}"
+            ),
+        );
+        let request = certified(&source);
+        let certificate = document(&request);
+        assert_eq!(certificate["kind"], "conditional");
+        assert_eq!(certificate["conditional"], json!({"mode": "vacuous"}));
+        assert_eq!(certificate["objective"]["timed"]["route"], "region");
+        assert_eq!(certificate["objective"]["targets"], json!([]));
+        assert_eq!(certificate["values"], json!([]));
+        assert_eq!(certificate["ranking"], json!([]));
+
+        let (code, output) = run(&request);
+        assert_eq!(code, 0, "the separate checker accepts vacuity: {output}");
+    }
+}
+
 /// FR-198-AC-6: fair timed expected-elapsed extrema are accepted by fresh
 /// `fsl-probability-check` processes, one process for each emitted document.
 #[trace("TC-633", "FR-198-AC-6")]

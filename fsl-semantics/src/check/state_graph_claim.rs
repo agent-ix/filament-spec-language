@@ -39,7 +39,7 @@ use fsl_foundation::Span;
 
 use super::ir::{CheckedBody, CheckedNode};
 use super::refusal::{CheckCause, PredicateRole, SemanticCheckRefusal, StateGraphCause};
-use super::state_clause::{check_clause, ClauseDeclarations, ClauseView, PopulationDomain};
+use super::state_clause::{check_clause, ClauseDeclarations, ClauseView};
 use super::Capability;
 use crate::family::{CheckContext, CheckOutcome, ClaimExtent, FamilyContract, Requirements};
 use crate::value::layer::HeaderLayer;
@@ -59,8 +59,6 @@ pub struct StateGraphDeclaration {
     /// The object type the `over` parameter ranges over; `None` for a claim
     /// with no `over` binding.
     pub context: Option<EffectiveId>,
-    /// The population the `over` type is a member of, when exactly one is.
-    pub context_population: Option<PopulationDomain>,
 }
 
 /// The `StateGraph` family's claim production (ADR-012 §15.2, FR-165).
@@ -603,7 +601,9 @@ fn view_of<'v>(declaration: &'v StateGraphDeclaration, body: &'v Expression) -> 
             .map(|(over, context)| (over.name.name.as_str(), ValueType::Reference(context))),
         operation: None,
         authored_operation: None,
-        context_population: declaration.context_population.clone(),
+        // The claim names no population domain: FR-125 instantiates it over
+        // every population that overlaps the `over` type.
+        context_population: None,
         frame_population: None,
         binders: &[],
         presence_places: &[],

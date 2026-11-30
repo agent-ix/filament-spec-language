@@ -215,9 +215,9 @@ pub use time_units::is_clock_unit_node;
 mod timed_model;
 pub use probabilistic::{
     ActivationGuard, Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim,
-    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimMemberPath,
-    ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault, Delay,
-    DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
+    CheckedProbabilisticModel, CheckedTemporalFormula, ClaimActivation, ClaimClockPart,
+    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, Confidence, ConfidenceFault,
+    Delay, DelayDistribution, DelayFault, Event, FairnessRead, FractionMeasure, ModelSubjectRef,
     OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm, PreconditionSite,
     ProbForm, ProbScheduler, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
     ProbabilisticOperation, QualitativeForm, RandomParameter, ReachTarget, Reward, SchedulerRead,
@@ -264,8 +264,8 @@ use crate::model::domain_package::DomainPackageRef;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub use check::FormedUnits;
-use check::{bind_parameters, reserved_slot_refusal, Typer};
 pub(crate) use check::NamedScope;
+use check::{bind_parameters, reserved_slot_refusal, Typer};
 // `Signature` is public only under `test-support`: the layer-5 evaluator's
 // tests build the resolved `Signature` `declarations_for` takes as
 // `own_signature`; no shipped caller outside `check` names it.
@@ -5408,7 +5408,7 @@ impl PackageDeclarations {
         let probabilistic_model = checked_probabilistic.model;
         // FR-354: each declaration form of a selected extension, checked
         // against the typed-node schema entry of its production.
-        let parser_context = fsl_cst::ParserContext::new();
+        let parser_context = fsl_forms::cst::ParserContext::new();
         let extension_input = extension::ExtensionInput {
             parser: &parser_context,
             scope: &scope,

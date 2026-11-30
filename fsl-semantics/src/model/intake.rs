@@ -1129,7 +1129,7 @@ pub fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<PackageInput, ModelRefusal> {
     let mut input = PackageInput::new();
-    let parser_context = fsl_cst::ParserContext::new();
+    let parser_context = fsl_forms::cst::ParserContext::new();
     for bytes in documents {
         if model_unit::looks_like_model_unit(&parser_context, bytes) {
             let compiled = model_unit::compile_model_unit_bytes(&parser_context, bytes)?;

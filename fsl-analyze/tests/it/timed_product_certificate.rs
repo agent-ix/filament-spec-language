@@ -7,6 +7,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalyzeRecord,
     DispositionKind, Engines, Settlement,
@@ -15,10 +16,9 @@ use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    check_probability_certificate_document, CertificateRule, Certification,
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, ProbabilityCertificateLocus, ProbabilityCertificateRule,
-    ProbabilityDocumentError, ProofBasis, TerminalValue,
+    CertificateRule, Certification, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
+    IncompleteCause, InconclusiveCause, ModelCheckLimit, ProbabilityCertificateLocus,
+    ProbabilityCertificateRule, ProbabilityDocumentError, ProofBasis, TerminalValue,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -29,6 +29,7 @@ use crate::timed_world::{self, World};
 mod bounded_monitor_profile;
 mod region_idle;
 mod region_successor;
+mod region_walks;
 
 const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\n\
      profile inf = \"filament.temporal.infinite-trace/v1\";\n";
@@ -273,7 +274,22 @@ pub(crate) fn check(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let identity = fsl_replay::probabilistic_claim_identity(
+    check_over(
+        world,
+        world.package.graph().probabilistic_model().claims(),
+        claim,
+        document,
+    )
+}
+
+/// [`check`] with `claims` given to `world`'s checker in place of its own.
+fn check_over(
+    world: &World,
+    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
+    claim: &str,
+    document: &Value,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -282,9 +298,8 @@ pub(crate) fn check(
             .expect("the claim checks"),
     )
     .expect("an identity");
-    check_probability_certificate_document(
-        &world.system(),
-        world.package.graph().probabilistic_model().claims(),
+    world.checker().check_document(
+        claims,
         &identity,
         &serde_json::to_vec(document).expect("serializes"),
         // The two-clock region product of FR-924-AC-6 has 217 states, more
@@ -356,6 +371,24 @@ fn digital_document_names_route_scale_and_clocks() {
     assert_eq!(timed["scale"], "1");
     assert_eq!(timed["form"], "deadline");
     assert!(accepted(&world, "Deadline", &doc));
+}
+
+/// FR-1051-AC-24: the timed value-certificate route takes only the claim
+/// list the subject's system was built from. An equal list from a separately
+/// checked package is another list: the document the subject accepts is
+/// refused over it as an identity mismatch.
+#[trace("FR-1051-AC-24")]
+#[test]
+fn a_timed_value_certificate_over_a_foreign_claim_list_is_refused() {
+    let world = retx(GUARD, true, "", &every_deadlines());
+    let foreign = retx(GUARD, true, "", &every_deadlines());
+    let doc = document(&settle(&world, "Deadline"));
+    assert!(accepted(&world, "Deadline", &doc));
+    let claims = foreign.package.graph().probabilistic_model().claims();
+    assert!(matches!(
+        check_over(&world, claims, "Deadline", &doc),
+        Err(ProbabilityDocumentError::IdentityMismatch)
+    ));
 }
 
 /// FR-920-AC-2: a strict guard gives a region document whose keys carry a
@@ -761,8 +794,7 @@ fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
             .probabilistic_model()
             .claim("MeanTime")
             .expect("target claim");
-        typed.identity =
-            fsl_replay::probabilistic_claim_identity(target_claim).expect("target identity");
+        typed.identity = claim_identity(target_claim).expect("target identity");
         typed.targets.clear();
         let doc: Value = serde_json::from_slice(
             &fsl_replay::write_probability_certificate(&typed, limits(), &Cancel::new())
@@ -1148,7 +1180,6 @@ fn altered_timed_witness_is_not_refuted() {
 #[test]
 fn a_timed_witness_with_another_binding_is_refused() {
     use filament_exact::{ObjectId, ObjectReference};
-    use fsl_eval::simulation::model::ModelSystem;
     use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
 
     // `send` draws nothing. A scheduler may take it by 2 ms, so `late` is
@@ -1185,18 +1216,10 @@ fn a_timed_witness_with_another_binding_is_refused() {
         ObjectId::new("other").expect("an id"),
     ));
 
-    let simulation = world.request();
     let limits = ExactProbLimits::default();
-    let source = ModelSystem::new(simulation.clone()).expect("the source system admits");
+    let source = world.checker();
     let from_source = |witness: &fsl_replay::ProbabilisticCounterexample| {
-        fsl_replay::replay_probabilistic_witness(
-            &world.package,
-            &source,
-            &witness.item,
-            witness,
-            &limits,
-            &Cancel::new(),
-        )
+        source.replay_witness(&witness.item, witness, &limits, &Cancel::new())
     };
     let replayed = from_source(&witness);
     let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replayed else {
@@ -2489,7 +2512,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
         max_rational_bits: 4,
         ..ExactProbLimits::default()
     };
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -2498,7 +2521,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
             .expect("the claim checks"),
     )
     .expect("an identity");
-    let system = world.system();
+    let subject = world.checker();
     for (bytes, role) in [
         (
             terminal.exact_certificate_document(),
@@ -2509,8 +2532,7 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
             fsl_replay::CertificateRole::Counterpart,
         ),
     ] {
-        let checked = fsl_replay::check_probability_certificate_document_as(
-            &system,
+        let checked = subject.check_document_as(
             world.package.graph().probabilistic_model().claims(),
             &identity,
             bytes.expect("the record carries the document"),
@@ -2836,7 +2858,7 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
 fn a_given_draw_product_over_the_edge_limit_is_refused() {
     let world = three_given([1, 3, 2], ">= 0.75625");
     let doc = document(&settle(&world, "Late"));
-    let identity = fsl_replay::probabilistic_claim_identity(
+    let identity = claim_identity(
         world
             .package
             .graph()
@@ -2845,8 +2867,7 @@ fn a_given_draw_product_over_the_edge_limit_is_refused() {
             .expect("the claim checks"),
     )
     .expect("an identity");
-    let refused = check_probability_certificate_document(
-        &world.system(),
+    let refused = world.checker().check_document(
         world.package.graph().probabilistic_model().claims(),
         &identity,
         &serde_json::to_vec(&doc).expect("serializes"),
@@ -3011,7 +3032,7 @@ fn at_the_bound(label: &str, bound: &str, set: impl Fn(&mut ExactProbLimits)) {
 
 #[trace("TC-2491", "FR-922-AC-8")]
 #[test]
-#[ignore = "heavy: builds a model at the 1048576-tick clock cap; run alone under a memory cap"]
+#[ignore = "QSL-3495: heavy: builds a model at the 1048576-tick clock cap; run alone under a memory cap"]
 fn a_region_subject_at_the_clock_cap_builds() {
     at_the_bound("max_clock_cap=1048576", "1048576 ms", |limits| {
         limits.max_clock_cap = 1_048_576;
@@ -3020,7 +3041,7 @@ fn a_region_subject_at_the_clock_cap_builds() {
 
 #[trace("TC-2491", "FR-922-AC-8")]
 #[test]
-#[ignore = "heavy: builds a model at the 1048576 clock scale; run alone under a memory cap"]
+#[ignore = "QSL-3495: heavy: builds a model at the 1048576 clock scale; run alone under a memory cap"]
 fn a_region_subject_at_the_clock_scale_builds() {
     at_the_bound(
         "max_clock_scale=1048576",

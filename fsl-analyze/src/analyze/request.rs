@@ -382,6 +382,9 @@ pub struct TemporalItem {
     pub max_store_buffer: Option<u64>,
     /// FR-225's `max_messages`; EN-1's default when absent.
     pub max_messages: Option<u64>,
+    /// The most live instances one activation holds (FSpec FR-428); EN-1's
+    /// default when absent.
+    pub max_live_instances: Option<u64>,
 }
 
 /// FSL FR-1033: a protocol subject as a request binds it (FSpec FR-433's
@@ -395,12 +398,28 @@ pub struct ProtocolBinding {
     pub over: Option<(String, String)>,
     /// Each static role's binding.
     pub roles: Vec<fsl_eval::model_subject::RoleBinding>,
+    /// Typed Quire RoleAssignment provenance for roles selected by the caller.
+    /// These records are not authority claims and do not alter FSL semantics.
+    pub quire_assignments: Vec<QuireRoleAssignmentBinding>,
     /// Each symbolic capacity's binding.
     pub capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     /// The request's `memory` selection (FR-219).
     pub memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
     /// The effective model of each outermost `parallel`, by scoped path.
     pub effective: Vec<(String, fsl_foundation::MemoryModelName)>,
+}
+
+/// One Quire RoleAssignment carried beside its FSL role binding.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QuireRoleAssignmentBinding {
+    /// The checked FSL role this provenance accompanies.
+    pub role: String,
+    /// The expected RoleSpec supplied independently of the assignment.
+    pub expected_role_spec: super::document::QuireIdentity,
+    /// The selected scope supplied independently of the assignment.
+    pub selected_scope: super::document::QuireIdentity,
+    /// The already-resolved Quire inputs and PLAT-1864 classification.
+    pub assignment: super::document::QuireRoleAssignmentSelection,
 }
 
 impl Default for TemporalItem {
@@ -426,6 +445,7 @@ impl Default for TemporalItem {
             protocol: None,
             max_store_buffer: None,
             max_messages: None,
+            max_live_instances: None,
         }
     }
 }
@@ -482,6 +502,7 @@ impl ProbabilisticLimits {
     /// `statistical.*` for a statistical one. A bound the item also states is
     /// refused before this runs, so no bound is overridden here.
     #[must_use]
+    #[implements("FR-255-AC-49")]
     pub fn under(self, engines: &super::EngineBounds) -> Self {
         use fsl_foundation::Setting as S;
         let narrow = |bound: u64| usize::try_from(bound).unwrap_or(usize::MAX);
@@ -500,6 +521,12 @@ impl ProbabilisticLimits {
                 Self::Statistical(limits)
             }
             Self::Exact(mut limits) => {
+                if let Some(bound) = engines.get(S::CertificateCheckMaxCertificateBytes) {
+                    limits.document.bytes = bound;
+                }
+                if let Some(bound) = engines.get(S::CertificateCheckMaxWorkingBytes) {
+                    limits.document.storage_bytes = bound;
+                }
                 if let Some(bound) = engines.get(S::ExactProbMaxStates) {
                     limits.model.limits.max_states = narrow(bound);
                 }
@@ -1565,7 +1592,7 @@ fn work<'a>(
                     | ItemForm::Hybrid(_)
                     | ItemForm::Composition(_),
                 )
-                | None => TemporalItem::default(),
+                | None => limits.engines.temporal_item(),
             };
             super::invariant_item::invariant_item(
                 analysis,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1038 (FSpec FR-824): a `native-run/1` request's `verification_plan`
 //! member. [`request`] is its strict reader and [`outcome`] the writer of the
-//! `filament.verification-plan-outcome/v1` document; [`run_bytes`] compiles
+//! `filament.verification-plan-outcome/v1` document; `run_bytes` compiles
 //! the program, selects one emitted plan, hands its inputs to FR-753's
 //! coordinator and writes the outcome.
 

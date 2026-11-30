@@ -671,6 +671,8 @@ pub(super) fn search(query: &Query<'_, '_, '_>) -> Search {
 /// What the refutation of an expected-elapsed claim by a chain reads.
 pub(super) struct Refutation<'r, 's, 'a> {
     pub(super) system: &'r ModelSystem<'a>,
+    /// The checker's own subject, which reproduces the chain.
+    pub(super) checker: &'r ProbabilityCheckSubject<'r>,
     pub(super) timed: &'r TimedSystem<'s, 'a>,
     pub(super) claim: &'r fsl_semantics::check::CheckedProbabilisticClaim,
     /// The claim's identity, as the caller derived it.
@@ -766,8 +768,7 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
             Ok(bytes) => bytes,
             Err(error) => return Some(document_failure(error, request.subject)),
         };
-    let checked = fsl_replay::reproduce_timed_chain_refutation(
-        request.system,
+    let checked = request.checker.reproduce_timed_chain_refutation(
         request.system.input().probabilistic.claims(),
         request.identity,
         &bytes,

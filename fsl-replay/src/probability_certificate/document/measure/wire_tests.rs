@@ -51,7 +51,7 @@ fn exact(optimization: ProbabilityObjective) -> MeasureProbabilityDocument {
             },
         ],
         ranking: vec![(key(1), 1), (key(2), 0)],
-        objective: Objective {
+        objective: MeasureObjective {
             kind: "steps",
             window: 4,
             reward: None,
@@ -149,6 +149,10 @@ fn value_bounds_measure_certificate_round_trips_with_expected_side_policy_and_do
     let bytes = crate::write_value_bounds_measure_certificate(
         &original,
         crate::SubsystemBoundKind::Upper,
+        crate::BoundMembers {
+            ranking: false,
+            policy: true,
+        },
         limits,
         &cancel,
     )
@@ -173,6 +177,10 @@ fn value_bounds_measure_certificate_reader_refuses_unknown_and_missing_members_a
     let bytes = crate::write_value_bounds_measure_certificate(
         &exact(ProbabilityObjective::Minimum),
         crate::SubsystemBoundKind::Upper,
+        crate::BoundMembers {
+            ranking: false,
+            policy: true,
+        },
         limits,
         &cancel,
     )

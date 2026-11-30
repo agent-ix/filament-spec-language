@@ -32,6 +32,7 @@ filament-semantic-value = { workspace = true }
 filament-eval = { workspace = true }
 fsl-eval = { path = "../fsl-eval" }
 fsl-package = { path = "../fsl-package" }
+filament-contract-model = { workspace = true }
 # FR-064: `xtask string-edge` calls the one standalone scanner with FSL's roots.
 fsl-string-edge = { path = "../fsl-string-edge" }
 serde = { version = "1.0.228", features = ["derive"] }
@@ -48,6 +49,8 @@ tempfile = "3.27.0"
 # FR-567: a test may replace the matrix cell set; the command line cannot.
 test-support = ["fsl-conformance/test-support"]
 
+# Builds only with `test-support`, which bounds the generated parity units, so
+# the default-feature lanes skip it; the all-features lanes run it.
 [[test]]
 name = "qualification_adapters"
 path = "tests/qualification_adapters.rs"

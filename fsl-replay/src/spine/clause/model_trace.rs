@@ -29,12 +29,14 @@ use super::temporal::{decisive_over, observed_disposition, refused, OverObject, 
 use super::trace_refusal::{ClauseSite, TraceSite};
 use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use crate::execute::ReplayRefusal;
-use crate::model_check::counterexample::{CounterexampleKind, Lasso, TemporalCounterexample};
+use crate::model_check::counterexample::{
+    CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation,
+};
 use crate::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     evaluate_model_trace, ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
 };
-use crate::spine::TemporalVerdict;
+use crate::spine::{TemporalUndefinedCause, TemporalVerdict};
 
 /// What a model-arm run reports besides its disposition.
 pub(super) struct ModelRun {
@@ -280,6 +282,7 @@ pub(super) fn run_model(
         outcome,
         decisive,
         observation,
+        undefined,
         mut meter,
         ..
     } = evaluated;
@@ -325,14 +328,16 @@ pub(super) fn run_model(
             Some(Ok(None)) | None => {}
         }
     }
+    let (disposition, counterexample) = model_counterexample(
+        clause,
+        disposition,
+        payload,
+        bound_over,
+        terminal_state,
+        undefined,
+    );
     ModelRun {
-        counterexample: model_counterexample(
-            clause,
-            &disposition,
-            payload,
-            bound_over,
-            terminal_state,
-        ),
+        counterexample,
         disposition,
         usage: ClauseRunUsage::from_meter(&meter, admitted),
         decisive: decisive_record,
@@ -453,7 +458,7 @@ pub struct PackageBehaviours<'a> {
     pub emit: fsl_package::EmitLimits,
 }
 
-/// [`run_behaviours`] over a checked package: the valuation of the clause
+/// `run_behaviours` over a checked package: the valuation of the clause
 /// over every behaviour of 1 to `max_steps` steps of the model subject the
 /// snapshot builds, for every instance of the clause's `over` parameter, the
 /// atoms read through the package's own evaluator. A refusal or stop is the
@@ -557,26 +562,54 @@ fn fault(invariant: &'static str) -> ModelRun {
     }
 }
 
-/// Retain a verified model violation in its original arm. Undefined keeps
-/// FR-330's existing optional-witness policy.
+/// FR-330 Outputs: the model-arm counterexample of a `Completed(false)`
+/// violation, the behaviour as supplied, or of an `Undefined`, the steps
+/// reaching the failing position with the evaluation there. As for a supplied
+/// trace, a run that cannot build the one its verdict needs is an internal
+/// failure.
+#[implements("FR-330-AC-19", "FR-330-AC-21")]
 pub(super) fn model_counterexample(
     clause: &fsl_semantics::check::CheckedTemporalClause,
-    disposition: &ClauseDisposition,
+    disposition: ClauseDisposition,
     mut behaviour: TemporalCounterexample,
     over: Option<filament_exact::ObjectReference>,
     terminal_state: fsl_eval::simulation::StateKey,
-) -> Option<crate::ModelClauseCounterexample> {
-    let ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) = disposition else {
-        return None;
+    undefined: Option<(Vec<crate::ModelStep>, UndefinedEvaluation)>,
+) -> (ClauseDisposition, Option<crate::ModelClauseCounterexample>) {
+    let (at, interval, built) = match &disposition {
+        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => {
+            (*at, super::temporal::step_interval(clause), true)
+        }
+        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, cause })
+            if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
+        {
+            let built = match undefined {
+                Some((prefix, evaluation)) => {
+                    behaviour.prefix = prefix;
+                    behaviour.lasso = None;
+                    behaviour.kind = CounterexampleKind::UndefinedEvaluation(evaluation);
+                    true
+                }
+                None => false,
+            };
+            (*at, None, built)
+        }
+        _ => return (disposition, None),
     };
     behaviour.fairness = clause.fairness().to_vec();
-    Some(crate::ModelClauseCounterexample {
-        behaviour,
-        over: over?,
-        terminal_state,
-        trace_position: fsl_eval::temporal::TemporalPosition::new(*at),
-        interval: super::temporal::step_interval(clause),
-    })
+    match over.filter(|_| built) {
+        Some(over) => (
+            disposition,
+            Some(crate::ModelClauseCounterexample {
+                behaviour,
+                over,
+                terminal_state,
+                trace_position: fsl_eval::temporal::TemporalPosition::new(at),
+                interval,
+            }),
+        ),
+        None => (fault("violation-has-its-counterexample").disposition, None),
+    }
 }
 
 /// The non-empty instance set a recorded object binding must name, or the

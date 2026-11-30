@@ -40,7 +40,9 @@ enum ReferenceTag {
 }
 
 fn object_identity<'de, D: Deserializer<'de>>(decoder: D) -> Result<ObjectId, D::Error> {
-    ObjectId::new(String::deserialize(decoder)?).map_err(serde::de::Error::custom)
+    let identity = crate::shared_wire::identity_from_wire(&String::deserialize(decoder)?)
+        .ok_or_else(|| serde::de::Error::custom("expected lowercase hex identity bytes"))?;
+    ObjectId::new(identity).map_err(serde::de::Error::custom)
 }
 
 fn universe<'de, D: Deserializer<'de>>(decoder: D) -> Result<UniverseId, D::Error> {
@@ -120,8 +122,12 @@ mod tests {
             ),
             ObjectId::new("a").expect("a nonempty authored object identity"),
         );
-        fsl_eval::simulation::model::value_json(&filament_exact::Value::Reference(reference))
-            .expect("the existing canonical producer encodes the reference")
+        let mut written =
+            fsl_eval::simulation::model::value_json(&filament_exact::Value::Reference(reference))
+                .expect("the existing canonical producer encodes the reference");
+        // FSpec FR-181: the UTF-8 bytes of "a" in lowercase hexadecimal.
+        written["identity"] = json!("61");
+        written
     }
 
     fn state(octets: &[u8]) -> Value {
@@ -154,10 +160,7 @@ mod tests {
                 .map_err(|error| error.to_string())?;
         let counterexample = match record {
             TemporalRecord::Violated { counterexample, .. }
-            | TemporalRecord::Undefined {
-                counterexample: Some(counterexample),
-                ..
-            } => counterexample,
+            | TemporalRecord::Undefined { counterexample, .. } => counterexample,
             other => panic!("expected a carried counterexample: {other:?}"),
         };
         validate_counterexample(&counterexample, position, reason)
@@ -216,7 +219,9 @@ mod tests {
             .typed();
         let encoded = fsl_eval::simulation::model::reference_canonical_text(&reference)
             .expect("canonical reference");
-        assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), binding());
+        let mut expected = binding();
+        expected["identity"] = json!("a");
+        assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), expected);
     }
 
     #[test]

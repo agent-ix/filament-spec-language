@@ -5,6 +5,7 @@
 //! workload `Even`), which S4 emits as a checked package (FR-740).
 
 use base64::Engine;
+use fsl_analyze::analyze::claim_identity;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -21,8 +22,8 @@ use fsl_analyze::exact_probabilistic::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    replay_probabilistic_witness, ActivationPhase, ExactOrBounds, ModelCheckLimits, OnEachOutcome,
-    ProbabilityProductKey, ProofBasis, TerminalValue,
+    ActivationPhase, ExactOrBounds, ModelCheckLimits, ProbabilityProductKey, ProofBasis,
+    TerminalValue,
 };
 
 use crate::analyze_cli_support::{
@@ -590,13 +591,12 @@ fn probabilistic_witness_replays() {
 
     let witness = reproduced.evidence();
     let system = ModelSystem::new(world.subject().simulation).expect("the source model admits");
-    let package = system
+    let subject = world.checker();
+    system
         .source_package()
         .expect("the subject is source-backed");
     assert!(matches!(
-        replay_probabilistic_witness(
-            package,
-            &system,
+        subject.replay_witness(
             &witness.item,
             witness,
             &ExactProbLimits::default(),
@@ -859,19 +859,19 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let subject = world.subject();
     let system = ModelSystem::new(subject.simulation).expect("the checked Link model admits");
     let claims = world.package.graph().probabilistic_model().claims();
-    let item = fsl_replay::probabilistic_claim_identity(world.claim("E"))
-        .expect("the on-each identity is canonical");
+    let item = claim_identity(world.claim("E")).expect("the on-each identity is canonical");
     let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &ExactProbLimits::default(),
         system.meter_limits(),
     );
-    let OnEachOutcome::Holds { document } = fsl_replay::on_each_outcome(
+    let fsl_analyze::analyze::OnEach::Holds { document } = fsl_analyze::analyze::on_each_outcome(
         &system,
-        claims,
+        world.claim("E"),
         &item,
         limits,
         ExactProbLimits::default().max_witness_paths,
         &cancel,
+        &filament_exact::WorkScope::new(limits.accounting),
     )
     .expect("the checked on-each claim settles") else {
         panic!("the nonempty on-each proof holds");
@@ -965,9 +965,9 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     }
     assert_ne!(active_m, waiting_n, "m and n initial keys differ");
     assert!(matches!(
-        fsl_replay::check_probability_certificate_document(
-            &system, claims, &item, &document, limits, &cancel
-        ),
+        world
+            .checker()
+            .check_document(claims, &item, &document, limits, &cancel),
         Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
     ));
 

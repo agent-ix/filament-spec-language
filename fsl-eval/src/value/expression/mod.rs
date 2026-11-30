@@ -803,8 +803,23 @@ pub fn evaluate_activation_guard(
     bound: filament_exact::ObjectReference,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_activation_guard_with_reference_bindings(package, guard, current, bound, None, meter)
+}
+
+/// [`evaluate_activation_guard`] with the model subject's FR-1000 literal
+/// decisions. Temporal guards share the clause's admitted reference bindings
+/// with its formula atoms and capture initializers.
+#[implements("FR-1000-AC-5")]
+pub(crate) fn evaluate_activation_guard_with_reference_bindings(
+    package: &CheckedPackage,
+    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    bound: filament_exact::ObjectReference,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
-    Machine::with_pre(
+    let machine = Machine::with_pre(
         package.graph().scope(),
         package.graph(),
         current,
@@ -812,8 +827,12 @@ pub fn evaluate_activation_guard(
         Some(&reads),
         meter,
         package.graph().dispatch_tables(),
-    )
-    .run(
+    );
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
+    machine.run(
         guard
             .body()
             .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,
@@ -980,6 +999,22 @@ pub fn evaluate_capture(
     absent: Option<(Vec<usize>, String)>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_capture_with_reference_bindings(
+        package, capture, current, bindings, absent, None, meter,
+    )
+}
+
+/// [`evaluate_capture`] with the model subject's FR-1000 literal decisions.
+#[implements("FR-1000-AC-5")]
+pub(crate) fn evaluate_capture_with_reference_bindings(
+    package: &CheckedPackage,
+    capture: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    bindings: Vec<Value>,
+    absent: Option<(Vec<usize>, String)>,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
     let machine = Machine::with_pre(
         package.graph().scope(),
@@ -990,6 +1025,10 @@ pub fn evaluate_capture(
         meter,
         package.graph().dispatch_tables(),
     );
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
     let machine = match absent {
         Some((slots, binding)) => machine.with_absent_parameters(slots, binding),
         None => machine,
@@ -1015,8 +1054,24 @@ pub fn evaluate_activation_guard_at_absent_key(
     binding: String,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_activation_guard_at_absent_key_with_reference_bindings(
+        package, guard, current, key, binding, None, meter,
+    )
+}
+
+/// [`evaluate_activation_guard_at_absent_key`] with the model subject's
+/// FR-1000 literal decisions.
+pub(crate) fn evaluate_activation_guard_at_absent_key_with_reference_bindings(
+    package: &CheckedPackage,
+    guard: &(impl fsl_semantics::check::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    key: filament_exact::ObjectReference,
+    binding: String,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
-    Machine::with_pre(
+    let machine = Machine::with_pre(
         package.graph().scope(),
         package.graph(),
         current,
@@ -1024,9 +1079,12 @@ pub fn evaluate_activation_guard_at_absent_key(
         Some(&reads),
         meter,
         package.graph().dispatch_tables(),
-    )
-    .with_absent_parameters(vec![0, 1], binding)
-    .run(
+    );
+    let machine = match reference_bindings {
+        Some(bindings) => machine.with_reference_bindings(bindings),
+        None => machine,
+    };
+    machine.with_absent_parameters(vec![0, 1], binding).run(
         guard
             .body()
             .ok_or_else(|| InternalFault::new("FR-940", "source-guard-has-checked-body"))?,
@@ -1532,6 +1590,36 @@ fn evaluate_declaration(
     })
 }
 
+/// The `{node, occurrence}` the evaluator's `location` stands for: the one
+/// `expression` occurrence of an operation node the package locates there. A
+/// `value` node (a literal, or a parameter, which the package also records at
+/// the body's root) is a leaf, and no evaluation is undefined at a leaf, so
+/// leaves are not candidates. `None` when no candidate or more than one
+/// remains, so a locus is never a guess (FSpec FR-484: the innermost
+/// undefined subexpression).
+pub fn expression_locus(
+    package: &fsl_package::CheckedPackage,
+    location: &filament_semantic_value::location::ExpressionLocation,
+) -> Option<fsl_foundation::source::provenance::OccurrenceKey> {
+    let graph = package.graph();
+    let expression = filament_exact::Role::new("expression");
+    let mut found = graph
+        .occurrences()
+        .filter(|(node, origin, at)| {
+            *at == location
+                && *origin.role() == expression
+                && graph
+                    .semantic_graph()
+                    .node(node.clone())
+                    .is_some_and(|n| n.node_tag() != fsl_semantics::check::NodeTag::Value)
+        })
+        .map(|(node, origin, _)| {
+            fsl_foundation::source::provenance::OccurrenceKey::new(node.clone(), origin)
+        });
+    let only = found.next()?;
+    found.next().is_none().then_some(only)
+}
+
 /// `call` and `evaluate` over a
 /// [`CheckedPackage`] (ADR-011 §4, ADR-013 T-1, AD-016 Owner decision 6).
 /// Once `CheckedPackage` is `fsl-package`'s own foreign type (X-7), an
@@ -1633,6 +1721,33 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure>;
+
+    /// [`Self::evaluate`] with the caller's live-occurrence bound for any
+    /// applications reached from the expression.
+    fn evaluate_with_session_limits(
+        &self,
+        expression: &CheckedExpression,
+        arguments: Vec<Value>,
+        objects: &ObjectEnvironment,
+        session: SessionLimits,
+        meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure>;
+
+    /// Evaluate a checked expression as an independent `execute` entry.
+    /// This applies standalone-entry rules before evaluation, including
+    /// refusing `pre(...)` expressions that require a value-family context.
+    /// Implementations without a separate standalone-entry policy inherit
+    /// [`Self::evaluate_with_session_limits`].
+    fn evaluate_execute_expression_with_session_limits(
+        &self,
+        expression: &CheckedExpression,
+        arguments: Vec<Value>,
+        objects: &ObjectEnvironment,
+        session: SessionLimits,
+        meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure> {
+        self.evaluate_with_session_limits(expression, arguments, objects, session, meter)
+    }
 
     /// FR-390: select and evaluate one checked expression stored on a V2
     /// protocol node, admitting only the expression's exact binder sources
@@ -2329,17 +2444,31 @@ fn resolve_quantifier<'g>(
     None
 }
 
-/// [`CheckedPackageEvaluation::evaluate`], admitting the object environment
-/// at entry when `admit_environment`. The one caller that does not is
-/// [`evaluate_over_admitted_environment`].
+/// How [`evaluate_expression`] enters an expression.
+#[derive(Clone, Copy)]
+struct Entry {
+    /// Admit the object environment at entry. The one caller that does not
+    /// is [`evaluate_over_admitted_environment`].
+    admit_environment: bool,
+    /// Refuse an expression that reads `pre` outside the value family.
+    reject_pre_outside_value_family: bool,
+}
+
+/// [`CheckedPackageEvaluation::evaluate`], entering as `entry` states.
+#[implements("FR-279-AC-6", "FR-403-AC-13")]
 fn evaluate_expression(
     package: &CheckedPackage,
     expression: &CheckedExpression,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
+    session_limits: SessionLimits,
     meter: &mut Meter,
-    admit_environment: bool,
+    entry: Entry,
 ) -> Result<Evaluation, CallFailure> {
+    let Entry {
+        admit_environment,
+        reject_pre_outside_value_family,
+    } = entry;
     if !expression.is_from_graph(package.graph()) {
         return Err(protocol_slot::resolve::refused(
             "invalid_runtime_input",
@@ -2349,6 +2478,12 @@ fn evaluate_expression(
                 index: None,
             },
         ));
+    }
+    if reject_pre_outside_value_family && expression_has_pre(expression) {
+        return Err(CallFailure::Fault(InternalFault::new(
+            "filament-eval",
+            "outside-value-family",
+        )));
     }
     let mut run = SuppliedRun::new(SuppliedLimits::default(), filament_exact::Cancel::new())
         .map_err(|stop| CallFailure::from(SuppliedFailure::Stop(stop)))?;
@@ -2372,7 +2507,6 @@ fn evaluate_expression(
     }
     // An expression root incurs no call charge unless it reaches an
     // application (FR-262).
-    let session_limits = SessionLimits::default();
     let peak_live_occurrences = Arc::new(AtomicU64::new(0));
     let mut registry = Registry::new(
         PackageClosure::<&CheckedPackage, &CheckedExpression>::pre_admitted_with_session_limits(
@@ -2388,6 +2522,20 @@ fn evaluate_expression(
         .peak_live_occurrences
         .max(peak_live_occurrences.load(Ordering::Relaxed));
     Ok(evaluation)
+}
+
+#[implements("FR-279-AC-6", "FR-403-AC-13")]
+fn expression_has_pre(expression: &CheckedExpression) -> bool {
+    use filament_checked::node::NodeKind;
+
+    let mut pending = vec![expression.root()];
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), NodeKind::Pre(_)) {
+            return true;
+        }
+        pending.extend(node.children());
+    }
+    false
 }
 
 /// Evaluate the clause function of an authored source operation contract
@@ -2492,7 +2640,18 @@ pub(crate) fn evaluate_over_admitted_environment(
     objects: &ObjectEnvironment,
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
-    evaluate_expression(package, expression, arguments, objects, meter, false)
+    evaluate_expression(
+        package,
+        expression,
+        arguments,
+        objects,
+        SessionLimits::default(),
+        meter,
+        Entry {
+            admit_environment: false,
+            reject_pre_outside_value_family: false,
+        },
+    )
 }
 
 /// Evaluate one hyper atom with the model subject's reference table for each
@@ -2713,7 +2872,59 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
-        evaluate_expression(self, expression, arguments, objects, meter, true)
+        self.evaluate_with_session_limits(
+            expression,
+            arguments,
+            objects,
+            SessionLimits::default(),
+            meter,
+        )
+    }
+
+    #[implements("FR-279-AC-6", "FR-403-AC-13")]
+    fn evaluate_with_session_limits(
+        &self,
+        expression: &CheckedExpression,
+        arguments: Vec<Value>,
+        objects: &ObjectEnvironment,
+        session: SessionLimits,
+        meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure> {
+        evaluate_expression(
+            self,
+            expression,
+            arguments,
+            objects,
+            session,
+            meter,
+            Entry {
+                admit_environment: true,
+                reject_pre_outside_value_family: false,
+            },
+        )
+    }
+
+    #[implements("FR-279-AC-6", "FR-403-AC-13")]
+    fn evaluate_execute_expression_with_session_limits(
+        &self,
+        expression: &CheckedExpression,
+        arguments: Vec<Value>,
+        objects: &ObjectEnvironment,
+        session: SessionLimits,
+        meter: &mut Meter,
+    ) -> Result<Evaluation, CallFailure> {
+        evaluate_expression(
+            self,
+            expression,
+            arguments,
+            objects,
+            session,
+            meter,
+            Entry {
+                admit_environment: true,
+                reject_pre_outside_value_family: true,
+            },
+        )
     }
 
     fn evaluate_protocol_slot(

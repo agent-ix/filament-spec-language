@@ -2114,8 +2114,8 @@ pub fn read_native_run_result_bounded(
         if let Some(value) = &document.disposition.temporal {
             let record = temporal::decode(value)?;
             let counterexample = match &record {
-                TemporalRecord::Violated { counterexample, .. } => Some(counterexample),
-                TemporalRecord::Undefined { counterexample, .. } => counterexample.as_ref(),
+                TemporalRecord::Violated { counterexample, .. }
+                | TemporalRecord::Undefined { counterexample, .. } => Some(counterexample),
                 _ => None,
             };
             if counterexample.is_some_and(|counterexample| {
@@ -2365,6 +2365,7 @@ impl Disposition {
                     super::RunRefusal::Argument { defect, .. } => Some(defect.cause),
                     super::RunRefusal::UnsupportedParameter { .. } => Some("unsupported-feature"),
                     super::RunRefusal::MissingDeclaration { .. }
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::UnsupportedResult { .. }
                     | super::RunRefusal::UnknownParameter { .. }
                     | super::RunRefusal::DuplicateArgument { .. }
@@ -2587,6 +2588,7 @@ impl Disposition {
                         ]));
                     }
                     super::RunRefusal::Fault(_)
+                    | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::Cancelled(_)
                     | super::RunRefusal::Supplied(_)
                     | super::RunRefusal::UnsupportedHelper(_) => {}
@@ -2922,20 +2924,18 @@ pub fn temporal_disposition_json(
                         }),
                     )
                 }
-                TemporalVerdict::Undefined { cause, .. }
+                TemporalVerdict::Undefined { at, cause }
                     if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
                 {
-                    let (wire, _) = temporal::verdict_wire(&verdict, None)?;
-                    let mut temporal = serde_json::to_value(wire)?;
-                    if let Some(found) = counterexample {
-                        temporal["counterexample"] = found;
-                    }
+                    let found = counterexample.ok_or(NativeRunResultError::Counterexample)?;
                     (
                         category,
                         basis,
                         Some(false),
                         Some(Outcome::undefined(cause.reason())),
-                        temporal,
+                        serde_json::json!({
+                            "kind": "undefined", "position": at, "counterexample": found,
+                        }),
                     )
                 }
                 _ => {
