@@ -22,6 +22,7 @@ pub(super) fn replay(
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let evidence = &witness.path;
     let [path] = evidence.paths.as_slice() else {
@@ -86,7 +87,7 @@ pub(super) fn replay(
         return Err(ProbabilityWitnessError::Refused);
     }
     if claim.bounded_measure() && elapsed_quantile.is_none() {
-        match replay_measure_control(system, claim, witness, limits, cancel)? {
+        match replay_measure_control(system, claim, witness, limits, cancel, work)? {
             ProbabilityWitnessReplay::Reproduced(_) => {}
             replay => return Ok(replay),
         }
@@ -246,7 +247,10 @@ pub(super) fn replay(
     }
     let expected_position = u64::try_from(path.steps.len()).unwrap_or(u64::MAX);
     let (raw, state_key) = system
-        .state_key(current.discrete())
+        .state_key(
+            current.discrete(),
+            fsl_foundation::IdentityLimits::default(),
+        )
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let live_clocks = timed
         .places()
@@ -335,6 +339,7 @@ fn replay_measure_control(
     witness: &ProbabilityUndefinedWitness,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    work: Option<&filament_exact::WorkScope>,
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let mut untimed = witness.clone();
     untimed.path.initial_key =
@@ -358,7 +363,7 @@ fn replay_measure_control(
         .unwrap_or(&witness.path.initial);
     untimed.product_state = untimed_key(system, &witness.product_state, final_state)?;
     untimed.evaluation.site.time = None;
-    super::measure::replay_undefined(system, claim, &untimed, limits, cancel)
+    super::measure::replay_undefined(system, claim, &untimed, limits, cancel, work)
 }
 
 fn untimed_key(
@@ -369,7 +374,7 @@ fn untimed_key(
     let mut root: serde_json::Value = serde_json::from_slice(timed_key.as_bytes())
         .map_err(|_| ProbabilityWitnessError::Refused)?;
     let (raw, _) = system
-        .state_key(state)
+        .state_key(state, fsl_foundation::IdentityLimits::default())
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     root[4] = serde_json::from_slice(&raw).map_err(|_| ProbabilityWitnessError::Refused)?;
     Ok(ProbabilityProductKey::from_canonical_bytes(
@@ -728,11 +733,11 @@ fn same_model_state(
     right: &ModelSimState,
 ) -> Result<bool, ProbabilityWitnessError> {
     Ok(system
-        .state_key(left)
+        .state_key(left, fsl_foundation::IdentityLimits::default())
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
         .0
         == system
-            .state_key(right)
+            .state_key(right, fsl_foundation::IdentityLimits::default())
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
             .0)
 }
@@ -749,7 +754,7 @@ fn key_matches_timed_state(
     let root: serde_json::Value =
         serde_json::from_slice(key.as_bytes()).map_err(|_| ProbabilityWitnessError::Refused)?;
     let (raw, _) = system
-        .state_key(state.discrete())
+        .state_key(state.discrete(), fsl_foundation::IdentityLimits::default())
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
     let discrete: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|_| ProbabilityWitnessError::Refused)?;

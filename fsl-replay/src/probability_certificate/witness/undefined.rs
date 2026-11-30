@@ -41,7 +41,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     }
     let claim = bind_claim(claims, item, cancel)?;
     if super::undefined_timed::is_timed_key(&witness.product_state) {
-        return super::undefined_timed::replay(system, claim, witness, limits, cancel);
+        return super::undefined_timed::replay(system, claim, witness, limits, cancel, work);
     }
     if claim.bounded_measure() {
         return super::measure::replay_undefined(system, claim, witness, limits, cancel, work);
