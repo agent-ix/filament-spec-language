@@ -71,6 +71,7 @@ pub(crate) const ELAPSED_REWARD: &str = "qsl_elapsed_time";
 #[implements("FR-204-AC-1")]
 #[implements("FR-125-AC-9")]
 #[implements("FR-940-AC-39")]
+#[implements("FR-498-AC-3")]
 pub(super) fn build<'s, 'a>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
@@ -166,7 +167,21 @@ pub(super) fn build<'s, 'a>(
         window_reward,
         step_weights: None,
     };
-    builder.run()
+    let built = builder.run()?;
+    // EN-5 does not yet decide a long-run fraction over a timed subject. Its
+    // product is walked only so that an undefined read it reaches settles
+    // first (FR-196-AC-21); a walk that reaches none is the form's
+    // `TimedFormShape` refusal (FR-498-AC-3).
+    if matches!(claim.form, ProbForm::LongRunFraction { .. })
+        && matches!(built, ProbBuild::Built(_))
+    {
+        return Err(ProductRefusal::TimedFormShape {
+            span: claim.span,
+            claim: claim.occurrence().cloned(),
+            member: claim.timed_form_member_path(),
+        });
+    }
+    Ok(built)
 }
 
 /// A free identity resolved immediately under the existing workload rule.
@@ -2542,7 +2557,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// The target reached from node `at` by `reached` after the letters of
     /// the discrete steps listed in `landed` (model states, in order).
-    #[implements("FR-204-AC-21")]
+    #[implements("FR-204-AC-21", "FR-204-AC-28")]
     fn arrive(
         &mut self,
         at: usize,
@@ -2556,6 +2571,10 @@ impl<'c> Builder<'_, '_, 'c> {
         if let Some(taken) = taken.filter(|taken| !taken.chain.is_empty()) {
             let mut taken = taken.clone();
             let mut source = self.nodes[at].key.monitor;
+            // A window measure's control lives in the state, and each step of
+            // the chain is weighed by its own reward (FR-204).
+            let weights = self.step_weights.take();
+            let mut previous = self.nodes[at].state.clone();
             let mut letters = Vec::with_capacity(taken.chain.len());
             for hop_index in 0..taken.chain.len() {
                 let truths = match self.truths(&taken.chain[hop_index].reached.model, binding)? {
@@ -2581,7 +2600,23 @@ impl<'c> Builder<'_, '_, 'c> {
                     }
                 };
                 let mut state = taken.chain[hop_index].reached.clone();
-                source = self.control_after(source, &mut state, std::slice::from_ref(&truths))?;
+                let letter = std::slice::from_ref(&truths);
+                source = if matches!(self.form, Form::Window(_)) {
+                    let weight = weights
+                        .as_deref()
+                        .and_then(|weights| weights.get(hop_index))
+                        .ok_or_else(|| fault("each-window-step-has-its-reward"))?;
+                    let monitor = self.window_after(
+                        &previous,
+                        &mut state,
+                        letter,
+                        Some(std::slice::from_ref(weight)),
+                    )?;
+                    previous = state.clone();
+                    monitor
+                } else {
+                    self.control_after(source, &mut state, letter)?
+                };
                 taken.chain[hop_index].target = Some(self.key_of(&state, binding, source, None)?);
                 taken.chain[hop_index].reached = state;
                 letters.push(truths);

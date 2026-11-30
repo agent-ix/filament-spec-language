@@ -6,6 +6,8 @@
 //! adapter (`fsl_command::command::run`) and asserts on the output document.
 //! Separately staged extensions retain named ignores.
 
+mod no_initial_plan;
+
 use crate::support::config_version_spine::{spine, Case};
 use fsl_foundation::{AccountingSetting, Setting};
 use ix_trace_rs::trace;
@@ -666,11 +668,11 @@ fn executing_a_plan_blocks_only_descendants_of_a_failed_step() {
     assert_eq!(exit, 22, "{value}");
 }
 
-/// FSpec FR-824-AC-1's request, with no `initial`: no step settles `failed` for
-/// want of an initial state. FSpec expects `tested` to run from every state
-/// its domain admits; the FR-752 entry cannot enumerate them yet.
+/// A state-subject request with neither initial states nor a supplied finite
+/// population universe declines before cases, retaining its unbounded roots.
+#[trace("FR-1038-AC-2", "FR-120-AC-38", "FR-752-AC-12", "FR-753-AC-6")]
 #[test]
-fn a_step_consuming_initial_with_none_is_unsupported_never_failed() {
+fn a_step_with_no_initial_or_universe_requires_a_bound_before_cases() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     std::fs::write(
@@ -687,18 +689,23 @@ fn a_step_consuming_initial_with_none_is_unsupported_never_failed() {
             "verification_plan": {"plan": "Release", "seed": 7, "max_trace_length": 8}}}),
     );
     let outcome = &value["verification_plan"];
-    // The FR-752 entry cannot enumerate a domain's initial states, so the step
-    // is `unsupported` with its cause stated, and no step is `failed`.
     let tested = &outcome["dispositions"]["tested"];
-    assert_eq!(tested["status"], "unsupported", "{value}");
-    assert_eq!(
-        tested["result"]["refusal"],
-        json!({"code": "unsupported_projection",
-            "cause": "unsupported-requested-capability", "member": "initial"}),
+    assert_eq!(tested["status"], "declined", "{value}");
+    let refusal = &tested["result"]["refusal"];
+    assert_eq!(refusal["code"], "requires_bound", "{value}");
+    assert_eq!(refusal["cause"], "requires-bound", "{value}");
+    assert_eq!(refusal["member"], "subject", "{value}");
+    assert!(
+        refusal["details"]["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|root| root["key"]["kind"] == "population"),
         "{value}"
     );
+    assert!(tested["result"].get("cases").is_none(), "{value}");
     assert_eq!(outcome["failed_steps"], json!([]), "{value}");
-    assert_ne!(exit, 30, "{value}");
+    assert_eq!(exit, 20, "{value}");
     assert_eq!(
         outcome["inputs"],
         json!({"initial": null, "seed": "7", "max_trace_length": "8", "max_value_bits": null}),
@@ -4285,8 +4292,8 @@ fn package_window_adapter_controls(
         key.clone(),
         filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
     );
-    let clause = model
-        .temporal_run_clause(&claim, limits.checking.nodes())
+    let (source_clause, clause) = model
+        .temporal_run_clause_with_source(&claim, limits.checking.nodes())
         .unwrap();
     let source_identity = SourceIdentity::new("agent-ix", "test:s1-16:unit.native");
     let source = |identity: SourceIdentity, bytes: &[u8]| {
@@ -4338,7 +4345,7 @@ fn package_window_adapter_controls(
         .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
+        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
         .unwrap();
     let projected = bare.project_holds(&key, first_atom).unwrap();
     let projection = projected.projection();
@@ -4419,7 +4426,7 @@ fn package_window_adapter_controls(
                 progress_capacity: capacity,
                 evaluator: (&bare).into(),
                 name: "StampedPulse",
-                clause: Some((&clause, &key)),
+                clause: Some((&source_clause, &key)),
                 types: model.input().types,
                 trace: &trace,
                 accounting,

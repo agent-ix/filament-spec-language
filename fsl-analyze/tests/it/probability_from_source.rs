@@ -215,7 +215,7 @@ fn native_not_markov_preserves_actual_zero_two_and_four_post_payloads() {
         let workload = world
             .package
             .graph()
-            .probabilistic_model()
+            .evaluator_probabilistic_model()
             .workload("Steady")
             .unwrap();
         let Err(Unsteppable::NotMarkov(actual)) = system
@@ -1499,7 +1499,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
     let workload = world
         .package
         .graph()
-        .probabilistic_model()
+        .evaluator_probabilistic_model()
         .workload("Even")
         .unwrap();
     let first = system.weighted_steps(&start, workload).unwrap().unwrap();

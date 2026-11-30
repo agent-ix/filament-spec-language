@@ -9,6 +9,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::object_environment::PlacePresences;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use super::footprints::Enforcement;
@@ -589,6 +590,34 @@ pub(super) fn expand_state_omitting_clause(
     )
 }
 
+/// A generated-state test view keeps predicate verdicts in its native oracle,
+/// rather than claiming anchored findings for generated values.
+#[implements("FR-752-AC-22")]
+pub(super) fn expand_state_for_test(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    omitted_clause: Option<&filament_exact::NodeKey>,
+) -> Result<ModelExpansion, ExpansionStop> {
+    let cancel = system
+        .request_cancel
+        .lock()
+        .expect("request cancellation lock")
+        .clone();
+    expand(
+        system,
+        state,
+        None,
+        None,
+        ExpansionSelection {
+            omitted_clause,
+            omit_invariants: true,
+            ..ExpansionSelection::default()
+        },
+        cancel.as_ref(),
+        None,
+    )
+}
+
 /// [`expand_state`] with no footprint enforcement, also returning every
 /// argument vector whose effective precondition holds, each with the
 /// positions of its successors in the expansion's list (FR-187).
@@ -664,12 +693,14 @@ pub(super) fn expand_enabled_with_key_policy<'s>(
 
 #[derive(Default)]
 struct ExpansionSelection<'s> {
+    omit_invariants: bool,
     result_policy: ResultPolicy,
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
     post_presence: Option<PostPresence<'s>>,
     omitted_clause: Option<&'s filament_exact::NodeKey>,
 }
 
+#[implements("FR-752-AC-22", "FR-120-AC-5")]
 fn expand<'s>(
     system: &'s ModelSystem<'_>,
     state: &'s ModelSimState,
@@ -707,7 +738,11 @@ fn expand<'s>(
         *meter = meter.clone().with_cancel(cancel.clone());
     }
 
-    let mut findings = contracts::invariants(&walk)?;
+    let mut findings = if selection.omit_invariants {
+        Vec::new()
+    } else {
+        contracts::invariants(&walk)?
+    };
     let mut contract = Vec::new();
     let mut successors = Vec::new();
     for row in &walk.rows {
@@ -757,6 +792,14 @@ fn expand<'s>(
             findings.extend(contract.into_iter().map(|entry| entry.finding));
         }
         None => findings.extend(sorted_contract_findings(contract)),
+    }
+    #[cfg(feature = "engine-probe")]
+    {
+        system.record_work(super::probe::ModelWorkEvent::ModelExpansion, 1);
+        system.record_work(
+            super::probe::ModelWorkEvent::GeneratedSuccessor,
+            successors.len(),
+        );
     }
     Ok(Expansion {
         successors: successors

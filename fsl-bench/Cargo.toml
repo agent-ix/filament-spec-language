@@ -93,6 +93,10 @@ name = "mc"
 harness = false
 
 [[bench]]
+name = "frame_candidates"
+harness = false
+
+[[bench]]
 name = "reach"
 harness = false
 

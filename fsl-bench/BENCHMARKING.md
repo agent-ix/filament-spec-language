@@ -16,17 +16,38 @@ no stored measurements or past results are comparison inputs.
 | Evaluator kernels against plain Rust | `make bench-evaluator_kernel` | `benches/evaluator_kernel.rs` | `src/kernel.rs` |
 | Checker: Text-reachable recursive cluster | `make bench-text_cluster` | `benches/text_cluster.rs` | `src/text_cluster.rs` |
 | Model check: `mc/state_graph` (plain and symmetric), `mc/safety` (invariant and deadlock), `mc/liveness`, `mc/frame_candidates`, `mc/observation` | `make bench-mc` | `benches/mc.rs` | `src/mc.rs`, `src/world.rs` |
+| Direct assignments: `mc/frame_candidates/assignments` (swap and step, solved and enumerated) | `make bench-frame_candidates` | `benches/frame_candidates.rs` | `src/mc/frame_candidates.rs` |
 | Protocol reach `reach/workers` at 1, 2, 4 and all workers | `make bench-reach` | `benches/reach.rs` | `src/mc.rs`, `src/world.rs` |
 | Canonical state-key encoding `key/encode` | `make bench-key` | `benches/key.rs` | `src/mc.rs`, `src/world.rs` |
-| EN-4 Okamoto sampling `en4/sample` | `make bench-en4` | `benches/en4.rs` | `src/mc.rs`, `src/world.rs` |
+| EN-4 Okamoto sampling `en4/sample` at 1, 2, 4 and all available workers | `make bench-en4` | `benches/en4.rs` | `src/mc.rs`, `src/world.rs` |
 | Package emit/read and end-to-end replay request | `make bench-package` | `benches/package.rs` | `src/package.rs`, `src/world.rs` |
 | Counts, refusal boundaries, one-shot large inputs and peak RSS | `make bench-probe` | `src/bin/fsl-bench-probe.rs` | all of the above |
 
-`make bench` runs all twelve criterion suites. Each target runs
+`make bench` runs all thirteen criterion suites. Each target runs
 `cargo bench --locked -p fsl-bench --bench <axis>`, and criterion options go
 through `BENCH_ARGS`. Run benches with `-p fsl-bench`, never `--workspace`;
 other crates' dev-dependencies can enable `filament-exact/test-support` and make
 the meter log every charge.
+
+The assignment suite measures one expansion of a prepared Cell with two
+fields over `Int[0, r]`, at ranges 3, 10 and 30. `swap` assigns both fields;
+`step` assigns `a` and leaves `b` open. The solved clauses and their equivalent
+`(post) = true` reference clauses run through the same current engine.
+Parsing, model admission and initial-state preparation happen before timing.
+Times are per expansion; throughput is expansions per second.
+
+The generator test observes exact candidate charges through adjacent
+`max_candidates` budgets. Each expansion charges one argument vector, then
+one unit per generated candidate. At range 99, `swap` charges 2 solved and
+10,001 enumerated; `step` charges 101 solved and 10,001 enumerated. Both
+forms return equal ordered successors and findings. These are engine budget
+observations, separate from the generator fingerprints described below.
+
+For a live comparison of the two algorithms already present in the engine,
+alternate the `assignments/.*/enumerated` and `assignments/.*/solved` filters
+for five rounds. Record each round and host load, then use the median and
+session-noise calculation below. This compares equivalent clause forms on
+current code; it does not reconstruct a historical implementation.
 
 The evaluator-kernel target also runs its Rust report tool before and after
 Criterion so it can identify and summarize only estimates from that invocation.
@@ -224,9 +245,15 @@ and under `make bench-probe` (`fsl-bench-probe mc <axis> <sizes>`).
 | `mc/liveness` (`liveness`) | `ring_liveness(n, k)`: `always eventually holds(c.v = 0)` under `fair weak each step`, over the product with the property automaton | seconds per call; states and edges per second |
 | `mc/frame_candidates` (`frame_candidates`) | `wide(m, r)`: one object, one contract-free operation writing `m` fields of `Int[0, r]`, `(r+1)^m` candidates per expansion | seconds per call; edges per second |
 | `mc/observation` (`observation`) | `observation(R)`: a two-state model beside `R` unrelated object types and populations in the same domain package | seconds per call |
+
+The `mc/observation` Criterion case constructs one `ModelSystem` and its
+initial state before timing, then warms the system's first observation so the
+population catalog is admitted once. Each timed call observes that state on
+the same system. This isolates repeated observation work from model-system
+construction while keeping state completeness and extents in each observation.
 | `reach/workers` (`reach_1`, `reach_2`, `reach_4`, `reach_all`) | `protocol(b)`: `b` parallel attempts of one operation, reached under `Sc` with 1, 2, 4 and all available workers | seconds per call; states and edges per second |
 | `key/encode` (`encode`) | `keys(n, f)`: a state of `n` objects of `f` integer fields | seconds per call; key bytes |
-| `en4/sample` (`sample`) | `service(eps)`: the `Service` model, `P95` by Okamoto, indifference `eps` in ten-thousandths; 400, 120 and 48 draw about 10^3, 10^4 and 10^5 samples | seconds per call; samples per second |
+| `en4/sample` (`sample`) | `service(eps)`: the `Service` model, `P95` by Okamoto, indifference `eps` in ten-thousandths; each 400, 120 and 48 case runs with 1, 2, 4 and all available workers, drawing about 10^3, 10^4 and 10^5 samples | seconds per call; samples per second |
 
 The probe reports, per run, states, edges and samples with their rates over
 the timed run (building the input is excluded) and peak RSS. `fsl-bench-probe
@@ -279,3 +306,25 @@ instance and quotients by the subgroup that fixes it. For `n` interchangeable
 rings of `k` values that is `k * C(k + n - 2, n - 1)` states (18 at 3x3), not
 the 10 orbits of the full group, and two objects reduce nothing. A
 `symmetric` size therefore measures this reduced graph.
+
+### Canonical identity diagnostics
+
+With the default-off `engine-probe` feature, `fsl-bench-probe
+mc-identity-probe <state_graph|state_graph_symmetric|liveness|encode> <n> <k>`
+runs the existing axis once with the caller-owned `ModelCheckProbe`.
+For `encode`, `k` is the field count and the probe reads the same initial
+identity twice. Ordinary Criterion builds omit the feature and the model
+input contains no observer field.
+
+The snapshot separates whole raw-state writes by the unmetered provider,
+caller-budgeted provider and tree-based `ModelKey` encoder. These count writer
+attempts, including refusals, rather than individual JSON events or identity
+leaf-cache writes. Transition counts are transition-order memo misses;
+symmetry counts are object sort-key writes, not whole-state identities.
+The raw counters include renamed states produced by nontrivial symmetry.
+Object sort-key counts are reported separately. Product framing counts are writes in liveness's `encoded_key` method on
+product-key cache misses; they are not raw-state writes. Completed raw model
+expansions and their emitted successor counts include revisits before
+explorer deduplication. The returned `Work` reports the engine's stored graph
+or product states and edges separately. Existing generator fingerprints are
+not engine encode counts.

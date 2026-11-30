@@ -8,6 +8,7 @@ use filament_exact::NodeKey;
 use filament_exact::ValueType;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
+use ix_trace_rs::implements;
 
 use crate::simulation::choice::{choose, ChoicePoint, Weights};
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
@@ -216,13 +217,19 @@ struct SamplePlan {
     trace_index: u64,
     max_steps: usize,
     identity: IdentityLimits,
+    initial: InitialSelection,
+}
+
+enum InitialSelection {
+    Cyclic,
+    Uniform,
 }
 
 type SampleResult<T, F> = Result<Option<ObservedSample<T, F>>, EncodingRefusal>;
 
 /// Draw one sampled run from `system`, starting at trace `trace_index mod m`
-/// among `system`'s `m` distinct initial states (no draw selects the
-/// start). The run ends at the first state where `end` holds, unexpanded
+/// among `system`'s `m` distinct initial states, or drawing that start for
+/// FR-752's complete initial domain. The run ends where `end` holds, unexpanded
 /// ([`StopReason::Reached`]); at the first state whose expansion stops;
 /// after `max_steps` transitions; or at the first state with no successors,
 /// checked in that order. Every other state on the trace is expanded, the
@@ -234,6 +241,7 @@ type SampleResult<T, F> = Result<Option<ObservedSample<T, F>>, EncodingRefusal>;
 ///
 /// [`EncodingRefusal`] when a state or transition identity reached during
 /// the run has no RFC 8785 encoding.
+#[implements("FR-752-AC-12", "FR-101-AC-3", "FR-101-AC-4", "FR-101-AC-10")]
 fn sample<
     S: TransitionSystem<InitialError = std::convert::Infallible>,
     E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
@@ -252,20 +260,23 @@ fn sample<
         trace_index,
         max_steps,
         identity,
+        initial: selection,
     } = plan;
     let mut initial = sorted_initial(system, identity)?;
     if initial.is_empty() {
         return Ok(None);
     }
-    let m = initial.len() as u64;
-    let start = (trace_index % m) as usize;
+    let mut generator = PinnedSampler::new(seed, trace_index);
+    let start = match selection {
+        InitialSelection::Cyclic => (trace_index % initial.len() as u64) as usize,
+        InitialSelection::Uniform => generator.next_index(initial.len()),
+    };
     // `start < m == initial.len()`, so `swap_remove` never panics.
     let chosen = initial.swap_remove(start);
     let mut current = chosen.state;
     let mut current_key = chosen.key.clone();
     let initial_key = chosen.key;
 
-    let mut generator = PinnedSampler::new(seed, trace_index);
     let mut steps = Vec::new();
     let mut findings = Vec::new();
     let outcome = loop {
@@ -536,6 +547,7 @@ pub(crate) fn sample_request_using<
 
 /// [`sample_request_using`] with an `observer` that only watches: it is
 /// called at every state, a stopped expansion included, and must continue.
+#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 pub(crate) fn sample_request_using_observed<
     S: TransitionSystem<InitialError = std::convert::Infallible>,
     R: Root,
@@ -543,6 +555,52 @@ pub(crate) fn sample_request_using_observed<
 >(
     system: &S,
     request: SampleRequest<'_, R>,
+    end: impl FnMut(&S::State, &StateKey) -> bool,
+    expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
+    observer: impl FnMut(
+        &SampleObservation<'_, S::State, S::TransitionId, S::Finding>,
+    ) -> ObserverDecision,
+) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
+    sample_request_using_initial(
+        system,
+        request,
+        InitialSelection::Cyclic,
+        end,
+        expansion,
+        observer,
+    )
+}
+
+/// FR-752: the first draw selects an initial state uniformly; transition
+/// draws continue at the next step of that same pinned generator.
+#[implements("FR-752-AC-12")]
+pub(crate) fn sample_request_from_initial_domain<
+    S: TransitionSystem<InitialError = std::convert::Infallible>,
+    R: Root,
+>(
+    system: &S,
+    request: SampleRequest<'_, R>,
+) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
+    let identity = request.identity;
+    sample_request_using_initial(
+        system,
+        request,
+        InitialSelection::Uniform,
+        |_, _| false,
+        |state, _| expand(system, state, identity),
+        |_| ObserverDecision::Continue,
+    )
+}
+
+#[implements("FR-752-AC-12", "FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
+fn sample_request_using_initial<
+    S: TransitionSystem<InitialError = std::convert::Infallible>,
+    R: Root,
+    E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
+>(
+    system: &S,
+    request: SampleRequest<'_, R>,
+    initial: InitialSelection,
     end: impl FnMut(&S::State, &StateKey) -> bool,
     expansion: impl FnMut(&S::State, &StateKey) -> Result<E, EncodingRefusal>,
     observer: impl FnMut(
@@ -563,6 +621,7 @@ pub(crate) fn sample_request_using_observed<
             trace_index: request.trace,
             max_steps: request.max_steps,
             identity: request.identity,
+            initial,
         },
         end,
         expansion,
@@ -580,6 +639,7 @@ pub(crate) fn sample_request_using_observed<
 /// The same admitted sampler as [`sample_request_observed`] with a caller-
 /// supplied canonical expansion source. The model walk uses its memoized
 /// expansion without changing draw order.
+#[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 pub(crate) fn sample_request_observed_using<
     S: TransitionSystem<InitialError = std::convert::Infallible>,
     R: Root,
@@ -606,6 +666,7 @@ pub(crate) fn sample_request_observed_using<
             trace_index: request.trace,
             max_steps: request.max_steps,
             identity: request.identity,
+            initial: InitialSelection::Cyclic,
         },
         |_, _| false,
         expansion,
@@ -809,5 +870,81 @@ mod tests {
                 "index {index} drawn {count} times of {draws}"
             );
         }
+    }
+    /// The model-domain view supplies its selected root as one initial. The
+    /// reserved initial choice still advances the pinned transition step.
+    #[trace("FR-752-AC-12", "FR-101-AC-3", "FR-101-AC-4")]
+    #[test]
+    fn initial_domain_draw_reserves_step_zero_before_transition_draws() {
+        struct Branches;
+        impl TransitionSystem for Branches {
+            type State = String;
+            type TransitionId = String;
+            type Key = String;
+            type Finding = String;
+            type InitialError = std::convert::Infallible;
+
+            fn initial_iter(&self) -> impl Iterator<Item = Result<String, Self::InitialError>> {
+                std::iter::once(Ok("root".into()))
+            }
+            fn key(&self, state: &String) -> String {
+                state.clone()
+            }
+            fn successors(
+                &self,
+                _: &String,
+            ) -> Result<
+                crate::simulation::Expansion<String, String, String>,
+                crate::simulation::ExpansionStop,
+            > {
+                Ok(crate::simulation::Expansion {
+                    successors: (0..5)
+                        .map(|index| (index.to_string(), index.to_string()))
+                        .collect(),
+                    findings: Vec::new(),
+                })
+            }
+        }
+        let mut distinguishes_step = false;
+        for seed in 7..10 {
+            for trace in 0..3 {
+                let expected = indices(seed, trace, 5, 4);
+                for (selection, offset) in [
+                    (InitialSelection::Uniform, 1),
+                    (InitialSelection::Cyclic, 0),
+                ] {
+                    let sampled = sample(
+                        &Branches,
+                        SamplePlan {
+                            sampler: DefinitionRef::new("agent-ix", SAMPLER_IDENTITY).unwrap(),
+                            seed,
+                            trace_index: trace,
+                            max_steps: 3,
+                            identity: IdentityLimits::default(),
+                            initial: selection,
+                        },
+                        |_, _| false,
+                        |state, _| expand(&Branches, state, IdentityLimits::default()),
+                        |_| ObserverDecision::Continue,
+                    )
+                    .unwrap()
+                    .unwrap();
+                    let ObservedSample::Completed(sampled) = sampled else {
+                        panic!("observer continues")
+                    };
+                    let actual: Vec<usize> = sampled
+                        .steps
+                        .iter()
+                        .map(|step| step.transition.parse().unwrap())
+                        .collect();
+                    assert_eq!(actual, expected[offset..offset + 3]);
+                }
+                distinguishes_step |= expected[..3] != expected[1..];
+            }
+        }
+        assert!(
+            distinguishes_step,
+            "the control must detect an initial-step shift"
+        );
     }
 }
