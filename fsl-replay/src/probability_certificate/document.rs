@@ -213,6 +213,8 @@ pub enum TimedProbabilityForm {
     ExpectedElapsed,
     /// An elapsed-time quantile transform.
     ElapsedQuantile,
+    /// A bounded Steps or Elapsed event comparison.
+    BoundedMeasure,
     /// A `steps` or `accumulate` measure within a time horizon, or a
     /// weighted fraction over `[0, h]`, read `on origin` (FR-920).
     TimeWindowMeasure,
@@ -615,6 +617,7 @@ fn read_chain(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-203-AC-32", "FR-204-AC-21")]
 fn read_timed_objective(
     wire: WireTimedObjective,
     bits: u64,
@@ -645,6 +648,7 @@ fn read_timed_objective(
         "bounded-window" => TimedProbabilityForm::BoundedWindow,
         "expected-elapsed" => TimedProbabilityForm::ExpectedElapsed,
         "elapsed-quantile" => TimedProbabilityForm::ElapsedQuantile,
+        "bounded-measure" => TimedProbabilityForm::BoundedMeasure,
         "time-window-measure" => TimedProbabilityForm::TimeWindowMeasure,
         _ => return Err(ProbabilityDocumentError::MalformedMember("objective")),
     };

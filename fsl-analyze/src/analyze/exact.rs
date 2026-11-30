@@ -788,6 +788,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-1", "FR-204-AC-21")]
+#[implements("FSpec-FR-421-AC-8")]
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -821,6 +822,19 @@ fn run_timed(
         ProbForm::Probability { bound, .. } | ProbForm::MeanOfFraction { bound, .. } if window => {
             bound
         }
+        ProbForm::Probability {
+            bound,
+            event:
+                Event::Compare {
+                    measure:
+                        fsl_semantics::check::BoundedMeasure::Steps {
+                            timed_within: Some(_),
+                            ..
+                        }
+                        | fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                    ..
+                },
+        } => bound,
         _ => return not_yet(),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
@@ -1091,10 +1105,17 @@ fn run_timed(
                     route,
                     unit: timed.source().unit_node.clone(),
                     scale: certificate_scale,
-                    form: if window {
-                        TimedProbabilityForm::TimeWindowMeasure
-                    } else {
-                        TimedProbabilityForm::Deadline
+                    form: match &claim.form {
+                        ProbForm::Probability {
+                            event:
+                                Event::Compare {
+                                    measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                                    ..
+                                },
+                            ..
+                        } => TimedProbabilityForm::BoundedMeasure,
+                        _ if window => TimedProbabilityForm::TimeWindowMeasure,
+                        _ => TimedProbabilityForm::Deadline,
                     },
                     chain: None,
                 }),
@@ -1962,6 +1983,18 @@ fn run(
         }
     ) {
         return elapsed::run(request, cancel, tamper, tamper_witness);
+    }
+    if matches!(
+        &request.claim.form,
+        ProbForm::Probability {
+            event: Event::Compare {
+                measure: fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                ..
+            },
+            ..
+        }
+    ) {
+        return run_timed(request, cancel, region, tamper, tamper_witness);
     }
     // FR-204 "Time-window measures": decided over the digital timed product
     // with the window clock, certified as `time-window-measure`.

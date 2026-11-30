@@ -228,6 +228,8 @@ enum Form<'c> {
         threshold: Rational,
         /// Whether the transform compares `M < c` (a `>=` claim).
         strict: bool,
+        /// An event comparison's direction; absent for the quantile transform.
+        event_at_least: Option<bool>,
         /// The window `W` in the model's time unit.
         window: Rational,
         reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
@@ -696,6 +698,33 @@ impl<'c> Form<'c> {
                     | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
                 },
                 strict: matches!(threshold, fsl_semantics::check::Bound::AtLeast(_)),
+                event_at_least: None,
+                window: within.clone(),
+                reads: vec![
+                    (UndefinedRead::Predicate(super::PredicateRole::From), from),
+                    (UndefinedRead::Predicate(super::PredicateRole::Until), until),
+                ],
+            }),
+            ProbForm::Probability {
+                event:
+                    Event::Compare {
+                        measure:
+                            BoundedMeasure::Elapsed {
+                                from,
+                                until,
+                                within,
+                                ..
+                            },
+                        bound,
+                    },
+                ..
+            } => Ok(Self::Elapsed {
+                threshold: match bound {
+                    fsl_semantics::check::Bound::AtLeast(value)
+                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                },
+                strict: false,
+                event_at_least: Some(matches!(bound, fsl_semantics::check::Bound::AtLeast(_))),
                 window: within.clone(),
                 reads: vec![
                     (UndefinedRead::Predicate(super::PredicateRole::From), from),
@@ -4431,13 +4460,17 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let measure_limit = match &self.form {
             Form::Elapsed {
-                threshold, strict, ..
+                threshold,
+                strict,
+                event_at_least,
+                ..
             } => Some((
                 self.bound_units(threshold).map_err(|halt| match halt {
                     Halt::Refusal(refusal) => refusal,
                     Halt::Undefined(_) => fault("elapsed-threshold-scales"),
                 })?,
                 *strict,
+                *event_at_least,
             )),
             _ => None,
         };
@@ -4463,11 +4496,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 // the transform's event when `M <= c` (`M < c`) holds.
                 Some(MonitorState::Measure { phase, .. }) => {
                     let within = match (phase, node.state.deadline, measure_limit) {
-                        (MeasurePhase::Complete, Some(elapsed), Some((limit, strict))) => {
-                            if strict {
-                                elapsed < limit
-                            } else {
-                                elapsed <= limit
+                        (MeasurePhase::Complete, Some(elapsed), Some((limit, strict, event))) => {
+                            match event {
+                                Some(true) => elapsed >= limit,
+                                Some(false) => elapsed <= limit,
+                                None if strict => elapsed < limit,
+                                None => elapsed <= limit,
                             }
                         }
                         (MeasurePhase::Complete | MeasurePhase::Censored, _, _) => false,
