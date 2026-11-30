@@ -241,3 +241,13 @@ fn the_infinite_reward_case_keeps_its_finite_sibling() {
         "a finite value of the same route"
     );
 }
+
+#[trace("FR-1051-AC-29")]
+#[test]
+fn a_fairness_set_is_refused_by_name() {
+    let case = cases::named("r06-decision-reach").claimed(
+        "using inf on M over (n: M::Node) under every scheduler fair weak Node::safe on origin \
+         { probability {} [ eventually holds(n.at = 2) ] }",
+    );
+    assert_eq!(refused(case), "fairness set");
+}
