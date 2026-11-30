@@ -43,6 +43,7 @@ pub mod source_map;
 /// to, which targets without them (such as `thumbv7em-none-eabi`) cannot hold.
 #[cfg(target_has_atomic = "64")]
 pub mod tally;
+pub mod walk;
 pub mod wire_format;
 pub mod witness;
 

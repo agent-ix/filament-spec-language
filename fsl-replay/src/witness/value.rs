@@ -542,11 +542,7 @@ impl Clone for WitnessValue {
 /// depth drops on a small fixed native stack.
 impl Drop for WitnessValue {
     fn drop(&mut self) {
-        let mut pending = Vec::new();
-        self.take_children(&mut pending);
-        while let Some(mut value) = pending.pop() {
-            value.take_children(&mut pending);
-        }
+        fsl_foundation::walk::drop_children(self, Self::take_children);
     }
 }
 
