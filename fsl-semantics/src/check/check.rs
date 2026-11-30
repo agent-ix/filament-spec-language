@@ -3016,6 +3016,7 @@ fn mismatch(location: &Location) -> SemanticCheckRefusal {
     SemanticCheckRefusal::ill_typed(location, IllTypedCause::TypeMismatch)
 }
 
+#[implements("FR-495-AC-6", "FR-495-AC-9")]
 fn operand_mismatch(
     location: &Location,
     operator: fsl_forms::BinaryOperator,
@@ -4935,6 +4936,7 @@ impl<'a> Typer<'a> {
     #[implements("FR-104-AC-13")]
     #[implements("FR-104-AC-16")]
     #[implements("FSpec-FR-140-AC-7")]
+    #[implements("FR-495-AC-6", "FR-495-AC-9")]
     fn arithmetic(
         &mut self,
         operator: ArithmeticOperator,

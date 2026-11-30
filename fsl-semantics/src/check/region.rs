@@ -76,6 +76,7 @@ fn nominal_declaration_name(origin: &str) -> Option<&str> {
 
 /// The span of the node `location` reaches in `spans`, or the `binder`th binder
 /// name token that node declares.
+#[implements("FR-096-AC-1")]
 fn at(binder: Option<usize>, spans: &ExpressionSpans, location: &Location) -> Option<Span> {
     match binder {
         Some(ordinal) => spans.binder_span_at(location, ordinal),
@@ -85,6 +86,7 @@ fn at(binder: Option<usize>, spans: &ExpressionSpans, location: &Location) -> Op
 
 /// The region `location` names, given each function's and each state
 /// clause's form spans by declaration index.
+#[implements("FR-096-AC-1", "FR-495-AC-6", "FR-495-AC-9")]
 fn resolve<'s>(
     span_at: impl Fn(&ExpressionSpans, &Location) -> Option<Span>,
     document: Document<'_>,
@@ -175,6 +177,7 @@ pub(super) fn region(
 impl PackageDeclarations {
     /// FR-096: the region of this unit that `location` names, or `None`
     /// for a position in a tree not read from it.
+    #[implements("FR-096-AC-1")]
     pub fn region(&self, location: &Location) -> Option<SourceRegion> {
         resolve(
             |spans, location| at(None, spans, location),
@@ -262,6 +265,7 @@ impl DeclarationRegions {
 
     /// FR-096: the region `location` names, by the same rule as
     /// [`PackageDeclarations::region`] over the declarations taken.
+    #[implements("FR-096-AC-1")]
     pub fn region(&self, location: &Location) -> Option<SourceRegion> {
         self.region_in(None, location)
     }
@@ -272,10 +276,12 @@ impl DeclarationRegions {
         self.region_in(Some(ordinal), location)
     }
 
+    #[implements("FR-096-AC-1")]
     fn region_in(&self, binder: Option<usize>, location: &Location) -> Option<SourceRegion> {
         self.region_with(location, |spans, location| at(binder, spans, location))
     }
 
+    #[implements("FR-096-AC-1", "FR-495-AC-6", "FR-495-AC-9")]
     fn region_with(
         &self,
         location: &Location,
@@ -333,6 +339,7 @@ impl DeclarationRegions {
     /// expression tree for a `Location` path to walk. A `/` operand type
     /// mismatch uses its retained operator token; other refusals use the
     /// expression their `location` names.
+    #[implements("FR-495-AC-6", "FR-495-AC-9")]
     pub fn refusal_region(&self, refusal: &SemanticCheckRefusal) -> Option<SourceRegion> {
         match refusal.cause.as_ref() {
             CheckCause::OperandTypeMismatch {
@@ -604,6 +611,7 @@ impl CheckedGraph {
     /// FR-096: the region of the checked unit that `location` names, by the
     /// same rule as [`PackageDeclarations::region`], so a consumer holding
     /// only the checked package resolves an `Evaluation.location`.
+    #[implements("FR-096-AC-1")]
     pub fn region(&self, location: &Location) -> Option<SourceRegion> {
         resolve(
             |spans, location| at(None, spans, location),
