@@ -5896,6 +5896,7 @@ fn emit_checked_protocol_results_impl(
         selections,
         limits,
         !graph.protocol_order().is_empty(),
+        None,
         probe,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
@@ -6042,6 +6043,40 @@ pub fn emit_checked_with_temporal_selections_and_cancel(
         limits,
     )
     .map_err(|refusal| locate_output_limit(refusal, graph))
+}
+
+/// Emit an analysis request while retaining a complete canonical node graph
+/// when only configured temporal clock selections are missing (FR-621).
+/// The retained graph supports identity conversion and supplies no byte facts.
+pub fn emit_checked_for_analysis(
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    limits: EmitLimits,
+) -> crate::AnalysisEmission {
+    if let Err(refusal) = require_protocol_results_for_refusals(package) {
+        return crate::AnalysisEmission::Refused(refusal);
+    }
+    let graph = package.graph();
+    let mut retained = AnalysisGraphCapture::default();
+    let result = emit_package_nodes(
+        package, |location| graph.region(location), |_| None, &Cancel::new(),
+        &ir_decodes, selections, limits, false, Some(&mut retained), &mut NoopEmitProbe,
+    ).map(|(emission, _)| emission)
+        .map_err(|refusal| locate_output_limit(refusal, graph));
+    let result = result.map_err(|refusal| retained.refusal.unwrap_or(refusal));
+    match (result, retained.graph) {
+        (Ok(emission), _) => crate::AnalysisEmission::Complete(emission),
+        (Err(refusal @ EmitRefusal::MissingTemporalClockSelection { .. }), Some(graph)) => {
+            crate::AnalysisEmission::GraphOnly { graph, refusal }
+        }
+        (Err(refusal), _) => crate::AnalysisEmission::Refused(refusal),
+    }
+}
+
+#[derive(Default)]
+struct AnalysisGraphCapture {
+    graph: Option<crate::EmissionGraph>,
+    refusal: Option<EmitRefusal>,
 }
 
 /// [`emit_checked_with_temporal_selections_and_cancel`] for a library unit a
@@ -8135,6 +8170,7 @@ fn emit_package_inner_with_probe(
         plan.temporal_selections,
         plan.limits,
         false,
+        None,
         probe,
     )
     .map(|(emission, _)| emission)
@@ -8159,6 +8195,7 @@ pub(crate) fn emitted_document_nodes(
         &[],
         limits,
         true,
+        None,
         &mut probe,
     )
     .map(|(_, nodes)| nodes)
@@ -8182,6 +8219,7 @@ fn emit_package_nodes(
     temporal_selections: &[TemporalClockSelection],
     limits: EmitLimits,
     keep_nodes: bool,
+    mut retained_graph: Option<&mut AnalysisGraphCapture>,
     probe: &mut dyn EmitProbe,
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::PreLockGraphTemporal));
@@ -8854,19 +8892,27 @@ fn emit_package_nodes(
     ));
     let producer_node_ids =
         producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions)?;
-    let WrittenTemporalRows {
-        bindings: temporal_bindings,
-        names: temporal_clause_names,
-        keyed: temporal_binding_rows,
-        refs: temporal_clause_refs,
-    } = temporal_binding_rows(
+    let mut unavailable = BTreeMap::new();
+    let mut missing_selection = None;
+    let temporal_rows = temporal_binding_rows(
         graph,
         &emitted_node_ids,
         &producer_node_ids,
         &nodes,
         &source_map,
         temporal_selections,
-    )?;
+        retained_graph.as_ref().map(|_| &mut unavailable),
+        &mut missing_selection,
+    );
+    if let Some(retained) = retained_graph.as_deref_mut() {
+        retained.refusal = missing_selection.clone();
+    }
+    let WrittenTemporalRows {
+        bindings: temporal_bindings,
+        names: temporal_clause_names,
+        keyed: temporal_binding_rows,
+        refs: temporal_clause_refs,
+    } = temporal_rows?;
     meter.charge(&temporal_bindings)?;
     meter.charge(&temporal_clause_names)?;
     let claim_names = claim_name_rows(
@@ -9022,6 +9068,25 @@ fn emit_package_nodes(
         .map(|node| correspondence_views_by_id.get(&node.node_id).copied())
         .collect::<Vec<_>>();
     let operand_rows = write_operand_slots_with_probe(&mut nodes, limits, probe)?;
+    // Requirement ordinals and operand rows are now final. An analysis-only
+    // graph keeps this complete order; no partial package bytes are encoded.
+    if let Some(refusal) = missing_selection {
+        if let Some(retained) = retained_graph {
+            let node_ids = nodes.iter().map(|node| node.node_id.clone()).collect::<Vec<_>>();
+            let wire = fsl_semantics::check::wire_id::WireGraph::with_operand_rows(&node_ids, &operand_rows)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+            let mut final_unavailable = BTreeMap::new();
+            for (key, cause) in unavailable {
+                if let Some(id) = producer_node_ids.get(&key) {
+                    let canonical = wire.key(id).map_err(|_| EmitRefusal::SourceMapInvariant)?;
+                    final_unavailable.insert(canonical, cause.clone());
+                }
+                final_unavailable.insert(key, cause);
+            }
+            retained.graph = Some(crate::EmissionGraph { graph: wire, unavailable: final_unavailable });
+        }
+        return Err(refusal);
+    }
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::SourceRequirementOperand,
     ));
@@ -10984,6 +11049,8 @@ fn temporal_binding_rows(
     nodes: &[CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
     selections: &[TemporalClockSelection],
+    unavailable: Option<&mut BTreeMap<NodeKey, EmitRefusal>>,
+    deferred: &mut Option<EmitRefusal>,
 ) -> Result<WrittenTemporalRows, EmitRefusal> {
     use fsl_semantics::check::TemporalProfile;
 
@@ -11077,6 +11144,7 @@ fn temporal_binding_rows(
                 source,
                 span,
                 format!("bounded temporal rule `{}`", clause.name()),
+                temporal.identity(),
             ));
             continue;
         };
@@ -11169,6 +11237,7 @@ fn temporal_binding_rows(
                         hyper.name(),
                         quantifier.variable
                     ),
+                    occurrence.node().clone(),
                 ));
                 continue;
             };
@@ -11218,6 +11287,7 @@ fn temporal_binding_rows(
                 source,
                 span,
                 format!("bounded temporal rule `{}`", hyper.name()),
+                identity.clone(),
             ));
             continue;
         };
@@ -11267,7 +11337,8 @@ fn temporal_binding_rows(
             let Some(selection) = selected.remove(&key) else {
                 if profile != TemporalProfile::Timed {
                     let name = format!("await {}::{}", protocol.name, awaited.name);
-                    missing.push((MissingClockKind::Await, source.clone(), span, name));
+                    let node = keys.nodes.get(&awaited.node).ok_or(EmitRefusal::SourceMapInvariant)?;
+                    missing.push((MissingClockKind::Await, source.clone(), span, name, node.clone()));
                 }
                 continue;
             };
@@ -11353,6 +11424,7 @@ fn temporal_binding_rows(
                         source.clone(),
                         span,
                         format!("compensate template `{}::{}`", protocol.name, template.name),
+                        (*key_of_id.get(&declaration).ok_or(EmitRefusal::SourceMapInvariant)?).clone(),
                     ));
                 }
                 continue;
@@ -11395,13 +11467,22 @@ fn temporal_binding_rows(
             span: fsl_foundation::Span { start, end },
         });
     }
-    missing.sort_by_key(|(kind, _, _, _)| *kind);
-    if let Some((_, source_ref, span, declaration)) = missing.into_iter().next() {
-        return Err(EmitRefusal::MissingTemporalClockSelection {
-            declaration,
-            source_ref,
-            span,
-        });
+    missing.sort_by_key(|(kind, _, _, _, _)| *kind);
+    let first = missing.first().map(|(_, source_ref, span, declaration, _)| EmitRefusal::MissingTemporalClockSelection {
+        declaration: declaration.clone(), source_ref: source_ref.clone(), span: *span,
+    });
+    let retaining = unavailable.is_some();
+    if let Some(unavailable) = unavailable {
+        unavailable.extend(missing.into_iter().map(|(_, source_ref, span, declaration, node)| (
+            node, EmitRefusal::MissingTemporalClockSelection { declaration, source_ref, span },
+        )));
+    }
+    if let Some(first) = first {
+        if retaining {
+            *deferred = Some(first);
+        } else {
+            return Err(first);
+        }
     }
     keyed.rows.sort_by(|(left_key, left), (right_key, right)| {
         (left_key, left.occurrence).cmp(&(right_key, right.occurrence))

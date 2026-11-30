@@ -1118,6 +1118,7 @@ fn settle_package_run_inner(
             protocol_conformance,
             graphs: super::super::DocumentGraphs {
                 own: super::super::DocumentGraphs::of_bytes(package_bytes),
+                unavailable_nodes: BTreeMap::new(),
                 // FSpec FR-322: an item over a component package, and a
                 // composition's component slots, index the graph of the
                 // component's retained admitted bytes. Only a run that selects

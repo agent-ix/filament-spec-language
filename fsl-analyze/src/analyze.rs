@@ -1351,6 +1351,12 @@ pub struct DocumentGraphs {
         String,
         Result<fsl_semantics::check::wire_id::WireGraph, GraphUnavailable>,
     >,
+    /// Unavailable declarations in a retained complete graph: `None` selects
+    /// the request graph, `Some(identity)` its named dependency graph.
+    pub unavailable_nodes: std::collections::BTreeMap<
+        Option<String>,
+        std::collections::BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
+    >,
 }
 
 /// Why a package has no graph to write a result's node ids against.
@@ -1371,6 +1377,7 @@ impl Default for DocumentGraphs {
         Self {
             own: Err(GraphUnavailable::NotEmitted),
             dependencies: std::collections::BTreeMap::new(),
+            unavailable_nodes: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -1427,7 +1434,8 @@ impl DocumentGraphs {
         emit: fsl_package::EmitLimits,
         read: fsl_package::V2ReadLimits,
     ) -> Result<fsl_semantics::check::wire_id::WireGraph, AnalyzeRefusal> {
-        match crate::provider::read_package(package, packages, emit, read) {
+        let (read, retained) = crate::provider::read_package_with_graph(package, packages, emit, read, &[]);
+        match read {
             Ok(read) => {
                 Self::of_bytes(read.emission().package().bytes()).map_err(AnalyzeRefusal::Emission)
             }
@@ -1437,9 +1445,10 @@ impl DocumentGraphs {
             Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)) => {
                 Err(AnalyzeRefusal::HostAllocationFailed(failure))
             }
-            Err(crate::provider::NotAdmitted::Other(refusal)) => Err(AnalyzeRefusal::Emission(
-                GraphUnavailable::of_not_admitted(refusal),
-            )),
+            Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
+                Some(retained) => Ok(retained.into_parts().0),
+                None => Err(AnalyzeRefusal::Emission(GraphUnavailable::of_not_admitted(refusal))),
+            },
         }
     }
 }

@@ -561,6 +561,37 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     ));
 }
 
+#[trace("FR-621-AC-31")]
+#[test]
+fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration() {
+    let source_text = unit(EVENT, &format!("{}{}\nfunction Twice using v(x: Int[0, 2]): Int[0, 4] pure {{ x + x }}\n",
+        declared("First", "eventually[0,1] holds(c.versionNumber = 2)"),
+        declared("Second", "always[0,1] holds(c.versionNumber >= 0)")));
+    let graph = check_graph(&source_text);
+    let declarations: Vec<_> = graph.temporal_clauses().iter().map(|node| node.identity()).collect();
+    let selections: Vec<_> = graph.temporal_clauses().iter().map(|node|
+        crate::TemporalClockSelection::new(graph.source().clone(), node.clause().span(),
+            fixture_clock(node.clause().profile()).expect("configured event clock"))).collect();
+    let package = CheckedPackage::link(graph);
+    let partial = match crate::emit_checked_for_analysis(&package, &[], crate::EmitLimits::fixture()) {
+        crate::AnalysisEmission::GraphOnly { graph, refusal } => {
+            assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
+            assert_eq!(refusal.cause(), Some("missing-selection"));
+            graph
+        }
+        _ => panic!("the complete graph is retained without emitting package bytes"),
+    };
+    for declaration in declarations {
+        assert!(partial.unavailable().contains_key(&declaration));
+    }
+    let emission = crate::emit_checked_with_temporal_selections(&package, &selections, crate::EmitLimits::fixture())
+        .expect("all explicit clock configurations permit ordinary emission");
+    let complete = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(emission.package().bytes()).expect("full graph");
+    assert_eq!(partial.graph().keys(), complete.keys(), "no node is removed, reindexed or assigned an earlier requirement ordinal");
+    assert!(matches!(crate::emit_checked_for_analysis(&package, &[], crate::EmitLimits::new(1)),
+        crate::AnalysisEmission::Refused(crate::EmitRefusal::OutputLimit(_))));
+}
+
 /// FR-322-AC-294: configuration shape is checked against the selected law,
 /// and selections cannot be duplicated or moved to a different source locus.
 #[trace(

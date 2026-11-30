@@ -15,7 +15,7 @@
 //! picks a graph (FSpec FR-322 "Scope"). A reader of the result resolves the
 //! form back with [`WireGraph::structural_value`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_semantics::check::wire_id::{
     certificate_identity, component_key_held, foreign_id_container, key_subject_package,
@@ -77,6 +77,57 @@ pub(super) fn needs_hold(value: &Value) -> bool {
     false
 }
 
+/// Refuse only ids that depend on an unavailable declaration of their graph.
+pub(super) fn ensure_available(
+    value: &Value,
+    unavailable: &BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
+) -> Result<(), HeldIdentityError> {
+    if unavailable.is_empty() {
+        return Ok(());
+    }
+    let mut pending = vec![value];
+    let mut seen = BTreeSet::new();
+    while let Some(current) = pending.pop() {
+        if let Value::Object(object) = current {
+            if foreign_id_container(object) || certificate_identity(object) {
+                continue;
+            }
+            if object.len() == 3 && object.contains_key("package")
+                && object.contains_key("path") && object.contains_key("ordinal") {
+                let key = fsl_foundation::node_wire::node_key_from_json(current)
+                    .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
+                ensure_key_available(key, unavailable, &mut seen)?;
+                continue;
+            }
+            pending.extend(object.values());
+        } else if let Value::Array(items) = current {
+            pending.extend(items);
+        }
+    }
+    Ok(())
+}
+
+fn ensure_key_available(
+    key: filament_exact::NodeKey,
+    unavailable: &BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
+    seen: &mut BTreeSet<filament_exact::NodeKey>,
+) -> Result<(), HeldIdentityError> {
+    let mut pending = vec![key];
+    while let Some(key) = pending.pop() {
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        if let Some(cause) = unavailable.get(&key) {
+            return Err(HeldIdentityError::NoGraph(cause.clone()));
+        }
+        pending.extend(key.path().into_iter().filter_map(|segment| match segment {
+            filament_exact::PathSegment::Node(key) => Some(key),
+            filament_exact::PathSegment::Text(_) => None,
+        }));
+    }
+    Ok(())
+}
+
 /// The graphs a `composition` item's component ids resolve against (FSpec
 /// FR-322 "Scope").
 pub(super) struct ComponentScope<'a> {
@@ -85,6 +136,8 @@ pub(super) struct ComponentScope<'a> {
     pub components: &'a ComponentPackages,
     /// The graph of each admitted dependency package, by identity.
     pub graphs: &'a BTreeMap<String, Result<WireGraph, GraphUnavailable>>,
+    /// Availability in each original graph, when emission did not complete.
+    pub unavailable: Option<&'a BTreeMap<Option<String>, BTreeMap<filament_exact::NodeKey, GraphUnavailable>>>,
 }
 
 impl ComponentScope<'_> {
@@ -232,8 +285,17 @@ fn hold_composition(
     let mut held = graph
         .document_value(&rest)
         .map_err(HeldIdentityError::NotInGraph)?;
+    let peer_refusal = std::cell::RefCell::new(None);
     let peers = |clause: &filament_exact::NodeKey| {
         let package = scope.components.of_clause(clause)?;
+        if let Some(unavailable) = scope.unavailable.and_then(|all| all.get(&Some(package.to_owned()))) {
+            if let Err(error) = ensure_key_available(clause.clone(), unavailable, &mut BTreeSet::new()) {
+                if peer_refusal.borrow().is_none() {
+                    *peer_refusal.borrow_mut() = Some(error);
+                }
+                return None;
+            }
+        }
         match scope.graphs.get(package) {
             Some(Ok(graph)) => Some(graph),
             _ => None,
@@ -241,12 +303,18 @@ fn hold_composition(
     };
     for (pointer, package, key, id) in taken {
         let graph = scope.graph(&package)?;
+        if let Some(unavailable) = scope.unavailable.and_then(|all| all.get(&Some(package.clone()))) {
+            ensure_available(&id, unavailable)?;
+        }
         let written = if key {
             peer_graphs(&id, &peers).and_then(|peers| component_key_held(graph, &id, &peers))
         } else {
             graph.document_value(&id)
+        };
+        if let Some(error) = peer_refusal.borrow_mut().take() {
+            return Err(error);
         }
-        .map_err(HeldIdentityError::NotInGraph)?;
+        let written = written.map_err(HeldIdentityError::NotInGraph)?;
         if let Some(slot) = held.pointer_mut(&pointer) {
             *slot = written;
         }
@@ -303,6 +371,7 @@ mod tests {
         let scope = ComponentScope {
             components: &components,
             graphs: &graphs,
+            unavailable: None,
         };
         let mut value = item();
         value["claim"] = id("own", "own", "leaf");
@@ -369,6 +438,7 @@ mod tests {
         let scope = ComponentScope {
             components: &components,
             graphs: &graphs,
+            unavailable: None,
         };
         let mut value = item();
         value["request"]["premises"][0]["key"]["temporal"]["subject"]["assumptions"] =
@@ -383,6 +453,7 @@ mod tests {
         let none = ComponentScope {
             components: &self::components(),
             graphs: &graphs,
+            unavailable: None,
         };
         assert!(hold(&value, &graph("own"), Some(&none), None).is_err());
     }
@@ -397,6 +468,7 @@ mod tests {
         let scope = ComponentScope {
             components: &components,
             graphs: &graphs,
+            unavailable: None,
         };
         let value = json!({"counterexample": [{"type": "interface-mismatch",
             "component": "B", "interface": id("test/part-b", "test/part-b", "leaf"),
@@ -417,6 +489,7 @@ mod tests {
         let scope = ComponentScope {
             components: &components,
             graphs: &graphs,
+            unavailable: None,
         };
         assert!(matches!(
             hold(&item(), &graph("own"), Some(&scope), None),

@@ -5730,6 +5730,9 @@ fn hold_item(
     }
     .as_ref()
     .map_err(|cause| held_identity::HeldIdentityError::NoGraph(cause.clone()))?;
+    if let Some(unavailable) = graphs.unavailable_nodes.get(&dependency.map(str::to_owned)) {
+        held_identity::ensure_available(item, unavailable)?;
+    }
     // FSpec FR-322 "Scope": a composition item over the request's own
     // package writes the ids of a component slot in the component's graph
     // (FR-621 "Node ids in an item").
@@ -5738,6 +5741,7 @@ fn hold_item(
         .map(|echo| held_identity::ComponentScope {
             components: &echo.components,
             graphs: &graphs.dependencies,
+            unavailable: Some(&graphs.unavailable_nodes),
         });
     *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())

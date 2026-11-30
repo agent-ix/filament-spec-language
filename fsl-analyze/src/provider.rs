@@ -1282,11 +1282,31 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
     limits: fsl_package::V2ReadLimits,
     selections: &[fsl_package::TemporalClockSelection],
 ) -> Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted> {
-    let identity =
-        LibraryName::new(package.graph().package_name()).map_err(|_| NotAdmitted::Other(None))?;
-    let emission = fsl_package::emit_checked_with_temporal_selections(package, selections, emit)
-        .map_err(|refusal| NotAdmitted::Other(Some(Box::new(refusal))))?;
-    fsl_package::read_evaluation_emission(
+    read_package_with_graph(package, packages, emit, limits, selections).0
+}
+
+/// Read the source acquisition once, retaining its canonical graph if only
+/// configured temporal clock selections prevent emission from completing.
+pub(crate) fn read_package_with_graph<'p>(
+    package: &'p CheckedPackage,
+    packages: &PackageInput,
+    emit: EmitLimits,
+    limits: fsl_package::V2ReadLimits,
+    selections: &[fsl_package::TemporalClockSelection],
+) -> (Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted>, Option<fsl_package::EmissionGraph>) {
+    let Ok(identity) = LibraryName::new(package.graph().package_name()) else {
+        return (Err(NotAdmitted::Other(None)), None);
+    };
+    let emission = match fsl_package::emit_checked_for_analysis(package, selections, emit) {
+        fsl_package::AnalysisEmission::Complete(emission) => emission,
+        fsl_package::AnalysisEmission::GraphOnly { graph, refusal } => {
+            return (Err(NotAdmitted::Other(Some(Box::new(refusal)))), Some(graph));
+        }
+        fsl_package::AnalysisEmission::Refused(refusal) => {
+            return (Err(NotAdmitted::Other(Some(Box::new(refusal)))), None);
+        }
+    };
+    let read = fsl_package::read_evaluation_emission(
         package,
         &emission,
         identity,
@@ -1322,7 +1342,8 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
                 Some(_) | None => NotAdmitted::Refused(typed),
             },
         )
-    })
+    });
+    (read, None)
 }
 
 /// The one strict read of a run's package, borrowed by every item that
