@@ -65,22 +65,7 @@ fn numeric_value(value: &Value) -> usize {
 }
 
 pub(super) fn transition(transition: &ModelTransition) -> usize {
-    size_of::<ModelTransition>()
-        .saturating_add(transition.operation().len())
-        .saturating_add(transition.receiver().map_or(0, str::len))
-        .saturating_add(
-            transition
-                .arguments()
-                .len()
-                .saturating_mul(size_of::<String>()),
-        )
-        .saturating_add(
-            transition
-                .arguments()
-                .iter()
-                .map(String::len)
-                .fold(0, usize::saturating_add),
-        )
+    size_of::<ModelTransition>().saturating_add(transition.retained_bytes())
 }
 
 pub(super) fn model(state: &ModelState) -> usize {
@@ -198,6 +183,30 @@ mod tests {
         assert!(
             bytes > model(&compact),
             "unused extent capacity is retained too"
+        );
+
+        let text = |canonical: &str, capacity| {
+            let mut text = String::with_capacity(capacity);
+            text.push_str(canonical);
+            text
+        };
+        let operation = text("\"op\"", 32_768);
+        let receiver = text("\"receiver\"", 4_096);
+        let argument = text("0", 8_192);
+        let text_capacity = operation.capacity() + receiver.capacity() + argument.capacity();
+        let mut arguments = Vec::with_capacity(16);
+        arguments.push(argument);
+        let argument_slots = arguments.capacity() * size_of::<String>();
+        let applied = ModelTransition::new(
+            operation,
+            Some(receiver),
+            arguments,
+            quire_canonical::Limits::new(1 << 16),
+        )
+        .expect("the texts are canonical JSON and retain their input capacity");
+        assert!(
+            transition(&applied) >= size_of::<ModelTransition>() + text_capacity + argument_slots,
+            "transition text and argument spare capacities are retained too"
         );
     }
 
