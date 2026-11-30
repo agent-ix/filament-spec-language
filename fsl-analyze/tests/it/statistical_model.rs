@@ -6251,7 +6251,6 @@ mod time_window_exact {
             .unwrap_or_else(|| panic!("a witness: {record:#?}"))
             .mass()
             .expect("replayed path-set mass")
-            .expect("replayed path-set mass")
             .clone()
     }
 

@@ -22,9 +22,9 @@ pub use fairness::BoundedFairProbabilityPhase;
 pub use fairness::Record as FairnessRecord;
 pub use instances::{
     on_each_has_instance, on_each_outcome, on_each_outcome_with_work_scope,
-    replay_on_each_undefined_witness_with_work_scope, replay_on_each_witness,
-    replay_on_each_witness_with_work_scope, OnEachInstances, OnEachOutcome,
+    replay_on_each_undefined_witness_with_work_scope, OnEachInstances, OnEachOutcome,
 };
+pub(crate) use instances::{replay_on_each_witness, replay_on_each_witness_with_work_scope};
 mod key;
 mod mdp;
 #[cfg(feature = "test-support")]

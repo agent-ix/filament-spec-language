@@ -461,7 +461,10 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
         &value_schema,
         &|state| {
             system
-                .state_key(state, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .ok()
                 .map(|(_, key)| key)
         },

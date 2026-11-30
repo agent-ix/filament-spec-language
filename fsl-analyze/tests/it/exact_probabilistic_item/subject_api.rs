@@ -79,11 +79,9 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         let witness = &routed;
         let item = &item;
         let mass = |replay: Result<ProbabilityWitnessReplay, _>| match replay {
-            Ok(ProbabilityWitnessReplay::Reproduced(token)) => token
-                .mass()
-                .expect("replayed path-set mass")
-                .expect("replayed path-set mass")
-                .clone(),
+            Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
+                token.mass().expect("replayed path-set mass").clone()
+            }
             other => panic!("{route}: the horizon-zero refutation reproduces: {other:?}"),
         };
         assert_eq!(

@@ -26,6 +26,9 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ScheduledIdentity, TransitionId, WeightedStep};
 use fsl_semantics::check::{ActivationGuard, ClaimActivation, StatePredicate};
 use ix_trace_rs::implements;
+use std::cell::RefCell;
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 
 pub(super) const PROFILE: &str = "filament.probability-objective/on-each-reachability/v1";
 
@@ -604,8 +607,10 @@ fn roots_over(
                 let walk = match walked {
                     WalkOutcome::Complete(walk) => walk,
                     WalkOutcome::Undefined(read) => {
-                        let item = crate::probabilistic_claim_identity(subject.claim)
-                            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                        let item = crate::probability_certificate::probabilistic_claim_identity(
+                            subject.claim,
+                        )
+                        .map_err(|_| ProbabilityDocumentError::Malformed)?;
                         return Ok(RootsOutcome::Undefined(undefined_witness(
                             system,
                             &item,
@@ -639,7 +644,10 @@ fn undefined_witness(
 ) -> Result<ProbabilityUndefinedWitness, ProbabilityDocumentError> {
     let position = u64::try_from(read.trail.len()).unwrap_or(u64::MAX);
     let state_key = system
-        .state_key(&read.state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &read.state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ProbabilityDocumentError::Malformed)?
         .1;
     let steps = read
@@ -741,7 +749,102 @@ impl Arith<'_> {
     }
 }
 
+/// Successors before predecessors. A cycle has no ordering and is refused:
+/// the rows below are the unique solution only on an acyclic graph.
+fn postorder<'a>(
+    walk: &'a Walk,
+    cancel: &Cancel,
+) -> Result<Vec<&'a Key>, ProbabilityDocumentError> {
+    let mut order = Vec::with_capacity(walk.states.len());
+    let mut done: BTreeSet<&Key> = BTreeSet::new();
+    let mut open: BTreeSet<&Key> = BTreeSet::new();
+    let mut stack: Vec<(&Key, usize)> = vec![(&walk.root, 0)];
+    open.insert(&walk.root);
+    while let Some((at, next)) = stack.pop() {
+        poll(cancel)?;
+        let state = walk
+            .states
+            .get(at)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        match state.edges.get(next) {
+            None => {
+                open.remove(at);
+                done.insert(at);
+                order.push(at);
+            }
+            Some(edge) => {
+                stack.push((at, next + 1));
+                if open.contains(&edge.to) {
+                    return Err(ExactProbabilityGraphError::Cycle.into());
+                }
+                if !done.contains(&edge.to) {
+                    open.insert(&edge.to);
+                    stack.push((&edge.to, 0));
+                }
+            }
+        }
+    }
+    Ok(order)
+}
+
 type Rows = BTreeMap<Key, Rational>;
+
+fn solve(
+    roots: &[Root],
+    arith: &mut Arith<'_>,
+) -> Result<(Rows, Rows, BTreeMap<Key, u64>), ProbabilityDocumentError> {
+    let mut numerator = Rows::new();
+    let mut denominator = Rows::new();
+    let mut heights: BTreeMap<Key, u64> = BTreeMap::new();
+    let row = |rows: &Rows, target: &Key| {
+        rows.get(target)
+            .cloned()
+            .ok_or(ProbabilityDocumentError::Malformed)
+    };
+    for root in roots {
+        for key in postorder(&root.walk, arith.cancel)? {
+            if numerator.contains_key(key) {
+                continue;
+            }
+            let state = root
+                .walk
+                .states
+                .get(key)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let upper = arith.expected(
+                state.active,
+                state.terminal,
+                state.edges.iter().map(|edge| (&edge.to, &edge.probability)),
+                Part::Numerator,
+                &|target| row(&numerator, target),
+            )?;
+            let lower = arith.expected(
+                state.active,
+                state.terminal,
+                state.edges.iter().map(|edge| (&edge.to, &edge.probability)),
+                Part::Denominator,
+                &|target| row(&denominator, target),
+            )?;
+            // Height rank: terminal 0, else one plus the largest successor.
+            let height = if state.terminal.is_some() {
+                0
+            } else {
+                let mut most = 0;
+                for edge in &state.edges {
+                    let next = heights
+                        .get(&edge.to)
+                        .ok_or(ProbabilityDocumentError::Malformed)?;
+                    most = most.max(*next);
+                }
+                most + 1
+            };
+            heights.insert(key.clone(), height);
+            numerator.insert(key.clone(), upper);
+            denominator.insert(key.clone(), lower);
+        }
+    }
+    Ok((numerator, denominator, heights))
+}
 
 /// A root's conditioned value, absent when it never activates.
 fn conditioned(
@@ -1007,6 +1110,147 @@ fn paths_limit(max_paths: u64) -> ProbabilityDocumentError {
     }))
 }
 
+/// A frontier node of the most-probable-first path search.
+struct Frontier {
+    probability: Rational,
+    order: usize,
+    at: Key,
+    trail: Vec<Edge>,
+}
+
+impl PartialEq for Frontier {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+impl Eq for Frontier {}
+impl PartialOrd for Frontier {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Frontier {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.probability
+            .cmp(&other.probability)
+            .then(other.order.cmp(&self.order))
+    }
+}
+
+fn evidence(
+    system: &ModelSystem<'_>,
+    root: &Root,
+    bound: &Bound,
+    item: &ObligationIdentity,
+    max_paths: u64,
+    arith: &mut Arith<'_>,
+) -> Result<ProbabilisticCounterexample, ProbabilityDocumentError> {
+    let reachable = activatable(&root.walk, arith.cancel)?;
+    let mut paths: Vec<Vec<Edge>> = Vec::new();
+    let mut violating = rational(0);
+    let mut not_activated = rational(0);
+    let mut order = 0_usize;
+    let mut frontier = BinaryHeap::from([Frontier {
+        probability: rational(1),
+        order,
+        at: root.walk.root.clone(),
+        trail: Vec::new(),
+    }]);
+    // Most probable first; the graph is acyclic, so every trail ends.
+    while let Some(node) = frontier.pop() {
+        poll(arith.cancel)?;
+        let state = root
+            .walk
+            .states
+            .get(&node.at)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
+        match leaf_of(bound, state, reachable.contains(&node.at)) {
+            Some(Leaf::Other) => continue,
+            Some(leaf) => {
+                if u64::try_from(paths.len()).unwrap_or(u64::MAX) >= max_paths {
+                    return Err(paths_limit(max_paths));
+                }
+                let mass = if leaf == Leaf::Violating {
+                    &mut violating
+                } else {
+                    &mut not_activated
+                };
+                *mass = arith.apply(filament_exact::RationalArithmetic::Add(
+                    mass,
+                    &node.probability,
+                ))?;
+                paths.push(node.trail);
+                if refutes(bound, &violating, &not_activated, arith)? {
+                    break;
+                }
+            }
+            None => {
+                for edge in &state.edges {
+                    order += 1;
+                    let chance = arith.apply(filament_exact::RationalArithmetic::Multiply(
+                        &node.probability,
+                        &edge.probability,
+                    ))?;
+                    let mut trail = node.trail.clone();
+                    trail.push(edge.clone());
+                    frontier.push(Frontier {
+                        probability: chance,
+                        order,
+                        at: edge.to.clone(),
+                        trail,
+                    });
+                }
+            }
+        }
+    }
+    if !refutes(bound, &violating, &not_activated, arith)? {
+        return Err(ProbabilityDocumentError::Malformed);
+    }
+    let paths = paths
+        .iter()
+        .map(|trail| path_of(system, root, trail))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ProbabilisticCounterexample {
+        item: item.clone(),
+        binding: root.over.as_ref().map(|(_, reference)| reference.clone()),
+        instance: Some(root.reference.clone()),
+        initial: root.start.clone(),
+        initial_key: root.walk.root.clone(),
+        scheduler: Vec::new(),
+        paths,
+        subsystem: None,
+    })
+}
+
+fn path_of(
+    system: &ModelSystem<'_>,
+    root: &Root,
+    trail: &[Edge],
+) -> Result<ProbabilityWitnessPath, ProbabilityDocumentError> {
+    let steps = trail
+        .iter()
+        .map(|edge| {
+            let post = root
+                .walk
+                .models
+                .get(&edge.to)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
+            let schedule = crate::Schedule::of(system, &edge.action)
+                .map_err(|_| ProbabilityDocumentError::Malformed)?;
+            Ok(ProbabilityWitnessStep {
+                choice: crate::ProductAction::Identity(schedule),
+                action: Some(edge.action.clone()),
+                transition: Some(edge.transition.clone()),
+                draw: Some(edge.draw.clone()),
+                post: post.clone(),
+                post_key: edge.to.clone(),
+                elapsed: rational(0),
+            })
+        })
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
+    Ok(ProbabilityWitnessPath { steps })
+}
+
 /// Reproduce a path-set refutation of one instance: rebuild the instance's
 /// phase graph from the checked subject, walk every path through that graph,
 /// compare each step's identity, transition, draw and post-state, classify its
@@ -1017,7 +1261,7 @@ fn paths_limit(max_paths: u64) -> ProbabilityDocumentError {
 /// # Errors
 /// An unsupported subject, a refused expansion or predicate, the configured
 /// limits or the supplied cancellation.
-pub(crate) fn replay_on_each_witness(
+pub fn replay_on_each_witness(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -1034,7 +1278,7 @@ pub(crate) fn replay_on_each_witness(
 /// [`replay_on_each_witness`] using the item's shared work allowance.
 #[implements("FR-203-AC-32", "FR-875-AC-9", "FR-875-AC-10")]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn replay_on_each_witness_with_work_scope(
+pub fn replay_on_each_witness_with_work_scope(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
@@ -1229,11 +1473,17 @@ pub fn replay_on_each_undefined_witness_with_work_scope(
     let initial = system.initial();
     let Some(start) = initial.iter().find(|state| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .ok()
             .map(|(_, key)| key)
             == system
-                .state_key(&evidence.initial, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &evidence.initial,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .ok()
                 .map(|(_, key)| key)
     }) else {
@@ -1355,10 +1605,16 @@ pub fn replay_on_each_undefined_witness_with_work_scope(
                     (TransitionId::Operation(left), Some(right)) if left == right)
                 && fsl_eval::simulation::model::same_values(&candidate.random, draw)
                 && system
-                    .state_key(&candidate.post, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &candidate.post,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .ok()
                     == system
-                        .state_key(&step.post, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &step.post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .ok()
         });
         let Some(found) = found else {
@@ -1415,7 +1671,10 @@ fn replay_undefined_read(
         return Ok(ProbabilityWitnessReplay::Parity);
     }
     let state_key = system
-        .state_key(state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .map_err(|_| ProbabilityDocumentError::Malformed)?
         .1;
     let product_state = phase_key(
@@ -1483,6 +1742,136 @@ struct WireOnEach {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     values: Option<Vec<WireValue>>,
     conditional: Option<WireConditional>,
+}
+
+/// The rows of the `ratio` parts and their shared ranks.
+struct Parts<'a> {
+    numerator: &'a [ExactProbabilityValue],
+    denominator: &'a [ExactProbabilityValue],
+    ranking: &'a [(Key, u64)],
+}
+
+struct Events<'a> {
+    identity: &'a ObligationIdentity,
+    /// The `ratio` parts, or `None` for the `vacuous` mode.
+    parts: Option<Parts<'a>>,
+}
+
+impl Events<'_> {
+    fn head<S: quire_canonical::Sink + ?Sized>(
+        &self,
+        kind: &str,
+        writer: &mut quire_canonical::Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        writer.name("identity")?;
+        writer.begin_object()?;
+        writer.name("node_id")?;
+        fsl_foundation::node_wire::encode_node_key(self.identity.node(), writer)?;
+        writer.name("model")?;
+        match self.identity.model() {
+            Some(model) => writer.string(model.as_str())?,
+            None => writer.null()?,
+        }
+        writer.name("ordinal")?;
+        writer.integer(i128::from(self.identity.ordinal()))?;
+        writer.end_object()?;
+        writer.name("objective")?;
+        writer.begin_object()?;
+        writer.name("profile")?;
+        writer.string(PROFILE)?;
+        writer.name("optimization")?;
+        writer.string("workload")?;
+        writer.end_object()?;
+        writer.name("kind")?;
+        writer.string(kind)
+    }
+
+    fn part<S: quire_canonical::Sink + ?Sized>(
+        &self,
+        rows: &[ExactProbabilityValue],
+        ranking: &[(Key, u64)],
+        writer: &mut quire_canonical::Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        writer.begin_object()?;
+        self.head("exact", writer)?;
+        writer.name("values")?;
+        writer.begin_array()?;
+        for row in rows {
+            writer.begin_object()?;
+            writer.name("state")?;
+            writer.string(&URL_SAFE_NO_PAD.encode(row.state.as_bytes()))?;
+            writer.name("value")?;
+            writer.begin_object()?;
+            writer.name("numerator")?;
+            writer.string(&row.value.numerator().to_string())?;
+            writer.name("denominator")?;
+            writer.string(&row.value.denominator().to_string())?;
+            writer.end_object()?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+        writer.name("ranking")?;
+        writer.begin_array()?;
+        for (state, rank) in ranking {
+            writer.begin_object()?;
+            writer.name("rank")?;
+            writer.integer(i128::from(*rank))?;
+            writer.name("state")?;
+            writer.string(&URL_SAFE_NO_PAD.encode(state.as_bytes()))?;
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+        writer.end_object()
+    }
+}
+
+impl quire_canonical::Encode for Events<'_> {
+    fn encode_into<S: quire_canonical::Sink + ?Sized>(
+        &self,
+        writer: &mut quire_canonical::Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        writer.begin_object()?;
+        self.head("conditional", writer)?;
+        if self.parts.is_none() {
+            writer.name("values")?;
+            writer.begin_array()?;
+            writer.end_array()?;
+        }
+        writer.name("conditional")?;
+        writer.begin_object()?;
+        writer.name("mode")?;
+        match &self.parts {
+            Some(parts) => {
+                writer.string("ratio")?;
+                writer.name("numerator")?;
+                self.part(parts.numerator, parts.ranking, writer)?;
+                writer.name("denominator")?;
+                self.part(parts.denominator, parts.ranking, writer)?;
+            }
+            None => writer.string("vacuous")?,
+        }
+        writer.end_object()?;
+        writer.end_object()
+    }
+}
+
+fn encode(
+    identity: &ObligationIdentity,
+    parts: Option<Parts<'_>>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let admission = RefCell::new(writer::Admission::with_used(
+        limits.storage_bytes,
+        cancel,
+        0,
+    ));
+    let events = Events { identity, parts };
+    let result = writer::encode_reserved(&events, limits.bytes, &admission);
+    if let Some(error) = admission.borrow_mut().take_stop() {
+        return Err(error);
+    }
+    result
 }
 
 /// One decoded `exact` part: its value rows and rank rows, in the order
