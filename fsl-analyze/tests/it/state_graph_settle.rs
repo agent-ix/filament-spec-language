@@ -18,7 +18,9 @@ use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::{
     analyze_items, AlterEvidence, AnalyzeLimits, DeadlineSupply, Engines, PackageStateGraphSubject,
 };
-use fsl_analyze::model_check::{check_and_settle_state_graph, StateGraphItem, StateGraphRequest};
+use fsl_analyze::model_check::{
+    check_and_settle_state_graph, check_state_graph, StateGraphItem, StateGraphRequest,
+};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::model::PackageModelInput;
@@ -193,6 +195,7 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         deadlock_freedom: false,
         max_depth: None,
         limits: no_samples(),
+        workers: 1,
         seed: None,
         retained: None,
     };
@@ -221,6 +224,38 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         .all(|record| record.method == EXPLICIT_STATE));
 }
 
+/// FR-167-AC-8: worker count does not change the retained graph or decisions.
+#[trace("FR-167-AC-8")]
+#[test]
+fn state_graph_worker_counts_preserve_ordered_results() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let request = || StateGraphRequest {
+        subject: world.subject(AB, UNLIMITED),
+        temporal_clock_selections: Vec::new(),
+        items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
+        reductions: Default::default(),
+        deadlock_freedom: false,
+        max_depth: None,
+        limits: no_samples(),
+        workers: 1,
+        seed: None,
+        retained: None,
+    };
+    let sequential = check_state_graph(request(), &Cancel::new()).expect("one worker runs");
+    for workers in [2, 4, 64] {
+        let mut parallel = request();
+        parallel.workers = workers;
+        let parallel = check_state_graph(parallel, &Cancel::new()).expect("workers run");
+        assert_eq!(parallel, sequential, "{workers} workers");
+    }
+    let mut zero = request();
+    zero.workers = 0;
+    assert!(matches!(
+        check_state_graph(zero, &Cancel::new()),
+        Err(fsl_analyze::model_check::ModelCheckRefusal::Workers)
+    ));
+}
+
 #[test]
 #[trace("FR-259", "FR-1046-AC-7")]
 fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
@@ -233,6 +268,7 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
         deadlock_freedom: false,
         max_depth: None,
         limits: no_samples(),
+        workers: 1,
         seed: None,
         retained: None,
     };

@@ -2069,7 +2069,7 @@ fn take_worker_test_stop_merge() -> Option<usize> {
     WORKER_TEST_STOP_MERGE.with(Cell::take)
 }
 
-fn parallel_map<State, Output>(
+pub(super) fn parallel_map<State, Output>(
     states: Vec<State>,
     workers: usize,
     expand: impl Fn(&State) -> Output + Sync,

@@ -805,6 +805,7 @@ impl Library {
             deadlock_freedom: false,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            workers: 1,
             retained: None,
             seed: None,
         }

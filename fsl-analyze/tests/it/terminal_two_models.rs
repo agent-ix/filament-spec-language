@@ -393,6 +393,7 @@ fn package_state_graph_value(
                 witness_samples: 0,
                 ..ModelCheckLimits::default()
             },
+            workers: 1,
             seed: None,
             retained: None,
         },
@@ -478,6 +479,7 @@ fn source_state_graph_run(
             witness_samples: 0,
             ..ModelCheckLimits::default()
         },
+        workers: 1,
         seed: None,
         retained: None,
     };
