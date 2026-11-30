@@ -2291,6 +2291,7 @@ fn check_exact_terminal_rewards(
 /// The expectation of each choice of a nonterminal state under `values` and
 /// the best of them; `None` for a state with no choice or a choice whose
 /// probabilities are negative or do not sum to one.
+#[implements("FR-203-AC-32")]
 fn choice_values(
     state: &CheckerState,
     values: &BTreeMap<ProbabilityProductKey, Rational>,
@@ -2329,9 +2330,11 @@ fn choice_values(
     let best = match objective {
         ProbabilityObjective::Minimum => each.iter().min(),
         ProbabilityObjective::Maximum => each.iter().max(),
-        ProbabilityObjective::Workload
-        | ProbabilityObjective::WorkloadMinimum
-        | ProbabilityObjective::WorkloadMaximum => {
+        ProbabilityObjective::Workload if each.len() == 1 => each.iter().next(),
+        ProbabilityObjective::Workload => {
+            return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
+        }
+        ProbabilityObjective::WorkloadMinimum | ProbabilityObjective::WorkloadMaximum => {
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm);
         }
     };

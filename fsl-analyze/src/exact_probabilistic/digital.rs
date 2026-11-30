@@ -221,7 +221,18 @@ enum Form<'c> {
         threshold: Rational,
         /// Whether the transform compares `M < c` (a `>=` claim).
         strict: bool,
+        /// For an event comparison, whether the event is `M >= threshold`;
+        /// absent for the quantile transform handled by the elapsed route.
+        event_at_least: Option<bool>,
         /// The window `W` in the model's time unit.
+        window: Rational,
+        reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
+    },
+    /// A timed Steps comparison; the monitor's `remaining` slot stores the
+    /// discrete transition count while `deadline` stores elapsed time.
+    Steps {
+        threshold: Rational,
+        at_least: bool,
         window: Rational,
         reads: Vec<(UndefinedRead, &'c CheckedPredicate)>,
     },
@@ -383,6 +394,58 @@ impl<'c> Form<'c> {
                     | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
                 },
                 strict: matches!(threshold, fsl_semantics::check::Bound::AtLeast(_)),
+                event_at_least: None,
+                window: within.clone(),
+                reads: vec![
+                    (UndefinedRead::Predicate(super::PredicateRole::From), from),
+                    (UndefinedRead::Predicate(super::PredicateRole::Until), until),
+                ],
+            }),
+            ProbForm::Probability {
+                event:
+                    Event::Compare {
+                        measure:
+                            BoundedMeasure::Elapsed {
+                                from,
+                                until,
+                                within,
+                                ..
+                            },
+                        bound,
+                    },
+                ..
+            } => Ok(Self::Elapsed {
+                threshold: match bound {
+                    fsl_semantics::check::Bound::AtLeast(value)
+                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                },
+                strict: false,
+                event_at_least: Some(matches!(bound, fsl_semantics::check::Bound::AtLeast(_))),
+                window: within.clone(),
+                reads: vec![
+                    (UndefinedRead::Predicate(super::PredicateRole::From), from),
+                    (UndefinedRead::Predicate(super::PredicateRole::Until), until),
+                ],
+            }),
+            ProbForm::Probability {
+                event:
+                    Event::Compare {
+                        measure:
+                            BoundedMeasure::Steps {
+                                from,
+                                until,
+                                timed_within: Some(within),
+                                ..
+                            },
+                        bound,
+                    },
+                ..
+            } => Ok(Self::Steps {
+                threshold: match bound {
+                    fsl_semantics::check::Bound::AtLeast(value)
+                    | fsl_semantics::check::Bound::AtMost(value) => value.clone(),
+                },
+                at_least: matches!(bound, fsl_semantics::check::Bound::AtLeast(_)),
                 window: within.clone(),
                 reads: vec![
                     (UndefinedRead::Predicate(super::PredicateRole::From), from),
@@ -404,6 +467,7 @@ impl<'c> Form<'c> {
             Self::Deadline { reads, .. }
             | Self::MeanTime { reads, .. }
             | Self::Elapsed { reads, .. }
+            | Self::Steps { reads, .. }
             | Self::Labels(reads) => reads,
             Self::NestedDeadline(deadline) => &deadline.reads,
         }
@@ -518,7 +582,7 @@ fn region_preflight(
 ) -> Result<(), ProductRefusal> {
     let claim_clock = usize::from(matches!(
         form,
-        Form::Deadline { .. } | Form::NestedDeadline(_) | Form::Elapsed { .. }
+        Form::Deadline { .. } | Form::NestedDeadline(_) | Form::Elapsed { .. } | Form::Steps { .. }
     ));
     let clocks = u64::try_from(timed.places().len() + claim_clock).unwrap_or(u64::MAX);
     // A cap is the largest compared constant, in refined ticks, plus one.
@@ -591,6 +655,7 @@ fn scale_of(
             note(threshold);
             note(window);
         }
+        Form::Steps { window, .. } => note(window),
         Form::Labels(_) => {}
     }
     for delay in system.input().probabilistic.delays() {
@@ -617,7 +682,10 @@ fn scale_of(
             .len()
             .checked_add(usize::from(matches!(
                 form,
-                Form::Deadline { .. } | Form::NestedDeadline(_) | Form::Elapsed { .. }
+                Form::Deadline { .. }
+                    | Form::NestedDeadline(_)
+                    | Form::Elapsed { .. }
+                    | Form::Steps { .. }
             )))
             .and_then(|count| count.checked_add(1))
             .and_then(|count| u64::try_from(count).ok())
@@ -1072,7 +1140,9 @@ impl<'c> Builder<'_, '_, 'c> {
             Form::NestedDeadline(deadline) => self
                 .bound_units(&deadline.outer_upper.add(&deadline.inner_upper))
                 .map(Some),
-            Form::Elapsed { window, .. } => self.bound_units(window).map(Some),
+            Form::Elapsed { window, .. } | Form::Steps { window, .. } => {
+                self.bound_units(window).map(Some)
+            }
             Form::MeanTime { .. } | Form::Labels(_) => Ok(None),
         }
     }
@@ -1406,9 +1476,13 @@ impl<'c> Builder<'_, '_, 'c> {
                 };
                 json!(["timed-formula", encode(root), nested.map(encode)])
             }
-            MonitorState::Measure { phase, .. } => json!([
+            MonitorState::Measure { remaining, phase } => json!([
                 "measure",
-                null,
+                if matches!(self.form, Form::Steps { .. }) {
+                    json!(remaining)
+                } else {
+                    JsonValue::Null
+                },
                 match phase {
                     MeasurePhase::Inactive => "inactive",
                     MeasurePhase::Active => "active",
@@ -1624,7 +1698,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-21")]
     fn deadline_start(&self, truths: &[bool], state: &mut DState) -> Step<Option<MonitorState>> {
         match &self.form {
-            Form::Elapsed { .. } => {
+            Form::Elapsed { .. } | Form::Steps { .. } => {
                 let mut phase = MeasurePhase::Inactive;
                 if truths.first().copied().unwrap_or(false) {
                     state.deadline = Some(0);
@@ -1695,6 +1769,7 @@ impl<'c> Builder<'_, '_, 'c> {
             Form::NestedDeadline(_) => vec![truths.to_vec()],
             Form::Deadline { .. }
             | Form::Elapsed { .. }
+            | Form::Steps { .. }
             | Form::MeanTime { .. }
             | Form::Labels(_) => Vec::new(),
         }
@@ -1709,6 +1784,46 @@ impl<'c> Builder<'_, '_, 'c> {
         reached: &mut DState,
         letters: &[Vec<bool>],
     ) -> Step<Option<MonitorState>> {
+        if let Form::Steps { .. } = &self.form {
+            let Some(MonitorState::Measure {
+                remaining: mut steps,
+                mut phase,
+            }) = source
+            else {
+                return Ok(None);
+            };
+            let bound = self.deadline_bound()?;
+            if phase == MeasurePhase::Active {
+                if let (Some(t), Some(bound)) = (reached.deadline, bound) {
+                    if t > bound {
+                        phase = MeasurePhase::Censored;
+                    }
+                }
+            }
+            for truths in letters {
+                match phase {
+                    MeasurePhase::Inactive if truths.first().copied().unwrap_or(false) => {
+                        reached.deadline = Some(0);
+                        phase = if truths.get(1).copied().unwrap_or(false) {
+                            MeasurePhase::Complete
+                        } else {
+                            MeasurePhase::Active
+                        };
+                    }
+                    MeasurePhase::Active => {
+                        steps = steps.saturating_add(1);
+                        if truths.get(1).copied().unwrap_or(false) {
+                            phase = MeasurePhase::Complete;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(Some(MonitorState::Measure {
+                remaining: steps,
+                phase,
+            }));
+        }
         if matches!(self.form, Form::Elapsed { .. }) {
             let Some(MonitorState::Measure { mut phase, .. }) = source else {
                 return Ok(None);
@@ -1790,7 +1905,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-204-AC-1")]
     fn explore(&mut self) -> Step<Vec<(u32, Option<ModelInstance>, ProbStateId)>> {
         self.poll()?;
-        let deadline = if matches!(self.form, Form::Elapsed { .. }) {
+        let deadline = if matches!(self.form, Form::Elapsed { .. } | Form::Steps { .. }) {
             None
         } else {
             self.deadline_bound()?.map(|_| 0)
@@ -1819,6 +1934,10 @@ impl<'c> Builder<'_, '_, 'c> {
                                 self.deadline_start(&[], &mut state)?
                             }
                             Form::Elapsed { .. } => Some(MonitorState::Measure {
+                                remaining: 0,
+                                phase: MeasurePhase::Inactive,
+                            }),
+                            Form::Steps { .. } => Some(MonitorState::Measure {
                                 remaining: 0,
                                 phase: MeasurePhase::Inactive,
                             }),
@@ -3677,14 +3796,22 @@ impl<'c> Builder<'_, '_, 'c> {
         }
         let measure_limit = match &self.form {
             Form::Elapsed {
-                threshold, strict, ..
+                threshold,
+                strict,
+                event_at_least,
+                ..
             } => Some((
                 self.bound_units(threshold).map_err(|halt| match halt {
                     Halt::Refusal(refusal) => refusal,
                     Halt::Undefined(_) => fault("elapsed-threshold-scales"),
                 })?,
                 *strict,
+                *event_at_least,
             )),
+            _ => None,
+        };
+        let steps_threshold = match &self.form {
+            Form::Steps { threshold, .. } => Some(threshold.clone()),
             _ => None,
         };
         let mut decided: Vec<(ProbStateId, MonitorVerdict)> = self
@@ -3704,21 +3831,48 @@ impl<'c> Builder<'_, '_, 'c> {
                 },
                 // FR-877: a completed or censored measure is decided; it is in
                 // the transform's event when `M <= c` (`M < c`) holds.
-                Some(MonitorState::Measure { phase, .. }) => {
-                    let within = match (phase, node.state.deadline, measure_limit) {
-                        (MeasurePhase::Complete, Some(elapsed), Some((limit, strict))) => {
-                            if strict {
-                                elapsed < limit
-                            } else {
-                                elapsed <= limit
+                Some(MonitorState::Measure { remaining, phase }) => {
+                    let holds = match phase {
+                        MeasurePhase::Complete => {
+                            match (&self.form, node.state.deadline, measure_limit) {
+                                (
+                                    Form::Elapsed { .. },
+                                    Some(elapsed),
+                                    Some((limit, strict, None)),
+                                ) => {
+                                    if strict {
+                                        elapsed < limit
+                                    } else {
+                                        elapsed <= limit
+                                    }
+                                }
+                                (
+                                    Form::Elapsed { .. },
+                                    Some(elapsed),
+                                    Some((limit, _, Some(true))),
+                                ) => elapsed >= limit,
+                                (
+                                    Form::Elapsed { .. },
+                                    Some(elapsed),
+                                    Some((limit, _, Some(false))),
+                                ) => elapsed <= limit,
+                                (Form::Steps { at_least, .. }, _, _) => {
+                                    let count = Rational::from_integer(remaining.into());
+                                    if *at_least {
+                                        count >= steps_threshold.clone()?
+                                    } else {
+                                        count <= steps_threshold.clone()?
+                                    }
+                                }
+                                _ => return None,
                             }
                         }
-                        (MeasurePhase::Complete | MeasurePhase::Censored, _, _) => false,
+                        MeasurePhase::Censored => false,
                         _ => return None,
                     };
                     Some((
                         ProbStateId(index),
-                        if within {
+                        if holds {
                             MonitorVerdict::Accept
                         } else {
                             MonitorVerdict::Reject

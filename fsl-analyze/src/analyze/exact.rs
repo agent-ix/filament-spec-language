@@ -742,6 +742,7 @@ fn settled(issue: &ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRep
 
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-1", "FR-204-AC-21")]
+#[implements("FSpec-FR-421-AC-8")]
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -770,6 +771,19 @@ fn run_timed(
                     ..
                 },
         } if timed_horizon.is_some() || is_nested_timed_profile(formula) => bound,
+        ProbForm::Probability {
+            bound,
+            event:
+                Event::Compare {
+                    measure:
+                        fsl_semantics::check::BoundedMeasure::Steps {
+                            timed_within: Some(_),
+                            ..
+                        }
+                        | fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                    ..
+                },
+        } => bound,
         _ => return not_yet(),
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
@@ -944,7 +958,13 @@ fn run_timed(
                     route,
                     unit: timed.source().unit_node.clone(),
                     scale: certificate_scale,
-                    form: TimedProbabilityForm::Deadline,
+                    form: match &claim.form {
+                        ProbForm::Probability {
+                            event: Event::Compare { .. },
+                            ..
+                        } => TimedProbabilityForm::BoundedMeasure,
+                        _ => TimedProbabilityForm::Deadline,
+                    },
                     chain: None,
                 }),
                 values: certificate.values.clone(),
@@ -1630,6 +1650,21 @@ fn run(
         }
     ) {
         return elapsed::run(request, cancel, region, tamper, tamper_witness);
+    }
+    if matches!(
+        &request.claim.form,
+        ProbForm::Probability {
+            event: Event::Compare {
+                measure: fsl_semantics::check::BoundedMeasure::Steps {
+                    timed_within: Some(_),
+                    ..
+                } | fsl_semantics::check::BoundedMeasure::Elapsed { .. },
+                ..
+            },
+            ..
+        }
+    ) {
+        return run_timed(request, cancel, region, tamper, tamper_witness);
     }
     if request.claim.bounded_measure() {
         return measure::run(request, cancel, region, tamper, tamper_witness);

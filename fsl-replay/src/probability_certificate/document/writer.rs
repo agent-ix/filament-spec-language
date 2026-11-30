@@ -272,6 +272,7 @@ impl Events<'_> {
 }
 
 impl Encode for Events<'_> {
+    #[implements("FR-203-AC-32", "FR-204-AC-21")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
         writer.begin_object()?;
@@ -384,6 +385,7 @@ impl Encode for Events<'_> {
                 TimedProbabilityForm::BoundedWindow => "bounded-window",
                 TimedProbabilityForm::ExpectedElapsed => "expected-elapsed",
                 TimedProbabilityForm::ElapsedQuantile => "elapsed-quantile",
+                TimedProbabilityForm::BoundedMeasure => "bounded-measure",
             })?;
             if let Some(chain) = &timed.chain {
                 self.chain(chain, writer)?;
