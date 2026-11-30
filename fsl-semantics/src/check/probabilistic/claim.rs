@@ -2671,7 +2671,7 @@ impl Pass<'_, '_> {
     /// A state predicate, `holds(P)`'s `P`: a Boolean clause over the claim's
     /// `over` parameter, typed as an invariant body is, reading no `self`.
     #[implements("FR-204-AC-19")]
-    #[implements("FR-254-AC-14", "FR-254-AC-18")]
+    #[implements("FR-254-AC-14")]
     fn predicate(
         &mut self,
         claim: &ClaimCx<'_>,
