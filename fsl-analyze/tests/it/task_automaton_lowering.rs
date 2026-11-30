@@ -1369,7 +1369,7 @@ fn a_caller_work_bound_stops_the_task_product() {
 }
 
 /// Omitted, equal and raised work bounds preserve the independent proof.
-#[trace("TC-371", "FR-418-AC-20", "FR-461-AC-15")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20", "FSpec-FR-461-AC-15")]
 #[test]
 fn equal_and_raised_check_work_still_prove_the_single_task_set() {
     let declarations = format!(
@@ -1395,7 +1395,7 @@ fn equal_and_raised_check_work_still_prove_the_single_task_set() {
 }
 
 /// The exact proof quota is used as supplied by the member and caller routes.
-#[trace("FR-239-AC-9", "FR-461-AC-15")]
+#[trace("FR-239-AC-9", "FSpec-FR-461-AC-15")]
 #[test]
 fn raised_task_proof_work_is_used_without_clamping() {
     let declarations = task_set_b_reduced(3);
@@ -1422,7 +1422,7 @@ fn raised_task_proof_work_is_used_without_clamping() {
     assert_symbolic_stop(&caller_run.item(0), "max_check_work", 200_000);
 }
 
-#[trace("FR-239-AC-9", "FR-461-AC-15")]
+#[trace("FR-239-AC-9", "FSpec-FR-461-AC-15")]
 #[test]
 fn zero_and_duplicate_task_proof_work_are_refused_before_running() {
     let zero = one_task(

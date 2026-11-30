@@ -308,7 +308,7 @@ fn version_accepts_exactly_its_documented_options() {
 
 /// The CLI settings operation shares the task proof default and keeps quotas independent.
 #[test]
-#[trace("FR-255-AC-27", "FR-461-AC-15")]
+#[trace("FR-255-AC-27", "FSpec-FR-461-AC-15")]
 fn task_proof_work_settings_preserve_default_equal_and_raised_values() {
     let bound = |limits: &CallerLimits, setting| {
         limits
