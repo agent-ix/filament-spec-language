@@ -6402,9 +6402,7 @@ fn append_schedulability_claims(
                         .filter(|release| release.task_set() == claim.task_set)
                         .map(|release| {
                             let operation = release.operation();
-                            let selected_model_identity = graph
-                                .model_package_identity(operation.model())
-                                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {
@@ -6455,9 +6453,7 @@ fn append_schedulability_claims(
                         .filter(|mode| mode.task_set() == claim.task_set)
                         .map(|mode| {
                             let operation = mode.operation();
-                            let selected_model_identity = graph
-                                .model_package_identity(operation.model())
-                                .ok_or(EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {
@@ -8406,6 +8402,21 @@ fn emit_package_nodes(
                 .map(|key| node_id(ids, key))
                 .map_err(encoding)
             };
+            // Two units may bind one alias to two packages, each timing its own
+            // model: the roots share one declared name, so the ordinal among
+            // the sources of that alias tells them apart. The first (and, with
+            // one package, the only) root keeps ordinal 0.
+            let root_ordinal = graph.time_sources()[..index]
+                .iter()
+                .filter(|earlier| earlier.model == source.model)
+                .count() as u64;
+            let root_id = fsl_semantics::check::structural_node_key(
+                graph.package_name(),
+                vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
+                root_ordinal,
+            )
+            .map(|key| node_id(ids, key))
+            .map_err(encoding)?;
             let unit_source = source
                 .declared_in
                 .clone()
@@ -8413,7 +8424,7 @@ fn emit_package_nodes(
             let mut model = CheckedTimedModel::from_checked_time_source(
                 source,
                 placeholder("source")?,
-                placeholder("root")?,
+                root_id,
                 CheckedNodeOwner::Source {
                     authority: unit_source.authority().into(),
                     identity: unit_source.identity().into(),

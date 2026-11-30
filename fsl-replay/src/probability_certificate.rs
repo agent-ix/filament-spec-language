@@ -1306,7 +1306,18 @@ fn claim_workload<'a>(
             .input()
             .probabilistic
             .workload(name)
-            .filter(|workload| workload.model() == claim.subject.alias)
+            .filter(|workload| {
+                let package = workload
+                    .model_key()
+                    .or_else(|| {
+                        workload
+                            .operations()
+                            .first()
+                            .map(|(operation, _)| operation.key())
+                    })
+                    .map(|key| key.package.as_str());
+                package.is_some_and(|package| claim.subject.owns(workload.model(), package))
+            })
             .map(Some)
             .ok_or(ExactProbabilityGraphError::UnsupportedClaimForm),
     }

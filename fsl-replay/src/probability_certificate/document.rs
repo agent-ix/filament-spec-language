@@ -1743,7 +1743,7 @@ fn subject_graph_with_identity(
     }
     if (!claim.fairness.is_empty() && !allow_fair)
         || !matches!(
-            TimedSystem::new(system, &claim.subject.alias),
+            TimedSystem::for_subject(system, &claim.subject),
             Err(TimedSubjectRefusal::NoTimedModel { .. })
         )
     {

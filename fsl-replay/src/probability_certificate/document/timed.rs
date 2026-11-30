@@ -85,7 +85,7 @@ pub(super) fn check(
     if objective.chain.is_some() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
+    let timed = fsl_eval::simulation::model::TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let value_free_elapsed = objective.form == TimedProbabilityForm::ElapsedQuantile
         && document.values.is_empty()
@@ -430,7 +430,7 @@ pub(super) fn check_chain_refutation(
             crate::probability_certificate::ChainRefusal::ExtraEvidence,
         ));
     }
-    let timed = TimedSystem::new(system, &claim.subject.alias)
+    let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
     // A chain states exact delays: its scale is the plain FR-196 LCD, with no
@@ -7355,7 +7355,7 @@ pub(in crate::probability_certificate) fn replay_timed_witness(
     if !claim.fairness.is_empty() {
         return Err(unsupported());
     }
-    let timed = TimedSystem::new(system, &claim.subject.alias).map_err(|_| unsupported())?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).map_err(|_| unsupported())?;
     let route = admission::certificate_route(
         system,
         &timed,
@@ -7948,9 +7948,9 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
     claim: &CheckedProbabilisticClaim,
 ) -> bool {
     if elapsed::query(claim).is_some() || window::claim_measure(claim).is_some() {
-        return TimedSystem::new(system, &claim.subject.alias).is_ok();
+        return TimedSystem::for_subject(system, &claim.subject).is_ok();
     }
-    TimedSystem::new(system, &claim.subject.alias)
+    TimedSystem::for_subject(system, &claim.subject)
         .ok()
         .is_some_and(|timed| {
             let route = if region_route(&timed, claim) {
@@ -7990,7 +7990,7 @@ pub fn digital_key_clocks(
     };
     let scale = number(keyed.get(3)?)?;
     let listed = keyed.get(4)?.as_array()?;
-    let timed = TimedSystem::new(system, &claim.subject.alias).ok()?;
+    let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
     if listed.len() != timed.places().len() {
         return None;
     }

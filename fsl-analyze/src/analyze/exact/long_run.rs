@@ -99,7 +99,7 @@ pub(super) fn run(
     // a timed product; use the scoped retaining builder for this undefined-only
     // pass. An untimed every-scheduler weighted claim is decided below (FR-199).
     let timed_subject =
-        fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias).is_ok();
+        fsl_eval::simulation::model::TimedSystem::for_subject(&system, &claim.subject).is_ok();
     if delay_weight || (every && weight.is_some() && timed_subject) {
         return match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
             Ok((ProbBuild::Undefined(path), monitor)) => undefined::run(

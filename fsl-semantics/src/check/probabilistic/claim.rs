@@ -89,6 +89,31 @@ pub struct ModelSubjectRef {
     pub package: DomainPackageRef,
 }
 
+impl ModelSubjectRef {
+    /// Whether the operation of `model` with the declaration key `key` is an
+    /// operation of this subject's model: the subject's alias on the subject's
+    /// package. Two units may bind one
+    /// alias to two packages (FR-480 "Selections and imports"), so the alias
+    /// alone does not name the model.
+    #[implements("FR-480-AC-20")]
+    pub fn owns_operation(&self, model: &str, key: &DeclarationKey) -> bool {
+        self.owns(model, &key.package)
+    }
+
+    /// Whether `workload` is declared on this subject's model.
+    #[implements("FR-480-AC-20")]
+    pub fn owns_workload(&self, workload: &super::model::Workload) -> bool {
+        self.owns(workload.model(), workload.package())
+    }
+
+    /// Whether the model `alias` on the package `package` is this subject's
+    /// model, for a record that carries the two as its own parts.
+    #[implements("FR-480-AC-20")]
+    pub fn owns(&self, alias: &str, package: &str) -> bool {
+        alias == self.alias && package == self.package.identity
+    }
+}
+
 /// The scheduler a claim is stated under (ADR-024 PM-8).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProbScheduler {
@@ -1749,7 +1774,7 @@ impl Pass<'_, '_> {
                         span: name.span,
                     })
                 })?;
-                if workload.model() != subject.alias {
+                if !subject.owns_workload(workload) {
                     return Err(refusal(ProbabilisticCause::ForeignWorkload {
                         claim,
                         workload: name.name.clone(),
@@ -2645,7 +2670,10 @@ impl Pass<'_, '_> {
             .rewards
             .iter()
             .filter(|reward| {
-                reward.name() == name && reward.operation().model() == claim.subject.alias
+                reward.name() == name
+                    && claim
+                        .subject
+                        .owns_operation(reward.operation().model(), reward.operation().key())
             })
             .map(|reward| match reward.value_type() {
                 ValueType::Quantity(unit) => RewardValue::Quantity(unit.clone()),
@@ -3069,7 +3097,7 @@ impl Pass<'_, '_> {
                 node_bytes(b"fairness", &fairness),
                 over,
                 activation,
-                self.form_bytes(&claim.subject.alias, form)?,
+                self.form_bytes(claim.subject, form)?,
                 confidence,
             ],
         )))
@@ -3157,13 +3185,14 @@ impl Pass<'_, '_> {
         Ok(node_bytes(b"reference", &[key.node.as_bytes().to_vec()]))
     }
 
-    fn reward_bytes(&self, subject: &str, name: &Identifier) -> Vec<u8> {
+    fn reward_bytes(&self, subject: &ModelSubjectRef, name: &Identifier) -> Vec<u8> {
         let mut operations: Vec<Vec<u8>> = self
             .model
             .rewards
             .iter()
             .filter(|reward| {
-                reward.name() == name.as_str() && reward.operation().model() == subject
+                reward.name() == name.as_str()
+                    && subject.owns_operation(reward.operation().model(), reward.operation().key())
             })
             .map(|reward| reward.operation().key().node.as_bytes().to_vec())
             .collect();
@@ -3177,7 +3206,7 @@ impl Pass<'_, '_> {
         )
     }
 
-    fn weight_bytes(&self, subject: &str, weight: Option<&Weighting>) -> Vec<u8> {
+    fn weight_bytes(&self, subject: &ModelSubjectRef, weight: Option<&Weighting>) -> Vec<u8> {
         match weight {
             None => node_bytes(b"unweighted", &[]),
             Some(Weighting::Delay) => node_bytes(b"delay", &[]),
@@ -3187,7 +3216,7 @@ impl Pass<'_, '_> {
 
     fn fraction_bytes(
         &self,
-        subject: &str,
+        subject: &ModelSubjectRef,
         fraction: &FractionMeasure,
     ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         let window = fraction.timed_window.as_ref().map_or_else(
@@ -3206,7 +3235,7 @@ impl Pass<'_, '_> {
 
     fn measure_bytes(
         &self,
-        subject: &str,
+        subject: &ModelSubjectRef,
         measure: &BoundedMeasure,
     ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         Ok(match measure {
@@ -3261,7 +3290,11 @@ impl Pass<'_, '_> {
         })
     }
 
-    fn form_bytes(&self, subject: &str, form: &ProbForm) -> Result<Vec<u8>, SemanticCheckRefusal> {
+    fn form_bytes(
+        &self,
+        subject: &ModelSubjectRef,
+        form: &ProbForm,
+    ) -> Result<Vec<u8>, SemanticCheckRefusal> {
         Ok(match form {
             ProbForm::Probability { bound, event } => {
                 let event = match event {

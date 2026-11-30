@@ -397,7 +397,7 @@ fn materialize_inner(
     let mut state = initial.clone();
     let timed_system = if timed {
         Some(
-            TimedSystem::new(system, &claim.subject.alias)
+            TimedSystem::for_subject(system, &claim.subject)
                 .map_err(|_| ProbabilityWitnessError::Refused)?,
         )
     } else {
@@ -425,7 +425,7 @@ fn materialize_inner(
         .key
         .certificate_state
         .as_ref()
-        .and_then(|_| TimedSystem::new(system, &claim.subject.alias).ok())
+        .and_then(|_| TimedSystem::for_subject(system, &claim.subject).ok())
         .map(|_| {
             path.steps.iter().fold(
                 Rational::from_integer(filament_exact::Integer::zero()),

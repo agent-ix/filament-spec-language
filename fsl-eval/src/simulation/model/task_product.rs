@@ -1613,6 +1613,7 @@ impl<'a> TaskProductPlan<'a> {
             .filter(|release| {
                 release.task_set() == task_set.name()
                     && release.operation().model() == timed.model().model()
+                    && release.operation().key().package == timed.model().model_node().package()
             })
             .map(|release| {
                 let task = task_set
@@ -1643,6 +1644,7 @@ impl<'a> TaskProductPlan<'a> {
             .filter(|switch| {
                 switch.task_set() == task_set.name()
                     && switch.operation().model() == timed.model().model()
+                    && switch.operation().key().package == timed.model().model_node().package()
             })
             .map(|declaration| {
                 let declaring = declaration.operation().declaring();
