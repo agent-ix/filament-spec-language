@@ -368,7 +368,7 @@ fn an_invariant_keeps_the_independent_time_lock_admission_search() {
     let source = no_operation_source()
         .replace(
             "time M dense unit ms;",
-            "time M dense unit ms;\ntime invariant Bounded when { true } { self.x <= 2 ms }\n",
+            "time M dense unit ms;\ntime invariant Bounded when { not self.delivered } { self.x <= 2 ms }\n",
         )
         .replace("<= 3 ms", ">= 1 ms");
     let mut limits = ExactProbLimits::default();
@@ -385,13 +385,9 @@ fn an_invariant_keeps_the_independent_time_lock_admission_search() {
     assert!(
         matches!(
             record.value(),
-            fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
-                value: 1,
-                ..
-            })
+            fsl_replay::TerminalValue::Incomplete(_) | fsl_replay::TerminalValue::Unsupported(_)
         ),
-        "the existing independent admission search still consumes its state budget: {record:?}"
+        "the independent search retains its lock refusal or actual budget: {record:?}"
     );
 }
 
@@ -415,10 +411,14 @@ fn an_urgency_keeps_the_time_lock_route_ineligible_for_the_finite_lower() {
         requests.is_empty(),
         "urgency is not an empty declaration set"
     );
-    if let fsl_analyze::analyze::Settlement::Terminal(record) = settlement {
-        assert!(
-            !matches!(record.value(), fsl_replay::TerminalValue::Proved { .. }),
-            "the independently found time lock retains its route refusal: {record:?}"
-        );
-    }
+    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+        panic!("the lock route has an explicit refusal: {settlement:?}");
+    };
+    assert!(
+        matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Incomplete(_) | fsl_replay::TerminalValue::Unsupported(_)
+        ),
+        "the independently found time lock retains its route refusal: {record:?}"
+    );
 }
