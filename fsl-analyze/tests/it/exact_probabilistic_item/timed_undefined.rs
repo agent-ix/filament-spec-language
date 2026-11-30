@@ -949,7 +949,7 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         .into_iter()
         .find(|step| step.identity.as_ref().unwrap().operation.contains("/keep"))
         .expect("the zero-delay keep step returns to the complete state");
-    let identity_limits = fsl_foundation::IdentityLimits::default();
+    let identity_limits = filament_semantic_value::identity_limits::IdentityLimits::default();
     assert_eq!(
         system
             .state_key(&returning.post, identity_limits)
