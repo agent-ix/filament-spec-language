@@ -7334,7 +7334,8 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
     TimedSystem::new(system, &claim.subject.alias)
         .ok()
         .is_some_and(|timed| {
-            let route = if region_route(&timed, claim) {
+            // A window form takes the region route (FR-204 "Form shapes").
+            let route = if region_route(&timed, claim) || window_claim(claim) {
                 TimedProbabilityRoute::Region
             } else {
                 TimedProbabilityRoute::Digital
