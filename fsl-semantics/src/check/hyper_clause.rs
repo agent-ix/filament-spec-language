@@ -654,7 +654,7 @@ impl CheckedHyperClause {
     /// # Errors
     /// Refuses an unsupported profile, malformed arena, unknown alias or
     /// inconsistent atom slot; it never constructs a partial checked clause.
-    #[implements("FR-173-AC-3", "FR-940-AC-16")]
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-17")]
     pub fn of_package_form(
         form: PackageHyperForm,
         types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -707,24 +707,6 @@ impl CheckedHyperClause {
                 fairness: q.fairness,
             })
             .collect();
-        let hyper_form = match quantifiers.as_slice() {
-            [quantifier]
-                if quantifier.kind == QuantifierKind::Exists && quantifier.fairness.is_empty() =>
-            {
-                HyperForm::SingleExistential
-            }
-            quantifiers
-                if !quantifiers.is_empty()
-                    && quantifiers.iter().all(|quantifier| {
-                        quantifier.is_universal()
-                            && aliases.contains(&quantifier.alias)
-                            && quantifier.fairness.is_empty()
-                    }) =>
-            {
-                HyperForm::Universal
-            }
-            _ => return Err(Shape),
-        };
         if quantifiers.is_empty() || quantifiers.iter().any(|q| !aliases.contains(&q.alias)) {
             return Err(Shape);
         }
@@ -749,6 +731,18 @@ impl CheckedHyperClause {
             return Err(Shape);
         }
         let (body, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
+        // FR-173 over the package facts, as S3 classifies them: the forms with
+        // a fairness set, a `match` block or `align skip` have no package form
+        // read yet, so only HP-1, HP-3 and HP-5 are rebuilt.
+        if quantifiers.iter().any(|q| !q.fairness.is_empty()) {
+            return Err(Shape);
+        }
+        let safety = form.profile == TemporalProfile::EventPositionFalseExtension
+            || in_safety_fragment(&body);
+        let hyper_form = classify(&quantifiers, false, safety);
+        if matches!(hyper_form, HyperForm::Other { .. }) {
+            return Err(Shape);
+        }
         let mut package_atoms = BTreeMap::new();
         for (index, node, slots) in form.atoms {
             if !matches!(
