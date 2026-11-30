@@ -419,6 +419,9 @@ pub(crate) fn first_out_of_order(
     Ok(None)
 }
 
+/// Each clock-predicate node index with its ordered part ids.
+pub(crate) type ClockPredicateOrder = Vec<(usize, Vec<Vec<CheckedNodeId>>)>;
+
 /// Put the constraints of each part and the parts of every
 /// `clock_predicate` of `nodes` in declared order (FSpec FR-322
 /// "Clock-reading predicate expression"): constraints by the structural
@@ -434,8 +437,8 @@ pub(crate) fn first_out_of_order(
 pub(crate) fn order_clock_predicates(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],
-) -> Result<Vec<(usize, Vec<Vec<CheckedNodeId>>)>, OrderFault> {
-    let mut settled: Vec<(usize, Vec<Vec<CheckedNodeId>>)> = Vec::new();
+) -> Result<ClockPredicateOrder, OrderFault> {
+    let mut settled: ClockPredicateOrder = Vec::new();
     {
         let graph = Graph::new(nodes, source_map);
         for (index, node) in nodes.iter().enumerate() {

@@ -771,7 +771,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .position(|node| {
             matches!(
                 node,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             )
         })
         .expect("Thing has one holds atom");
@@ -799,7 +799,7 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .position(|node| {
             matches!(
                 node,
-                filament_checked::model::temporal::FormulaNode::Holds { .. }
+                filament_checked::model::temporal::FormulaNode::Holds
             )
         })
         .expect("Lamp has one holds atom");
@@ -1688,7 +1688,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                     .position(|node| {
                         matches!(
                             node,
-                            filament_checked::model::temporal::FormulaNode::Holds { .. }
+                            filament_checked::model::temporal::FormulaNode::Holds
                         )
                     })
                     .expect("a holds atom");
