@@ -64,7 +64,7 @@ fn mass(result: Result<ProbabilityWitnessReplay, ProbabilityWitnessError>) -> Ra
     let ProbabilityWitnessReplay::Reproduced(token) = result.expect("replay completes") else {
         panic!("must reproduce")
     };
-    token.mass().clone()
+    token.mass().expect("replayed path-set mass").clone()
 }
 #[trace("TC-637", "FR-202-AC-9")]
 #[test]

@@ -200,7 +200,10 @@ fn workload_quantile_has_independently_checked_numerator_denominator_and_ranks()
     let counterexample = settle(&world, "No", ModelCheckLimits::default())
         .probabilistic_counterexample
         .expect("the quantile refutation carries replayed path evidence");
-    assert_eq!(counterexample.mass(), &ratio(1, 4));
+    assert_eq!(
+        counterexample.mass().expect("replayed path-set mass"),
+        &ratio(1, 4)
+    );
     assert!(!counterexample.evidence().paths.is_empty());
     // FSpec FR-413 "Claim bound": a quantile keeps the claim's comparison,
     // its measure bound as `threshold` and its level apart.
@@ -809,7 +812,7 @@ fn an_undefined_measure_after_merged_draws_replays_a_real_positive_draw() {
     assert_eq!(undefined.evaluation.site.position, 2);
     assert_eq!(undefined.path.paths[0].steps.len(), 2);
     assert!(undefined.path.paths[0].steps[0].draw.is_some());
-    assert_eq!(token.mass(), &ratio(1, 4));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 4));
 }
 
 fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value) {
@@ -1556,7 +1559,8 @@ fn bounded_mean_refutation_roles_accept_upper_minimum_and_partial_lower_maximum(
             };
             if lower {
                 assert!(
-                    checked.mass() <= token.mass(),
+                    checked.mass().expect("checked path-set mass")
+                        <= token.mass().expect("producer path-set mass"),
                     "a partial lower is bounded by the independently checked full optimum"
                 );
             }
@@ -2120,7 +2124,7 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
         );
         let token = record.probabilistic_counterexample.as_ref().unwrap();
         let witness = token.evidence();
-        assert!(token.mass() > &ratio(1, 2));
+        assert!(token.mass().expect("replayed path-set mass") > &ratio(1, 2));
         assert!(witness.paths.iter().all(|path| path.steps.len() == 1
             && path.steps[0].draw.is_some()
             && path.steps[0].transition.is_some()));
@@ -2234,7 +2238,7 @@ fn a_residual_undefined_measure_keeps_its_pending_policy_and_unadvanced_control(
     let undefined = token.undefined().unwrap();
     assert_eq!(undefined.evaluation.site.position, 1);
     assert_eq!(undefined.path.paths[0].steps.len(), 1);
-    assert_eq!(token.mass(), &ratio(1, 2));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 2));
     assert!(undefined.path.scheduler.iter().any(|(_, action)| matches!(
         action,
         fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
@@ -2490,7 +2494,7 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
         undefined.evaluation.site.locus,
         fsl_replay::UndefinedLocus::FractionValue
     );
-    assert_eq!(token.mass(), &ratio(1, 2));
+    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 2));
     assert_eq!(undefined.path.paths[0].steps.len(), 1);
     let context: Value = serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
     assert_eq!(context[5], json!(["fraction", "1", "collecting"]));
@@ -2566,7 +2570,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
             fsl_replay::UndefinedLocus::FractionValue
         );
         assert_eq!(undefined.path.paths[0].steps.len(), 1);
-        assert_eq!(token.mass(), &ratio(1, 2));
+        assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 2));
         let context: Value = serde_json::from_slice(undefined.product_state.as_bytes()).unwrap();
         assert_eq!(context[5], json!(["fraction", "1", "collecting"]));
         assert_eq!(context[6][0], "weighted-fraction");

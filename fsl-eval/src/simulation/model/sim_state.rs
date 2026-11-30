@@ -145,6 +145,26 @@ impl ModelSimState {
         Arc::ptr_eq(&self.canonical_key, &other.canonical_key)
     }
 
+    /// Current storage, including room for the canonical key's control blocks.
+    /// The task memo must populate missing keys before its final admission.
+    pub(super) fn retained_bytes(&self) -> Option<usize> {
+        let bytes = std::mem::size_of::<Self>()
+            .saturating_add(super::retained::model(&self.state))
+            .saturating_add(self.anchor().map_or(0, |anchor| anchor.name.capacity()))
+            .saturating_add(self.reached_by().map_or(0, super::retained::effect))
+            .saturating_add(std::mem::size_of::<KeyMemo>())
+            .saturating_add(std::mem::size_of::<StateKey>())
+            .saturating_add(6 * std::mem::size_of::<usize>())
+            .saturating_add(std::mem::align_of::<std::sync::atomic::AtomicUsize>() - 1)
+            .saturating_add(
+                self.canonical_key
+                    .key
+                    .get()
+                    .map_or(0, |key| key.as_bytes().len()),
+            );
+        (bytes != usize::MAX).then_some(bytes)
+    }
+
     /// The closed population state.
     pub fn state(&self) -> &ModelState {
         &self.state

@@ -43,6 +43,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
+use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
     AbstractionNodeRefusal, AbstractionNodes, Arrival, BindingValue, BodyTerm, CheckedRefinement,
@@ -2848,10 +2849,7 @@ fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value
             (LiteralKind::Float64Bits, json!(format!("{value:016x}")))
         }
         LiteralValue::Quantity(value) => (LiteralKind::Quantity, json!(rational(value))),
-        LiteralValue::ClockBound(value) => (
-            LiteralKind::Quantity,
-            json!(format!("{}/{}", value.numerator(), value.denominator())),
-        ),
+        LiteralValue::ClockBound(value) => (LiteralKind::Quantity, json!(quantity_spelling(value))),
         LiteralValue::Text(value) => (LiteralKind::Text, json!(value)),
         LiteralValue::String(value) => (LiteralKind::String, json!(value)),
         LiteralValue::Reference(value) => (LiteralKind::Reference, json!(value)),
@@ -6082,11 +6080,6 @@ fn clause_metadata(id: CheckedNodeId) -> TimedNodeMetadata {
 /// `span` as an emitted region's `(start, end)`.
 fn span_region(span: fsl_foundation::Span) -> (u64, u64) {
     (span.start as u64, span.end as u64)
-}
-
-/// `value` as a reduced `numerator/denominator` quantity spelling.
-fn quantity_spelling(value: &filament_exact::Rational) -> String {
-    format!("{}/{}", value.numerator(), value.denominator())
 }
 
 fn claim_binding(name: &str, value: CheckedTerm) -> CheckedTerm {
