@@ -1210,9 +1210,9 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
 #[trace("TC-626", "FR-191-AC-3")]
 #[test]
 fn source_seed_changes_leave_the_p95_obligation_identity_unchanged() {
-    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7);
-    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7);
-    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8);
+    let first = source_p95_item("fr191-ac3-seed-seven", &["s"], "sprt", 7, "0.01");
+    let repeated = source_p95_item("fr191-ac3-repeat-seven", &["s"], "sprt", 7, "0.01");
+    let reseeded = source_p95_item("fr191-ac3-seed-eight", &["s"], "sprt", 8, "0.01");
 
     assert_eq!(first["record"]["result"], "measured", "{first}");
     assert_eq!(repeated["record"]["result"], "measured", "{repeated}");
@@ -1328,8 +1328,10 @@ fn sampled_two_test_provenance_keeps_bindings_and_method() {
 #[trace("TC-626", "FR-191-AC-4")]
 #[test]
 fn source_two_test_p95_provenance_keeps_identity_across_methods() {
-    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7);
-    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7);
+    // AC-4 constrains provenance, not the confidence width or sample count.
+    // The 1/40 band around 19/20 stays strictly inside (0, 1).
+    let okamoto = source_p95_item("fr191-ac4-okamoto", &["a", "b"], "okamoto", 7, "0.025");
+    let sprt = source_p95_item("fr191-ac4-sprt", &["a", "b"], "sprt", 7, "0.025");
 
     assert_eq!(okamoto["record"]["result"], "measured", "{okamoto}");
     assert_eq!(sprt["record"]["result"], "measured", "{sprt}");
@@ -1530,8 +1532,15 @@ fn service() -> World {
 
 /// Runs the actual EN-4 source route over the service model with one binding
 /// test for each live server key, returning the emitted P95 item.
-fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_json::Value {
-    let model = prob_world::service(&p95("P95", 5));
+fn source_p95_item(
+    name: &str,
+    keys: &[&str],
+    method: &str,
+    seed: u64,
+    indifference: &str,
+) -> serde_json::Value {
+    let claim = p95("P95", 5).replace("indifference 0.01", &format!("indifference {indifference}"));
+    let model = prob_world::service(&claim);
     let (unit, package) = model.unit_and_receiver_scoped_document();
     let snapshot = json!({
         "format": "filament.state.snapshot/v1",
@@ -1555,8 +1564,8 @@ fn source_p95_item(name: &str, keys: &[&str], method: &str, seed: u64) -> serde_
         &unit,
         &package,
         &[snapshot.to_string().into_bytes()],
-        // Two Okamoto tests each draw 23,026 bounded traces. This fixture
-        // checks their completed provenance rather than the default work stop.
+        // The source fixtures check completed provenance under their explicit
+        // confidence settings, with a finite work budget for real sampling.
         json!({"items": [{"claim": "P95", "probabilistic": {
             "evidence": "statistical",
             "method": {"type": method},
