@@ -175,7 +175,9 @@ fn claimed_form(claim: &CheckedProbabilisticClaim) -> (ClaimForm, bool) {
             return match single_event(formula) {
                 Some((form, SingleEvent::Always)) => (form, !upper(bound)),
                 Some((form, SingleEvent::Eventual)) => (form, upper(bound)),
-                None if nested_window(formula) => (ClaimForm::NestedWindow, false),
+                None if nested_window(formula) || window_combination(formula) => {
+                    (ClaimForm::NestedWindow, false)
+                }
                 None if steps_only(formula) => (ClaimForm::DiscreteStepMeasure, false),
                 None => (ClaimForm::OtherFormula, false),
             };
@@ -326,6 +328,62 @@ fn nested_window(formula: &CheckedTemporalFormula) -> bool {
             Some(FormulaNode::Holds { .. }) => return depth >= 2,
             _ => return false,
         }
+    }
+}
+
+/// Whether the formula is an `and` or `or` whose every leaf is a state
+/// predicate or a bounded timed window (an `eventually`/`always` chain or an
+/// `until` over state predicates), with at least one window: the Boolean
+/// combinations FR-196's window monitor reads (FR-204-AC-21). The checker's
+/// own reading of the shape.
+#[implements("FR-204-AC-21", "FR-921-AC-5")]
+fn window_combination(formula: &CheckedTemporalFormula) -> bool {
+    let checked = formula.formula();
+    let nodes = checked.nodes();
+    let root = checked.root().index();
+    if !matches!(
+        nodes.get(root),
+        Some(FormulaNode::And(..) | FormulaNode::Or(..))
+    ) {
+        return false;
+    }
+    let mut pending = vec![root];
+    let mut windows = 0_usize;
+    while let Some(at) = pending.pop() {
+        match nodes.get(at) {
+            Some(FormulaNode::And(left, right) | FormulaNode::Or(left, right)) => {
+                pending.push(left.index());
+                pending.push(right.index());
+            }
+            Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => {}
+            Some(_) if bounded_window(nodes, at) => windows += 1,
+            _ => return false,
+        }
+    }
+    windows > 0
+}
+
+/// Whether the node at `at` is a timed `eventually` or `always` chain with
+/// upper ends ending in a state predicate, or a timed `until` with an upper
+/// end over two state predicates.
+fn bounded_window(nodes: &[FormulaNode], at: usize) -> bool {
+    let upper = |interval: &Option<CheckedInterval>| matches!(interval, Some(CheckedInterval::Timed(window)) if window.upper().is_some());
+    let holds = |id: &fsl_semantics::check::FormulaNodeId| {
+        matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
+    };
+    match nodes.get(at) {
+        Some(FormulaNode::Unary {
+            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+            interval,
+            operand,
+        }) if upper(interval) => holds(operand) || bounded_window(nodes, operand.index()),
+        Some(FormulaNode::Binary {
+            operator: BinaryTemporal::Until,
+            interval,
+            left,
+            right,
+        }) => upper(interval) && holds(left) && holds(right),
+        _ => false,
     }
 }
 
