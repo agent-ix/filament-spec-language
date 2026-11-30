@@ -796,7 +796,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=e1fcd51b13f8090636f881a9498d12687b20f7b7#e1fcd51b13f8090636f881a9498d12687b20f7b7"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=b0ea6e7c6a53cf5a8ff81e6ae6ad9a2231c18aee#b0ea6e7c6a53cf5a8ff81e6ae6ad9a2231c18aee"
 dependencies = [
  "filament-contract-ir",
  "filament-contract-model",
@@ -823,7 +823,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-ir"
 version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=ad4b133a0c43510f310cd992d1d657401edf6594#ad4b133a0c43510f310cd992d1d657401edf6594"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=40fa6dde855447de9bc00ba3188b1e768af442d1#40fa6dde855447de9bc00ba3188b1e768af442d1"
 dependencies = [
  "filament-contract-model",
  "ix-trace-rs 0.1.2",
@@ -835,7 +835,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=ad4b133a0c43510f310cd992d1d657401edf6594#ad4b133a0c43510f310cd992d1d657401edf6594"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=40fa6dde855447de9bc00ba3188b1e768af442d1#40fa6dde855447de9bc00ba3188b1e768af442d1"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
