@@ -261,12 +261,25 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         request_index: RequestIndex,
         backend: BackendId,
     ) -> Result<TerminalRecord, TerminalRecordRefusal> {
-        TerminalRecord::of_model_settlement(
+        let terminal = TerminalRecord::of_model_settlement(
             request_index,
             backend,
             self.value.clone(),
             self.counterexample.as_ref(),
-        )
+        )?;
+        let warnings = self
+            .warnings
+            .iter()
+            .map(|warning| match warning {
+                RecordWarning::LoadBufferingShape { load, store } => {
+                    crate::RecordedWarning::LoadBufferingShape {
+                        load: crate::shared_wire::TransitionIdentity::owned(load.clone()),
+                        store: crate::shared_wire::TransitionIdentity::owned(store.clone()),
+                    }
+                }
+            })
+            .collect();
+        Ok(terminal.with_warnings(warnings))
     }
 }
 

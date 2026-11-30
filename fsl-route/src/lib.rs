@@ -329,10 +329,9 @@ pub struct ManifestMembers<'a> {
 /// `memory_models` is the manifest's `memory_models` member (FSpec
 /// FR-331-AC-30), `None` when it has none. It is judged last, after
 /// `evidence_kinds`. A temporal backend's member that is empty or repeats a
-/// model refuses with the cause `invalid-dynamics` retaining the
+/// model refuses with the cause `invalid-memory-models` retaining the
 /// [`MemoryModelsDefect`], as does the member on a backend that does not
-/// advertise `temporal-satisfaction` (a dedicated cause awaits a spec
-/// ruling); a descriptor with no
+/// advertise `temporal-satisfaction`); a descriptor with no
 /// member advertises `sc` only (FR-226-AC-2).
 ///
 /// `reductions` is the manifest's `reductions` member (FR-159
@@ -342,7 +341,7 @@ pub struct ManifestMembers<'a> {
 /// `partial-order` or `constraint` (the first in member order), or repeats
 /// one refuses retaining the [`ReductionsDefect`]. No FSpec registration
 /// cause names it yet (spec gap STD-493), so it reports under the sibling
-/// member's cause `invalid-dynamics`, as `memory_models` does.
+/// member's cause `invalid-dynamics`.
 ///
 /// `evidence_kinds` is the manifest's evidence-kind labels, `None` when it
 /// has none. It is judged after every advertised pair, `domains` and
@@ -1316,13 +1315,11 @@ pub enum RegistrationCause {
     /// A temporal provider supplied defective dynamics or missing solver bounds.
     InvalidDynamics(DynamicsDefect),
     /// The manifest's `memory_models` member is defective (FSpec
-    /// FR-331-AC-30; FR-226-AC-2). It reports under the sibling temporal
-    /// member's cause, `invalid-dynamics`, until a spec rules a cause of its
-    /// own.
+    /// FR-331-AC-30; FR-075-AC-24), reported as `invalid-memory-models`.
     InvalidMemoryModels(MemoryModelsDefect),
     /// The manifest's `reductions` member is defective (FR-159
     /// "Capability"). No FSpec cause names it yet (spec gap STD-493); it
-    /// reports under `invalid-dynamics`, as `memory_models` does.
+    /// reports under `invalid-dynamics`.
     InvalidReductions(ReductionsDefect),
     /// A `value-validity` or `operation-contract` backend's `bounds` member
     /// does not hold a positive `max_cases` count (FSpec FR-483 "Descriptor
@@ -1343,9 +1340,8 @@ impl RegistrationCause {
             Self::InvalidFairnessKinds(_) => "invalid-fairness-kinds",
             Self::UnknownEvidenceKind(_) => "unknown-evidence-kind",
             Self::InvalidDynamics(_) => "invalid-dynamics",
-            Self::InvalidMemoryModels(_)
-            | Self::InvalidReductions(_)
-            | Self::InvalidMaxCases(_) => "invalid-dynamics",
+            Self::InvalidMemoryModels(_) => "invalid-memory-models",
+            Self::InvalidReductions(_) | Self::InvalidMaxCases(_) => "invalid-dynamics",
         }
     }
 }

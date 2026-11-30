@@ -1475,7 +1475,19 @@ pub fn load_buffering_shapes(
     }
     let admitted = Capacities::admit(protocol, capacities).map_err(ProtocolRefusal::Capacity)?;
     let program = Program::new(model, protocol, &admitted)?;
-    let accesses = classify_accesses(model, protocol, memory, over, capacities)?;
+    let mut accesses = WeakAccesses::default();
+    let initial = model.generated_initial().next();
+    for over in over_values(model, protocol, over)?.iter() {
+        accesses.extend(access::classify(
+            model,
+            protocol,
+            &program,
+            &governing,
+            initial.as_ref(),
+            &over,
+            access::ClassificationMode::Warning,
+        )?);
+    }
     Ok(
         access::load_buffering_shapes(&program, &governing, &accesses)?
             .into_iter()
@@ -1549,7 +1561,7 @@ pub fn package_load_buffering_shapes(
             &governing,
             model.generated_initial().next().as_ref(),
             over,
-            access::ClassificationMode::Potential,
+            access::ClassificationMode::Warning,
         )?);
     }
     Ok(

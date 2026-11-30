@@ -34,7 +34,7 @@ use super::program::Program;
 use super::ProtocolRefusal;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Location;
-use crate::simulation::model::encode::{reference_enc, Enc};
+use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
 use crate::simulation::model::FootprintError;
 use crate::simulation::model::{Cell, ModelSimState, ModelSystem, OperationRef};
 
@@ -273,6 +273,8 @@ impl WeakAccessFailure {
 #[derive(Clone, Debug, Default)]
 pub struct WeakAccesses {
     attempts: BTreeMap<ProtocolNodeId, WeakAttempt>,
+    /// Effective concrete application alternatives used only by the warning walk.
+    warning_attempts: BTreeMap<ProtocolNodeId, Vec<WarningApplication>>,
     /// Potential load locations and the transitions that can read each one,
     /// indexed once from the static potential classification.
     load_candidates: BTreeMap<ProtocolNodeId, BTreeMap<Location, BTreeSet<ModelTransition>>>,
@@ -397,6 +399,12 @@ impl WeakAccesses {
     /// `over` input. Access is state-free with respect to that binder, but a
     /// guard may select different applications for different values.
     pub(crate) fn extend(&mut self, other: Self) {
+        for (node, alternatives) in other.warning_attempts {
+            self.warning_attempts
+                .entry(node)
+                .or_default()
+                .extend(alternatives);
+        }
         for (node, mut attempt) in other.attempts {
             let Some(current) = self.attempts.get_mut(&node) else {
                 self.attempts.insert(node, attempt);
@@ -556,6 +564,63 @@ struct Footprinted {
     writes: BTreeSet<Location>,
 }
 
+/// A concrete application's shared-cell effects, before identity deduplication.
+struct ApplicationEffect {
+    transition: ModelTransition,
+    unchanged: BTreeSet<Location>,
+}
+
+/// One effective access alternative; distinct post-states may share an identity.
+#[derive(Clone, Debug)]
+struct WarningApplication {
+    transition: ModelTransition,
+    access: InstanceAccess,
+    ordering: Option<AccessOrdering>,
+}
+
+/// Restrict an ordering to the access kind that takes it (FR-902).
+pub(super) fn effective_ordering(
+    class: AccessClass,
+    ordering: Option<AccessOrdering>,
+) -> Option<AccessOrdering> {
+    match (class, ordering) {
+        (AccessClass::Load, Some(AccessOrdering::Release)) => Some(AccessOrdering::Relaxed),
+        (AccessClass::Load, Some(AccessOrdering::AcqRel)) => Some(AccessOrdering::Acquire),
+        (AccessClass::Store, Some(AccessOrdering::Acquire)) => Some(AccessOrdering::Relaxed),
+        (AccessClass::Store, Some(AccessOrdering::AcqRel)) => Some(AccessOrdering::Release),
+        _ => ordering,
+    }
+}
+
+/// An unchanged shared RMW application reads with its load ordering (MA-5).
+pub(super) fn effective_access(
+    class: AccessClass,
+    ordering: Option<AccessOrdering>,
+    unchanged: bool,
+) -> (AccessClass, Option<AccessOrdering>) {
+    let class = if class == AccessClass::Rmw && unchanged {
+        AccessClass::Load
+    } else {
+        class
+    };
+    (class, effective_ordering(class, ordering))
+}
+
+/// Compare the shared cell's canonical values in one real application.
+pub(super) fn cell_unchanged(
+    model: &ModelSystem<'_>,
+    observed: &ModelSimState,
+    post: &ModelSimState,
+    cell: &Cell,
+) -> bool {
+    observed
+        .cell(cell)
+        .map(|value| value_enc(value, model.typing()))
+        == post
+            .cell(cell)
+            .map(|value| value_enc(value, model.typing()))
+}
+
 /// Which EN-1 footprint set to derive (ADR-025 MA-1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ClassificationMode {
@@ -563,6 +628,8 @@ pub(crate) enum ClassificationMode {
     Potential,
     /// Applications enabled in the supplied model observation.
     Enabled,
+    /// Enabled concrete successor effects retained for load-buffering warnings.
+    Warning,
 }
 
 /// The refusal a stop of EN-1's classification over an initial state is: a
@@ -768,6 +835,7 @@ fn classify_with(
     }
 
     let mut footprints: BTreeMap<ProtocolNodeId, Vec<Footprinted>> = BTreeMap::new();
+    let mut effects: BTreeMap<ProtocolNodeId, Vec<ApplicationEffect>> = BTreeMap::new();
     for node in chains.keys() {
         let attempt = program
             .attempts
@@ -781,21 +849,27 @@ fn classify_with(
         let transitions = match mode {
             ClassificationMode::Potential => model
                 .attempt_identities(initial, &operation)
-                .map_err(classification_stop)?,
-            ClassificationMode::Enabled => {
+                .map_err(classification_stop)?
+                .into_iter()
+                .map(|transition| (transition, None))
+                .collect(),
+            ClassificationMode::Enabled | ClassificationMode::Warning => {
                 let selected = |clause| attempt.contracts.contains(&clause);
                 model
                     .apply_operation(initial, &operation, &selected, &mut model.budget())
                     .map_err(classification_stop)?
                     .successors
                     .into_iter()
-                    .map(|applied| applied.transition)
+                    .map(|applied| {
+                        let post = (mode == ClassificationMode::Warning).then_some(applied.state);
+                        (applied.transition, post)
+                    })
                     .collect()
             }
         };
         let mut instances = BTreeMap::new();
         let path = program.text(*node)?;
-        for transition in transitions {
+        for (transition, post) in transitions {
             let footprint = model
                 .footprint_selecting(&transition, Some(&attempt.contracts))
                 .map_err(|error| match error {
@@ -807,6 +881,21 @@ fn classify_with(
                         ProtocolRefusal::fault("an-attempt-transition-has-a-footprint")
                     }
                 })?;
+            if let Some(post) = post {
+                let mut unchanged = BTreeSet::new();
+                for location in &footprint.writes {
+                    let cell = model
+                        .cell_of(initial, location)
+                        .map_err(classification_stop)?;
+                    if cell.is_some_and(|cell| cell_unchanged(model, initial, &post, &cell)) {
+                        unchanged.insert(location.clone());
+                    }
+                }
+                effects.entry(*node).or_default().push(ApplicationEffect {
+                    transition: transition.clone(),
+                    unchanged,
+                });
+            }
             let model_only = |locations: BTreeSet<Location>| -> BTreeSet<Location> {
                 locations
                     .into_iter()
@@ -916,14 +1005,47 @@ fn classify_with(
             .collect(),
     };
     let mut attempts = BTreeMap::new();
+    let mut warning_attempts = BTreeMap::new();
     for (node, instances) in footprints {
         let Some((parallel, _)) = chains.get(&node) else {
             continue;
         };
-        let classified = instances
+        let classified: Vec<_> = instances
             .into_iter()
             .map(|instance| classify_instance(instance, &shared))
             .collect();
+        let ordering = ordering_of.get(&node).copied().flatten();
+        let mut alternatives = Vec::new();
+        for effect in effects.remove(&node).unwrap_or_default() {
+            let at = classified
+                .binary_search_by(|instance| instance.transition.cmp(&effect.transition))
+                .map_err(|_| ProtocolRefusal::fault("a-warning-application-has-a-footprint"))?;
+            let instance = &classified[at];
+            let (access, ordering) = match &instance.access {
+                InstanceAccess::Access { class, location } => {
+                    let unchanged = location
+                        .as_ref()
+                        .is_some_and(|at| effect.unchanged.contains(at));
+                    let (class, ordering) = effective_access(*class, ordering, unchanged);
+                    (
+                        InstanceAccess::Access {
+                            class,
+                            location: location.clone(),
+                        },
+                        ordering,
+                    )
+                }
+                access @ InstanceAccess::Shape { .. } => (access.clone(), ordering),
+            };
+            alternatives.push(WarningApplication {
+                transition: effect.transition,
+                access,
+                ordering,
+            });
+        }
+        if !alternatives.is_empty() {
+            warning_attempts.insert(node, alternatives);
+        }
         attempts.insert(
             node,
             WeakAttempt {
@@ -978,6 +1100,7 @@ fn classify_with(
     };
     Ok(WeakAccesses {
         attempts,
+        warning_attempts,
         load_candidates,
         readers,
         shared,
@@ -1410,18 +1533,18 @@ impl Walk<'_, '_> {
         pending: Pending,
         found: &mut BTreeSet<LoadBufferingShape>,
     ) -> Pending {
-        let Some(attempt) = self.accesses.of(node).filter(|_| ra) else {
+        let Some(alternatives) = self.accesses.warning_attempts.get(&node).filter(|_| ra) else {
             return pending;
         };
-        if attempt.instances.is_empty() {
+        if alternatives.is_empty() {
             return pending;
         }
         let mut after = Pending::new();
-        for instance in &attempt.instances {
+        for instance in alternatives {
             let mut here = pending.clone();
             if let InstanceAccess::Access { class, location } = &instance.access {
                 match (class, location) {
-                    (AccessClass::Load, _) if acquires(attempt.ordering) => {
+                    (AccessClass::Load, _) if acquires(instance.ordering) => {
                         here.clear();
                     }
                     (AccessClass::Load, Some(location)) => {
@@ -1462,6 +1585,32 @@ mod tests {
     use super::*;
     use crate::simulation::expansion::ExpansionLimit;
     use crate::simulation::model::{BROKEN, EXHAUSTED};
+
+    /// No-write RMWs use the read part of every ordering; writing RMWs
+    /// retain their class and ordering before the memory model steps them.
+    #[trace("FR-226-AC-4", "FR-220-AC-14", "FR-229-AC-3")]
+    #[test]
+    fn no_write_rmw_effects_use_load_ordering_without_splitting_writes() {
+        use AccessOrdering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
+
+        for (written, read) in [
+            (None, Relaxed),
+            (Some(Relaxed), Relaxed),
+            (Some(Release), Relaxed),
+            (Some(Acquire), Acquire),
+            (Some(AcqRel), Acquire),
+            (Some(SeqCst), SeqCst),
+        ] {
+            let (class, effective) = effective_access(AccessClass::Rmw, written, true);
+            assert_eq!(class, AccessClass::Load, "{written:?}");
+            assert_eq!(effective.unwrap_or(Relaxed), read, "{written:?}");
+            assert_eq!(
+                effective_access(AccessClass::Rmw, written, false),
+                (AccessClass::Rmw, written),
+                "a writing RMW remains indivisible: {written:?}"
+            );
+        }
+    }
 
     /// A classification stop on a caller-raisable budget stops construction
     /// with that stop; one that broke an invariant stays a fault.

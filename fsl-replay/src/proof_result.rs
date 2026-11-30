@@ -1686,6 +1686,8 @@ pub struct TerminalRecord {
     /// What the SMT backend reported of its independent cross-check: a run
     /// on a `proved` record alone, or the warning that none ran (FR-290).
     cross_check: Option<CrossCheckRun>,
+    /// Non-semantic warnings retained from the model-check settlement.
+    warnings: Vec<RecordedWarning>,
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<crate::RuntimeValuePath>,
@@ -1794,6 +1796,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             disposed: false,
             cross_check: None,
+            warnings: Vec::new(),
         })
     }
 
@@ -2270,6 +2273,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2319,6 +2323,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2349,6 +2354,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2370,6 +2376,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2548,6 +2555,7 @@ impl TerminalRecord {
             diagnostic_detail: Some(detail),
             disposed: false,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2578,6 +2586,7 @@ impl TerminalRecord {
             diagnostic_detail: Some(detail),
             disposed: false,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2606,6 +2615,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             disposed: true,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2647,6 +2657,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             disposed,
             cross_check: None,
+            warnings: Vec::new(),
             exact_certificate: None,
             exact_certificate_document: None,
             exact_counterpart_document: None,
@@ -2682,6 +2693,7 @@ impl TerminalRecord {
             diagnostic_detail: None,
             disposed: false,
             cross_check: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -2720,6 +2732,20 @@ impl TerminalRecord {
     /// The FR-331 result value this record carries.
     pub fn value(&self) -> &TerminalValue {
         &self.value
+    }
+
+    /// The non-semantic FR-331 warnings, including an absent cross-check.
+    pub fn warnings(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
+        self.warnings
+            .iter()
+            .cloned()
+            .chain(self.cross_check_warning())
+    }
+
+    /// Retain the warnings established by the model-check settlement.
+    pub(crate) fn with_warnings(mut self, warnings: Vec<RecordedWarning>) -> Self {
+        self.warnings = warnings;
+        self
     }
 
     /// The producing backend evidence, when this record came from a public

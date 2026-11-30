@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
+use crate::shared_wire::TransitionIdentity;
 use crate::SmtProofSettlement;
 
 /// A solver's result for the shared SMT query, in FSpec FR-331's spelling.
@@ -74,6 +75,14 @@ pub enum CrossCheckRun {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "code", deny_unknown_fields)]
 pub enum RecordedWarning {
+    /// A relaxed load followed by a store to another shared location under RA.
+    #[serde(rename = "memory.load-buffering-shape")]
+    LoadBufferingShape {
+        /// The load application's canonical transition identity.
+        load: TransitionIdentity<'static>,
+        /// The store application's canonical transition identity.
+        store: TransitionIdentity<'static>,
+    },
     /// FSpec FR-349: the SMT result was settled with no cross-check.
     #[serde(rename = "cross-check-absent")]
     CrossCheckAbsent {
