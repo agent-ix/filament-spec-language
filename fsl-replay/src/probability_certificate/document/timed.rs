@@ -23,7 +23,7 @@ mod tail;
 #[cfg(feature = "test-support")]
 pub use admission::timed_certificate_route;
 
-#[implements("FR-203-AC-30", "FR-204-AC-21")]
+#[implements("FR-203-AC-30", "FR-204-AC-21", "FR-1051-AC-24")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check(
     system: &ModelSystem<'_>,
@@ -35,6 +35,9 @@ pub(super) fn check(
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    if !std::ptr::eq(system.input().probabilistic.claims(), claims) {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
     let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut storage = 0;
     let mut fairness_records = Vec::new();
@@ -246,6 +249,8 @@ pub(super) fn check(
 /// FR-922-AC-7). The refuting value, on success.
 ///
 /// # Errors
+/// [`ProbabilityDocumentError::IdentityMismatch`] for a claim list other than
+/// the one `system` was built from, or a document naming another item;
 /// [`ProbabilityDocumentError::Chain`] naming why the chain is refused;
 /// admission errors as for a value certificate.
 #[allow(clippy::too_many_arguments)]
