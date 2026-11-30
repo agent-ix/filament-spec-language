@@ -223,7 +223,7 @@ mod tests {
         )
         .expect("positive denominator");
         for (payload, payload_type) in [
-            (Value::Integer(Integer::from(u128::MAX)), ValueType::Integer),
+            (Value::Integer(Integer::from(i128::MAX)), ValueType::Integer),
             (Value::Integer(big.clone()), ValueType::Integer),
             (
                 Value::Rational(rational.clone()),
