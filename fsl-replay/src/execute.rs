@@ -29,6 +29,7 @@ use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedRun, SuppliedStop, UnsupportedHelperStop,
 };
@@ -36,7 +37,6 @@ use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalRefusal, T
 use fsl_eval::value::{
     input_refusal_code, supplied_stop_cause, supplied_stop_code, CheckedPackageEvaluation,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
@@ -72,7 +72,7 @@ use crate::witness::{
 use argument::Stopped;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::Category;
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::Setting;
 use fsl_package::ObligationIdentity;
 use fsl_semantics::model::observation::{

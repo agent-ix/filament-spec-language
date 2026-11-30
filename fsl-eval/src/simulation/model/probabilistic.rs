@@ -859,7 +859,7 @@ impl ModelSystem<'_> {
     pub fn actions_with_budget(
         &self,
         state: &ModelSimState,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, super::ModelKeyExpansionError> {
@@ -1086,7 +1086,7 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         workload: &Workload,
-        identity: fsl_foundation::IdentityLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, super::ModelKeyExpansionError> {

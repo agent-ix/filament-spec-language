@@ -29,7 +29,10 @@ fn reset_loop(world: &World, variable: &str, initial: usize) -> fsl_replay::Hype
         .nth(initial)
         .expect("initial index");
     let (key, _) = system
-        .state_key(&state, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("state key");
     let key = fsl_eval::simulation::StateKey::from_canonical_bytes(key);
     let expansion = system
@@ -41,7 +44,10 @@ fn reset_loop(world: &World, variable: &str, initial: usize) -> fsl_replay::Hype
         .find(|(transition, post)| {
             transition.operation().contains("Vault/reset")
                 && system
-                    .state_key(post, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        post,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .is_ok_and(|(bytes, _)| bytes == key.as_bytes())
         })
         .expect("reset has a self-loop");

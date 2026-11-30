@@ -3,13 +3,14 @@
 
 use crate::prob_world::{Model, Operation, World};
 use filament_exact::{Cancel, CancelCause};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
     acyclic_model_graph, acyclic_model_graph_with_identity,
     admit_cyclic_eventual_subject_with_identity, claim_binding,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_foundation::{IdentityLimits, Setting};
+use fsl_foundation::Setting;
 use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimits};
 use ix_trace_rs::trace;
 
@@ -113,7 +114,7 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     let raw = system
         .state_key(
             &system.initial()[0],
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()
         .0;

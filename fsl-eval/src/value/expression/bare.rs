@@ -323,7 +323,10 @@ impl SlotHost for BareHost<'_, '_> {
         self.package.population_types(node)
     }
 
-    fn holds_model(&self, model: &fsl_semantics::model::domain_package::DomainPackageRef) -> bool {
+    fn holds_model(
+        &self,
+        model: &filament_checked::model::domain_package::DomainPackageRef,
+    ) -> bool {
         self.package.model_selections().contains(model)
     }
 
@@ -762,7 +765,7 @@ pub(crate) fn evaluate_state_clause_with_types(
 pub(crate) fn evaluate_state_graph_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
     role: fsl_semantics::check::PredicateRole,
     objects: &ObjectEnvironment,
     over: StateGraphOver,
@@ -780,7 +783,7 @@ pub(crate) fn evaluate_state_graph_predicate(
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
     predicate: &filament_exact::NodeKey,
     objects: &ObjectEnvironment,
     over: Option<filament_exact::ObjectReference>,
@@ -1641,7 +1644,7 @@ mod tests {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "bare-call-test".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.functions.push(
             FunctionDeclaration::new(

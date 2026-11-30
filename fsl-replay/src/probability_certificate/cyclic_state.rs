@@ -81,7 +81,7 @@ pub(super) fn certificate_graph(
     workload: Option<&Workload>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
-    identity: fsl_foundation::IdentityLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     meter: &mut filament_exact::Meter,
     storage: &mut u64,
     stage: &mut dyn FnMut(Stage) -> Result<(), ProbabilityDocumentError>,

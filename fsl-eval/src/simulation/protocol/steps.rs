@@ -19,11 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_exact::{Meter, Value};
+use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::MemoryModelName;
+use filament_semantic_value::protocol::AccessOrdering;
 use fsl_semantics::check::{
-    AccessClass, AccessOrdering, CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep,
-    ProtocolNodeId,
+    AccessClass, CheckedBody, CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId,
 };
 
 use super::access::{

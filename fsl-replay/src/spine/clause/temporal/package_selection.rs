@@ -547,6 +547,7 @@ fn run_model(
             None,
         ));
     }
+    let undefined = super::super::model_trace::undefined_evaluation(&outcome, undefined);
     let (disposition, _) = super::package_disposition(None, outcome, false);
     let violated = matches!(
         disposition,

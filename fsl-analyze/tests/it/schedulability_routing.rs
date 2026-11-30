@@ -4,8 +4,8 @@
 //! the backend for claims without a checked release-backed task product.
 
 use filament_exact::{Origin, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::schedulability::manifest;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{CandidateOutcome, ProviderOrigin, Registry};

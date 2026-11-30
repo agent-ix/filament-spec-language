@@ -9,6 +9,9 @@ use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
 use filament_exact::Cancel;
+use filament_semantic_value::bound::DomainKey;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_eval::model_subject::{CapacityBinding, ProtocolSubject};
 use fsl_eval::simulation::model::{
@@ -24,10 +27,7 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{
     Footprint, Limit, Limits, Location, NotSimulated, Outcome, SubjectSystem, TransitionSystem,
 };
-use fsl_foundation::bound::DomainKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::MemoryModelName;
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, settle_protocol_check, CounterexampleKind,

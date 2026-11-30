@@ -9,6 +9,7 @@
 //! form FR-154 gives a construct.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
@@ -16,9 +17,10 @@ use fsl_semantics::model::accounting::{
 };
 use fsl_semantics::model::admitted::AdmittedPackage;
 use fsl_semantics::model::domain_package::{
-    AllocationRecord, DomainPackage, DomainPackageRecord, DomainPackageRef, OperationEffect,
-    OperationMemberRecord, PortDirection, RelationshipDirection, RelationshipRecord,
+    AllocationRecord, DomainPackage, DomainPackageRecord, OperationEffect, OperationMemberRecord,
+    PortDirection, RelationshipDirection, RelationshipRecord,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{
     normalize, EffectiveView, ModelRefusal, ModelRefusalCause, NormalizeOutcome,

@@ -23,9 +23,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Value, ValueType};
+use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::MemoryModelName;
-use fsl_semantics::check::AccessOrdering;
+use filament_semantic_value::protocol::AccessOrdering;
 use fsl_semantics::check::{AccessClass, CheckedProtocol, ControlStep, ProtocolNodeId};
 
 use super::identity::ThreadPath;
@@ -331,7 +331,7 @@ pub(crate) struct WeakAncestor {
 /// chains once instead of walking the control tree during every expansion.
 pub(crate) fn weak_ancestors(
     program: &Program<'_>,
-    governing: &BTreeMap<ProtocolNodeId, fsl_foundation::MemoryModelName>,
+    governing: &BTreeMap<ProtocolNodeId, filament_semantic_value::memory::MemoryModelName>,
 ) -> Result<BTreeMap<ProtocolNodeId, Vec<WeakAncestor>>, ProtocolRefusal> {
     let mut chains = BTreeMap::new();
     for node in program.controls.keys() {

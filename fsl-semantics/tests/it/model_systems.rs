@@ -10,16 +10,18 @@
 //! module's own computed values.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationMeter,
 };
 use fsl_semantics::model::domain_package::{
-    AllocationRecord, ComponentRecord, DomainPackage, DomainPackageRecord, DomainPackageRef,
-    EndpointRecord, Multiplicity, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-    PortDirection, RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
+    AllocationRecord, ComponentRecord, DomainPackage, DomainPackageRecord, EndpointRecord,
+    Multiplicity, ObjectTypeRecord, OperationEffect, OperationMemberRecord, PortDirection,
+    RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
     ScalarValueDomain,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{RULE_INHERIT, RULE_QUALIFY};
 use fsl_semantics::model::normalize::{

@@ -497,7 +497,10 @@ fn listed(world: &World) -> SimulationCertificate {
             .map(|(transition, post)| {
                 let order = concrete.transition_key(&transition).expect("a key");
                 let key = concrete
-                    .state_key(&post, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        &post,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .expect("a key")
                     .0;
                 (order, key, Some(transition), post)

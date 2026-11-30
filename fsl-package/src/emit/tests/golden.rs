@@ -151,8 +151,11 @@ fn ieee_profile() -> fsl_semantics::value::AdmittedIeeeProfile {
 }
 
 fn linked(types: TypeEnvironment, functions: Vec<FunctionDeclaration>) -> CheckedPackage {
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = types;
     declarations.functions = functions;
     declarations.ieee_profile = Some(ieee_profile());
@@ -245,8 +248,11 @@ fn decimal_sum() -> CheckedPackage {
             .expect("a well-formed decimal type"),
         )
     };
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.aliases = vec![
         ("E".to_owned(), decimal(25_000)),
         ("D".to_owned(), decimal(100_000)),
@@ -526,8 +532,11 @@ fn float_sum() -> Result<CheckedPackage, Vec<SemanticCheckRefusal>> {
         filament_exact::IeeeWidth::Binary64,
         filament_exact::RoundingMode::NearestEven,
     ));
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.aliases = vec![("F".to_owned(), float)];
     declarations.ieee_profile = Some(ieee_profile());
     declarations.functions = vec![typed(

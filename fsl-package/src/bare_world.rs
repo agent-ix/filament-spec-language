@@ -38,6 +38,27 @@ pub struct BareWorld {
 }
 
 impl BareWorld {
+    /// Add one declaration recovered from an admitted model selection while
+    /// preserving the package's existing composites and unit table.
+    #[implements("FR-106-AC-72")]
+    pub(crate) fn with_model_object(
+        mut self,
+        declaration: filament_semantic_value::declaration::ObjectTypeDeclaration,
+    ) -> Result<Self, ()> {
+        let key = declaration.key();
+        let mut objects: Vec<_> = self
+            .types
+            .object_types()
+            .filter(|existing| existing.key() != key)
+            .cloned()
+            .collect();
+        objects.push(declaration);
+        self.types = TypeEnvironment::new(self.types.composites().cloned(), objects)
+            .map_err(|_| ())?
+            .with_units(self.types.units().clone());
+        Ok(self)
+    }
+
     /// Restore dense-model data declarations through S3's production
     /// assembly over the already admitted model views and authenticated time
     /// declarations. The model retains its normalization owners and meters.
@@ -83,6 +104,40 @@ fn holds_reference(value_type: &ValueType) -> bool {
         ValueType::Map(map) => holds_reference(map.values()),
         _ => false,
     }
+}
+
+/// The selected source-record row carries clock members outside the Exact
+/// type graph. Rebuild only the Clock reference data type those rows encode.
+#[implements("FR-106-AC-72")]
+fn source_clock_value_type(
+    member_type: &str,
+    layers: &[filament_contract_model::SelectedClockCollectionLayer],
+) -> Option<ValueType> {
+    if member_type != "ix://filament/native/Clock" {
+        return None;
+    }
+    let mut value_type = fsl_semantics::model::clock_reference::reference_type();
+    for layer in layers.iter().rev() {
+        let kind = match layer.kind.as_ref() {
+            "sequence" => filament_exact::CollectionKind::Sequence,
+            "set" => filament_exact::CollectionKind::Set,
+            "bag" => filament_exact::CollectionKind::Bag,
+            "ordered_set" => filament_exact::CollectionKind::OrderedSet,
+            _ => return None,
+        };
+        let minimum = layer.minimum.parse::<u64>().ok()?;
+        let bound = match layer.maximum.as_ref() {
+            "unbounded" if minimum == 0 => None,
+            "unbounded" => return None,
+            maximum => Some(
+                filament_exact::CardinalityBound::new(minimum, maximum.parse::<u64>().ok()?)
+                    .ok()?,
+            ),
+        };
+        value_type =
+            ValueType::collection(filament_exact::CollectionType::new(kind, value_type, bound));
+    }
+    Some(value_type)
 }
 
 fn fault(invariant: &'static str) -> BareSelectionFailure {
@@ -229,7 +284,7 @@ impl BarePackage<'_> {
         self.world_of(true, true)
     }
 
-    #[implements("FR-531-AC-62")]
+    #[implements("FR-531-AC-62", "FR-106-AC-72")]
     fn world_of(
         &self,
         source_objects: bool,
@@ -283,13 +338,17 @@ impl BarePackage<'_> {
             let fields = record
                 .members
                 .iter()
-                // A clock member is no Exact field; the identity-file read refuses
-                // a data member without a value type (FR-531).
-                .filter(|member| member.member_type.is_none())
                 .filter_map(|member| {
+                    let value_type = match (&member.value_type, &member.member_type) {
+                        (Some(value_type), None) => value_type.clone(),
+                        (None, Some(member_type)) => {
+                            source_clock_value_type(member_type, &member.collections)?
+                        }
+                        _ => return None,
+                    };
                     Some(FieldDeclaration::new(
                         member.original_member_identity.as_ref(),
-                        member.value_type.clone()?,
+                        value_type,
                         member.presence,
                     ))
                 })
@@ -470,7 +529,7 @@ impl BarePackage<'_> {
             .map_err(|_| fault("bare-composites-are-a-closed-environment"))?
             .with_units(units);
         let ieee = fsl_semantics::value::DefinitionRole::IeeeProfile.identity();
-        Ok(BareWorld {
+        let world = BareWorld {
             types,
             source_enums: self
                 .source_enums
@@ -482,6 +541,12 @@ impl BarePackage<'_> {
                 .definition_selections
                 .iter()
                 .any(|selected| selected.identity.as_ref() == ieee),
-        })
+        };
+        match &self.call_model {
+            Some(call) => world
+                .with_model_object(call.clone())
+                .map_err(|_| fault("bare-composites-are-a-closed-environment")),
+            None => Ok(world),
+        }
     }
 }

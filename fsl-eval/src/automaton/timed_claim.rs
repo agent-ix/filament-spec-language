@@ -97,7 +97,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, NonZeroInteger, Rational};
-use fsl_foundation::bound::TimedInterval;
+use filament_semantic_value::bound::TimedInterval;
 use fsl_semantics::check::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, ClockOp,
     FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,

@@ -30,6 +30,8 @@ mod bounded_monitor_profile;
 mod region_idle;
 mod region_successor;
 mod region_walks;
+mod witness_delays;
+mod witness_run;
 
 const PROFILES: &str = "profile ev = \"filament.temporal.timed/v1\";\n\
      profile inf = \"filament.temporal.infinite-trace/v1\";\n";

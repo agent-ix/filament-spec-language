@@ -7,7 +7,7 @@
 
 use filament_exact::{Origin, Role};
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelStateGraphItem, ModelTemporalItem, ObligationKind};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_semantics::check::Capability;

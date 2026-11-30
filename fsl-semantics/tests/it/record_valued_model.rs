@@ -12,6 +12,7 @@
 //! Every expectation is the specification's table: typed code, cause, path and
 //! change, never rendered text.
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{FieldValue, Value as Datum, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::FieldRef;
@@ -21,7 +22,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{IntakeLimits, SourceIdentity};
 use fsl_semantics::check::{CheckedGraph, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRef};
+use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit, admit_unit, package_input, read_domain_package};
 use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
 use fsl_semantics::model::observation::{

@@ -702,7 +702,7 @@ pub enum UnavailabilityCause {
         /// The selected claim's checked-package `{declaration, occurrence}`
         /// (FR-498); `None` for a claim checked outside an assembled
         /// package, which keeps the span as its locus.
-        claim: Option<fsl_foundation::source::provenance::OccurrenceKey>,
+        claim: Option<filament_semantic_value::provenance::OccurrenceKey>,
         /// The member path of the unsupported part of the claim (FSL FR-498):
         /// FSL's own; the FSpec FR-331 wire locus stays `{node, occurrence}`.
         member: Option<fsl_semantics::check::ClaimMemberPath>,
@@ -3104,7 +3104,7 @@ mod tests {
             Confidence, Coverage, StatisticalBasis, StatisticalMethod, StatisticalProvenance,
         };
         use filament_exact::{Integer, Rational};
-        use fsl_foundation::selection::DefinitionRef;
+        use filament_semantic_value::selection::DefinitionRef;
 
         let half = Rational::new(Integer::one(), Integer::from(2_u64)).unwrap();
         StatisticalVerdict {
@@ -3861,7 +3861,7 @@ mod tests {
     #[test]
     fn retained_witness_path_cannot_bypass_envelope_bound() {
         use filament_exact::{Origin, Role, Value};
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
         use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
         let occurrence = OccurrenceKey::new(
@@ -3967,7 +3967,7 @@ mod tests {
     #[test]
     fn retained_field_growth_increases_measured_size() {
         use filament_exact::{Integer, Origin, Role, Value};
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
         use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
 
         fn replay_source(replay: ReplayResult) -> BackendProviderSource {

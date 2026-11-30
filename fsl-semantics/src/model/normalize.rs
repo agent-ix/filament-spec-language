@@ -105,8 +105,8 @@ use crate::model::accounting::{
     NormalizationLimitKind, NormalizationMeter,
 };
 use crate::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, NativeValueType,
-    PopulationRecord, ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, PopulationRecord,
+    ScalarValueDomain, ValueTypeRef,
 };
 use crate::model::index::{ModelIndex, RecordIndex, Redefiner};
 use crate::model::key::{
@@ -114,6 +114,7 @@ use crate::model::key::{
     RULE_REDEFINE, RULE_SUBSET,
 };
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{length_amount, Cancel, Presence};
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 
@@ -384,7 +385,7 @@ pub struct EffectiveView {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ViewBody {
     /// Every effective declaration, ascending by [`EffectiveId`].
-    declarations: Vec<ViewEntry>,
+    declarations: Arc<[ViewEntry]>,
     /// Every top-level declaration's effective identity, keyed by its
     /// original producer [`DeclarationKey`], and the reverse: exactly the
     /// `declarations` entries with no owner effective type. Derived from
@@ -3523,7 +3524,7 @@ fn build(
         .map(|key| (key.clone(), type_effective_ids[key].clone()))
         .collect();
     let view = ViewBody {
-        declarations: entries,
+        declarations: entries.into(),
         types: Arc::new(TypeCatalog::new(type_identities)),
         universes,
         universe_index_by_type,
@@ -4497,6 +4498,7 @@ fn into_outcome(
 
 #[cfg(test)]
 mod tests {
+    use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use ix_trace_rs::trace;
 
     use crate::model::domain_package::{
@@ -4648,7 +4650,7 @@ mod tests {
                 Vec::new(),
             ))),
             body: ViewBody {
-                declarations: vec![entry(2), entry(1)],
+                declarations: vec![entry(2), entry(1)].into(),
                 types: Arc::default(),
                 universes: ObjectUniverses {
                     first: ObjectUniverse {

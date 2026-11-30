@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use filament_exact::{
     CancelCause, Charge, ChargePoint, Incomplete, Meter, NodeKey, NodePathIter, Origin,
 };
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
-use fsl_foundation::IdentityLimits;
 use fsl_semantics::check::{Activation, CheckedTemporalClause, FormulaNodeId, TemporalProfile};
 use quire_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 

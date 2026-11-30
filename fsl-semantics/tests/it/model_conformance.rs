@@ -4,6 +4,7 @@
 //! meter and the actual normalized qualify/inherit facts.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
@@ -13,10 +14,11 @@ use fsl_semantics::model::conformance::{
     RedefinitionTargetOutcome,
 };
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, FieldMemberRecord, Multiplicity,
-    ObjectTypeRecord, OperationEffect, OperationMemberRecord, OperationParameterRecord,
-    OperationResult, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+    OperationEffect, OperationMemberRecord, OperationParameterRecord, OperationResult,
+    ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::key::{EffectiveId, RULE_REDEFINE};
 use fsl_semantics::model::normalize::{

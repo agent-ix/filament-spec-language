@@ -41,7 +41,7 @@ use crate::check::profile::TemporalProfile;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::check::Signature;
 use crate::value::member::{FairnessTarget, Member, TimedMember};
-use fsl_foundation::bound::{TemporalInterval, TemporalUpper};
+use filament_semantic_value::bound::{TemporalInterval, TemporalUpper};
 
 /// The stage name this module's faults report.
 const STAGE: &str = "lowering.hybrid";

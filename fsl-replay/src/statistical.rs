@@ -10,10 +10,10 @@
 
 use filament_exact::{CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{Draw, ExpansionStop, RequiresBound, SampleEnd, SampledStep};
-use fsl_foundation::selection::DefinitionRef;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 

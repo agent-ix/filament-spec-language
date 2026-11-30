@@ -579,7 +579,8 @@ pub use spine::{InvalidClock, RequestClocks};
 // and the `Origin` re-exported below; a source region's constructor inputs
 // (`fsl_foundation`'s `RawSourceRef`, `Revision` and `InvalidProvenance`)
 // are not re-exported, so CG builds no source region.
-pub use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
+pub use filament_semantic_value::provenance::OccurrenceKey;
+pub use fsl_foundation::source::provenance::SourceRegion;
 // The kernel identity types a `ReplayRequestWire`'s or a frame
 // counterexample's members are built from -- `filament_exact`'s identifier,
 // occurrence origin and role, and value-accounting limits -- re-exported so
@@ -628,13 +629,13 @@ pub use filament_semantic_value::call::InputRefusal;
 // conversions -- and the refusals they return. None is a T-12-governed
 // constructor (ADR-011 §3 FB-05).
 pub use execute::{ObjectEnvironmentFailure, Unresolved};
+pub use filament_checked::model::domain_package::DomainPackageRef;
 pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
+pub use filament_semantic_value::bound::DomainKey;
 pub use fsl_foundation::bound::{
-    DomainKey, DomainKind, EmptyFiniteBound, FiniteBound, FiniteBoundKind, ProofBound,
-    ProofBoundRefusal,
+    DomainKind, EmptyFiniteBound, FiniteBound, FiniteBoundKind, ProofBound, ProofBoundRefusal,
 };
 pub use fsl_semantics::model::accounting::ModelNormalizationLimits;
-pub use fsl_semantics::model::domain_package::DomainPackageRef;
 pub use object_environment::{
     object_reference_witness, read_object_environment, write_object_environment, EnvironmentLabels,
     EnvironmentModel, EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentDocument,
@@ -697,7 +698,7 @@ pub use fsl_semantics::model::observation::{
 // refusal names, re-exported so CG can name and build them through this
 // crate (ADR-011 FB-05).
 pub use execute::{replay_state_clause, ClauseIdentityMismatch, StateClauseReplayResult};
-pub use fsl_forms::StateClauseKind;
+pub use filament_semantic_value::temporal::StateClauseKind;
 pub use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelectionInput, ObservationForm, ObservationLimits, SelectedAnchor,
     SnapshotValue,

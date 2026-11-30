@@ -46,7 +46,7 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_cst::format::FormatRefusal;
 use fsl_foundation::diagnostic::{Code, Locus, RequestKind, StageFailure, Staged, Stopped};
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use fsl_foundation::{LocatedSpan, RequestIndex};
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -351,7 +351,7 @@ struct WireOccurrence {
 }
 
 impl WireLocus {
-    fn of(claim: &fsl_foundation::source::provenance::OccurrenceKey) -> Self {
+    fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
         Self {
             node: WireNode::of(claim.node()),
             occurrence: WireOccurrence {
@@ -369,7 +369,7 @@ impl WireLocus {
 ///
 /// When the node key has no wire spelling.
 pub fn claim_locus_wire(
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> Result<serde_json::Value, serde_json::Error> {
     serde_json::to_value(WireLocus::of(claim))
 }
@@ -408,7 +408,7 @@ impl std::error::Error for CertificateIdentityWireError {}
 /// `u32::MAX`, or the JSON serialization error for an invalid node key.
 #[implements("FR-201-AC-87")]
 pub fn certificate_identity_wire(
-    claim: &fsl_foundation::source::provenance::OccurrenceKey,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
     model: &str,
 ) -> Result<serde_json::Value, CertificateIdentityWireError> {
     #[derive(Serialize)]
@@ -2560,7 +2560,8 @@ impl From<&Locus> for OutcomeLocus {
                 end: region.end(),
             },
             Locus::Occurrence(location) => Self::Occurrence {
-                occurrence: OccurrenceKey::from(location).to_string(),
+                occurrence: fsl_foundation::source::provenance::occurrence_key(location)
+                    .to_string(),
             },
             Locus::Artifact { identity, pointer } => Self::Artifact {
                 identity: identity.clone(),
@@ -3020,6 +3021,8 @@ impl From<&CallIncomplete> for ResultLimit {
 pub struct OutcomeDocument {
     #[cfg(feature = "quire-extraction")]
     native_fences: Option<crate::spine::NativeFenceReport>,
+    #[cfg(feature = "quire-extraction")]
+    quire_fences: Option<crate::spine::FenceReport>,
     format: &'static str,
     operation: Operation,
     last_stage: Option<OutcomeStage>,
@@ -3194,6 +3197,13 @@ struct RequirementItems {
 }
 
 impl Serialize for OutcomeDocument {
+    #[implements(
+        "FR-355-AC-1",
+        "FR-355-AC-2",
+        "FR-355-AC-3",
+        "FR-355-AC-4",
+        "FR-355-AC-5"
+    )]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let fields = if self.requirements.is_some() {
             9
@@ -3211,7 +3221,9 @@ impl Serialize for OutcomeDocument {
             document.serialize_field("items", &requirements.entries)?;
         } else {
             #[cfg(feature = "quire-extraction")]
-            if let Some(report) = &self.native_fences {
+            if let Some(report) = &self.quire_fences {
+                document.serialize_field("items", &report.fences)?;
+            } else if let Some(report) = &self.native_fences {
                 document.serialize_field("items", &report.fences)?;
             } else {
                 document.serialize_field("items", &self.items)?;
@@ -3265,6 +3277,73 @@ impl OutcomeDocument {
         document
     }
 
+    /// One Check-stage document carrying every Quire fence result (FR-355).
+    #[cfg(feature = "quire-extraction")]
+    #[implements(
+        "FR-355-AC-1",
+        "FR-355-AC-2",
+        "FR-355-AC-3",
+        "FR-355-AC-4",
+        "FR-355-AC-5",
+        "FR-355-AC-6",
+        "FR-355-AC-8"
+    )]
+    pub fn from_quire_fences(report: &crate::spine::FenceReport) -> Self {
+        let category =
+            Category::most_severe(report.fences.iter().map(|fence| fence.category.exit_code()))
+                .and_then(|worst| {
+                    report
+                        .fences
+                        .iter()
+                        .find(|fence| fence.category.exit_code() == worst)
+                })
+                .map_or(Category::Success, |fence| fence.category);
+        let mut document = Self::new(Operation::CheckFences, Some(OutcomeStage::S3), category);
+        document.quire_fences = Some(report.clone());
+        document
+    }
+
+    /// A whole-inventory Quire fence operation stopped before its report.
+    #[cfg(feature = "quire-extraction")]
+    #[implements("FR-355-AC-7")]
+    pub fn from_quire_fence_failure(
+        failure: &StageFailure<crate::spine::QuireFenceCheckCause>,
+    ) -> Self {
+        match failure {
+            StageFailure::Refused(cause) => Self::new(
+                Operation::CheckFences,
+                Some(OutcomeStage::S0),
+                cause.code().category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                cause.code().as_str(),
+                None,
+                cause.to_string(),
+            )]),
+            StageFailure::RefusedWithPayload(cause, _) => Self::new(
+                Operation::CheckFences,
+                Some(OutcomeStage::S0),
+                cause.code().category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                None,
+                cause.code().as_str(),
+                None,
+                cause.to_string(),
+            )]),
+            StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Limit(limit.clone()))
+            }
+            StageFailure::Cancelled(cause) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Cancelled(*cause))
+            }
+            StageFailure::Fault(fault) => {
+                Self::from_stopped(Operation::CheckFences, Stopped::Fault(fault.clone()))
+            }
+        }
+    }
+
     /// The document of a native-fence check that failed as a whole, before or
     /// instead of reporting any fence: extraction refusal, a limit, cancellation
     /// or an internal fault. It carries no items.
@@ -3305,6 +3384,8 @@ impl OutcomeDocument {
         Self {
             #[cfg(feature = "quire-extraction")]
             native_fences: None,
+            #[cfg(feature = "quire-extraction")]
+            quire_fences: None,
             format: OUTCOME_FORMAT,
             operation,
             last_stage,
@@ -3363,6 +3444,7 @@ impl OutcomeDocument {
         #[cfg(feature = "quire-extraction")]
         {
             self.native_fences = None;
+            self.quire_fences = None;
         }
         self.items = items;
         self
@@ -4150,9 +4232,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::OnceLock;
 
-    use fsl_foundation::{
-        selection::DefinitionRef, BackendId, Position, RequestIndex, SourceIdentity,
-    };
+    use filament_semantic_value::selection::DefinitionRef;
+    use fsl_foundation::{BackendId, Position, RequestIndex, SourceIdentity};
     use ix_trace_rs::trace;
 
     use filament_exact::{Cancel, CancelCause, Identifier, ScalarLimits};
@@ -7076,7 +7157,7 @@ mod tests {
     #[trace("TC-3199", "TC-3203", "FR-286-AC-40")]
     #[test]
     fn extension_producer_carries_its_kind_and_the_defensive_producer_none() {
-        use fsl_foundation::selection::DefinitionRef;
+        use filament_semantic_value::selection::DefinitionRef;
         use fsl_semantics::library::extension::ExtensionRefusal;
 
         let refusal = CompileRefusal::Extension(ExtensionRefusal::MissingDependency {

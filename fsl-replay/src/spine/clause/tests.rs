@@ -1427,7 +1427,7 @@ fn run_clause_reports_the_document_order_first_unknown_member_not_the_alphabetic
 fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let document = domain_document();
     let packages = fsl_semantics::model::intake::package_input([document.as_slice()]).unwrap();
-    let model_selection = fsl_semantics::model::domain_package::DomainPackageRef {
+    let model_selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: PACKAGE_IDENTITY.to_owned(),
     };
 
@@ -3780,10 +3780,10 @@ fn state_clause_kind(node: &fsl_semantics::check::SemanticNode) -> &'static str 
     assert_eq!(operation.identity(), "filament.op.state.clause");
     match operation.member() {
         Some(fsl_semantics::value::Member::StateClause { clause, .. }) => match clause {
-            fsl_forms::StateClauseKind::Invariant => "invariant",
-            fsl_forms::StateClauseKind::Constraint => "constraint",
-            fsl_forms::StateClauseKind::Precondition => "precondition",
-            fsl_forms::StateClauseKind::Postcondition => "postcondition",
+            filament_semantic_value::temporal::StateClauseKind::Invariant => "invariant",
+            filament_semantic_value::temporal::StateClauseKind::Constraint => "constraint",
+            filament_semantic_value::temporal::StateClauseKind::Precondition => "precondition",
+            filament_semantic_value::temporal::StateClauseKind::Postcondition => "postcondition",
         },
         other => panic!("state_clause member must be StateClause, got {other:?}"),
     }

@@ -131,10 +131,12 @@ fn admitted_owner_fixture(
     fsl_semantics::check::AdmittedModel,
 ) {
     use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::domain_package::{
-        DomainPackage, DomainPackageRecord, DomainPackageRef, ObjectTypeRecord,
+        DomainPackage, DomainPackageRecord, ObjectTypeRecord,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
 
     let owner_key = DeclarationKey::fixture("model.A");
@@ -263,7 +265,7 @@ fn checked_dispatch_package() -> fsl_package::CheckedPackage {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.models = vec![model];
@@ -612,7 +614,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
             b"true",
         ),
         "fixture:callable".to_owned(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.functions.push(
         FunctionDeclaration::new(
@@ -654,7 +656,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types = a_declared_type();
     declarations.imports.insert(
@@ -827,7 +829,7 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.functions.push(FunctionDeclaration::new(
         "Quantified",
@@ -1094,7 +1096,7 @@ fn both_ieee_profile_checks_and_conversion_operand_check_are_real_producers() {
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.ieee_profile = Some(profile);
         declarations.types = a_declared_type();
@@ -1171,7 +1173,7 @@ fn field_slot_and_record_constructor_fail_at_the_actual_application_sites() {
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types =
             filament_semantic_value::declaration::TypeEnvironment::new([declaration], []).unwrap();
@@ -1209,7 +1211,7 @@ fn object_package(
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = types;
         declarations.models = vec![model];
@@ -1562,7 +1564,7 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types = types;
     declarations.models.push(model);

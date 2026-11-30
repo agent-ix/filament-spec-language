@@ -18,7 +18,8 @@ use std::collections::BTreeMap;
 
 use filament_exact::ValueType;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_forms::{ActivationForm, ClauseKind, StateClauseKind, TemporalNodeForm};
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_forms::{ActivationForm, ClauseKind, TemporalNodeForm};
 
 use super::CheckedTemporalClause;
 use crate::check::check::{bind_parameters, Scope, StateContext, Typer};

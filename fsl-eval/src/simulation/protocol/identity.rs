@@ -9,7 +9,8 @@
 
 use filament_exact::ObjectReference;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{AccessOrdering, ProtocolNodeId};
+use filament_semantic_value::protocol::AccessOrdering;
+use fsl_semantics::check::ProtocolNodeId;
 use quire_canonical::{Encode, Error, Sink, Writer};
 
 use super::memory::{MemoryChoice, MemoryStepId};

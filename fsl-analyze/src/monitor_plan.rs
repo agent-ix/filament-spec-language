@@ -9,7 +9,7 @@ use num_traits::{One, ToPrimitive};
 use fsl_eval::temporal::{TickBound, TickShape};
 
 use crate::monitor_entries::spec_from_plan;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     plan_obligations, AtomId, ClockBindingKey, MonitorAtom, MonitorPlanRefusal, MonitorProgram,
@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::node::NodeKind;
 
-use fsl_foundation::bound::TemporalUpper;
+use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::{
     CheckedBody, CheckedGraph, CheckedInterval, CheckedOperator, CheckedTemporalClause,
     FormulaNode, TemporalProfile,

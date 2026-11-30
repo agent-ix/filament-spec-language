@@ -26,7 +26,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::check::{CheckedHyperClause, CopyGenerator, CopyGroup, FormulaNodeId};
 
 use crate::automaton::AutomatonError;

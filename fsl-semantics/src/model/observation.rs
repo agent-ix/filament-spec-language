@@ -33,13 +33,13 @@ use filament_exact::{
 };
 pub use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::diagnostic::{BudgetDenial, Code, LimitExceeded, ALLOCATION_FAILED};
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
 use crate::model::accounting::ModelNormalizationLimits;
-use crate::model::domain_package::{DomainPackage, DomainPackageRef, OperationEffect};
+use crate::model::domain_package::{DomainPackage, OperationEffect};
 use crate::model::intake::{admit_selections, read_records, PackageInput};
 use crate::model::intake::{
     normalize_model_with_provenance, NormalizedModel, NormalizedModelProvenance, UnitIntakeCause,
@@ -48,6 +48,7 @@ use crate::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use crate::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
 use crate::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_semantic_value::declaration::TypeEnvironment;
 
 // ---------------------------------------------------------------------------
@@ -533,7 +534,7 @@ pub fn admit_protocol_reference_seeds(
     seeds: &[(ObjectReference, filament_exact::NodeKey, Vec<PathStep>)],
     clock_context: Option<(
         &super::clock_reference::normalization::ClockDeclarationTable,
-        fsl_foundation::IdentityLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
     )>,
 ) -> Result<(), AdmissionFailure> {
     let environment = &observation.environment;
@@ -631,7 +632,7 @@ pub fn admit_protocol_reference_seeds(
 /// its typed limit record.
 pub(super) fn decode_clock_identity(
     text: &str,
-    limits: fsl_foundation::IdentityLimits,
+    limits: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<super::clock_reference::identity::PlaceIdentity, AdmissionRecord> {
     use super::clock_reference::identity::{IdentityError, PlaceIdentity};
     PlaceIdentity::decode(text, quire_canonical::Limits::new(limits.input_bytes)).map_err(|error| {
@@ -663,7 +664,7 @@ fn admit_protocol_clock_seed(
     provenance: &super::object_environment::PopulationProvenance,
     context: Option<(
         &super::clock_reference::normalization::ClockDeclarationTable,
-        fsl_foundation::IdentityLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
     )>,
 ) -> Result<(), AdmissionRecord> {
     use super::clock_reference::identity::DeclarationScope;

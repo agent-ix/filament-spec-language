@@ -12,6 +12,7 @@
 //! the exact ground-truth digests; this file only needs G's structure).
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::ValueType;
 use fsl_forms::Expression;
 use fsl_foundation::diagnostic::Code;
@@ -25,9 +26,10 @@ use fsl_semantics::model::dispatch::{
     link_dispatch, DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome,
 };
 use fsl_semantics::model::domain_package::{
-    DomainPackage, DomainPackageRecord, DomainPackageRef, Multiplicity, ObjectTypeRecord,
-    OperationEffect, OperationMemberRecord, OperationResult, ValueTypeRef,
+    DomainPackage, DomainPackageRecord, Multiplicity, ObjectTypeRecord, OperationEffect,
+    OperationMemberRecord, OperationResult, ValueTypeRef,
 };
+use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::normalize::{normalize, ModelRefusalCause, NormalizeOutcome};
 use ix_trace_rs::trace;
 
@@ -741,7 +743,7 @@ fn a_dispatch_family_with_more_than_128_redefinition_steps_passes_the_checked_br
         ),
         crate::TEST_PACKAGE_NAME.to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a checked dispatch family, got {refusal:?}"));
     assert_eq!(declarations.dispatch_tables.len(), 1);
@@ -848,7 +850,7 @@ fn the_checked_bridge_counts_every_walk_against_one_family_steps() {
                 family_steps,
                 ..ModelNormalizationLimits::UNLIMITED
             }),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     };
     assert!(

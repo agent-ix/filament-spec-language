@@ -118,7 +118,7 @@ fn document(package: &str, version: &str, constructs: Vec<Value>, types: Vec<Val
 fn read_authored(document: &Value) -> DomainPackage {
     let bytes = serde_json::to_vec(document).expect("authored document serializes");
     let packages = package_input([bytes.as_slice()]).unwrap();
-    let selection = fsl_semantics::model::domain_package::DomainPackageRef {
+    let selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: document["package"]["identity"]
             .as_str()
             .expect("package identity")
@@ -260,13 +260,15 @@ fn isolated_owner_document(owner: &str, owner_meaning: &str, clauses: Vec<Value>
 
 /// Typed inputs isolate normalization's owner and signature rules from wire admission.
 fn normalization_owner_package() -> DomainPackage {
+    use filament_checked::model::domain_package::DomainPackageRef;
     use fsl_semantics::model::domain_package::{
-        DomainPackageRef, EventTypeRecord, FieldMemberRecord, Multiplicity, NamespaceRecord,
-        NativeValueType, ObjectTypeRecord, OperationEffect, OperationMemberRecord,
-        PersistenceInterfaceRecord, ProcessRecord, ProcessStepKind, ProcessStepRecord,
-        RecordValueTypeRecord, ScalarTypeRecord, ScalarValueDomain, StateMachineRecord,
-        StateMachineStateRecord, StateMachineTransitionRecord, ValueTypeRef,
+        EventTypeRecord, FieldMemberRecord, Multiplicity, NamespaceRecord, NativeValueType,
+        ObjectTypeRecord, OperationEffect, OperationMemberRecord, PersistenceInterfaceRecord,
+        ProcessRecord, ProcessStepKind, ProcessStepRecord, RecordValueTypeRecord, ScalarTypeRecord,
+        ScalarValueDomain, StateMachineRecord, StateMachineStateRecord,
+        StateMachineTransitionRecord, ValueTypeRef,
     };
+    use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     let p = "test/owner-boundary";
     let native_field = |owner: &str, name: &str, native| {
         DomainPackageRecord::FieldMember(FieldMemberRecord {
@@ -977,7 +979,7 @@ fn record_specialization_cycle_refuses_before_effective_view() {
 fn authored_refusals(document: &Value) -> Vec<fsl_semantics::model::normalize::ModelRefusal> {
     let bytes = serde_json::to_vec(document).expect("authored restriction fixture serializes");
     let packages = package_input([bytes.as_slice()]).unwrap();
-    let selection = fsl_semantics::model::domain_package::DomainPackageRef {
+    let selection = filament_checked::model::domain_package::DomainPackageRef {
         identity: document["package"]["identity"]
             .as_str()
             .expect("package identity")

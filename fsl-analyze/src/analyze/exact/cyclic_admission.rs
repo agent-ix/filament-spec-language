@@ -17,9 +17,9 @@ use filament_exact::Rational;
 #[cfg(feature = "test-support")]
 use filament_exact::{Cancel, ObjectReference};
 #[cfg(feature = "test-support")]
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use filament_semantic_value::identity_limits::IdentityLimits;
 #[cfg(feature = "test-support")]
-use fsl_foundation::IdentityLimits;
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 #[cfg(feature = "test-support")]
 use fsl_replay::ProbabilityKeyAdmission;
 use fsl_replay::{

@@ -31,9 +31,9 @@ use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{CapacityBinding, RoleBinding};
 use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AnalysisView, BarePackage, CheckedNodeId, UnreadModelForm};
 use fsl_replay::value_check::ValueTarget;
@@ -2005,7 +2005,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_contract_model::{
             CapabilityKind, DomainKey as WireDomain, DomainKind as WireKind, RequirementExtent,
         };
-        use fsl_foundation::bound::{DomainKey, DomainKind};
+        use filament_semantic_value::bound::DomainKey;
+        use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
         let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
         let pending = |fact| {
@@ -3122,7 +3123,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         use filament_contract_model::{
             CapabilityKind, DomainKey as WireDomain, DomainKind as WireKind, RequirementExtent,
         };
-        use fsl_foundation::bound::{DomainKey, DomainKind};
+        use filament_semantic_value::bound::DomainKey;
+        use fsl_foundation::bound::DomainKind;
         use fsl_semantics::family::{ClaimExtent, Requirements};
         let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
@@ -4639,7 +4641,7 @@ fn deadlock_selection(identity: String) -> ItemSelection {
 /// with the `generated` occurrence 0.
 fn model_deadlock_claim(identity: &str) -> Result<OccurrenceKey, PackageRunError> {
     let root = fsl_semantics::check::model_root_key(
-        &fsl_semantics::model::domain_package::DomainPackageRef {
+        &filament_checked::model::domain_package::DomainPackageRef {
             identity: identity.to_owned(),
         },
     )
