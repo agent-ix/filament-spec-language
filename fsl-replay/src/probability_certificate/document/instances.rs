@@ -568,6 +568,7 @@ impl Instances {
     }
 }
 
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
 fn roots(
     system: &ModelSystem<'_>,
     subject: &Subject<'_>,
@@ -1031,7 +1032,7 @@ pub(crate) fn replay_on_each_witness(
 }
 
 /// [`replay_on_each_witness`] using the item's shared work allowance.
-#[implements("FR-203-AC-32")]
+#[implements("FR-203-AC-32", "FR-875-AC-9", "FR-875-AC-10")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn replay_on_each_witness_with_work_scope(
     system: &ModelSystem<'_>,

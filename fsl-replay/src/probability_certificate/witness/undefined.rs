@@ -20,7 +20,7 @@ pub struct ProbabilityUndefinedWitness {
 /// The undefined replay of a system the checker itself built (a subject): the
 /// package-identity guard of the free entry is redundant there. The witness
 /// and item pairing guard stays: a witness for another item is a real mixup.
-#[implements("FR-202-AC-47", "FR-203-AC-33")]
+#[implements("FR-202-AC-47", "FR-203-AC-33", "FR-875-AC-9", "FR-875-AC-10")]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::probability_certificate) fn replay_undefined_owned(
     claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
