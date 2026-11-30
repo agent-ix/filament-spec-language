@@ -23,6 +23,36 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-125
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-142
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-143
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-144
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-167
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-169
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-170
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-176
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-177
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-178
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-179
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-181
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-182
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-183
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-215
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-217
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/NFR-139
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-621
@@ -107,6 +137,27 @@ pub fn check_model(
     cancel: &Cancel,                        // ADR-029 FR-276
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal>;
 ```
+
+The fingerprint and spill options apply to every exact state-key exploration
+in this model-checking lane, independent of item kind and request adapter. Each
+adapter carries both options into every underlying state or product search; it
+does not silently fall back to exact in-memory search for a route or an alias.
+
+| Search route | Request and forwarding | Clean inexact completion owner | Candidate evidence replay and settlement owner |
+| --- | --- | --- | --- |
+| Model clauses, invariants and derived deadlock freedom (FR-126) | `ModelCheckRequest` to `check_model` | FR-127 | FR-128 replay, then FR-127 |
+| Protocol model checking (FR-215) | `ProtocolCheckRequest` to `check_protocol`, which forwards the options into the protocol transition search | `settle_protocol_check` using FR-127's terminal semantics | FR-217 replay, then `settle_protocol_check` |
+| Shared state-graph exploration and derived deadlock checking (FR-167) | `StateGraphRequest` into the shared subject exploration before per-item decisions | FR-169 using FR-127's inexact cause | FR-170 replay, then FR-169 |
+| Universal, forall-exists, projection-aligned and step-relation hyperproperties (FR-176 through FR-179) | The route's `ModelCheckRequest` forwards the options through each subject pre-check into its `HyperCheckRequest`, witness-set or relation search | FR-182 using FR-127's terminal semantics | FR-183 replay, then FR-182 |
+| Single-existential hyperproperties (FR-181, HP-5) | `SingleExistentialRequest` forwards the options to each instance's product search | FR-169 using FR-127's inexact cause | FR-170 replay, then FR-169 |
+| Refinement safety and liveness products (FR-142, FR-143) | `RefinementCheckRequest` forwards the options to its concrete-state and refinement-product search | FR-144 using FR-127's terminal semantics | FR-145 replay, then FR-144 |
+
+The named settlement owners retain the same FSpec `inconclusive` /
+`fingerprint-collision-bound` result for a clean inexact completion. A replayed
+candidate uses that route's ordinary evidence and verdict mapping. These routes
+all preserve the requested width, seed and spill ceiling through their request
+adapters; none may translate a completed fingerprint search into exhaustive
+proof, refutation, or a state-graph trap solely because no candidate was found.
 
 `max_states`, `max_transitions` and `max_automaton_states` are
 caller-raisable ADR-014 B-5 budgets of FSL's own provider (ADR-018 §1,
@@ -226,9 +277,10 @@ refused before exploration.
   setting `meter`, a bare counter name or a bare `max_candidates`.
   Cancellation has `limit: None`.
 - `FingerprintComplete { fingerprint_bits, fingerprint_seed,
-  fingerprint_key_inputs }`: the inexact search completed without finding a
-  candidate violation. It carries the selected width, exact 32-byte seed and
-  the count of all canonical-key input occurrences, including repeats. It
+  fingerprint_key_inputs }`: the inexact search completed without finding
+  route evidence that can settle the item: a counterexample, witness, trap or
+  other decisive candidate. It carries the selected width, exact 32-byte seed
+  and the count of all canonical-key input occurrences, including repeats. It
   carries no proof basis or certificate and is never `Holds`. The collision
   risk bound is calculated from these fields under the HMAC-SHA-256 PRF model
   specified above. FR-127 settles it `inconclusive` with the FSpec FR-331
@@ -743,7 +795,7 @@ outcomes, which precede every product, are the item's.
 | FR-126-AC-30 | A TP-4 binding that ends on `max_candidates` does not end the item. Given to the engine as AC-29's test `TransitionSystem`, except that the expansion of `(1,1)` ends with FR-120's `max_candidates` stop (`ExpansionLimit::MaxCandidates`) in place of `ContractUndetermined`, `always eventually holds(mod_defined(c.versionNumber))` with no fairness constraint and no `max_depth` over the universe list `[a, b]` returns `Violated` bound to `b` with the prefix `(0,1) -upd(b)-> (0,2)` and `kind: UndefinedEvaluation{where: position 1, cause: division-by-zero}`: binding `a` expands `(0,1)` to `(1,1)` and `(0,2)`, the expansion of `(1,1)` stops, and `a` has no finding; binding `b` meets the same stop, but `(0,2)`, where `b` is undefined, was discovered by the expansion of `(0,1)` and every state shallower than depth 1 was expanded. The universe list `[b, a]` returns the same violation and does not decide `a`. | Test (TC-1085) |
 | FR-126-AC-31 | A cancellation overrides an earlier binding's outcome. Over AC-27's subject, `always eventually holds(mod_defined(c.versionNumber))` with no fairness constraint and `max_depth` 1 over `[a, b]`, with the run cancelled when binding `b` is first read, returns `Stopped{cause: Cancelled, limit: None}`, not binding `a`'s `BoundReached{depth: 1}`. | Test (TC-1085) |
 | FR-126-AC-32 | During explicit-state exploration, an expanded state's live payload is released after its successors are recorded, while the retained graph keeps the canonical identity and first-parent information needed to reconstruct states for counterexample and certificate production without expanding a state a second time. | Test |
-| FR-126-AC-33 | For model-subject `ModelCheckRequest`s handled by EN-1 `check_model`—temporal clauses, derived deadlock-freedom items and invariants (including operation-contract invariants)—absence of `fingerprint` selects exact state-key identity; `fingerprint` with `bits` 64 or 128 and a 64-digit lowercase hexadecimal seed selects that width and seed; another width, a malformed seed, or `spill_memory_ceiling_bytes` 0 refuses before any state is constructed. The same request and seed produce the same candidate order and counterexample; a returned counterexample is the ordinary concrete trace and FR-128 replays it before FR-127 settles an ordinary refutation. A run completing without a candidate violation has no certificate and no `Holds` outcome; its internal completion reports width, seed and `fingerprint_key_inputs` `N`, with collision bound `min(1, N(N - 1) / 2^(b + 1) + Adv^prf_HMAC-SHA-256(q,t))`, where `q <= N` is the number of distinct adaptive key queries and `t` is the run's work bound. FR-127 settles it `inconclusive` with `fingerprint-collision-bound`, not a proof basis. The separate protocol (`ProtocolCheckRequest`/`check_protocol`), state-graph, hyperproperty and refinement entry points are outside this criterion; witness-only sampling (FR-166) and operation-contract items decided by the contract checker are also excluded. | Test (TC-3244) |
+| FR-126-AC-33 | Across every exact state-key model-checking route listed above, independent of item kind, absence of `fingerprint` selects exact state-key identity; `fingerprint` with `bits` 64 or 128 and a 64-digit lowercase hexadecimal seed selects that width and seed; another width, a malformed seed, or `spill_memory_ceiling_bytes` 0 refuses before any state is constructed. The same request and seed produce the same candidate order and key-input occurrence count. A found candidate is handled by that route's ordinary evidence and replay path; a clean inexact completion reports width, seed and `fingerprint_key_inputs` `N`, with collision bound `min(1, N(N - 1) / 2^(b + 1) + Adv^prf_HMAC-SHA-256(q,t))`, where `q <= N` is the number of distinct adaptive key queries and `t` is the run's work bound. Its route's named settlement owner returns FSpec `inconclusive` with cause `fingerprint-collision-bound` and no proof basis, certificate, exhaustive `Holds`, refutation or trap. Witness-only sampling (FR-166), which does not use an exact state-key search, remains outside this criterion. | Test (TC-3244) |
 | FR-126-AC-34 | Over the `Counter` subject and a `DeadlockFreedom` item with a finite, fully explored graph, the exact in-memory run and the exact run with a `spill_memory_ceiling_bytes` that forces both the frontier and seen set to spill return equal discovery order, statistics, outcome and certificate bytes; the same parity holds in fingerprint mode for an equal seed and width. A run without the ceiling creates no spill files. | Test (TC-3245) |
 | FR-126-AC-35 | A valid positive `spill_memory_ceiling_bytes` reached when spilling cannot continue returns `Stopped{ResourceExhausted, {SpillMemoryBytes, ceiling_bytes}}`, which FR-127 settles `incomplete` with `limit_reached{limit: spill_memory_bytes, setting: model_check.spill_memory_ceiling_bytes, value: ceiling_bytes}`. A zero or malformed ceiling is refused before exploration. Injected create, read, write, flush, verify, close and remove failures return `ModelCheckRefusal::SpillStorage` with the affected store, operation, stable category and segment when available; no such refusal returns a model verdict or certificate. | Test (TC-3245) |
 
