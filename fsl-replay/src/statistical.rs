@@ -15,6 +15,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{Draw, ExpansionStop, RequiresBound, SampleEnd, SampledStep};
 use fsl_semantics::model::observation::AdmissionFailure;
+use ix_trace_rs::implements;
 
 use crate::proof_result::SymmetryRefusal;
 use crate::{ProbabilityDocumentError, UndefinedEvaluation};
@@ -470,6 +471,9 @@ pub struct TestProvenance {
     pub binding: Option<ModelInstance>,
     /// The reference `binding` names, which the wire spells (FR-410).
     pub reference: Option<filament_exact::ObjectReference>,
+    /// `reference` as the verdict writes it, spelled where the subject's
+    /// declarations are held; `None` when nothing spelled it.
+    pub binding_wire: Option<serde_json::Value>,
     /// The trace indices the test used.
     pub traces: TraceRange,
 }
@@ -537,6 +541,11 @@ pub struct SampledWitness {
     pub path_probability: Rational,
     /// What the claim evaluated to on the sample.
     pub value: WitnessValue,
+    /// The sample's FSpec FR-410 spelling, or the first member with none,
+    /// written by [`crate::sampled_witness_wire`] while the sampled
+    /// subject's declarations are at hand. `None` on a witness no run over
+    /// a model subject spelled.
+    pub wire: Option<Result<serde_json::Value, crate::UnspelledMember>>,
 }
 
 /// A completed run's verdict (FR-192 `StatisticalVerdict`).
@@ -567,7 +576,9 @@ pub struct StatisticalVerdict {
 impl StatisticalVerdict {
     /// Bytes the verdict adds to an encoded record beyond its fixed size:
     /// its tests, its provenance's tests and each witness with its steps,
-    /// draws, drawn values and rewards (FR-069-AC-4).
+    /// draws, drawn values and rewards, and the spelled JSON each witness
+    /// and test binding holds (FR-069-AC-4).
+    #[implements("FR-069-AC-4")]
     pub(crate) fn measured_bytes(&self) -> usize {
         let step = |step: &SampledStep| {
             size_of::<SampledStep>()
@@ -590,10 +601,22 @@ impl StatisticalVerdict {
                 .iter()
                 .chain(crossing)
                 .fold(0_usize, |sum, each| sum.saturating_add(step(each)));
+            let spelled = match &witness.wire {
+                Some(Ok(wire)) => encoded_bytes(wire),
+                Some(Err(unspelled)) => unspelled.at.len(),
+                None => 0,
+            };
             bytes
                 .saturating_add(size_of::<SampledWitness>())
                 .saturating_add(steps)
+                .saturating_add(spelled)
         });
+        let bindings = self
+            .provenance
+            .tests
+            .iter()
+            .filter_map(|test| test.binding_wire.as_ref())
+            .fold(0_usize, |sum, wire| sum.saturating_add(encoded_bytes(wire)));
         self.tests
             .len()
             .saturating_mul(size_of::<TestResult>())
@@ -604,7 +627,25 @@ impl StatisticalVerdict {
                     .saturating_mul(size_of::<TestProvenance>()),
             )
             .saturating_add(witnesses)
+            .saturating_add(bindings)
     }
+}
+
+/// The length of `value`'s JSON encoding, counted without building it.
+fn encoded_bytes(value: &serde_json::Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // The sink admits every write and a `Value`'s keys are strings.
+    serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
 }
 
 /// Why a run stopped before its method completed (FR-191; ADR-024 SV-4).

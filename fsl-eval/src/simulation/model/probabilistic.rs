@@ -34,7 +34,7 @@ use ix_trace_rs::implements;
 
 use super::contracts::{verdict, Verdict};
 use super::domain::{Domain, Odometer};
-use super::encode::{value_enc, values_equal, Typing};
+use super::encode::{canonical_json, value_enc, values_equal, Typing};
 use super::frames::{identity_bytes, text_of};
 use super::input::PackageRewards;
 use super::walk::{exhausted, expand_enabled, stop};
@@ -567,6 +567,42 @@ impl ModelSystem<'_> {
             Some((declaring, name)) => self.probabilistic.random_of(declaring, name),
             None => &[],
         }
+    }
+
+    /// `value` in FR-181 typed canonical form under this system's
+    /// declarations, as a transition identity spells its arguments. `None`
+    /// when the value has no canonical form.
+    pub fn typed_value(&self, value: &Value) -> Option<serde_json::Value> {
+        canonical_json(&value_enc(value, self.typing()))
+    }
+
+    /// The scheduled identity of `transition` (ADR-024 PM-2, FSpec FR-405):
+    /// its operation, receiver and non-random arguments. `None` for an
+    /// operation this system does not apply, whose random parameters are
+    /// unknown.
+    #[implements("FSpec-FR-410-AC-6")]
+    pub fn scheduled_transition(&self, transition: &ModelTransition) -> Option<ModelTransition> {
+        self.operation_of_text(transition.operation())?;
+        let random = self.random_of_text(transition.operation());
+        let arguments: Vec<String> = transition
+            .arguments()
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| random.iter().all(|support| support.position != *position))
+            .map(|(_, argument)| argument.clone())
+            .collect();
+        let longest = std::iter::once(transition.operation().len())
+            .chain(transition.receiver().map(str::len))
+            .chain(arguments.iter().map(String::len))
+            .max()?;
+        // Each text is already canonical, so its re-encoding is its length.
+        ModelTransition::new(
+            transition.operation().to_owned(),
+            transition.receiver().map(str::to_owned),
+            arguments,
+            quire_canonical::Limits::new(u64::try_from(longest).ok()?),
+        )
+        .ok()
     }
 
     /// Every reward of the model, in canonical order.

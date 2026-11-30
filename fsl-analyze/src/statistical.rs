@@ -495,6 +495,7 @@ fn witness(
         end,
         path_probability,
         value,
+        wire: None,
     }
 }
 
@@ -1469,6 +1470,7 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
             initial: subject.initial,
             binding: subject.binding.clone(),
             reference: subject.reference.clone(),
+            binding_wire: None,
             traces: TraceRange {
                 first: u64::from(index),
                 step: u64::from(tests),

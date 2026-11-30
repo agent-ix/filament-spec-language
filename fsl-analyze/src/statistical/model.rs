@@ -297,7 +297,7 @@ fn check_statistical_inner(
         worker_factory,
     };
     let clause_meter = system.fresh_meter().with_cancel(cancel.clone());
-    check_sampled_with_meter(
+    let mut outcome = check_sampled_with_meter(
         SampledRequest {
             claim: &statistical,
             tests: &tests,
@@ -312,7 +312,22 @@ fn check_statistical_inner(
         &mut model,
         cancel,
         clause_meter,
-    )
+    )?;
+    if let StatisticalOutcome::Completed(verdict) = &mut outcome {
+        // A witness's values are spelled here, where the subject's
+        // declarations are held.
+        use fsl_replay::WitnessDeclarations;
+        let spelling = fsl_replay::SampledSpelling::new(&system);
+        for test in &mut verdict.provenance.tests {
+            test.binding_wire = test.reference.as_ref().and_then(|reference| {
+                spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
+            });
+        }
+        for witness in &mut verdict.witnesses {
+            witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
+        }
+    }
+    Ok(outcome)
 }
 
 /// The sampler state over an admitted `system`, and the claim's tests in
