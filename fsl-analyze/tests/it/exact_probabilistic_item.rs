@@ -1395,10 +1395,14 @@ fn undefined_evidence(world: &World, claim: &str) -> fsl_replay::ProbabilityUnde
 fn probabilistic_on_each_undefined_reproduction_has_no_path_set_mass() {
     use fsl_replay::ProbabilityWitnessReplay;
 
-    let claim = "probabilistic Open using inf on M under Even \
-        on each (c: M::Coin) when (c.v = 0) \
-        { probability >= 0.5 [ eventually holds(c.v = 0) ] }";
-    let world = World::new(&prob_world::coin(claim));
+    let claim = "function q using v(x: Integer): Integer pure { 1 div x }\n\
+        probabilistic Open using inf on M under Even \
+        on each (k: M::Msg) when (q(k.attempts) > 0) \
+        { probability >= rational(9, 10) [ eventually holds(k.delivered) ] }";
+    let world = World::new_with_mode(
+        &prob_world::link(claim),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
     let witness = undefined_evidence(&world, "Open");
     let subject = world.checker();
     let limits = world.request("Open", ModelCheckLimits::default()).limits;

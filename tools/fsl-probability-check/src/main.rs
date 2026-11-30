@@ -129,7 +129,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
         .collect::<Vec<_>>();
     let caller = fsl_replay::CallerLimits::from_operands(operands.iter().map(String::as_str))
         .map_err(|error| error.to_string())?;
-    let initial = request
+    let initial: Vec<DocumentRef> = request
         .initial
         .into_iter()
         .map(|document| DocumentRef {
@@ -137,7 +137,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
             identity: document.identity,
         })
         .collect();
-    let universes = request
+    let universes: Vec<PopulationUniverse> = request
         .universes
         .into_iter()
         .map(|universe| PopulationUniverse {
@@ -354,7 +354,7 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
         request.item.model.map(fsl_package::ModelIdentity::new),
         request.item.ordinal,
     );
-    let initial = request
+    let initial: Vec<DocumentRef> = request
         .initial
         .into_iter()
         .map(|document| DocumentRef {
@@ -362,7 +362,7 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
             identity: document.identity,
         })
         .collect();
-    let universes = request
+    let universes: Vec<PopulationUniverse> = request
         .universes
         .into_iter()
         .map(|universe| PopulationUniverse {
