@@ -5903,7 +5903,15 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     let certificate_document = record.remove("certificate_document");
     let certificate = record.remove("certificate");
     let counterpart = record.remove("counterpart");
-    let notes = record.remove("notes");
+    // FR-621 "Item notes": one array holds the record's notes and the item's
+    // own, ascending by `code`; the sort is stable, so the notes of one code
+    // keep the order their writer gave them.
+    let mut notes = match record.remove("notes") {
+        Some(Value::Array(notes)) => notes,
+        _ => Vec::new(),
+    };
+    notes.extend(smt_cross_check_disagreement);
+    notes.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
     let mut item = Map::new();
     item.insert("request_index".to_owned(), index);
     item.insert(
@@ -5912,9 +5920,6 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
     );
     item.insert("request".to_owned(), request.unwrap_or(Value::Null));
     item.insert("category".to_owned(), category);
-    if let Some(note) = smt_cross_check_disagreement {
-        item.insert("notes".to_owned(), Value::Array(vec![note]));
-    }
     let task_search_identity = identity.clone();
     if record.get("result").and_then(Value::as_str) == Some("measured") {
         if let Some(identity) = task_search_identity.clone() {
@@ -6098,8 +6103,8 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         record.insert("backend".to_owned(), json!(backend));
     }
     item.insert("record".to_owned(), Value::Object(record));
-    if let Some(notes) = notes {
-        item.insert("notes".to_owned(), notes);
+    if !notes.is_empty() {
+        item.insert("notes".to_owned(), Value::Array(notes));
     }
     if let Some(counterpart) = counterpart {
         item.insert("counterpart".to_owned(), counterpart);
@@ -6137,5 +6142,50 @@ mod verdict_locus_tests {
                 {"value": {"type": "event", "value": false}},
             ])
         );
+    }
+}
+
+#[cfg(test)]
+mod item_notes_tests {
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// FR-621 "Item notes": an item holding notes from both sources writes
+    /// every one, ascending by `code` in byte order, then each
+    /// `witness-omitted` by `test` as a number.
+    #[trace("TC-3136", "FR-621-AC-15")]
+    #[test]
+    fn an_item_keeps_every_note_in_code_order() {
+        let omitted = |test: &str| {
+            json!({"code": "witness-omitted",
+                "details": {"test": test, "trace": "3", "at": "/value"}})
+        };
+        let disagreement = json!({"code": "smt-cross-check-disagreement",
+            "details": {"tool": "z3", "primary": "proved", "cross_check": "refuted"}});
+        let written = json!({"request_index": 0, "category": "success",
+            "result": "measured", "notes": [omitted("9"), omitted("10")]});
+
+        let item = super::item_document(
+            written,
+            super::ItemMembers {
+                claim_name: None,
+                request: None,
+                identity: None,
+                target: None,
+                detail: None,
+                scoped: false,
+                axes: fsl_replay::OutcomeAxes::of_record(&fsl_replay::TerminalValue::Failed, false),
+                producer: None,
+                disposed: false,
+                smt_cross_check_disagreement: Some(disagreement.clone()),
+            },
+        );
+
+        assert_eq!(
+            item["notes"],
+            json!([disagreement, omitted("9"), omitted("10")]),
+            "{item}"
+        );
+        assert!(item["record"].get("notes").is_none(), "{item}");
     }
 }
