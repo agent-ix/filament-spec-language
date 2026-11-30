@@ -421,7 +421,7 @@ pub(super) fn relation_item<'a>(
     let relation = match shared {
         Some(shared) => (|| {
             use fsl_package::AnalysisView;
-            let view = fsl_package::BarePackage::new(shared.admitted);
+            let view = fsl_package::BarePackage::new(shared.read.admitted());
             let row = view.claim_names().iter().find(|row| {
                 view.node_key(&row.declaration).as_ref() == Some(key.node())
                     && row.occurrence.ordinal == key.origin().ordinal()

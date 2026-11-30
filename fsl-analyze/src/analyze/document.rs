@@ -4696,7 +4696,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let mut outcome = super::request::analyze_bound(
-        &super::RunInput::source(package),
+        super::RunInput::source(package),
         &binding,
         &provision,
         &negotiated,

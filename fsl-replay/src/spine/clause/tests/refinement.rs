@@ -603,6 +603,7 @@ fn dispositions_the_gate_never_produces_are_tool_failures() {
     ];
     for disposition in dispositions {
         let report = ClauseRunReport {
+            binding: None,
             usage: Default::default(),
             basis: crate::proof_result::SettlementBasis::Unavailable,
             witness: None,
@@ -774,6 +775,7 @@ fn a_check_type_admission_limit_is_incomplete_naming_the_limit() {
 #[test]
 fn a_clause_run_compile_type_admission_limit_names_the_limit() {
     let report = ClauseRunReport {
+        binding: None,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
         witness: None,
@@ -911,6 +913,7 @@ fn an_incomplete_population_is_incomplete_at_admit() {
 #[test]
 fn a_cancelled_argument_refusal_is_refused_at_admit() {
     let report = ClauseRunReport {
+        binding: None,
         usage: Default::default(),
         basis: crate::proof_result::SettlementBasis::Unavailable,
         witness: None,

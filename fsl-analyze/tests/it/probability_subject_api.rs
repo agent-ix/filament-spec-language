@@ -16,8 +16,8 @@ use fsl_foundation::Setting;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     BoundedFairProbabilityPhase, CertificateRole, CyclicMdpProbabilityPhase,
-    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, LongRunProbabilityPhase,
-    PhaseProbe, ProbabilityDocumentError, RewardProbabilityPhase,
+    ExactProbabilityCertificate, ExactProbabilityCertificateCheck, ExactProbabilityGraphError,
+    LongRunProbabilityPhase, PhaseProbe, ProbabilityDocumentError, RewardProbabilityPhase,
 };
 use ix_trace_rs::trace;
 
@@ -36,14 +36,14 @@ fn accepted(check: &Result<ExactProbabilityCertificateCheck, ProbabilityDocument
 /// and tell the caller to skip the route.
 pub(crate) fn package_route_lacks(
     route: &str,
-    claims: &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
+    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
     name: &str,
 ) -> bool {
     if route != "package" {
         return false;
     }
     assert!(
-        claims.iter().all(|claim| claim.name() != name),
+        claims.iter().all(|claim| claim.name != name),
         "the package route does not read the claim {name}"
     );
     true
@@ -63,21 +63,22 @@ fn wrong_ordinal(item: &ObligationIdentity) -> ObligationIdentity {
 #[test]
 fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ordinal() {
     let world = World::new(&prob_world::link(EXACT));
+    let twin = World::new(&prob_world::link(EXACT));
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     let work = WorkScope::new(prob_world::UNLIMITED);
-    world.on_both_routes(|route, subject, _claims| {
-        let source_claims = world.package.graph().probabilistic_model().claims();
+    world.on_both_routes(|route, subject, claims| {
         let item = route_item(world.claim(name));
         let item = &item;
         let cancel = Cancel::new();
         assert!(
-            accepted(&subject.check_document(source_claims, item, &bytes, limits(), &cancel)),
+            accepted(&subject.check_document(claims, item, &bytes, limits(), &cancel)),
             "{route}: check_document accepts the claim's own certificate"
         );
         assert!(
             accepted(&subject.check_document_as(
-                source_claims,
+                claims,
                 item,
                 &bytes,
                 CertificateRole::Claim,
@@ -88,7 +89,7 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
         );
         assert!(
             accepted(&subject.check_document_as_with_work_scope(
-                source_claims,
+                claims,
                 item,
                 &bytes,
                 CertificateRole::Claim,
@@ -100,9 +101,69 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
         );
         let wrong = wrong_ordinal(item);
         assert_eq!(
-            subject.check_document(source_claims, &wrong, &bytes, limits(), &cancel),
+            subject.check_document(claims, &wrong, &bytes, limits(), &cancel),
             Err(ProbabilityDocumentError::IdentityMismatch),
             "{route}: a wrong ordinal is an identity mismatch"
+        );
+        assert_eq!(
+            subject.check_document(foreign, item, &bytes, limits(), &cancel),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: an equal claim list checked separately is another list"
+        );
+        assert_eq!(
+            subject.check_document_as(
+                foreign,
+                item,
+                &bytes,
+                CertificateRole::Claim,
+                limits(),
+                &cancel
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: check_document_as refuses another list"
+        );
+        assert_eq!(
+            subject.check_document_as_with_work_scope(
+                foreign,
+                item,
+                &bytes,
+                CertificateRole::Claim,
+                limits(),
+                &cancel,
+                &work
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the work-scoped entry refuses another list"
+        );
+        assert!(
+            subject.instancing(claims, item, &cancel).is_ok(),
+            "{route}: the subject's own list binds for instancing"
+        );
+        assert!(
+            matches!(
+                subject.instancing(foreign, item, &cancel),
+                Err(ProbabilityDocumentError::IdentityMismatch)
+            ),
+            "{route}: instancing refuses another list"
+        );
+        assert_eq!(
+            subject.check_timed_chain_refutation(foreign, item, &bytes, limits(), &cancel, None),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the chain check refuses another list"
+        );
+        assert!(
+            matches!(
+                subject.reproduce_timed_chain_refutation(
+                    foreign,
+                    item,
+                    &bytes,
+                    limits(),
+                    &cancel,
+                    None
+                ),
+                Err(ProbabilityDocumentError::IdentityMismatch)
+            ),
+            "{route}: the chain reproduction refuses another list"
         );
     });
 }
@@ -111,15 +172,40 @@ fn the_document_entries_accept_the_claims_own_certificate_and_refuse_a_wrong_ord
 #[test]
 fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
     let world = availability();
+    let twin = availability();
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Lower");
     let name = "Lower";
     world.on_both_routes(|route, subject, claims| {
+        let item = route_item(world.claim(name));
+        let item = &item;
+        assert_eq!(
+            subject.check_long_run_observing(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                &mut PhaseProbe::watching(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the long-run entry refuses another list"
+        );
+        assert_eq!(
+            subject.check_long_run_with_identity(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                IdentityLimits::default(),
+                &Cancel::new(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the identity-limited long-run entry refuses another list"
+        );
         if package_route_lacks(route, claims, name) {
             return;
         }
-        let source_claims = world.package.graph().probabilistic_model().claims();
-        let item = route_item(world.claim(name));
-        let item = &item;
         for phase in [
             LongRunProbabilityPhase::Admission,
             LongRunProbabilityPhase::Key,
@@ -131,7 +217,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
         ] {
             let mut watch = PhaseProbe::watching();
             let control = subject.check_long_run_observing(
-                source_claims,
+                claims,
                 item,
                 &bytes,
                 limits(),
@@ -143,7 +229,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
             for cause in [CancelCause::Requested, CancelCause::Deadline] {
                 let mut stop = PhaseProbe::stopping_at(phase, cause);
                 let stopped = subject.check_long_run_observing(
-                    source_claims,
+                    claims,
                     item,
                     &bytes,
                     limits(),
@@ -159,7 +245,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
         }
         let error = subject
             .check_long_run_with_identity(
-                source_claims,
+                claims,
                 item,
                 &bytes,
                 limits(),
@@ -182,15 +268,28 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
 #[test]
 fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
     let world = World::new(&prob_world::link(FAIR));
+    let twin = World::new(&prob_world::link(FAIR));
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
     world.on_both_routes(|route, subject, claims| {
+        let item = route_item(world.claim(name));
+        let item = &item;
+        assert_eq!(
+            subject.check_bounded_fair_observing(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                &mut PhaseProbe::watching(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the bounded-fair entry refuses another list"
+        );
         if package_route_lacks(route, claims, name) {
             return;
         }
-        let source_claims = world.package.graph().probabilistic_model().claims();
-        let item = route_item(world.claim(name));
-        let item = &item;
         for phase in [
             BoundedFairProbabilityPhase::Intake,
             BoundedFairProbabilityPhase::Declaration,
@@ -200,7 +299,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
         ] {
             let mut watch = PhaseProbe::watching();
             let control = subject.check_bounded_fair_observing(
-                source_claims,
+                claims,
                 item,
                 &bytes,
                 limits(),
@@ -212,7 +311,7 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
             let mut stop = PhaseProbe::stopping_at(phase, CancelCause::Requested);
             assert_eq!(
                 subject.check_bounded_fair_observing(
-                    source_claims,
+                    claims,
                     item,
                     &bytes,
                     limits(),
@@ -230,12 +329,37 @@ fn the_bounded_fair_entry_observes_each_stage_and_stops_at_it() {
 #[test]
 fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
     let world = mdp_world(">=", "x.phase = 1");
+    let twin = mdp_world(">=", "x.phase = 1");
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Likely");
     let name = "Likely";
-    world.on_both_routes(|route, subject, _claims| {
-        let source_claims = world.package.graph().probabilistic_model().claims();
+    world.on_both_routes(|route, subject, claims| {
         let item = route_item(world.claim(name));
         let item = &item;
+        assert_eq!(
+            subject.check_cyclic_mdp_observing(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                &mut PhaseProbe::watching(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the cyclic MDP entry refuses another list"
+        );
+        assert_eq!(
+            subject.check_cyclic_mdp_with_identity(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                IdentityLimits::default(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the identity-limited cyclic MDP entry refuses another list"
+        );
         for phase in [
             CyclicMdpProbabilityPhase::OriginalAdmission,
             CyclicMdpProbabilityPhase::StoppedGraph,
@@ -245,7 +369,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
         ] {
             let mut watch = PhaseProbe::watching();
             let control = subject.check_cyclic_mdp_observing(
-                source_claims,
+                claims,
                 item,
                 &bytes,
                 limits(),
@@ -257,7 +381,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
             let mut stop = PhaseProbe::stopping_at(phase, CancelCause::Deadline);
             assert_eq!(
                 subject.check_cyclic_mdp_observing(
-                    source_claims,
+                    claims,
                     item,
                     &bytes,
                     limits(),
@@ -270,7 +394,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
         }
         let error = subject
             .check_cyclic_mdp_with_identity(
-                source_claims,
+                claims,
                 item,
                 &bytes,
                 limits(),
@@ -300,15 +424,34 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
         "<= 4",
         true,
     ));
+    let twin = World::new(&reward_model(
+        "if done then 3 else 1",
+        0,
+        "x.phase = 1",
+        "<= 4",
+        true,
+    ));
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let bytes = produce(&world, "Cost");
     let name = "Cost";
     world.on_both_routes(|route, subject, claims| {
+        let item = route_item(world.claim(name));
+        let item = &item;
+        assert_eq!(
+            subject.check_cyclic_reward_observing(
+                foreign,
+                item,
+                &bytes,
+                limits(),
+                &Cancel::new(),
+                &mut PhaseProbe::watching(),
+            ),
+            Err(ProbabilityDocumentError::IdentityMismatch),
+            "{route}: the cyclic reward entry refuses another list"
+        );
         if package_route_lacks(route, claims, name) {
             return;
         }
-        let source_claims = world.package.graph().probabilistic_model().claims();
-        let item = route_item(world.claim(name));
-        let item = &item;
         for phase in [
             RewardProbabilityPhase::Unit,
             RewardProbabilityPhase::Original,
@@ -323,7 +466,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
         ] {
             let mut watch = PhaseProbe::watching();
             let control = subject.check_cyclic_reward_observing(
-                source_claims,
+                claims,
                 item,
                 &bytes,
                 limits(),
@@ -335,7 +478,7 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
             let mut stop = PhaseProbe::stopping_at(phase, CancelCause::Requested);
             assert_eq!(
                 subject.check_cyclic_reward_observing(
-                    source_claims,
+                    claims,
                     item,
                     &bytes,
                     limits(),
@@ -353,6 +496,8 @@ fn the_cyclic_reward_entry_observes_passes_and_stops_at_them() {
 #[test]
 fn reachability_over_no_instances_is_no_instance_on_both_routes() {
     let world = World::with_objects(&prob_world::link(EXACT), &[]);
+    let twin = World::with_objects(&prob_world::link(EXACT), &[]);
+    let foreign = twin.package.graph().probabilistic_model().claims();
     let item = {
         let occurrence = world
             .claim("Likely")
@@ -360,11 +505,10 @@ fn reachability_over_no_instances_is_no_instance_on_both_routes() {
             .expect("a package identity");
         ObligationIdentity::new(occurrence.node().clone(), None, 0)
     };
-    world.on_both_routes(|route, subject, _claims| {
-        let source_claims = world.package.graph().probabilistic_model().claims();
+    world.on_both_routes(|route, subject, claims| {
         assert_eq!(
             subject.check_exact_reachability(
-                source_claims,
+                claims,
                 &item,
                 &ExactProbabilityCertificate { values: Vec::new() },
                 1_000,
@@ -373,6 +517,18 @@ fn reachability_over_no_instances_is_no_instance_on_both_routes() {
             ),
             Ok(ExactProbabilityCertificateCheck::NoInstance),
             "{route}: an empty over-population is no instance"
+        );
+        assert_eq!(
+            subject.check_exact_reachability(
+                foreign,
+                &item,
+                &ExactProbabilityCertificate { values: Vec::new() },
+                1_000,
+                1_000,
+                &Cancel::new()
+            ),
+            Err(ExactProbabilityGraphError::ClaimNotBound),
+            "{route}: an equal claim list checked separately is another list"
         );
     });
 }

@@ -2984,7 +2984,16 @@ pub(crate) fn claim_clock_parts(
     // reads a clock place of the object itself; through a reference, a
     // collection or a population it is a read not written yet.
     let own_place = |span: Span| {
-        located.spans.iter().enumerate().any(|(at, at_span)| {
+        !located.form.expression.iter().any(|node| {
+            traversal(node.node()).is_some_and(|(_, source)| {
+                node.node().children().into_iter().any(|child| {
+                    child != source
+                        && located.spans.get(child.index()).is_some_and(|body| {
+                            body.start <= span.start && span.end <= body.end
+                        })
+                })
+            })
+        }) && located.spans.iter().enumerate().any(|(at, at_span)| {
             *at_span == span
                 && (located.clock.get(at).copied().flatten().is_some()
                     || located.option.get(at).copied().flatten().is_some())

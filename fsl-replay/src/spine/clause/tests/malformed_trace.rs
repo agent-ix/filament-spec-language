@@ -25,6 +25,7 @@ fn timed_clause_over_snapshots_has_a_specific_item_message() {
         region: None,
     };
     let report = ClauseRunReport {
+        binding: None,
         basis: SettlementBasis::Unavailable,
         witness: None,
         state_clause_counterexample: None,
