@@ -301,7 +301,8 @@ impl<'ast> Visit<'ast> for ModuleEdges {
                     let name = root.to_string();
                     let rooted = matches!(name.as_str(), "crate" | "super" | "self")
                         || name.starts_with("fsl_")
-                        || name.starts_with("filament_");
+                        || name.starts_with("filament_")
+                        || name == "ix_trace_rs";
                     let mut segments = vec![name];
                     let mut j = i + 1;
                     while let (
@@ -338,7 +339,8 @@ impl<'ast> Visit<'ast> for ModuleEdges {
         let rooted = path.leading_colon.is_some()
             || matches!(first, "crate" | "super" | "self")
             || first.starts_with("fsl_")
-            || first.starts_with("filament_");
+            || first.starts_with("filament_")
+            || first == "ix_trace_rs";
         if rooted && segments.len() > 1 {
             self.judge(&segments, path.segments[0].ident.span().start().line);
         }
