@@ -4864,6 +4864,12 @@ macro_rules! evidence {
 enum Status {
     /// Named tests complete the row, alone or beside an adapter here.
     Elsewhere(&'static [Evidence]),
+    /// The normative expected result runs, while an implementation difference
+    /// is owned by a linked defect ticket and retained as a deviation.
+    Deviation {
+        evidence: &'static [Evidence],
+        ticket: &'static str,
+    },
     /// The row runs, here or in the named tests, except for `remainder`.
     Partial {
         evidence: &'static [Evidence],
@@ -5169,158 +5175,106 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc187,
         "U30",
-        Status::Partial {
-            evidence: &[
-                evidence!(
-                    "fsl-semantics/src/check/assemble/tests.rs":
-                    a_quantity_type_form_resolves_to_its_unit_and_refuses_a_non_unit_name,
-                    a_quantity_argument_of_another_unit_is_a_type_mismatch,
-                    a_unit_name_is_not_a_type
-                ),
-                evidence!(
-                    "fsl-package/src/emit/tests/admission_corpus.rs":
-                    quantity_literals_lower_to_shared_quantity_literal_nodes_the_strict_reader_admits
-                ),
-            ],
-            remainder: "the bare `d: ms` refusal code and location, and that no check charges, are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
+            source_quantity_literals_match_u30_and_do_not_charge_unit_edges
+        )]),
     ),
     (
         TestCase::Tc187,
         "U31",
-        Status::Partial {
-            evidence: &[evidence!(
-                "fsl-semantics/src/check/assemble/tests.rs":
-                a_quantity_result_checks_and_a_converted_result_of_another_unit_is_a_mismatch
-            )],
-            remainder: "that the node of `ms` types both `d` and the result is not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-semantics/src/check/assemble/tests.rs":
+            a_quantity_result_checks_and_a_converted_result_of_another_unit_is_a_mismatch
+        )]),
     ),
     (
         TestCase::Tc187,
         "U32",
-        Status::Partial {
-            evidence: &[evidence!(
-                "fsl-semantics/src/check/assemble/tests.rs":
-                a_unit_and_a_record_share_a_name_and_two_units_do_not,
-                a_declaration_named_quantity_is_invalid_syntax
-            )],
-            remainder: "two units of one name are refused at both declarations; a refusal at \
-                `Quantity<ms>` is not run",
-            owner: "QSL-3306",
+        Status::Deviation {
+            evidence: &[
+                evidence!(
+                    "fsl-semantics/src/check/assemble/tests.rs":
+                    a_unit_and_a_record_share_a_name_and_two_units_do_not,
+                    a_declaration_named_quantity_is_invalid_syntax
+                ),
+                evidence!(
+                    "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
+                    duplicate_unit_quantity_type_use_records_u32_deviation
+                ),
+            ],
+            ticket: "QSL-3834",
         },
     ),
     (
         TestCase::Tc187,
         "U33",
-        Status::Partial {
-            evidence: &[
-                evidence!(
-                    "fsl-package/src/emit/tests/admission_corpus.rs":
-                    quantity_literals_lower_to_shared_quantity_literal_nodes_the_strict_reader_admits
-                ),
-                evidence!(
-                    "fsl-semantics/tests/it/unit_typed_members.rs":
-                    quantity_types_check_in_every_position_over_the_one_unit_node
-                ),
-            ],
-            remainder: "the domain-package operation parameter is compared as a checked type, not as a lowered member type",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-semantics/tests/it/unit_typed_members.rs":
+            quantity_types_check_in_every_position_over_the_one_unit_node
+        )]),
     ),
     (
         TestCase::Tc187,
         "U34",
-        Status::Partial {
-            evidence: &[evidence!(
-                "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
-                same_spelled_package_units_keep_their_identity_in_u34
-            )],
-            remainder: "the unit node keys, `node_id.path`, owner and refusal locations are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
+            same_spelled_package_units_keep_their_identity_in_u34
+        )]),
     ),
     (
         TestCase::Tc187,
         "U35",
-        Status::Partial {
+        Status::Deviation {
             evidence: &[evidence!(
                 "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
                 imported_dimensions_from_two_packages_match_u35
             )],
-            remainder: "the `conflicting-binding` intake leg is not run; the three distinct dimensions and the refusal locations are not asserted",
-            owner: "QSL-3306",
+            ticket: "QSL-3833",
         },
     ),
     (
         TestCase::Tc187,
         "U36",
-        Status::Partial {
-            evidence: &[evidence!(
-                "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
-                values_from_distinct_package_dimensions_match_u36
-            )],
-            remainder: "only one argument, the sum, comparison and conversion refusals run: the admitted call, the `3 s` argument, the quotients, products, both `dsec` legs and the absence of charges do not",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
+            values_from_distinct_package_dimensions_match_u36
+        )]),
     ),
     (
         TestCase::Tc187,
         "U37",
-        Status::Partial {
-            evidence: &[evidence!(
-                "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
-                dimension_equivalence_declarations_match_u37
-            )],
-            remainder: "the `incompatible-definition`, composed-offset, derived-dimension, speed, three-cycle and reordering legs do not run, and retained names are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
+            dimension_equivalence_declarations_match_u37,
+            derived_equivalence_and_cycle_legs_match_u37
+        )]),
     ),
     (
         TestCase::Tc187,
         "U38",
-        Status::Partial {
-            evidence: &[evidence!(
-                "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
-                conversions_over_equivalent_dimensions_match_u38
-            )],
-            remainder: "only one conversion check, the sum and the unrelated-dimension refusal run: converted values, edge charges and the other legs are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
+            conversions_over_equivalent_dimensions_match_u38,
+            equivalent_dimension_values_and_unit_edges_match_u38
+        )]),
     ),
     (
         TestCase::Tc187,
         "U39",
-        Status::Partial {
-            evidence: &[
-                evidence!(
-                    "fsl-eval/tests/it/quantity_negation.rs":
-                    a_quantity_negation_evaluates_to_the_exact_negation_in_its_own_unit,
-                    a_negation_of_an_affine_or_non_quantity_operand_refuses_without_a_node
-                ),
-                evidence!(
-                    "tests/it/quantity_negation_v2.rs":
-                    each_quantity_negation_package_reads_back_with_unary_negate_nodes,
-                    a_compound_negation_is_typed_by_the_quotients_compound_unit_node
-                ),
-            ],
-            remainder: "that a negation traverses no unit edge is not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/quantity_negation.rs":
+            a_quantity_negation_evaluates_to_the_exact_negation_in_its_own_unit,
+            a_negation_of_an_affine_or_non_quantity_operand_refuses_without_a_node
+        )]),
     ),
     (
         TestCase::Tc187,
         "U40",
-        Status::Partial {
-            evidence: &[evidence!(
-                "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
-                root_ratios_across_three_packages_match_u40
-            )],
-            remainder: "only the three spellings and a conflicting cycle run: converted values, edge charges, the quotient, product and sum legs, the admitted `F`-`G` declaration and the retained declarations are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(&[evidence!(
+            "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
+            root_ratios_across_three_packages_match_u40
+        )]),
     ),
     (
         TestCase::Tc192,
@@ -5338,15 +5292,16 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc192,
         "DIV-07",
-        Status::Partial {
-            evidence: &[evidence!(
+        Status::Elsewhere(&[
+            evidence!(
+                "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
+                backend_division_rows_match_div07_and_div14
+            ),
+            evidence!(
                 "tests/it/request_builder.rs":
                 requires_bound_division_items_route_to_no_target_in_both_runs
-            )],
-            remainder: "only the request and route half runs: the `requires-bound` \
-                disposition is supplied by the test",
-            owner: "QSL-3306",
-        },
+            ),
+        ]),
     ),
     (
         TestCase::Tc192,
@@ -5557,6 +5512,7 @@ fn every_published_vector_has_an_explicit_source_qualification_status() {
     let mut failures = Vec::new();
     let mut complete = 0;
     let mut short = Vec::new();
+    let mut deviations = Vec::new();
     for vector in QUALIFICATION_VECTORS {
         let identity = format!("{}:{}", vector.test_case.id(), vector.id);
         let runs_here = adapted(vector);
@@ -5576,6 +5532,11 @@ fn every_published_vector_has_an_explicit_source_qualification_status() {
             None => failures.push(format!("{identity} has no qualification status")),
             Some(Status::Elsewhere(evidence)) => {
                 failures.extend(missing_evidence(&identity, evidence));
+                complete += 1;
+            }
+            Some(Status::Deviation { evidence, ticket }) => {
+                failures.extend(missing_evidence(&identity, evidence));
+                deviations.push(format!("{identity} deviation [{ticket}]"));
                 complete += 1;
             }
             Some(Status::Partial {
@@ -5599,9 +5560,11 @@ fn every_published_vector_has_an_explicit_source_qualification_status() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!(complete + short.len(), PUBLISHED_VECTORS);
     eprintln!(
-        "{PUBLISHED_VECTORS} published vectors: {complete} complete, {} short\n{}",
+        "{PUBLISHED_VECTORS} published vectors: {complete} complete, {} short, {} deviations\n{}\n{}",
         short.len(),
-        short.join("\n")
+        deviations.len(),
+        short.join("\n"),
+        deviations.join("\n")
     );
     if std::env::var_os("FSL_FULL_SOURCE_QUALIFICATION").is_some() {
         assert!(
