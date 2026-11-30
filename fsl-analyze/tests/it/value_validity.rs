@@ -1535,27 +1535,83 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
         Mode as CodegenMode, ProviderOrigin as CodegenProviderOrigin, RequestItem, RequestedKind,
     };
     use fsl_foundation::bound::DomainKind;
-    use fsl_replay::{DomainKey, NodeKey};
     use fsl_route::routing::Disposition;
+    use fsl_route::{
+        BackendDescriptor as FslBackendDescriptor, Candidate as FslCandidate, Mode, ProviderOrigin,
+        Registry,
+    };
+    use std::collections::BTreeSet;
 
     let backend = "kani";
+    let (package, _) = package_with_source_mode(
+        "function q using v(a: Integer, b: Integer): Integer pure \
+         { if b != 0 then a div b else 0 }",
+        CheckMode::Linked,
+    );
+    let descriptor = FslBackendDescriptor::new(
+        FslCandidate::new(fsl_foundation::BackendId::new(backend)),
+        ProviderOrigin::Linked,
+        [(
+            fsl_semantics::check::Capability::ValueValidity,
+            Mode::Bounded,
+        )],
+        Some(BTreeSet::from([DomainKind::Integer])),
+        None,
+    )
+    .expect("the bounded integer backend registers");
+    let mut registry = Registry::new();
+    registry
+        .register(descriptor)
+        .expect("one backend registration");
+    let items = fsl_route::request::items_from_requirements(
+        package.graph().requirements(),
+        &registry,
+        None,
+    );
+    let division = items
+        .iter()
+        .find(|item| {
+            item.unbounded().len() == 2
+                && item
+                    .unbounded()
+                    .iter()
+                    .all(|(_, kind)| *kind == DomainKind::Integer)
+        })
+        .expect("the division requirement carries both Integer parameter domains");
+    assert_eq!(
+        division.kind(),
+        fsl_semantics::check::Capability::ValueValidity
+    );
+    assert_eq!(
+        division.extent(),
+        fsl_route::request::ExtentClassification::Unbounded {
+            finite_bound_available: true
+        }
+    );
+    let fsl_route::CandidateOutcome::Candidates(candidates) = division.candidates() else {
+        panic!("the request builder computes the bounded candidate set");
+    };
+    let [candidate] = candidates.candidates() else {
+        panic!("one bounded candidate: {candidates:?}");
+    };
     let request = RequestItem {
         kind: RequestedKind::Known(CapabilityKind::ValueValidity),
         extent: Some(ExtentClassification {
             extent: CodegenMode::Unbounded,
             finite_bound_available: true,
-            domains: vec![ExtentDomain {
-                domain: DomainKey::Node {
-                    node: NodeKey::new("fixture", Vec::new(), 0).expect("domain node"),
-                    path: Vec::new(),
-                },
-                kind: DomainKind::Integer,
-            }],
+            domains: division
+                .unbounded()
+                .iter()
+                .map(|(domain, kind)| ExtentDomain {
+                    domain: domain.clone(),
+                    kind: *kind,
+                })
+                .collect(),
             bounds: Vec::new(),
         }),
         named_backend: None,
         candidates: Candidates::Set(vec![Candidate {
-            identity: backend.to_owned(),
+            identity: candidate.id().to_string(),
         }]),
         kani_form: None,
         requirements: ItemRequirements::default(),
@@ -1580,18 +1636,15 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
     };
     assert_eq!(fsl_route::routing::route(&[disposition.clone()]), [None]);
 
-    let package = package_of("function subject using v(x: Int[0, 3]): Boolean pure { x >= 0 }");
-    let key = key_of(
-        &package,
-        "subject",
-        &serde_json::json!({"role": "claim", "ordinal": 0}),
-    );
-    let request = ValueTarget::select(&package, "subject", &key).map(|target| ValueRequest {
+    let occurrence = division.occurrence().clone();
+    let target = ValueTarget::select(&package, "q", &occurrence);
+    let request = target.map(|target| ValueRequest {
         target,
         max_cases: None,
         reported: None,
     });
-    let item: AnalyzeItem<'_> = value_item(index(), &package, &key, request).disposed(disposition, None);
+    let item: AnalyzeItem<'_> =
+        value_item(index(), &package, &occurrence, request).disposed(disposition, None);
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![item],
