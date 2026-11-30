@@ -2846,6 +2846,10 @@ fn literal_value(value: &LiteralValue) -> Result<(LiteralKind, serde_json::Value
             (LiteralKind::Float64Bits, json!(format!("{value:016x}")))
         }
         LiteralValue::Quantity(value) => (LiteralKind::Quantity, json!(rational(value))),
+        LiteralValue::ClockBound(value) => (
+            LiteralKind::Quantity,
+            json!(format!("{}/{}", value.numerator(), value.denominator())),
+        ),
         LiteralValue::Text(value) => (LiteralKind::Text, json!(value)),
         LiteralValue::String(value) => (LiteralKind::String, json!(value)),
         LiteralValue::Reference(value) => (LiteralKind::Reference, json!(value)),
@@ -6561,6 +6565,63 @@ fn occur(
     metadata.node_id.clone()
 }
 
+/// FSpec FR-322 "Clock-reading predicate expression": the root lists every
+/// `clock_constraint` a claim's `clock_predicate` names. S3 wrote the node,
+/// so it is emitted with the graph and only listed here; one equal to a
+/// guard's or invariant's constraint is listed once, by that constraint, and
+/// the two nodes merge once their ids are final.
+fn list_claim_constraints(
+    ids: &StructuralIds,
+    model: &mut CheckedTimedModel,
+    claimed: &[(fsl_semantics::check::ConstraintNodes, NodeKey)],
+    unit: &CheckedNodeId,
+) -> Result<(), EmitRefusal> {
+    use fsl_semantics::check::ConstraintTargetNodes;
+    for (written, node) in claimed {
+        let ConstraintTargetNodes::Place {
+            clock,
+            owner,
+            slots,
+        } = &written.target
+        else {
+            return Err(EmitRefusal::TimedModelWriterInvariant(
+                "a claim constraint names a clock place",
+            ));
+        };
+        let target = CheckedConstraintTarget::Place {
+            place: model
+                .clock_places
+                .get(clock.index())
+                .map(|place| place.metadata.node_id.clone())
+                .ok_or(EmitRefusal::TimedModelWriterInvariant(
+                    "a clause names a clock with no place",
+                ))?,
+            owner: node_id(ids, owner),
+            slots: slots.iter().map(|key| node_id(ids, key)).collect(),
+        };
+        let comparison = clock_comparison(written.comparison);
+        let bound = quantity_spelling(&written.bound);
+        if model.constraints.iter().any(|held| {
+            held.target == target && held.comparison == comparison && held.bound == bound
+        }) {
+            continue;
+        }
+        let mut metadata = clause_metadata(node_id(ids, node));
+        metadata.occurrences.push(CheckedOccurrence {
+            role: CheckedOccurrenceRole::Expression,
+            ordinal: 0,
+        });
+        model.constraints.push(CheckedClockConstraint {
+            metadata,
+            target,
+            comparison,
+            bound,
+            bound_type: unit.clone(),
+        });
+    }
+    Ok(())
+}
+
 /// FSpec FR-322 "Clause nodes": the `clock_constraint`, `clock_guard`,
 /// `clock_reset` and `time_invariant` nodes of `clauses` added to `model`,
 /// each located at its own source span. `places` holds each clock's
@@ -6897,68 +6958,147 @@ fn rekey_timed_model_nodes(
         if changes.is_empty() {
             return Ok(substitutions);
         }
-        // FR-322 "Operand index segments": a node whose own path holds a
-        // rekeyed node as an operand is rekeyed with it, so every operand
-        // stays a node of the graph.
-        // Several changed operands may meet at one node (for example, a
-        // slot domain and its presence predicate). Rebuild each target from
-        // its original candidate so no first rewrite hides a later operand.
-        let seeds = changes.clone();
-        let mut settled = false;
-        for _ in 0..=nodes.len() {
-            let previous = changes.clone();
-            for node in nodes.iter() {
-                let mut rekeyed = seeds
-                    .iter()
-                    .find(|(old, _)| *old == node.node_id)
-                    .map(|(_, new)| new)
-                    .unwrap_or(&node.node_id)
-                    .clone();
-                for (old, new) in &previous {
-                    if let Some(replacement) = with_operand(&rekeyed, old, new) {
-                        rekeyed = replacement;
-                    }
-                }
-                if rekeyed != node.node_id {
-                    match changes.iter_mut().find(|(old, _)| *old == node.node_id) {
-                        Some((_, target)) => *target = rekeyed,
-                        None => changes.push((node.node_id.clone(), rekeyed)),
-                    }
-                }
-            }
-            if changes == previous {
-                settled = true;
-                break;
-            }
-        }
-        if !settled {
-            return Err(EmitRefusal::TimedModelWriterInvariant(
-                "timed-node operand propagation did not converge",
-            ));
-        }
-        for (old, new) in changes {
-            substitutions.push((
-                keys.key(&old)
-                    .map_err(|_| EmitRefusal::SourceMapInvariant)?,
-                keys.key(&new)
-                    .map_err(|_| EmitRefusal::SourceMapInvariant)?,
-            ));
-            for node in nodes.iter_mut() {
-                node.replace_node_id(&old, &new);
-            }
-            for entry in source_map.iter_mut() {
-                if entry.node_id == old {
-                    entry.node_id = new.clone();
-                }
-            }
-            if let Some(data) = term_data.as_mut() {
-                replace_term_data_node(data, &old, &new);
-            }
-        }
+        apply_renames(
+            &mut keys,
+            changes,
+            nodes,
+            source_map,
+            term_data,
+            &mut substitutions,
+        )?;
     }
     Err(EmitRefusal::TimedModelWriterInvariant(
         "timed-node identity propagation did not converge",
     ))
+}
+
+/// Rename each node of `changes` (old id, new id) wherever the graph names
+/// it. FR-322 "Operand index segments": a node whose own path holds a renamed
+/// node as an operand is renamed with it, so every operand stays a node of the
+/// graph.
+fn apply_renames(
+    keys: &mut StructuralKeys,
+    mut changes: Vec<(CheckedNodeId, CheckedNodeId)>,
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &mut [CheckedSourceMapEntry],
+    term_data: &mut Option<filament_contract_model::CheckedTermDataV2>,
+    substitutions: &mut Vec<(NodeKey, NodeKey)>,
+) -> Result<(), EmitRefusal> {
+    // Several changed operands may meet at one node (for example, a slot
+    // domain and its presence predicate). Rebuild each target from its
+    // original candidate so no first rewrite hides a later operand.
+    let seeds = changes.clone();
+    let mut settled = false;
+    for _ in 0..=nodes.len() {
+        let previous = changes.clone();
+        for node in nodes.iter() {
+            let mut rekeyed = seeds
+                .iter()
+                .find(|(old, _)| *old == node.node_id)
+                .map(|(_, new)| new)
+                .unwrap_or(&node.node_id)
+                .clone();
+            for (old, new) in &previous {
+                if let Some(replacement) = with_operand(&rekeyed, old, new) {
+                    rekeyed = replacement;
+                }
+            }
+            if rekeyed != node.node_id {
+                match changes.iter_mut().find(|(old, _)| *old == node.node_id) {
+                    Some((_, target)) => *target = rekeyed,
+                    None => changes.push((node.node_id.clone(), rekeyed)),
+                }
+            }
+        }
+        if changes == previous {
+            settled = true;
+            break;
+        }
+    }
+    if !settled {
+        return Err(EmitRefusal::TimedModelWriterInvariant(
+            "timed-node operand propagation did not converge",
+        ));
+    }
+    for (old, new) in changes {
+        substitutions.push((
+            keys.key(&old)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+            keys.key(&new)
+                .map_err(|_| EmitRefusal::SourceMapInvariant)?,
+        ));
+        for node in nodes.iter_mut() {
+            node.replace_node_id(&old, &new);
+        }
+        for entry in source_map.iter_mut() {
+            if entry.node_id == old {
+                entry.node_id = new.clone();
+            }
+        }
+        if let Some(data) = term_data.as_mut() {
+            replace_term_data_node(data, &old, &new);
+        }
+    }
+    Ok(())
+}
+
+/// FSpec FR-322 "Clock-reading predicate expression": put each
+/// `clock_predicate`'s constraints and parts in their declared order, which
+/// reads final constraint ids, and give the node the id its ordered body
+/// derives (FR-322 "Structural identity"). Returns the keys renamed.
+#[implements("FR-254-AC-14")]
+fn settle_clock_predicates(
+    ids: &StructuralIds,
+    nodes: &mut [CheckedSemanticNodeV2],
+    source_map: &mut [CheckedSourceMapEntry],
+) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
+    let settled = timed_order::order_clock_predicates(nodes, source_map)
+        .map_err(EmitRefusal::TimedOrder)?;
+    let mut keys = ids.key_reader();
+    let mut changes = Vec::with_capacity(settled.len());
+    for (at, parts) in settled {
+        let node = nodes.get_mut(at).ok_or(EmitRefusal::SourceMapInvariant)?;
+        node.dependencies = body_reference_targets(&node.body);
+        let mut operands = vec![PathSegment::Text("parts".to_owned())];
+        for (index, part) in parts.iter().enumerate() {
+            if index > 0 {
+                operands.push(PathSegment::Text("next_part".to_owned()));
+            }
+            for (member, reference) in part.iter().enumerate() {
+                match member {
+                    0 => operands.push(PathSegment::Text("predicate".to_owned())),
+                    1 => operands.push(PathSegment::Text("constraints".to_owned())),
+                    _ => {}
+                }
+                operands.push(PathSegment::Node(admitted_key(&mut keys, reference)?));
+            }
+        }
+        let key = fsl_semantics::check::derived_node_key(
+            node.node_id.package.as_ref(),
+            NodeTag::Expression,
+            &node.semantic_form,
+            operands,
+            node.node_id.ordinal,
+        )
+        .map_err(encoding)?;
+        let new = node_id(ids, &key);
+        if new != node.node_id {
+            changes.push((node.node_id.clone(), new));
+        }
+    }
+    let mut substitutions = Vec::new();
+    if !changes.is_empty() {
+        apply_renames(
+            &mut keys,
+            changes,
+            nodes,
+            source_map,
+            &mut None,
+            &mut substitutions,
+        )?;
+    }
+    order_dependencies(nodes, EmitRefusal::TimedModelWriterInvariant)?;
+    Ok(substitutions)
 }
 
 /// FSpec FR-322: a node's `dependencies` ascend by the structural keys of
@@ -8426,6 +8566,7 @@ fn emit_package_nodes(
                 }
             }
             model.urgencies = urgencies;
+            let unit_node = model.source.unit.clone();
             // FSpec FR-322 "Clause nodes": the guards, resets, invariants
             // and constraints S3 lowered, each located at its own source.
             if let Some(clauses) = timed_models_of(graph, source)
@@ -8447,6 +8588,9 @@ fn emit_package_nodes(
                     &placeholder,
                     &mut regions_of,
                 )?;
+            }
+            if let Some(timed) = timed_models_of(graph, source).next() {
+                list_claim_constraints(ids, &mut model, timed.claim_constraints(), &unit_node)?;
             }
             if !model.clock_places.is_empty() {
                 push_scalar_type(
@@ -8522,6 +8666,7 @@ fn emit_package_nodes(
             )?);
             merge_equal_timed_nodes(&mut nodes, &mut source_map)?;
         }
+        timed_substitutions.extend(settle_clock_predicates(ids, &mut nodes, &mut source_map)?);
         #[cfg(test)]
         probe.event(EmitProbeEvent::TypedGraph(&nodes, &source_map));
     }

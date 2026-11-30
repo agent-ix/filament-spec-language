@@ -85,6 +85,7 @@ mod hyper;
 mod model;
 mod probabilistic;
 pub(crate) use probabilistic::LoweredReward;
+pub(crate) use timed_clause::ClaimConstraint;
 mod protocol;
 mod refinement_rows;
 mod state;
@@ -1152,6 +1153,8 @@ pub(crate) struct Lowering<'a> {
     /// timed models, which a `presence_read` names (FSpec FR-322
     /// "Presence").
     timed_places: Vec<timed_clause::TimedPlace>,
+    /// The `clock_constraint` nodes the claims' `clock_predicate`s name.
+    claim_constraints: Vec<timed_clause::ClaimConstraint>,
     /// Each placeholder, and the draft it became once built.
     placeholders: BTreeMap<PlaceholderId, Option<NodeRef>>,
     /// How many placeholders this lowering has made.
@@ -2345,6 +2348,7 @@ impl<'a> Lowering<'a> {
             functions_open: false,
             deferred_mixed_settlement: false,
             timed_places: Vec::new(),
+            claim_constraints: Vec::new(),
             placeholders: BTreeMap::new(),
             placeholder_count: 0,
             drafts: BTreeMap::new(),
@@ -8744,6 +8748,9 @@ fn literal_operand_text(value: &LiteralValue) -> String {
             let text = value.to_string();
             text.strip_suffix("/1")
                 .map_or_else(|| text.clone(), str::to_owned)
+        }
+        LiteralValue::ClockBound(value) => {
+            format!("{}/{}", value.numerator(), value.denominator())
         }
         LiteralValue::Decimal(text) => text.clone(),
         LiteralValue::Float32Bits(bits) => format!("{bits:08x}"),

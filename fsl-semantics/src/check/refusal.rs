@@ -1357,6 +1357,10 @@ pub enum ExcludedClauseForm {
     /// A guard disjunct that constrains no clock (`GJ-01`): a `clock_guard`
     /// part names at least one constraint.
     DataOnlyDisjunct,
+    /// A disjunct of a claim predicate that reads a clock which constrains
+    /// no clock itself: a `clock_predicate` part names at least one
+    /// constraint (FSpec FR-322 "Clock-reading predicate expression").
+    DataOnlyPredicateDisjunct,
     /// A clock collection written other than by a reset of its elements: a
     /// collection literal, `filter` and the like (`CW-01`, `CW-02`).
     CollectionWrite,
@@ -1373,6 +1377,9 @@ impl ExcludedClauseForm {
     pub const fn description(self) -> &'static str {
         match self {
             Self::DataOnlyDisjunct => "a guard disjunct that constrains no clock",
+            Self::DataOnlyPredicateDisjunct => {
+                "a claim predicate disjunct that constrains no clock"
+            }
             Self::CollectionWrite => "a clock collection written other than by a reset",
             Self::PresenceDrop => "a clock place set absent",
             Self::ElementDataSelection => "a reset by selection that reads the element's data",

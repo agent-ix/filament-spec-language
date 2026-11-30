@@ -1690,6 +1690,10 @@ pub enum LiteralValue {
     /// the denominator is 1 and otherwise `"n/d"` in lowest terms (FSpec
     /// FR-322 "Scalar literal values").
     Quantity(Rational),
+    /// `quantity`: the bound of a `clock_constraint`, spelled `"n/d"` also
+    /// for a whole value, as the timed-model writer spells the bound of a
+    /// guard's constraint, so that equal constraints are one node.
+    ClockBound(Rational),
     /// `text`: the text as a JSON string.
     Text(String),
     /// `string`: the exact scalar sequence as a JSON string, with no

@@ -18,7 +18,9 @@
 //! slot's selector domain, `Integer`, which is its one slot term.
 
 use filament_checked::node::{CheckedLiteral, NodeKind};
-use filament_exact::{EffectiveId, Identifier, NodeKey, Value, ValueType};
+use filament_exact::{EffectiveId, Identifier, NodeKey, Rational, Value, ValueType};
+use fsl_foundation::Span;
+use ix_trace_rs::implements;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use super::{refuse, require_admitted, Binder, Binders, Lowering, PlaceStep};
@@ -31,7 +33,7 @@ use crate::check::node_key::{
 use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseOperation;
 use crate::check::timed_model::{
-    CheckedTimedPredicate, ClockConstraint, ClockField, ClockId, ConstraintNodes,
+    CheckedTimedPredicate, ClockConstraint, ClockField, ClockId, ClockOp, ConstraintNodes,
     ConstraintTargetNodes, ElementBinding, GuardNodes, InvariantNodes, PartNodes, ResetNodes,
     ResetTargetNodes, SlotRef, StateAlternative, TimedClauseNodes, TimedModel,
 };
@@ -55,6 +57,37 @@ pub(crate) struct TimedClauseInput<'a> {
     pub(crate) invariant_site: &'a dyn Fn(usize, usize) -> Location,
 }
 
+/// One `clock_constraint` node a claim's `clock_predicate` names: its
+/// `clock_place` template node and what it holds, which the timed model's
+/// root lists.
+#[derive(Clone, Debug)]
+pub(crate) struct ClaimConstraint {
+    pub(crate) place: NodeKey,
+    pub(crate) owner: NodeKey,
+    pub(crate) comparison: ClockOp,
+    pub(crate) bound: Rational,
+    pub(crate) span: Span,
+    pub(crate) node: NodeKey,
+}
+
+/// What a claim's `clock_constraint` constrains and compares.
+pub(super) struct ClaimConstraintInput<'a> {
+    /// The object type declaring the clock's field.
+    pub(super) declaring: EffectiveId,
+    /// The clock's path from that type.
+    pub(super) path: &'a [PlaceStep],
+    /// The `parameter` node of the claim's `over` parameter.
+    pub(super) owner: NodeKey,
+    /// The comparison.
+    pub(super) comparison: ClockOp,
+    /// The bound, in the model's time unit.
+    pub(super) bound: &'a Rational,
+    /// The unit node of the model's time unit.
+    pub(super) unit: NodeKey,
+    /// The constraint's span as written.
+    pub(super) span: Span,
+}
+
 /// One clock place's `clock_place` template node (FSpec FR-322
 /// "Timed-model nodes"), which a `presence_read` and a clause name.
 #[derive(Clone, Debug)]
@@ -68,6 +101,67 @@ pub(crate) struct TimedPlace {
 }
 
 impl Lowering<'_> {
+    /// The `clock_constraint` node (FSpec FR-322 "Clause nodes", kind
+    /// `place`) of one atomic constraint of a claim predicate: exactly
+    /// `kind`, `place`, `owner`, the empty `slots`, `comparison` and `bound`.
+    /// Equal constraints are one node.
+    #[implements("FR-254-AC-14")]
+    pub(super) fn claim_constraint(
+        &mut self,
+        input: &ClaimConstraintInput<'_>,
+        location: &Location,
+    ) -> Result<NodeKey, SemanticCheckRefusal> {
+        let place = self
+            .timed_place(input.declaring.clone(), input.path)
+            .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?;
+        let comparison = match input.comparison {
+            ClockOp::Less => "lt",
+            ClockOp::LessOrEqual => "le",
+            ClockOp::Equal => "eq",
+            ClockOp::GreaterOrEqual => "ge",
+            ClockOp::Greater => "gt",
+        };
+        let body = BodyTerm::aggregate(vec![
+            MemberTerm::bound("kind", self.text_literal("place", location)?),
+            MemberTerm::bound("place", LeafTerm::reference(place.clone())),
+            MemberTerm::bound("owner", LeafTerm::reference(input.owner.clone())),
+            MemberTerm::binding("slots", BindingValue::Tuple(TupleTerm::new(Vec::new()))),
+            MemberTerm::bound("comparison", self.text_literal(comparison, location)?),
+            MemberTerm::bound(
+                "bound",
+                LeafTerm::literal(
+                    input.unit.clone(),
+                    LiteralValue::ClockBound(input.bound.clone()),
+                ),
+            ),
+        ]);
+        let node = self.insert(
+            location,
+            NodeTag::TimedModel,
+            "clock_constraint",
+            None,
+            None,
+            body,
+        )?;
+        if !self.claim_constraints.iter().any(|held| held.node == node) {
+            self.record(node.clone(), OccurrenceRole::Expression, location.clone());
+            self.claim_constraints.push(ClaimConstraint {
+                place,
+                owner: input.owner.clone(),
+                comparison: input.comparison,
+                bound: input.bound.clone(),
+                span: input.span,
+                node: node.clone(),
+            });
+        }
+        Ok(node)
+    }
+
+    /// The constraints claims named so far.
+    pub(crate) fn claim_constraints(&self) -> &[ClaimConstraint] {
+        &self.claim_constraints
+    }
+
     /// Lower the terms of every guard, reset and time invariant of
     /// `input.model`, one guard for each guarded operation.
     pub(crate) fn timed_clauses(

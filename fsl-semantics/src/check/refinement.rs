@@ -1161,6 +1161,10 @@ fn leaf_checked_term(
                     ("float64_bits", json!(format!("{value:016x}")))
                 }
                 LiteralValue::Quantity(value) => ("quantity", json!(spelled(value))),
+                LiteralValue::ClockBound(value) => (
+                    "quantity",
+                    json!(format!("{}/{}", value.numerator(), value.denominator())),
+                ),
                 LiteralValue::Text(value) => ("text", json!(value)),
                 LiteralValue::String(value) => ("string", json!(value)),
                 LiteralValue::Reference(value) => ("reference", json!(value)),

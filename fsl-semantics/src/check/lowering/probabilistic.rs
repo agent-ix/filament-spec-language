@@ -10,26 +10,31 @@
 //! every claim as before; claims written identically are indistinguishable,
 //! so which of them takes which rank is unobservable. The node's body is written by S4 from the nodes the claim reads.
 
-use std::collections::{hash_map, BTreeMap};
+use std::collections::{hash_map, BTreeMap, BTreeSet};
 
 use filament_exact::{NodeKey, PathSegment, Rational, ValueType};
 use fsl_forms::DeclaredClauseKind;
+use ix_trace_rs::implements;
 
 use super::temporal::{stage_fault, FormulaCondition, FormulaInput};
+use super::timed_clause::ClaimConstraintInput;
 use super::{
     literal_operand_text, Binder, Binders, FunctionInput, Lowering, ModelClause, NodeContent,
     NodeRef, SemanticNode, FUNCTION_BODY,
 };
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
-    Binding, BindingValue, BodyTerm, LeafTerm, LiteralValue, MemberTerm, NodeTag,
+    Binding, BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, LiteralValue, MemberTerm,
+    NodeTag, TupleMember, TupleTerm,
 };
 use crate::check::probabilistic::{
     Bound, BoundedMeasure, CheckedPredicate, CheckedProbabilisticClaim, CheckedProbabilisticModel,
+    ClaimClockPart,
     CheckedTemporalFormula, ClaimActivation, Event, FractionMeasure, ProbForm, ReachTarget, Reward,
     Statement, Weighting,
 };
 use crate::check::refusal::SemanticCheckRefusal;
+use crate::check::timed_model::clock_fields;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 /// What lowering wrote for one reward: the node of the object type that
@@ -583,12 +588,111 @@ impl Lowering<'_> {
         predicate: &CheckedPredicate,
         cx: &StatementCx<'_>,
     ) -> Result<Statement, SemanticCheckRefusal> {
+        if let Some(parts) = predicate.clock_parts() {
+            return self.clock_predicate_statement(parts, cx);
+        }
         let mut binders = Binders::new(predicate.slot_names(), cx.scope);
         let body = predicate
             .body()
             .ok_or_else(|| stage_fault(cx.at, "a-package-predicate-has-no-source-body-to-lower"))?;
         let term = self.expression(body, &mut binders)?;
         self.statement_ref(term, cx)
+    }
+
+    /// The reference to the `clock_predicate` expression node of a claim
+    /// predicate that reads a clock (FSpec FR-322 "Clock-reading predicate
+    /// expression"): `parts`, one aggregate for each part holding the
+    /// `predicate` binding (the node of its data predicate, or of the
+    /// literal `true`) and a reference to each of its `clock_constraint`
+    /// nodes. Parts and constraints are collected as sets here; the package
+    /// writer puts them in their declared order, which reads final node ids.
+    #[implements("FR-254-AC-14")]
+    fn clock_predicate_statement(
+        &mut self,
+        parts: &[ClaimClockPart],
+        cx: &StatementCx<'_>,
+    ) -> Result<Statement, SemanticCheckRefusal> {
+        let broken = |rule: &'static str| stage_fault(cx.at, rule);
+        let subject = &cx.claim.subject;
+        let fields = self
+            .models
+            .iter()
+            .find(|model| {
+                model.alias() == Some(subject.alias.as_str())
+                    && model.selection().identity == subject.package.identity
+            })
+            .map(clock_fields)
+            .ok_or_else(|| broken("clock-predicate-subject-model-is-admitted"))?;
+        let owner = cx
+            .claim
+            .over
+            .as_ref()
+            .and_then(|_| cx.scope.first())
+            .and_then(|binder| binder.parameter.admitted().cloned())
+            .ok_or_else(|| broken("clock-predicate-has-an-over-parameter"))?;
+        let unit = cx
+            .claim
+            .time_unit
+            .clone()
+            .ok_or_else(|| broken("clock-predicate-claim-has-a-time-unit"))?;
+        let mut lowered: BTreeSet<(NodeKey, Vec<NodeKey>)> = BTreeSet::new();
+        for part in parts {
+            let data = match part.data() {
+                Some(data) => self.predicate_statement(data, cx)?,
+                None => self.statement_ref(
+                    LeafTerm::literal(cx.boolean.clone(), LiteralValue::Boolean(true)),
+                    cx,
+                )?,
+            };
+            let Statement::Ref(data) = data else {
+                return Err(broken("claim-predicate-is-keyed"));
+            };
+            let mut constraints = BTreeSet::new();
+            for constraint in part.clocks() {
+                let field = fields
+                    .get(constraint.clock().index())
+                    .ok_or_else(|| broken("clock-predicate-constraint-names-a-clock"))?;
+                let input = ClaimConstraintInput {
+                    declaring: field.owner(),
+                    path: field.path(),
+                    owner: owner.clone(),
+                    comparison: constraint.op(),
+                    bound: constraint.bound(),
+                    unit: unit.clone(),
+                    span: constraint
+                        .span()
+                        .ok_or_else(|| broken("clock-predicate-constraint-is-written"))?,
+                };
+                constraints.insert(self.claim_constraint(&input, cx.at)?);
+            }
+            lowered.insert((data, constraints.into_iter().collect()));
+        }
+        let mut members = Vec::with_capacity(lowered.len());
+        for (data, constraints) in lowered {
+            let predicate = GroupMember::Binding(Binding::new("predicate", LeafTerm::reference(data)));
+            members.push(TupleMember::Group(GroupTerm::new(
+                std::iter::once(predicate)
+                    .chain(
+                        constraints
+                            .into_iter()
+                            .map(|key| GroupMember::Leaf(LeafTerm::reference(key))),
+                    )
+                    .collect(),
+            )));
+        }
+        let key = self.insert(
+            cx.at,
+            NodeTag::Expression,
+            "clock_predicate",
+            Some(cx.boolean.clone()),
+            None,
+            BodyTerm::aggregate(vec![MemberTerm::binding(
+                "parts",
+                BindingValue::Tuple(TupleTerm::new(members)),
+            )]),
+        )?;
+        self.record(key.clone(), OccurrenceRole::Expression, cx.at.clone());
+        Ok(Statement::Ref(key))
     }
 
     fn bound_statement(
