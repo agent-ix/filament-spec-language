@@ -1425,6 +1425,61 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
     );
 }
 
+#[trace("FR-101-AC-3", "FR-101-AC-4")]
+#[test]
+fn a_zero_work_model_walk_has_the_same_no_successor_trace_with_a_memo() {
+    use crate::simulation::model::{sample_model_walk, WalkMemo};
+    use crate::simulation::{StopReason, BOUND_POSITIONS};
+    let model = world::Model {
+        package: "test/memo-noop",
+        object: "Cell",
+        population: "cells",
+        key: "c0",
+        integers: vec![("Bit", 0, 1)],
+        fields: vec![("value", "ix://test/memo-noop/Bit".to_owned())],
+        operations: Vec::new(),
+        body: String::new(),
+        initial: serde_json::json!({"value": {"integer": "0"}}),
+    };
+    let world = World::new(&model);
+    let mut system = world.system();
+    system.meter.work_units = 0;
+    let sampler =
+        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
+            .expect("the pinned sampler");
+    let memo = WalkMemo::new();
+    let draw = |memo| {
+        sample_model_walk(
+            &system,
+            0,
+            BOUND_POSITIONS,
+            &sampler,
+            17,
+            23,
+            8,
+            memo,
+            |_| false,
+        )
+        .expect("the no-operation subject admits a walk")
+    };
+    let ordinary = draw(None);
+    assert!(ordinary.steps.is_empty());
+    assert_eq!(
+        ordinary.provenance.as_ref().expect("provenance").stopped,
+        StopReason::NoSuccessors
+    );
+    assert_eq!(
+        draw(Some(&memo)),
+        ordinary,
+        "memoization preserves the work boundary and full trace identity"
+    );
+    assert_eq!(
+        draw(Some(&memo)),
+        ordinary,
+        "a cache hit preserves the same trace"
+    );
+}
+
 #[trace("FR-101-AC-1")]
 #[test]
 fn a_full_transition_memo_recomputes_the_same_identity_without_refusing() {
