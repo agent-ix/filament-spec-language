@@ -498,7 +498,7 @@ fn selecting(artifact: &DependencyArtifact, selected: &[&str]) -> Vec<u8> {
     encode_checked_package_v2(
         package.name(),
         &lock,
-        package.graph(),
+        package.resolved_graph(),
         CheckedPackageSourceCorrespondenceRef {
             source_map: package.source_map(),
             refinement_step_rows: None,
