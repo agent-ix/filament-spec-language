@@ -1772,6 +1772,7 @@ impl RunError {
                     match &self.cause {
                         RunCause::IntegerDivisionLaw { .. } => Some("unsupported-selection"),
                         RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
+                        RunCause::AnalyzeEmission(stop) => stop.cause(),
                         _ => None,
                     },
                     self.cause.code().as_str(),

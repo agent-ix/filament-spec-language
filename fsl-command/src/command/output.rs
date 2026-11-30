@@ -1302,6 +1302,58 @@ mod tests {
         FormalSource::new(source, identity)
     }
 
+    /// FR-621-AC-17, FR-254-AC-17: a run whose result's node ids cannot be
+    /// held names the emitter's own code and catalog cause: an emit limit its
+    /// limit kind's, a clock-reading claim `not-yet-implemented`. A package
+    /// that emitted no graph has no emitter cause to name.
+    #[test]
+    #[trace("TC-3154", "FR-621-AC-17", "TC-709", "FR-254-AC-17")]
+    fn an_emission_stop_renders_the_emitters_code_and_cause() {
+        use fsl_analyze::analyze::GraphUnavailable;
+        let limit =
+            fsl_package::EmitRefusal::OutputLimit(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::EmitOutputBytes,
+                1,
+                2,
+            ));
+        for (stop, code, cause) in [
+            (
+                GraphUnavailable::EmitRefused(Box::new(limit)),
+                "stage_limit_exceeded",
+                serde_json::json!("input-bytes-exceeded"),
+            ),
+            (
+                GraphUnavailable::EmitRefused(Box::new(fsl_package::clock_claim_unnamed())),
+                "unsupported_construct",
+                serde_json::json!("not-yet-implemented"),
+            ),
+            (
+                GraphUnavailable::NotEmitted,
+                "invalid_package",
+                serde_json::Value::Null,
+            ),
+        ] {
+            let failed = RunError {
+                cause: RunCause::AnalyzeEmission(stop),
+                sources: crate::Sources::default(),
+            };
+            let document = error(&failed, false).expect("the failure serializes");
+            assert_eq!(document["code"], code, "{document}");
+            assert_eq!(document["cause"], cause, "{document}");
+            // FR-286: the outcome document of the same stop names them too.
+            let outcome: serde_json::Value = serde_json::from_slice(
+                &failed
+                    .outcome_document(fsl_replay::Operation::Analyze)
+                    .to_bytes()
+                    .expect("the outcome serializes"),
+            )
+            .expect("the outcome is JSON");
+            let diagnostic = &outcome["diagnostics"][0];
+            assert_eq!(diagnostic["code"], code, "{outcome}");
+            assert_eq!(diagnostic["cause"], cause, "{outcome}");
+        }
+    }
+
     /// Assert `spine_run_result`'s whole stdout document and exit code for
     /// an `Undefined` outcome carrying `reason`, isolated from any specific
     /// kernel or family origin (FR-100-AC-9, FND-006). The renderer
