@@ -442,6 +442,23 @@ impl World {
         keys: &[&str],
         limits: ReplayLimits,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
+        let document = crate::fixture_ids::evidence_document(
+            self.subject(keys, UNLIMITED).simulation,
+            claim,
+            &evidence,
+        );
+        self.replay_document(claim, document, keys, limits)
+    }
+
+    /// Recompile and replay the evidence document `document` as written, so
+    /// a test can hand the reader bytes no writer produced.
+    pub(crate) fn replay_document(
+        &self,
+        claim: &CheckedStateGraphClaim,
+        document: Vec<u8>,
+        keys: &[&str],
+        limits: ReplayLimits,
+    ) -> Result<GraphReplayResult, ReplayRefusal> {
         let original_source = self.package.graph().source();
         let byte_provision = vec![(
             original_source.authority().to_owned(),
@@ -467,7 +484,7 @@ impl World {
             UNLIMITED,
             Vec::new(),
             BackendId::new("fsl-en-1"),
-            crate::fixture_ids::evidence_document(self.subject(keys, UNLIMITED).simulation, claim, &evidence),
+            document,
         );
         let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&self.package);
         let emission = fsl_package::emit_checked_with_temporal_selections(

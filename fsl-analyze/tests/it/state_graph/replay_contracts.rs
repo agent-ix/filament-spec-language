@@ -8,7 +8,10 @@ use fsl_eval::simulation::model::{PackageModelInput, TerminalClass};
 use fsl_replay::{GraphReplaySettlement, ModelTraceRefusal, ReplayRefusal, WitnessPath};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
-fn returned(starts: &[Vec<i64>], sampled: bool) -> (World, ModelInstance, Vec<GraphWitness>) {
+pub(super) fn returned(
+    starts: &[Vec<i64>],
+    sampled: bool,
+) -> (World, ModelInstance, Vec<GraphWitness>) {
     let world = config_world_over("", REACHES_TWO, &["a"], starts);
     let binding = ModelInstance {
         population: world.subject(&["a"], UNLIMITED).simulation.universes[0]
@@ -37,7 +40,7 @@ fn returned(starts: &[Vec<i64>], sampled: bool) -> (World, ModelInstance, Vec<Gr
     (world, binding, paths)
 }
 
-fn evidence(paths: &[GraphWitness], over: &ModelInstance) -> GraphEvidence {
+pub(super) fn evidence(paths: &[GraphWitness], over: &ModelInstance) -> GraphEvidence {
     GraphEvidence::Witness {
         paths: paths
             .iter()
