@@ -1190,8 +1190,8 @@ impl ModelSystem<'_> {
         Ok(Ok(steps.into_iter().map(|(_, step)| step).collect()))
     }
 
-    /// Capture two deterministic post-state keys in canonical order without
-    /// ordering every successor.
+    /// Capture the first two post-state keys in canonical order with a linear
+    /// scan, without ordering every successor.
     pub(crate) fn not_markov_post_keys(&self, draw: &Draw) -> Result<Vec<StateKey>, ExpansionStop> {
         self.not_markov_post_keys_impl(draw, None, None)
     }
@@ -1203,11 +1203,9 @@ impl ModelSystem<'_> {
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Vec<StateKey>, ExpansionStop> {
-        // The successor expansion order is deterministic; retain and order
-        // only its first two keys for the refusal payload.
         let mut keys: Vec<StateKey> = Vec::new();
-        super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
-        for (_, post) in draw.successors.iter().take(2) {
+        super::key_budget::reserve(key_policy, &mut keys, 2)?;
+        for (_, post) in &draw.successors {
             if cancel.is_some_and(filament_exact::Cancel::poll) {
                 return Err(exhausted(ExpansionLimit::EvaluationMeter(
                     filament_exact::LimitKind::WorkUnits,
@@ -1217,22 +1215,27 @@ impl ModelSystem<'_> {
                 Some(policy) => policy.key(self, post.state())?,
                 None => self.canonical_state_key(post).map_err(|_| stop(BROKEN))?,
             };
-            if let Some(first) = keys.first() {
-                let order = match key_policy {
-                    Some(policy) => policy.compare(first.as_bytes(), key.as_bytes())?,
-                    None => first.cmp(&key),
-                };
-                if order.is_eq() {
-                    return Err(stop(BROKEN));
-                }
-                if order.is_gt() {
-                    let first = std::mem::replace(&mut keys[0], key);
-                    keys.push(first);
-                } else {
-                    keys.push(key);
-                }
-            } else {
+            if keys.is_empty() {
                 keys.push(key);
+                continue;
+            }
+
+            let compare = |left: &StateKey, right: &StateKey| match key_policy {
+                Some(policy) => policy.compare(left.as_bytes(), right.as_bytes()),
+                None => Ok(left.cmp(right)),
+            };
+            match compare(&key, &keys[0])? {
+                std::cmp::Ordering::Equal => return Err(stop(BROKEN)),
+                std::cmp::Ordering::Less => {
+                    keys.insert(0, key);
+                    keys.truncate(2);
+                }
+                std::cmp::Ordering::Greater if keys.len() == 1 => keys.push(key),
+                std::cmp::Ordering::Greater => match compare(&key, &keys[1])? {
+                    std::cmp::Ordering::Equal => return Err(stop(BROKEN)),
+                    std::cmp::Ordering::Less => keys[1] = key,
+                    std::cmp::Ordering::Greater => {}
+                },
             }
         }
         Ok(keys)

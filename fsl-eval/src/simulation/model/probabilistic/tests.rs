@@ -1095,8 +1095,8 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
     }
 }
 
-/// A many-successor `NotMarkov` is decided before the key budget is spent
-/// ordering every successor; only the two canonical evidence keys are kept.
+/// A many-successor `NotMarkov` keeps the first two canonical evidence keys
+/// without paying for insertion sorting every successor.
 #[trace("FR-187-AC-3", "FR-1049-AC-12", "FSpec-FR-406-AC-2")]
 #[test]
 fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
@@ -1135,6 +1135,16 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
     let world = World::new(&model);
     let system = world.system();
     let start = initial(&system);
+    let actions = system
+        .actions(&start)
+        .expect("expands")
+        .expect("decided");
+    let canonical_examples: Vec<_> = actions[0].draws[0]
+        .successors
+        .iter()
+        .take(2)
+        .map(|(_, post)| system.canonical_state_key(post).expect("canonical key"))
+        .collect();
     let mut budget = Budget {
         used: 0,
         limit: 1_000_000,
@@ -1152,6 +1162,7 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
 
     assert_eq!(refusal.post_states, 512);
     assert_eq!(refusal.post_state_examples.len(), 2);
+    assert_eq!(refusal.post_state_examples, canonical_examples);
     assert!(refusal.post_state_examples[0] < refusal.post_state_examples[1]);
     assert!(budget.used <= budget.limit);
 }
