@@ -1530,7 +1530,7 @@ pub struct AuthenticatedTemporalSelection {
     pub clock: filament_contract_model::ClockConfiguration,
 }
 
-/// FR-267 "Run identity wire": what a source run binds its report to.
+/// FR-267 "Run identity wire": what a run binds its report to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunBinding {
     /// The compiled package's `{name, lock}` identity.
@@ -1540,6 +1540,41 @@ pub struct RunBinding {
 }
 
 impl RunBinding {
+    /// The binding of a run of the temporal clause `name` over the admitted
+    /// `package`: its `{name, lock}` identity and, when it has a clause-name
+    /// row for `name`, that row's claim. `None` when the row's declaration is
+    /// no keyed clause node, which an admitted package does not hold.
+    #[implements("FR-267-AC-42")]
+    pub fn of_admitted(
+        package: &filament_contract_model::CheckedPackageV2,
+        name: &str,
+    ) -> Option<Self> {
+        let row = package
+            .temporal_clause_names()
+            .unwrap_or_default()
+            .iter()
+            .find(|row| *row.name == *name);
+        let claim = match row {
+            Some(row) => {
+                let key = fsl_package::checked_views::temporal_subject(package, &row.declaration)
+                    .ok()?
+                    .declaration_key()?;
+                Some(OccurrenceKey::new(
+                    key,
+                    filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+                ))
+            }
+            None => None,
+        };
+        Some(Self {
+            package_id: filament_contract_model::ContractSourceV1 {
+                name: package.name().into(),
+                lock: package.lock().clone(),
+            },
+            claim,
+        })
+    }
+
     /// The binding of a run of `selection` over the compiled `package`,
     /// emitted as `emitted`.
     #[implements("FR-267-AC-38", "FR-267-AC-39")]

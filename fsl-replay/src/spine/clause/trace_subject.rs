@@ -1853,7 +1853,24 @@ mod tests {
         assert!(report.decisive.is_none());
         let binding = report.binding.expect("a compiled run binds");
         let claim = binding.claim.expect("the clause is declared");
-        assert_eq!(&*binding.package_id.name, claim.node().package());
+        assert_eq!(&*binding.package_id.name, "fixture");
+        let lock = serde_json::to_value(&binding.package_id.lock).expect("the lock serializes");
+        assert_eq!(
+            lock["sources"],
+            serde_json::json!([{"authority": "agent-ix", "identity": "trace-subject-test"}])
+        );
+        assert_eq!(
+            lock["edition"],
+            serde_json::json!({"role": "edition",
+                "definition": {"authority": "agent-ix", "identity": "ix:native"}})
+        );
+        assert_eq!(
+            lock["profile_selections"],
+            serde_json::json!([{"role": "temporal_profile", "definition": {
+                "authority": "agent-ix",
+                "identity": "filament.temporal.event-position.false-extension/v1"}}])
+        );
+        assert_eq!(claim.node().package(), "fixture");
         assert_eq!(claim.origin().role().as_str(), "claim");
     }
 

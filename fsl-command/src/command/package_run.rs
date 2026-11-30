@@ -538,8 +538,7 @@ fn execute_clause(
     }
     .map_err(|refusal| not_read(refusal.to_string()))?;
     let package = bare.package();
-    let binding = package_binding(package, &work.name)?;
-    let found = binding
+    let found = package_binding(package, &work.name)?
         .claim
         .as_ref()
         .map(|claim| {
@@ -552,7 +551,7 @@ fn execute_clause(
             Ok::<_, RunCause>((source_clause, claim.node().clone()))
         })
         .transpose()?;
-    let mut report = match &work.over {
+    let report = match &work.over {
         None => *fsl_replay::spine::run_package_sampled_authenticated(
             &fsl_replay::spine::PackageSampledRequest {
                 package: bare,
@@ -591,7 +590,6 @@ fn execute_clause(
             .map_err(selection_not_read)?
         }
     };
-    report.binding = Some(Box::new(binding));
     output::clause_report(report, &work.selection)
 }
 
@@ -602,29 +600,8 @@ fn package_binding(
     package: &filament_contract_model::CheckedPackageV2,
     name: &str,
 ) -> Result<fsl_replay::spine::RunBinding> {
-    let claim = package
-        .temporal_clause_names()
-        .unwrap_or_default()
-        .iter()
-        .find(|row| *row.name == *name)
-        .map(|row| {
-            let key = fsl_package::checked_views::temporal_subject(package, &row.declaration)
-                .ok()
-                .and_then(|subject| subject.declaration_key())
-                .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))?;
-            Ok::<_, RunCause>(filament_semantic_value::provenance::OccurrenceKey::new(
-                key,
-                filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-            ))
-        })
-        .transpose()?;
-    Ok(fsl_replay::spine::RunBinding {
-        package_id: filament_contract_model::ContractSourceV1 {
-            name: package.name().into(),
-            lock: package.lock().clone(),
-        },
-        claim,
-    })
+    fsl_replay::spine::RunBinding::of_admitted(package, name)
+        .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))
 }
 
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {

@@ -1689,7 +1689,43 @@ pub fn run_package_sampled_authenticated(
     run_sampled(request, Some(package))
 }
 
+/// FR-267 "Run identity wire": bind `report` to the admitted `package` the
+/// clause `name` ran over. The claim is written only when it names `driven`,
+/// the clause node the run evaluated.
+#[implements("FR-267-AC-42")]
+fn bind_admitted(
+    report: &mut ClauseRunReport,
+    package: &filament_contract_model::CheckedPackageV2,
+    name: &str,
+    driven: Option<&filament_exact::NodeKey>,
+) -> Result<(), PackageSelectionNotRead> {
+    let mut binding = super::RunBinding::of_admitted(package, name).ok_or_else(|| {
+        PackageSelectionNotRead::Selection {
+            member: "clause.selection",
+            reason: "an admitted clause node has a key".to_owned(),
+        }
+    })?;
+    binding.claim = binding.claim.filter(|claim| driven == Some(claim.node()));
+    report.binding = Some(Box::new(binding));
+    Ok(())
+}
+
+#[implements("FR-267-AC-42")]
 fn run_sampled(
+    request: &PackageSampledRequest<'_>,
+    package: Option<&filament_contract_model::CheckedPackageV2>,
+) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
+    let mut report = evaluate_sampled(request, package)?;
+    bind_admitted(
+        &mut report,
+        request.package.package(),
+        request.name,
+        request.clause.map(|(_, key)| key),
+    )?;
+    Ok(report)
+}
+
+fn evaluate_sampled(
     request: &PackageSampledRequest<'_>,
     package: Option<&filament_contract_model::CheckedPackageV2>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
