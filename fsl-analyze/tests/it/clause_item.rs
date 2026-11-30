@@ -903,7 +903,11 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
             .len(),
         2
     );
-    assert_eq!(limited.exit_code, 22);
+    assert_eq!(limited.records[0].value().category(), Category::Incomplete);
+    assert_eq!(
+        limited.exit_code, 20,
+        "the sibling's refusal contributes its severity"
+    );
     crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
 }
 
