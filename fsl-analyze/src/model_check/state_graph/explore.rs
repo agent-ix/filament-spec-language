@@ -5,7 +5,8 @@
 //! Initial states are taken in ascending state-key order, equal keys
 //! coalescing into one node, and successors in transition-identity bytes,
 //! then post-state key bytes, order (FR-101). A node is labelled when it is
-//! taken from the frontier, then expanded. Every edge is retained. A node is
+//! taken from the frontier, then expanded. Edges are retained only when an
+//! item needs graph analysis. A node is
 //! open when the run did not learn all of its outgoing edges:
 //!
 //! - `MaxDepth`: it is at the horizon and has a successor, which the run does
@@ -54,7 +55,7 @@ use fsl_replay::{
 use super::super::ample::Por;
 use super::{
     cancelled, expansion_stop, stopped, Budgets, ExploredStateGraph, GraphEdge, GraphNode,
-    GraphStats, Halt, InstanceView, NodeIndex, PredicateLabel,
+    GraphStats, Halt, InstanceView, NodeIndex, ParentLink, PredicateLabel,
 };
 use crate::model_check::check::{fault, widen, EN1_STATE_OVERHEAD_BYTES};
 use crate::model_check::initial::{admit_initial, Refused};
@@ -144,6 +145,7 @@ pub(super) fn empty(end: RunEnd) -> ExploredStateGraph {
     ExploredStateGraph {
         nodes: Vec::new(),
         edges: Vec::new(),
+        transitions: Vec::new(),
         open: BTreeMap::new(),
         end,
         stats: GraphStats::default(),
@@ -193,6 +195,14 @@ struct Walk {
     /// Payloads exist only until their node is expanded. The graph keeps
     /// canonical keys and parent edges for later counterexample replay.
     states: Vec<Option<ModelSimState>>,
+    /// Path-only deadlock checks keep one count per source instead of an edge
+    /// adjacency list.
+    path_only: bool,
+    /// Every admitted transition, including those omitted from a path-only
+    /// graph.
+    transitions: usize,
+    /// Transition identities shared by retained edges and parent links.
+    transition_ids: Vec<usize>,
     queue: VecDeque<usize>,
     deadlock: Option<DeadlockEvent>,
     horizon_cut: bool,
@@ -267,7 +277,7 @@ impl Walk {
         state: ModelSimState,
         key: fsl_eval::simulation::StateKey,
         depth: usize,
-        parent: Option<usize>,
+        parent: Option<ParentLink>,
         root: usize,
     ) -> usize {
         let node = self.graph.nodes.len();
@@ -291,6 +301,9 @@ impl Exploration<'_, '_, '_> {
         let mut walk = Walk {
             graph: empty(RunEnd::Completed),
             states: Vec::new(),
+            path_only: self.deadlock_freedom && self.views.iter().all(Vec::is_empty),
+            transitions: 0,
+            transition_ids: Vec::new(),
             queue: VecDeque::new(),
             deadlock: None,
             horizon_cut: false,
@@ -520,13 +533,25 @@ impl Exploration<'_, '_, '_> {
             {
                 continue;
             }
-            if walk.graph.edges.len() >= self.limits.limits.max_transitions {
+            if walk.transitions >= self.limits.limits.max_transitions {
                 return Ok(Err(stopped(
                     ModelCheckLimit::MaxTransitions,
                     widen(self.limits.limits.max_transitions),
                 )));
             }
-            let edge = walk.graph.edges.len();
+            let edge = walk.transitions;
+            let transition_id = match walk
+                .transition_ids
+                .binary_search_by(|id| walk.graph.transitions[*id].cmp(&transition))
+            {
+                Ok(index) => walk.transition_ids[index],
+                Err(index) => {
+                    let id = walk.graph.transitions.len();
+                    walk.graph.transitions.push(transition.clone());
+                    walk.transition_ids.insert(index, id);
+                    id
+                }
+            };
             let target = match known.get(&key) {
                 Some(node) => *node,
                 None => {
@@ -539,24 +564,35 @@ impl Exploration<'_, '_, '_> {
                     if let Some(halt) = self.retain_successor(key.as_bytes().len()) {
                         return Ok(Err(halt));
                     }
+                    let parent = if walk.path_only {
+                        ParentLink::Path {
+                            source: NodeIndex(at),
+                            transition: transition_id,
+                        }
+                    } else {
+                        ParentLink::Edge(edge)
+                    };
                     let node = walk.insert(
                         state,
                         key.clone(),
                         depth.saturating_add(1),
-                        Some(edge),
+                        Some(parent),
                         root,
                     );
                     known.insert(key, node);
                     node
                 }
             };
-            walk.graph.edges.push(GraphEdge {
-                source: NodeIndex(at),
-                transition,
-                target: NodeIndex(target),
-                permutation,
-            });
-            walk.graph.outgoing[at].push(edge);
+            walk.transitions += 1;
+            if !walk.path_only {
+                walk.graph.edges.push(GraphEdge {
+                    source: NodeIndex(at),
+                    transition: transition_id,
+                    target: NodeIndex(target),
+                    permutation: (!self.symmetry.is_trivial()).then_some(permutation),
+                });
+                walk.graph.outgoing[at].push(edge);
+            }
         }
         Ok(Ok(()))
     }
@@ -596,7 +632,7 @@ impl Exploration<'_, '_, '_> {
             #[cfg(feature = "test-support")]
             generated_model_initial_states: self.system.generated_initial_count(),
             nodes: widen(walk.graph.nodes.len()),
-            edges: widen(walk.graph.edges.len()),
+            edges: widen(walk.transitions),
             depth: walk
                 .graph
                 .nodes
@@ -759,16 +795,24 @@ impl ExploredStateGraph {
     pub(super) fn path_to(&self, node: NodeIndex) -> Vec<ModelStep> {
         let mut steps = Vec::new();
         let mut cursor = node.0;
-        while let Some(edge) = self.parent.get(cursor).copied().flatten() {
-            let Some(edge) = self.edges.get(edge) else {
-                break;
+        while let Some(parent) = self.parent.get(cursor).and_then(Option::as_ref) {
+            let (source, transition) = match parent {
+                ParentLink::Edge(edge) => {
+                    let Some(edge) = self.edges.get(*edge) else {
+                        break;
+                    };
+                    (edge.source, self.transition(edge).clone())
+                }
+                ParentLink::Path { source, transition } => {
+                    (*source, self.transitions[*transition].clone())
+                }
             };
             steps.push(ModelStep {
-                transition: edge.transition.clone(),
+                transition,
                 post_state: self.nodes[cursor].key.clone(),
                 delay: None,
             });
-            cursor = edge.source.0;
+            cursor = source.0;
         }
         steps.reverse();
         steps

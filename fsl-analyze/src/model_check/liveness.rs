@@ -109,7 +109,7 @@ use fsl_eval::automaton::{
     translate, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton, StateId, SubjectKind,
 };
 use fsl_eval::fairness::{
-    analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
+    analyze, Analysis, Constraint, EdgeLabel, FairnessError, Identity, Strength, Vertex,
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
@@ -151,7 +151,7 @@ use super::check::{
     Admitted, ModelCheckRefusal, ModelCheckRequest, BOUND_POSITIONS, EN1_STATE_OVERHEAD_BYTES,
 };
 use super::concretise::{Lift, LiftStop, PermuterOf};
-use super::fair_walk::{fairness_constraints, tree_path, FairModel};
+use super::fair_walk::{fairness_constraints, tree_path, FairModel, RetainedFairGraph};
 use super::graph::{
     retain_reduced_with_key, Ample, Choice, GraphExploration, ProductStateId, RetainConfig,
     RetainHooks, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
@@ -4034,11 +4034,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         edges: &[&RetainedEdge<PT<Tr<S>>>],
     ) -> Result<(), LiftStop> {
         for edge in edges {
-            let ProductTransition::Model(transition) = &edge.transition else {
+            let Some(ProductTransition::Model(transition)) = run.graph.transition(edge) else {
                 continue;
             };
             let target = run.state_at(edge.target).map_err(LiftStop::from)?;
-            lift.edge(transition, &target.model, &edge.permutation)?;
+            let permutation = run.graph.permutation(edge);
+            lift.edge(transition, &target.model, &permutation)?;
         }
         Ok(())
     }
@@ -4079,7 +4080,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             return S::reduced_second_phase(self, run);
         }
         let model = FairModel::build(self.system, self.fairness, run)?;
-        let all: BTreeSet<Vertex> = model.graph.vertices().collect();
+        let all: BTreeSet<Vertex> = model.vertices().collect();
         let analyses = match analyze(&model.graph, &all, &model.constraints, self.cancel) {
             Ok(analyses) => analyses,
             Err(FairnessError::Cancelled) => return self.cancelled(),
@@ -4092,7 +4093,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         if let Some(full_fairness) = self.diagnostic_fairness {
             let full_model = FairModel::build(self.system, full_fairness, run)?;
-            let full_vertices: BTreeSet<Vertex> = full_model.graph.vertices().collect();
+            let full_vertices: BTreeSet<Vertex> = full_model.vertices().collect();
             let full_analyses = match analyze(
                 &full_model.graph,
                 &full_vertices,
@@ -4188,7 +4189,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             // alone; closure stutter may join ordinary steps in any loop.
             let terminal_stutters = edges
                 .iter()
-                .filter(|edge| edge.transition == ProductTransition::TerminalStutter)
+                .filter(|edge| {
+                    run.graph.transition(edge) == Some(&ProductTransition::TerminalStutter)
+                })
                 .count();
             let terminal_stutter = terminal_stutters > 0;
             // A loop of closure stutters alone is the sole-loop form FSpec
@@ -4198,9 +4201,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             // steps is dropped by the lift (FR-364 "Named limit"), so the lasso
             // is the subject's own without the closure.
             let closure_loop = !edges.is_empty()
-                && edges
-                    .iter()
-                    .all(|edge| edge.transition == ProductTransition::StutterClosure);
+                && edges.iter().all(|edge| {
+                    run.graph.transition(edge) == Some(&ProductTransition::StutterClosure)
+                });
             if terminal_stutter && terminal_stutters != edges.len() {
                 return Err(
                     LiftStop::from(fault("a-loop-is-all-stutter-or-all-model-steps")).into(),
@@ -4299,7 +4302,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         self.lasso(run, entry, |sigma| {
             if greedy {
                 let model = FairModel::build(self.system, self.fairness, run)?;
-                let vertices: Vec<Vertex> = model.graph.vertices().collect();
+                let vertices: Vec<Vertex> = model.vertices().collect();
                 let vertex = |id: &ProductStateId| {
                     vertices
                         .get(id.index())
@@ -4345,7 +4348,10 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             enabled.push(here);
             let mut outgoing = Vec::new();
             for edge in graph.outgoing(ProductStateId(index)) {
-                let label = match &edge.transition {
+                let transition = graph
+                    .transition(edge)
+                    .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?;
+                let label = match transition {
                     ProductTransition::Model(transition) => {
                         seen.insert(transition.clone());
                         Some(transition.clone())
@@ -4355,7 +4361,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                 outgoing.push(QuotientEdge {
                     label,
                     target: edge.target,
-                    permutation: edge.permutation.clone(),
+                    permutation: graph.permutation(edge),
                 });
             }
             edges.push(outgoing);
@@ -4429,15 +4435,26 @@ impl<'a> Run<'_, ModelSystem<'a>> {
 }
 
 impl FairModel {
-    fn build<S: LiveSubject>(
+    fn build<'g, S: LiveSubject>(
         system: &S,
         fairness: &[Fair<S>],
-        run: &Explored<'_, S>,
-    ) -> Result<Self, ModelCheckRefusal> {
+        run: &'g Explored<'_, S>,
+    ) -> Result<
+        FairModel<
+            RetainedFairGraph<
+                'g,
+                LState<<S as TransitionSystem>::State>,
+                PT<Tr<S>>,
+                Finding<Tr<S>>,
+                LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+            >,
+        >,
+        ModelCheckRefusal,
+    > {
         let graph = &run.graph;
         let mut seen: BTreeSet<&Tr<S>> = BTreeSet::new();
         for edge in graph.edges() {
-            if let ProductTransition::Model(transition) = &edge.transition {
+            if let Some(ProductTransition::Model(transition)) = graph.transition(edge) {
                 seen.insert(transition);
             }
         }
@@ -4462,7 +4479,7 @@ impl FairModel {
         };
         let fair = Self::graph(run, &identity)?;
         let constraints = system.constraints(fairness, &transitions, &identity)?;
-        Ok(Self {
+        Ok(FairModel {
             graph: fair,
             constraints,
         })
@@ -4471,13 +4488,21 @@ impl FairModel {
     /// The fairness graph of `run`'s retained states, numbering each
     /// transition by `identity`.
     #[implements("FR-126-AC-13", "FR-126-AC-18")]
-    fn graph<S: LiveSubject>(
-        run: &Explored<'_, S>,
+    fn graph<'g, S: LiveSubject>(
+        run: &'g Explored<'_, S>,
         identity: &dyn Fn(&Tr<S>) -> Result<Identity, ModelCheckRefusal>,
-    ) -> Result<Graph, ModelCheckRefusal> {
+    ) -> Result<
+        RetainedFairGraph<
+            'g,
+            LState<<S as TransitionSystem>::State>,
+            PT<Tr<S>>,
+            Finding<Tr<S>>,
+            LStateReconstruction<<S as LiveSubject>::Reconstruction>,
+        >,
+        ModelCheckRefusal,
+    > {
         let graph = &run.graph;
-        let mut fair = Graph::new();
-        let mut vertices = Vec::with_capacity(graph.states().len());
+        let mut enabled_at = Vec::with_capacity(graph.states().len());
         for state in graph.states() {
             let mut enabled = Vec::new();
             for finding in &state.findings {
@@ -4487,29 +4512,21 @@ impl FairModel {
                     }
                 }
             }
-            vertices.push(fair.add_vertex(enabled));
+            enabled_at.push(enabled.into_iter().collect());
         }
-        let vertex = |id: ProductStateId| {
-            vertices
-                .get(id.index())
-                .copied()
-                .ok_or_else(|| fault("an-edge-names-a-retained-state"))
-        };
-        for (index, _) in graph.states().iter().enumerate() {
-            let source = ProductStateId(index);
-            for edge in graph.outgoing(source) {
-                let label = match &edge.transition {
-                    ProductTransition::Model(transition) => {
-                        EdgeLabel::Transition(identity(transition)?)
-                    }
-                    ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
-                        EdgeLabel::Stutter
-                    }
-                };
-                fair.add_edge(vertex(source)?, vertex(edge.target)?, label)
-                    .map_err(|_| fault("an-edge-joins-two-vertices"))?;
-            }
-        }
+        let labels = graph
+            .transitions()
+            .iter()
+            .map(|transition| match transition {
+                ProductTransition::Model(transition) => {
+                    identity(transition).map(EdgeLabel::Transition)
+                }
+                ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
+                    Ok(EdgeLabel::Stutter)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut acceptance = Vec::new();
         let acceptance_set_count = {
             let automaton = run.product.automaton.borrow();
             automaton.acceptance_set_count()
@@ -4525,17 +4542,13 @@ impl FairModel {
                     Property::Undefined { .. } => false,
                 };
                 if is_accepting {
-                    members.push(
-                        vertices
-                            .get(index)
-                            .copied()
-                            .ok_or_else(|| fault("a-member-is-a-vertex"))?,
-                    );
+                    members.push(Vertex::new(index));
                 }
             }
-            fair.add_acceptance_set(members)
-                .map_err(|_| fault("an-acceptance-member-is-a-vertex"))?;
+            acceptance.push(members.into_iter().collect());
         }
-        Ok(fair)
+        Ok(RetainedFairGraph::new(
+            graph, labels, enabled_at, acceptance,
+        ))
     }
 }

@@ -222,7 +222,7 @@ impl<'g> Reader<'g> {
     fn step(&self, edge: usize) -> ModelStep {
         let edge = &self.graph.edges[edge];
         ModelStep {
-            transition: edge.transition.clone(),
+            transition: self.graph.transition(edge).clone(),
             post_state: self.graph.nodes[edge.target.0].key.clone(),
             delay: None,
         }
@@ -811,6 +811,7 @@ mod tests {
                 }],
             }],
             edges: Vec::new(),
+            transitions: Vec::new(),
             open: BTreeMap::new(),
             end: RunEnd::Completed,
             stats: GraphStats::default(),
@@ -860,6 +861,7 @@ mod tests {
             .expect("a transition")
         };
         let mut outgoing = vec![Vec::new(); count];
+        let transitions: Vec<_> = (0..edges.len()).map(transition).collect();
         for (index, (source, _)) in edges.iter().enumerate() {
             outgoing[*source].push(index);
         }
@@ -876,11 +878,12 @@ mod tests {
                 .enumerate()
                 .map(|(index, (source, target))| GraphEdge {
                     source: NodeIndex(*source),
-                    transition: transition(index),
+                    transition: index,
                     target: NodeIndex(*target),
-                    permutation: fsl_eval::simulation::Permutation::identity(),
+                    permutation: None,
                 })
                 .collect(),
+            transitions,
             open: BTreeMap::new(),
             end: RunEnd::Completed,
             stats: GraphStats::default(),

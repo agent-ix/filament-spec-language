@@ -138,12 +138,13 @@ pub struct RetainedEdge<T> {
     /// Source state handle.
     pub source: ProductStateId,
     /// Actual transition identity, never a formatted display surrogate.
-    pub transition: T,
+    pub transition: usize,
     /// Coalesced target state handle.
     pub target: ProductStateId,
     /// The permutation `π` the target was canonicalised by: the target is
     /// `π(t(source))` (ADR-021 AQ-1). The identity under the trivial group.
-    pub permutation: Permutation,
+    pub permutation: Option<Permutation>,
+    _transition: std::marker::PhantomData<fn() -> T>,
 }
 
 /// A discovered state with its canonical identity.
@@ -170,6 +171,8 @@ pub struct RetainedState<S, F, R> {
 pub struct RetainedGraph<S, T, F, R> {
     pub(super) states: Vec<RetainedState<S, F, R>>,
     pub(super) edges: Vec<RetainedEdge<T>>,
+    /// Distinct transition identities referenced by retained edges.
+    transitions: Vec<T>,
     pub(super) outgoing: Vec<Vec<usize>>,
     initial: Vec<ProductStateId>,
 }
@@ -182,6 +185,20 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// Edges in exploration order, including repeated edges.
     pub fn edges(&self) -> &[RetainedEdge<T>] {
         &self.edges
+    }
+    /// Distinct transition identities referenced by retained edges.
+    pub fn transitions(&self) -> &[T] {
+        &self.transitions
+    }
+    /// The transition identity interned for a retained edge.
+    pub fn transition(&self, edge: &RetainedEdge<T>) -> Option<&T> {
+        self.transitions.get(edge.transition)
+    }
+    /// The target permutation, or identity when symmetry is trivial.
+    pub fn permutation(&self, edge: &RetainedEdge<T>) -> Permutation {
+        edge.permutation
+            .clone()
+            .unwrap_or_else(Permutation::identity)
     }
     /// Distinct admitted initial states, in canonical key order.
     pub fn initial(&self) -> &[ProductStateId] {
@@ -198,6 +215,11 @@ impl<S, T, F, R> RetainedGraph<S, T, F, R> {
             .into_iter()
             .flatten()
             .filter_map(|index| self.edges.get(*index))
+    }
+
+    /// Retained edge indices out of `id`, in canonical successor order.
+    pub(crate) fn outgoing_indices(&self, id: ProductStateId) -> &[usize] {
+        self.outgoing.get(id.0).map_or(&[], Vec::as_slice)
     }
 
     /// Rebuild a node's model state without repeating its expansion.
@@ -551,9 +573,11 @@ where
     let mut graph = RetainedGraph {
         states: Vec::new(),
         edges: Vec::new(),
+        transitions: Vec::new(),
         outgoing: Vec::new(),
         initial: Vec::new(),
     };
+    let mut transition_order = Vec::<usize>::new();
     let mut initial = Vec::new();
     for state in system.initial_iter() {
         let state = state.map_err(|error| RetainError::Initial(error.into()))?;
@@ -699,7 +723,7 @@ where
                 }
             }
         }
-        for (_, key, transition, state, permutation) in successors {
+        for (order, key, transition, state, permutation) in successors {
             if transitions >= limits.max_transitions {
                 break 'run Outcome::Bounded {
                     stats: graph.stats(transitions),
@@ -742,18 +766,64 @@ where
                 queue.push_back(id);
                 id
             };
+            let transition_id = intern_transition(
+                &mut graph,
+                &mut transition_order,
+                &transition,
+                &order,
+                identity,
+            )?;
             graph.outgoing[source.0].push(graph.edges.len());
             graph.edges.push(RetainedEdge {
                 source,
-                transition,
+                transition: transition_id,
                 target,
-                permutation,
+                permutation: (!group.is_trivial()).then_some(permutation),
+                _transition: std::marker::PhantomData,
             });
         }
         graph.states[source.0].findings = expansion.findings;
         graph.states[source.0].expanded = true;
     };
     Ok(GraphExploration { graph, outcome })
+}
+
+fn intern_transition<S, T, F, R>(
+    graph: &mut RetainedGraph<S, T, F, R>,
+    order: &mut Vec<usize>,
+    transition: &T,
+    key: &[u8],
+    identity: IdentityLimits,
+) -> Result<usize, quire_canonical::Error>
+where
+    T: Clone + Eq + Encode,
+{
+    let mut low = 0;
+    let mut high = order.len();
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let existing = encode(&graph.transitions[order[middle]], identity)?;
+        if existing.as_slice() < key {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    let mut at = low;
+    while let Some(id) = order.get(at).copied() {
+        let existing = encode(&graph.transitions[id], identity)?;
+        if existing.as_slice() != key {
+            break;
+        }
+        if graph.transitions[id] == *transition {
+            return Ok(id);
+        }
+        at += 1;
+    }
+    let id = graph.transitions.len();
+    graph.transitions.push(transition.clone());
+    order.insert(at, id);
+    Ok(id)
 }
 
 #[cfg(test)]
