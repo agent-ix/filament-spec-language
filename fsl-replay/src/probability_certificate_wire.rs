@@ -3,9 +3,8 @@
 
 use crate::{
     check_probability_certificate_package, CertificateRole, ExactProbabilityCertificateCheck,
-    ModelTraceSubject, ProbabilityPackageRequest, ProbabilitySourceError,
-    ProbabilitySourceLimits, ReplayLimits, ReplayRequest, ReplayRequestRefusal,
-    ReplayRequestWire,
+    ModelTraceSubject, ProbabilityPackageRequest, ProbabilitySourceError, ProbabilitySourceLimits,
+    ReplayLimits, ReplayRequest, ReplayRequestRefusal, ReplayRequestWire,
 };
 use filament_exact::Cancel;
 use ix_trace_rs::implements;
@@ -50,7 +49,7 @@ pub fn check_probability_certificate(
     mut limits: ProbabilitySourceLimits,
     cancel: &Cancel,
 ) -> Result<CertificateCheck, ProbabilityCertificateWireError> {
-    let request = ReplayRequest::decode_package_route(wire, replay_limits)?;
+    let request = ReplayRequest::decode(wire, replay_limits)?;
     limits.expansion = subject.expansion;
     let item = request.obligation_identity();
     let checked = check_probability_certificate_package(
