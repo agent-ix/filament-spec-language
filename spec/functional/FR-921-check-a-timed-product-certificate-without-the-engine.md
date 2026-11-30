@@ -150,13 +150,13 @@ For an elapsed-quantile objective:
 
 ### Infinite expected time
 
-For route admission, a checked timed model with no invariant declaration and
+For route admission, a checked dense-time model with no invariant declaration and
 no urgency declaration admits unbounded time passage from every valuation.
 The producer and checker MAY each establish time-lock freedom directly from
 those checked empty declaration sets, without enumerating an auxiliary
 divergence-clock graph. This fact SHALL NOT establish target reachability,
 finite expected time or policy admissibility; those checks remain separate.
-When either declaration set is nonempty the existing independent time-lock
+For a tick source, an absent timed model or either nonempty declaration set, the existing independent time-lock
 search and its resource and cancellation limits SHALL still apply.
 
 For an `expected-elapsed` document the checker SHALL compute, on its own

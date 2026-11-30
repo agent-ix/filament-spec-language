@@ -31,14 +31,14 @@ fn no_operation_source() -> &'static str {
      }\n"
 }
 
-/// The same oracle's minimum is 1 ms. The time-lock route check requires two
-/// states; the still-partial product retains the unavoidable first unit delay.
+/// The same oracle's minimum is 1 ms. Empty invariant and urgency sets prove
+/// route admission; the one-row prefix retains the unavoidable first delay.
 #[trace("TC-639", "FR-1042-AC-11")]
 #[test]
 fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
     let source = no_operation_source().replace("<= 3 ms", ">= 1 ms");
     let mut limits = ExactProbLimits::default();
-    limits.model.limits.max_states = 2;
+    limits.model.limits.max_states = 1;
     let (requests, settlement) =
         requests_with_mode(&source, &snapshot(), limits, &no_operation_domain(), false);
     let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
@@ -76,7 +76,7 @@ fn a_partial_mean_time_lower_has_an_infinite_upper_without_a_counterpart() {
         &doc,
         "partial MeanTime lower document",
     );
-    for states in [2, 100] {
+    for states in [1, 100] {
         let mut request = request.clone();
         request["limits"]["states"] = json!(states);
         let (code, output) = run(&request);
@@ -360,4 +360,37 @@ fn a_strict_clock_target_cannot_use_the_closed_digital_lower_route() {
             "rounding a strict dense clock must not certify the false 2 ms minimum: {record:?}"
         );
     }
+}
+
+#[trace("FR-1042-AC-11", "FR-921-AC-5")]
+#[test]
+fn an_invariant_keeps_the_independent_time_lock_admission_search() {
+    let source = no_operation_source()
+        .replace(
+            "time M dense unit ms;",
+            "time M dense unit ms;\ntime invariant Bounded when { true } { self.x <= 2 ms }\n",
+        )
+        .replace("<= 3 ms", ">= 1 ms");
+    let mut limits = ExactProbLimits::default();
+    limits.model.limits.max_states = 1;
+    let (requests, settlement) =
+        requests_with_mode(&source, &snapshot(), limits, &no_operation_domain(), false);
+    assert!(
+        requests.is_empty(),
+        "the global empty-declaration fact does not apply to an invariant"
+    );
+    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+        panic!("admission retains its explicit state limit: {settlement:?}");
+    };
+    assert!(
+        matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
+                value: 1,
+                ..
+            })
+        ),
+        "the existing independent admission search still consumes its state budget: {record:?}"
+    );
 }

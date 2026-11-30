@@ -422,6 +422,22 @@ fn time_lock(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> TimeLockFact {
+    if cancel.poll() {
+        if let Some(cause) = cancel.tripped() {
+            return TimeLockFact::Stopped(ProductStop::Cancelled(cause));
+        }
+    }
+    // With dense time and no invariant or urgency, every positive delay is
+    // enabled at every valuation; no auxiliary graph is needed for this fact.
+    if timed.timed_model().is_some_and(|model| {
+        matches!(
+            timed.source().source,
+            fsl_semantics::check::TimeSourceKind::Dense
+        ) && model.invariants().is_empty()
+            && model.urgency().is_empty()
+    }) {
+        return TimeLockFact::None;
+    }
     let max_states = u64::try_from(limits.model.limits.max_states).unwrap_or(u64::MAX);
     let max_transitions = u64::try_from(limits.model.limits.max_transitions).unwrap_or(u64::MAX);
     let outcome = check_timed_model(

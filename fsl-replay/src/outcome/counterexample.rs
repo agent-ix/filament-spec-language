@@ -2966,6 +2966,24 @@ mod tests {
         }
     }
 
+    #[trace("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3")]
+    #[test]
+    fn probabilistic_bindings_write_the_actual_reference_identity_as_hex() {
+        for (identity, expected) in [("m", "6d"), ("é", "c3a9"), ("6d", "3664")] {
+            let bound = ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new(identity).unwrap(),
+            );
+            let raw = reference(&bound).unwrap();
+            let written = binding_wire(Some(&bound)).unwrap();
+            assert_eq!(written["identity"], expected);
+            assert_eq!(written["object_type"], raw["object_type"]);
+            assert_eq!(written["universe"], raw["universe"]);
+        }
+        assert_eq!(binding_wire(None).unwrap(), Json::Null);
+    }
+
     fn counterexample(steps: usize, kind: CounterexampleKind) -> TemporalCounterexample {
         TemporalCounterexample {
             initial_state: 0,
