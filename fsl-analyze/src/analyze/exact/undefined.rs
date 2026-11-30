@@ -487,15 +487,7 @@ fn materialize_inner(
                     continue;
                 }
                 for (transition, post) in candidate_draw.successors {
-                    if system
-                        .state_key(
-                            &post,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
-                        .map_err(|_| ProbabilityWitnessError::Refused)?
-                        .0
-                        == step.target.model
-                    {
+                    if target_matches_model(system, &step.target, &post)? {
                         if matched.is_some() {
                             if step.draw.is_some() {
                                 return Err(ProbabilityWitnessError::Refused);
