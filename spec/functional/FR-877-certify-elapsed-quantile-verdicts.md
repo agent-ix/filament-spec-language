@@ -80,11 +80,23 @@ every scheduler delivers within 2 ms with probability at least `9/10`:
 - `<= c` SHALL be decided as `min E[[activated] · ([M <= c] − q)] >= 0`,
   certified by an `exact` or `lower` document of that minimum. `>= c` SHALL
   be decided as `max E[[activated] · ([M < c] − q)] < 0`, certified by an
-  `upper` document whose initial value is below 0; at exactly 0 the checker
+  `upper` document (or the single-choice workload's `exact` document below)
+  whose initial value is below 0; at exactly 0 the checker
   SHALL search the tight actions from the initial state (FR-201) and reject
   `InequalityFails` at the first activated state reached, and SHALL accept
   when the tight actions reach no activated state, since no scheduler then
   meets equality while activating (ADR-028 CE-4, FR-201).
+- For a workload, EN-5 and the checker SHALL derive the remaining choices
+  from their complete objective products before reading certificate values.
+  A product with at most one choice at every nonterminal state SHALL retain
+  `optimization: "workload"` and exact signed transform values (FR-920).
+  Otherwise the elapsed transform SHALL retain `workload-minimum` for
+  `<= c` and `workload-maximum` for `>= c`: these spellings name the
+  transformed objective, whose direction is opposite to the surface
+  quantile comparison. Counterexample metadata SHALL use the same full
+  product's choice fact, not its selected strategy's single chain. An
+  objective with a different spelling SHALL refuse `OptimizationMismatch`
+  before using its value rows, including a value-free document.
 - The comparison `M < c` is strict, so a `>=` claim takes the region route
   (FR-922). `M <= c` takes the route FR-204 Admission "Route" gives it, which
   is digital only over a closed subject that FSpec FR-421 admits: from a
@@ -166,6 +178,7 @@ their required verdicts or close the elapsed-quantile work.
 | FR-877-AC-16 | An inactive source can `pulse` once per millisecond, resetting its clock under an invariant forcing the next pulse, forever without reaching a quiescent idle tail; an optional `go` activates and completes exactly 2 ms later. For `quantile 1/2 of M >= 3/2 ms`, MAX is 0 and the claim is proved because a divergent inactive pulse strategy attains 0 while every activating strategy is negative. A private tick controller establishes that zero stay without adding tick observations or tick-clock certificate rows. | Test |
 | FR-877-AC-17 | After later activation, a forced one-millisecond retry resets its clock and with probability `1/2` continues or with probability `1/2` reaches a finite locked state where `B` holds. With `W=4 ms`, `quantile 2/5 of M <= 1 ms` has dense MIN=MAX `1/10` and settles proved. The infinite all-continue path diverges but has probability 0, so the initial retry state is not a global source lock; every actual eventual lock retains its probability. A test for an almost-sure tick end component cannot substitute for existential source-lock classification. | Test |
 | FR-877-AC-18 | AC-14's cyclic subsystem is rejected if its selected retry action is replaced by fallback while keeping value 0, a reachable value row is omitted, an exit row chooses a fully internal action (`p_inside=1`), an active component's required exit recipe is omitted, or an inactive zero-stay omission lacks an independently established divergent controller. The checker derives all draw probabilities/support; replacing a full draw kernel by only its rewarding branches cannot be accepted. The same bytes offered in claim role cannot turn the equality refutation into a proof. | Test |
+| FR-877-AC-19 | For an all-given workload whose complete objective product has one choice at every nonterminal state, both elapsed comparisons retain `optimization: "workload"` with accepted exact signed values, including cyclic equality subsystem evidence. Changing that spelling to either residual spelling refuses `OptimizationMismatch`. With actual remaining free-delay choices, the `<=` transform retains `workload-minimum` and the `>=` transform retains `workload-maximum`; changing either to `workload` or the other extremum refuses `OptimizationMismatch`. The producer and checker derive the choice fact independently on the complete product before using values or the selected counterexample closure. | Test |
 
 ## Dependencies
 

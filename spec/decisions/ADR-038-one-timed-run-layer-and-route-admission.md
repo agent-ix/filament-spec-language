@@ -471,6 +471,16 @@ licenses a new conditioned mixed-delay race, a fairness set, clock-dependent
 probability or other source dynamics whose finite abstraction has not been
 established. Such pre-existing route obligations are not replaced by a cycle
 decline. In particular all existing FR-877 AC-1–6 remain required.
+For elapsed workloads, derive whether the complete objective graph has
+remaining scheduler choices independently on each side. With one kernel
+per nonterminal state, FR-920's `workload` spelling and exact signed chain
+values apply to either comparison. With residual choices, the transformed
+minimum for `<=` uses `workload-minimum`, and the transformed maximum for
+`>=` uses `workload-maximum`. This is the quantile transform's direction,
+not the direction of a plain probability bound. A refutation retains this
+full graph's objective spelling even though its selected recipe is a chain.
+The checker establishes the choice fact before using offered value rows,
+including value-free documents; it never infers it from offered metadata.
 The clock-free `A`/`B` premise is the current checked-claim boundary, not a
 new runtime restriction: S3's `clock_reading_predicate` refuses these reads
 until they have a package form; the existing `clock_predicate` oracle tests
