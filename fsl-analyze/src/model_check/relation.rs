@@ -370,7 +370,12 @@ pub fn check_model_relation_input(
                 .iter()
                 .enumerate()
                 .filter_map(|(index, edge)| {
-                    (edge.transition.transition.operation() == operation.as_str()).then_some(index)
+                    graph
+                        .transition(edge)
+                        .is_some_and(|transition| {
+                            transition.transition.operation() == operation.as_str()
+                        })
+                        .then_some(index)
                 })
                 .collect()
         })
@@ -459,12 +464,36 @@ pub fn check_model_relation_input(
             .collect();
         let transitions: Vec<&ModelTransition> = chosen
             .iter()
-            .map(|edge| &edge.transition.transition)
-            .collect();
+            .enumerate()
+            .map(|(index, edge)| {
+                let graph = &graphs[execution_subjects[index]];
+                graph
+                    .transition(edge)
+                    .map(|transition| &transition.transition)
+                    .ok_or_else(|| {
+                        ModelRelationRefusal::Fault(InternalFault::new(
+                            "EN-1",
+                            "relation-edge-transition",
+                        ))
+                    })
+            })
+            .collect::<Result<_, _>>()?;
         let results: Vec<Option<&str>> = chosen
             .iter()
-            .map(|edge| edge.transition.result.as_deref())
-            .collect();
+            .enumerate()
+            .map(|(index, edge)| {
+                let graph = &graphs[execution_subjects[index]];
+                graph
+                    .transition(edge)
+                    .map(|transition| transition.result.as_deref())
+                    .ok_or_else(|| {
+                        ModelRelationRefusal::Fault(InternalFault::new(
+                            "EN-1",
+                            "relation-edge-transition",
+                        ))
+                    })
+            })
+            .collect::<Result<_, _>>()?;
         stats.relation_tuples = stats.relation_tuples.checked_add(1).ok_or_else(|| {
             ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
         })?;
@@ -619,12 +648,15 @@ fn trace_to_edge(
             let steps = path
                 .into_iter()
                 .map(|edge| {
-                    results.push(edge.transition.result.clone());
+                    let transition = graph
+                        .transition(&edge)
+                        .ok_or_else(|| InternalFault::new("S6a", "relation-edge-transition"))?;
+                    results.push(transition.result.clone());
                     graph
                         .state(edge.target)
                         .map(|target| {
                             HyperStep::Model(ModelStep {
-                                transition: edge.transition.transition,
+                                transition: transition.transition.clone(),
                                 post_state: StateKey::from_canonical_bytes(target.key.clone()),
                                 delay: None,
                             })
@@ -691,8 +723,18 @@ fn certificate(
             let transitions = graph
                 .edges()
                 .iter()
-                .filter(|edge| edge.transition.transition.operation() == operation)
+                .filter(|edge| {
+                    graph
+                        .transition(edge)
+                        .is_some_and(|transition| transition.transition.operation() == operation)
+                })
                 .map(|edge| {
+                    let transition = graph.transition(edge).ok_or_else(|| {
+                        ModelRelationRefusal::Fault(InternalFault::new(
+                            "EN-1",
+                            "relation-edge-transition",
+                        ))
+                    })?;
                     let state_key = |id| {
                         graph
                             .state(id)
@@ -706,9 +748,9 @@ fn certificate(
                     };
                     Ok(fsl_replay::HyperTransitionEdge {
                         pre_state: state_key(edge.source)?,
-                        transition: edge.transition.transition.clone(),
+                        transition: transition.transition.clone(),
                         post_state: state_key(edge.target)?,
-                        result: edge.transition.result.clone(),
+                        result: transition.result.clone(),
                     })
                 })
                 .collect::<Result<Vec<_>, ModelRelationRefusal>>()?;
