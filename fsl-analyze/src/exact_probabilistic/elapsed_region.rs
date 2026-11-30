@@ -2,6 +2,7 @@
 //! Producer-owned elapsed region continuation, quotient and signed values.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use filament_exact::{Cancel, Rational};
@@ -35,6 +36,8 @@ pub(super) struct SourceGraph {
     choices: Vec<Vec<Choice>>,
     ticks: BTreeSet<(usize, usize)>,
     divergent: BTreeSet<SourceKey>,
+    /// Some source state changed the clock universe (ADR-038 L).
+    shape_violated: bool,
 }
 
 /// Producer-private continuation metadata for an elapsed product.
@@ -331,6 +334,7 @@ impl SourceGraph {
             symbolic_elapsed: true,
             lattice_elapsed: builder.lattice_elapsed,
             source_mode: true,
+            shape_violated: Cell::new(false),
             source_graph: None,
             working_bytes: builder.working_bytes.clone(),
             max_working_bytes: builder.max_working_bytes,
@@ -405,6 +409,7 @@ impl SourceGraph {
             .collect();
         Ok(Self {
             lattice: builder.lattice_elapsed,
+            shape_violated: source.shape_violated.get(),
             keys,
             fresh,
             choices,
@@ -498,6 +503,11 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             Err(Halt::Refusal(refusal)) => return Err(refusal),
             Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(*path), None)),
         };
+        // The source components span states outside the premise; a claim that
+        // settled from them refuses unless an undefined read settled first.
+        if source.shape_violated {
+            return Err(self.timed_form_shape());
+        }
         let region = self.subdivisions > 1;
         let mut product = self.finish(initial)?;
         for (index, key) in product.states.iter().enumerate() {

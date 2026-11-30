@@ -1001,3 +1001,88 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
         Ok(ProbabilityWitnessReplay::Parity)
     ));
 }
+
+/// A symbolic elapsed claim whose source components include a state that
+/// leaves the fixed clock universe (a drop deletes the clocked object) refuses
+/// `TimedFormShape` (ADR-038 L), even when the claim's own product is decided
+/// before it reaches that state. An undefined read still settles first
+/// (FR-196-AC-13, FR-196-AC-21).
+#[trace("FR-196-AC-13", "FR-196-AC-21")]
+#[test]
+fn a_clock_universe_change_outside_the_premise_refuses_but_an_undefined_read_settles_first() {
+    let mut document: Value = serde_json::from_slice(&crate::timed_world::document(
+        &["x"],
+        &[("drop", &[]), ("keep", &[])],
+    ))
+    .expect("the timed fixture emits JSON");
+    let operation = &mut document["types"][1]["operations"][0];
+    operation["params"] = serde_json::json!([{
+        "identity": crate::timed_world::ident("Call/drop/b"),
+        "name": "b",
+        "typeRef": crate::timed_world::ident("Phase"),
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"generated": {
+            "generatorIdentity": crate::timed_world::ident("Call/drop/b"),
+            "generatorVersion": "1.0.0",
+            "inputIdentities": [crate::timed_world::ident("Call/drop/b")]
+        }}
+    }]);
+    operation["frame"]["deletes"] = serde_json::json!([crate::timed_world::ident("Call")]);
+    let body = format!(
+        "{}\
+         post Drop using v on M::Call::drop {{ (b = 0 and count(o in M::calls where true) = 0) or (b = 1 and count(o in M::calls where true) = 1) }}\n\
+         random Call::drop(b) ~ {{ 0: 1, 1: 1 }};\n\
+         delay M::Call::drop ~ discrete {{ 1 ms: 1 }};\n\
+         delay M::Call::keep ~ discrete {{ 2 ms: 1 }};\n\
+         probabilistic DecidedAtOrigin using timed on M over (c: M::Call) under every scheduler on origin\n\
+             with alpha 0.4, beta 0.4, indifference 0.005\n\
+             {{ quantile 0.5 of (elapsed from holds(c.phase = 0) until holds(c.phase = 0) within 3 ms) <= 1 ms }}\n\
+         probabilistic UndefinedElapsed using timed on M over (c: M::Call) under every scheduler on origin\n\
+             with alpha 0.4, beta 0.4, indifference 0.005\n\
+             {{ quantile 0.5 of (elapsed from holds(c.phase = 0) until holds(c.phase = 1) within 3 ms) <= 1 ms }}\n",
+        crate::timed_world::DENSE,
+    );
+    let world = crate::timed_world::world(
+        &document.to_string().into_bytes(),
+        "profile timed = \"filament.temporal.timed/v1\";\n",
+        &body,
+    );
+    let build = |name: &str| {
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .expect("the timed claim checks");
+        fsl_analyze::exact_probabilistic::build_product(
+            fsl_analyze::exact_probabilistic::ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            },
+            &Cancel::new(),
+        )
+    };
+    let shape = build("DecidedAtOrigin");
+    assert!(
+        matches!(
+            shape,
+            Err(fsl_analyze::exact_probabilistic::ProductRefusal::TimedFormShape { .. })
+        ),
+        "a source state outside the premise changes the clock universe: {shape:#?}"
+    );
+    let undefined = build("UndefinedElapsed");
+    assert!(
+        matches!(
+            undefined,
+            Ok(fsl_analyze::exact_probabilistic::ProbBuild::Undefined(_))
+        ),
+        "an undefined read settles before the shape refusal: {undefined:#?}"
+    );
+}

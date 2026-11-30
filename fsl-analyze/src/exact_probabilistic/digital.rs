@@ -222,6 +222,7 @@ fn configured<'s, 'a, 'c>(
         symbolic_elapsed,
         lattice_elapsed,
         source_mode: false,
+        shape_violated: Cell::new(false),
         source_graph: None,
         working_bytes: Rc::new(Cell::new(0)),
         max_working_bytes: limits.document.storage_bytes,
@@ -1523,6 +1524,9 @@ struct Builder<'r, 'a, 'c> {
     step_weights: Option<Vec<Rational>>,
     symbolic_elapsed: bool,
     lattice_elapsed: bool,
+    /// A source-mode state left the fixed clock universe (ADR-038 L); the
+    /// objective refuses it after its own build settles any undefined read.
+    shape_violated: Cell<bool>,
     source_mode: bool,
     source_graph: Option<Rc<elapsed_region::SourceGraph>>,
     working_bytes: Rc<Cell<u64>>,
@@ -1860,8 +1864,7 @@ impl<'c> Builder<'_, '_, 'c> {
         monitor: Option<MonitorState>,
         pending: Option<Pending>,
     ) -> Step<ProbKey> {
-        if !self.source_mode
-            && symbolic_elapsed_claim(self.system, self.claim)
+        if symbolic_elapsed_claim(self.system, self.claim)
             && (self.timed.live_clocks(&state.model)
                 != u64::try_from(self.caps.len()).unwrap_or(u64::MAX)
                 || self
@@ -1870,14 +1873,21 @@ impl<'c> Builder<'_, '_, 'c> {
                     .iter()
                     .any(|place| !self.timed.live(place, &state.model)))
         {
-            return Err(ProductRefusal::TimedFormShape {
-                span: self.claim.span,
-                claim: self.claim.occurrence().cloned(),
-                member: self.claim.timed_form_member_path(),
+            if self.source_mode {
+                self.shape_violated.set(true);
+            } else {
+                return Err(self.timed_form_shape().into());
             }
-            .into());
         }
         self.read_key_of(state, binding, monitor, pending)
+    }
+
+    pub(super) fn timed_form_shape(&self) -> ProductRefusal {
+        ProductRefusal::TimedFormShape {
+            span: self.claim.span,
+            claim: self.claim.occurrence().cloned(),
+            member: self.claim.timed_form_member_path(),
+        }
     }
 
     /// The complete pre-read key of a state, also at an undefined read. An
