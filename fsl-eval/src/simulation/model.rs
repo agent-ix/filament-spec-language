@@ -4529,7 +4529,7 @@ impl WalkMemo {
         key: &crate::simulation::StateKey,
         cancel: Option<&filament_exact::Cancel>,
     ) -> Result<OrderedModelExpansion, crate::simulation::EncodingRefusal> {
-        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
+        use filament_exact::{Charge, ChargePoint, Meter};
         let mut work = Meter::new(system.meter);
         if let Some(cancel) = cancel {
             work = work.with_cancel(cancel.clone());
@@ -4539,6 +4539,18 @@ impl WalkMemo {
                 crate::simulation::ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
             ))));
         }
+        self.cached_ordered_expansion(system, state, key, cancel)
+    }
+
+    fn cached_ordered_expansion(
+        &self,
+        system: &ModelSystem<'_>,
+        state: &ModelSimState,
+        key: &crate::simulation::StateKey,
+        cancel: Option<&filament_exact::Cancel>,
+    ) -> Result<OrderedModelExpansion, crate::simulation::EncodingRefusal> {
+        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
+
         let anchor = state.anchor();
         if let Some(found) = self.ordered.borrow().get(key).and_then(|anchors| {
             anchors
@@ -4780,22 +4792,6 @@ pub fn sample_model_walk(
     memo: Option<&WalkMemo>,
     mut end: impl FnMut(&ModelSimState) -> bool,
 ) -> Result<Trace<ModelTransition, ModelFinding>, NotSimulated> {
-    if let Some(memo) = memo {
-        return sample_model_walk_keyed(
-            system,
-            initial,
-            ModelWalkSettings {
-                position_limit,
-                sampler,
-                seed,
-                trace,
-                max_steps,
-                cancel: None,
-            },
-            memo,
-            |state, _| end(state),
-        );
-    }
     let start = system
         .generated_initial()
         .nth(initial)
@@ -4807,20 +4803,25 @@ pub fn sample_model_walk(
         .iter()
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
-    sample_request_until(
-        &view,
-        SampleRequest {
-            domains: &roots,
-            types: system.types,
-            position_limit,
-            sampler,
-            seed,
-            trace,
-            max_steps,
-            identity: identity_limits(),
-        },
-        end,
-    )
+    let request = SampleRequest {
+        domains: &roots,
+        types: system.types,
+        position_limit,
+        sampler,
+        seed,
+        trace,
+        max_steps,
+        identity: identity_limits(),
+    };
+    match memo {
+        Some(memo) => crate::simulation::sample::sample_request_using(
+            &view,
+            request,
+            |state, _| end(state),
+            |state, key| memo.cached_ordered_expansion(system, state, key, None),
+        ),
+        None => sample_request_until(&view, request, end),
+    }
 }
 
 /// The effect of each step of a trace that replayed: the state each step's

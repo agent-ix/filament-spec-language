@@ -339,8 +339,11 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = product.state_at(ProductStateId(index))?;
-                        let key = fsl_replay::product_state_key(&product.product.key(&state))
-                            .map_err(|_| fault("HP-5-certificate-key"))?;
+                        let key = fsl_replay::ProductStateKey(
+                            fsl_eval::simulation::StateKey::from_canonical_bytes(
+                                member.key.clone(),
+                            ),
+                        );
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
