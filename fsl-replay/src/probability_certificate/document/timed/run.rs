@@ -507,7 +507,7 @@ fn digital_state_key(
             ClockValuation::new(clocks),
         ),
         elapsed,
-        phase,
+        phase: phase.clone(),
         tail: DigitalTail::Running,
         tied: Vec::new(),
     };
