@@ -1511,8 +1511,7 @@ pub(super) fn assemble_units_with_models(
 /// two units each write `time Config` with `Config` bound to a different
 /// package. The emitter reads each source's timed models, and so its clock
 /// places, urgencies and clauses, through the model node: a source reads its
-/// own package's timed model only. (S4 cannot yet write both models: their
-/// declarations are both named `Config::Timed`.)
+/// own package's timed model only.
 #[trace("FR-480")]
 #[test]
 fn two_units_timing_two_packages_under_one_alias_emit_their_own_clock_places() {

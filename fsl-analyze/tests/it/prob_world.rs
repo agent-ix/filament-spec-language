@@ -659,6 +659,71 @@ impl World {
         })
     }
 
+    /// The world of `analyzed`, checked together with `other` as one package
+    /// of two units: each unit binds the alias `M` to its own model's package
+    /// and writes that model's declarations (FR-480 "Selections and
+    /// imports"). The snapshot, universe and claims read are `analyzed`'s;
+    /// `other` is the second package under the same alias.
+    pub(crate) fn alongside(analyzed: &Model, other: &Model, analyzed_first: bool) -> Self {
+        let mut world = Self::new(analyzed);
+        let documents = [analyzed.document(false), other.document(false)];
+        let packages = package_input(documents.iter().map(Vec::as_slice))
+            .expect("the fixture model packages admit");
+        let texts = [analyzed.unit_and_document().0, other.unit_and_document().0];
+        let order: [usize; 2] = if analyzed_first { [0, 1] } else { [1, 0] };
+        let units: Vec<_> = order
+            .iter()
+            .map(|&at| {
+                let parsed = fsl_cst::parse(
+                    &fsl_cst::ParserContext::new(),
+                    fsl_foundation::SourceIdentity::new("test", format!("unit-{at}")),
+                    "unit.native",
+                    texts[at].as_bytes(),
+                    fsl_cst::Limits::default(),
+                )
+                .expect("S1 parses the unit");
+                assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
+                let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+                (parsed.source().reference().clone(), unit)
+            })
+            .collect();
+        let sources: Vec<_> = units.iter().map(|(source, _)| source.clone()).collect();
+        let selections: Vec<_> = units
+            .iter()
+            .map(|(_, unit)| unit.selections().models.as_slice())
+            .collect();
+        let models = fsl_semantics::model::intake::admit_units_with_cancel(
+            &selections,
+            &packages,
+            ModelNormalizationLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("each unit's model selection admits");
+        let graph = PackageDeclarations::assemble_units(
+            "package".to_owned(),
+            units,
+            models,
+            Vec::new(),
+            fsl_semantics::check::AssemblyLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the units assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the units check: {refusals:#?}"));
+        let mut provision = fsl_analyze::analyze::SourceProvision::default();
+        for (&at, source) in order.iter().zip(&sources) {
+            provision.insert(source, texts[at].as_bytes().to_vec());
+        }
+        world.provision = provision;
+        world.package = CheckedPackage::link(graph);
+        world.packages = packages;
+        world
+    }
+
     /// Adds the object `key` of the unit's own object type `object`, holding
     /// `fields`, to every initial snapshot in the unit's own population
     /// `population`, with that population's universe.
