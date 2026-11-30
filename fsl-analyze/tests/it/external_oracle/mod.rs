@@ -3,4 +3,6 @@
 //! legs that need no external tool and the export of each case. The legs that
 //! run a tool are the separate cross-check target.
 
+mod cases;
+mod probabilistic;
 mod runner;

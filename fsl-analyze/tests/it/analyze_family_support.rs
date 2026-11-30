@@ -12,8 +12,15 @@ pub(crate) fn rpc_unit(t: u32, claim: &str) -> String {
 /// `self.x {timeout} {t} ms`: ADR-026 section 11's strict-guard variant is
 /// `("> 3", ">")`.
 pub(crate) fn rpc_unit_with(t: u32, reply: &str, timeout: &str, claim: &str) -> String {
-    use crate::timed_world::{unit_text, DENSE, PACKAGE};
-    let body = format!(
+    use crate::timed_world::{unit_text, PACKAGE};
+    let body = rpc_body_with(t, reply, timeout, claim);
+    unit_text(PACKAGE, crate::zone_search::TIMED, &body)
+}
+
+/// The unit body of [`rpc_unit_with`], without its header lines.
+pub(crate) fn rpc_body_with(t: u32, reply: &str, timeout: &str, claim: &str) -> String {
+    use crate::timed_world::DENSE;
+    format!(
         "{DENSE}\
          pre SendIdle using v on M::Call::send {{ self.phase = 0 }}\n\
          post Send using v on M::Call::send {{ \
@@ -31,8 +38,7 @@ pub(crate) fn rpc_unit_with(t: u32, reply: &str, timeout: &str, claim: &str) -> 
          time invariant ServerDeadline when {{ self.inflight }} {{ self.x <= 3 ms }}\n\
          time invariant ClientDeadline when {{ self.phase = 1 }} {{ self.x <= {t} ms }}\n\
          {claim}"
-    );
-    unit_text(PACKAGE, crate::zone_search::TIMED, &body)
+    )
 }
 
 pub(crate) fn rpc_snapshot() -> Vec<u8> {
