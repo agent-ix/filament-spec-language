@@ -47,3 +47,4 @@ mod tuple_value_type;
 pub mod type_invariant;
 mod variant_type;
 pub mod view_declarations;
+mod view_rows;

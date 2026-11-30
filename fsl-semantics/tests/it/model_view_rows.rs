@@ -209,7 +209,10 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
         declarations.len() as u64,
         meter.consumed(NormalizationLimitKind::EffectiveDeclarations)
     );
-    let facts: usize = owned.iter().map(|entry| entry.preimage.derivation.len()).sum();
+    let facts: usize = owned
+        .iter()
+        .map(|entry| entry.preimage.derivation.len())
+        .sum();
     prop_assert_eq!(
         facts as u64,
         meter.consumed(NormalizationLimitKind::DerivationFacts)
@@ -232,8 +235,10 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     prop_assert!(Links::new(declarations).is_ok());
     prop_assert!(Links::new(&owned).is_ok());
     let types: Vec<DeclarationRef<'_>> = declarations.types().collect();
-    let filtered: Vec<DeclarationRef<'_>> =
-        declarations.iter().filter(DeclarationRef::is_type).collect();
+    let filtered: Vec<DeclarationRef<'_>> = declarations
+        .iter()
+        .filter(DeclarationRef::is_type)
+        .collect();
     prop_assert!(types == filtered);
     prop_assert_eq!(types.len(), model.parents.len());
 
@@ -248,20 +253,21 @@ fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
             .map(|fact| (fact.rule, fact.inputs, fact.parent))
             .collect();
         let mut expected = vec![(RULE_QUALIFY, vec![type_key(at)], None)];
-        expected.extend(parents.iter().map(|&parent| {
-            (
-                RULE_INHERIT,
-                vec![type_key(parent)],
-                Some(type_id(parent)),
-            )
-        }));
+        expected.extend(
+            parents
+                .iter()
+                .map(|&parent| (RULE_INHERIT, vec![type_key(parent)], Some(type_id(parent)))),
+        );
         prop_assert_eq!(rules, expected);
 
         let members: Vec<_> = declarations
             .iter()
             .filter(|entry| entry.owner_effective_type() == Some(type_id(at)))
             .collect();
-        let originals: Vec<_> = members.iter().map(|entry| entry.original().clone()).collect();
+        let originals: Vec<_> = members
+            .iter()
+            .map(|entry| entry.original().clone())
+            .collect();
         let inherited: Vec<_> = model.owners(at).into_iter().map(field_key).collect();
         prop_assert_eq!(originals, inherited);
         for (entry, member) in members.iter().zip(model.owners(at)) {

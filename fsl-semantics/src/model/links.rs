@@ -354,12 +354,7 @@ fn emit_inherit(
     out: &mut Vec<(u8, PathFact)>,
     budget: &mut Budget,
 ) -> Result<(), ExpandError> {
-    if member.is_some()
-        && at
-            .derivation()
-            .iter()
-            .any(|fact| fact.rule == RULE_INHERIT)
-    {
+    if member.is_some() && at.derivation().iter().any(|fact| fact.rule == RULE_INHERIT) {
         return Ok(());
     }
     budget.take(1)?;

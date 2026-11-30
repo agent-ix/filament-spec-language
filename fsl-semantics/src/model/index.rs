@@ -63,6 +63,13 @@ use fsl_foundation::diagnostic::Code;
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct DeclIdx(usize);
 
+impl DeclIdx {
+    /// The key this handle names in `keys`, the table it was read from.
+    pub(crate) fn key_in(self, keys: &[DeclarationKey]) -> &DeclarationKey {
+        &keys[self.0]
+    }
+}
+
 /// Which record kinds declare one key. A key can carry several flags only in
 /// a package that normalization refuses (`conflicting-binding`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -157,8 +164,9 @@ impl Eq for ModelIndex {}
 /// apart from each type's ancestry, which is computed on first use.
 #[derive(Debug)]
 pub(crate) struct RecordIndex {
-    /// Every key a record declares or references, ascending.
-    keys: Vec<DeclarationKey>,
+    /// Every key a record declares or references, ascending. Shared with
+    /// the effective view's rows, whose handles index it.
+    keys: Arc<[DeclarationKey]>,
     positions: HashMap<DeclarationKey, DeclIdx>,
     flags: Vec<DeclFlags>,
     /// Each type's declared `supertypes[]`, in record order, concatenated
@@ -798,7 +806,7 @@ impl RecordIndex {
             subsetters_by_owner: HashMap::new(),
             redefines: HashMap::new(),
             record_count: domain_package.records.len(),
-            keys: Vec::new(),
+            keys: Arc::from(Vec::new()),
             positions: HashMap::new(),
         };
         let mut element_owners = HashMap::new();
@@ -983,7 +991,7 @@ impl RecordIndex {
             members.sort();
             members.dedup();
         }
-        index.keys = keys;
+        index.keys = keys.into();
         index.positions = positions;
         index
     }
@@ -1011,6 +1019,12 @@ impl RecordIndex {
     /// `key`'s interned index, when some record declares or references it.
     pub(crate) fn position(&self, key: &DeclarationKey) -> Option<DeclIdx> {
         self.positions.get(key).copied()
+    }
+
+    /// A shared handle to the key table every [`DeclIdx`] of this index
+    /// names a position of.
+    pub(crate) fn shared_keys(&self) -> Arc<[DeclarationKey]> {
+        Arc::clone(&self.keys)
     }
 
     /// The key interned at `index`.
