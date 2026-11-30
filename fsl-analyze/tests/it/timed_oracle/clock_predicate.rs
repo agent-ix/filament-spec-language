@@ -220,7 +220,29 @@ fn clock_predicates(world: &crate::timed_world::World) -> Vec<NodeKey> {
         &domain,
         V2ReadLimits::fixture(),
     )
-    .expect("the strict reader admits the written bytes");
+    .unwrap_or_else(|refusal| {
+        let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes())
+            .expect("the emitted package is JSON");
+        let rejected = match &refusal {
+            fsl_package::V2ReadRefusal::Envelope { refusal, .. } => refusal
+                .loci
+                .first()
+                .and_then(|locus| locus.path.as_ref())
+                .and_then(|path| {
+                    let node_path = path
+                        .as_str()
+                        .split('/')
+                        .take(4)
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    wire.pointer(&node_path)
+                }),
+            _ => None,
+        };
+        panic!(
+            "the strict reader admits the written bytes: {refusal:?}; emitted node: {rejected:?}"
+        );
+    });
     // A written id names its operands by their position in this package, so
     // ids of two packages compare by the structural key each rebuilds.
     let bare = BarePackage::new(&admitted);
