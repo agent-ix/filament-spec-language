@@ -5107,6 +5107,21 @@ fn replay_timed_paths(
     };
     let region = region_walk::is_region_key(&initial_key);
     let mut paths = Vec::with_capacity(produced.paths.len());
+    // The search for the operations of a tied instant is charged to the item's
+    // work and polls its cancellation.
+    let mut search_meter = work.meter().with_cancel(cancel.clone());
+    let mut search_storage = 0u64;
+    let mut charge = |bytes: usize| {
+        witness_charge(
+            &mut search_meter,
+            &mut search_storage,
+            bytes,
+            limits,
+            cancel,
+        )
+        .map_err(TimedStepFailure::Issue)
+    };
+    record_work_checkpoint(ExactWorkPhase::WitnessProduction, work, false);
     for path in produced.paths {
         let mut previous_key = initial_key.clone();
         let mut state = first.clone();
@@ -5231,6 +5246,7 @@ fn replay_timed_paths(
                                 own.as_deref(),
                                 &step.elapsed,
                                 wanted.as_ref(),
+                                &mut charge,
                             ) {
                                 Ok(found) => found,
                                 Err(failure) => {
@@ -5293,6 +5309,7 @@ fn replay_timed_paths(
         ));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
+    record_work_checkpoint(ExactWorkPhase::WitnessProduction, work, true);
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
@@ -5377,7 +5394,10 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 /// left one that would repeat a transition is [`TimedStepFailure::Unbuilt`];
 /// a step expansion or key encoding that stops names its stop; only a search
 /// that exhausted every chain without reaching the wanted state is a fault.
-#[implements("FR-204-AC-21")]
+/// The chains of a tie grow with the subsets of its operations, so `charge` is
+/// called at each expansion, successor and comparison, and its stop ends the
+/// search.
+#[implements("FR-204-AC-21", "FR-204-AC-38")]
 #[allow(clippy::too_many_arguments)]
 fn timed_step_for(
     system: &ModelSystem<'_>,
@@ -5388,6 +5408,7 @@ fn timed_step_for(
     runs: Option<&[filament_semantic_value::model_transition::ModelTransition]>,
     elapsed: &Rational,
     wanted: Option<&serde_json::Value>,
+    charge: &mut dyn FnMut(usize) -> Result<(), TimedStepFailure>,
 ) -> Result<
     (
         Option<filament_semantic_value::model_transition::ModelTransition>,
@@ -5425,7 +5446,7 @@ fn timed_step_for(
     // The chain found, or whether the search left a chain it did not follow.
     // A tie takes each tied identity once, so no chain repeats a transition;
     // chains reaching one state by the same transitions are followed once.
-    let reaches = |from: TimedState| -> Result<Result<Found, bool>, TimedStepFailure> {
+    let mut reaches = |from: TimedState| -> Result<Result<Found, bool>, TimedStepFailure> {
         let mut frontier = vec![Chain {
             at: from,
             key: Vec::new(),
@@ -5458,8 +5479,10 @@ fn timed_step_for(
                         return Ok(Ok((None, state.clone(), state, at.clocks().clone())));
                     }
                 }
+                charge(0)?;
                 let steps = timed.steps(&at).map_err(TimedStepFailure::Stopped)?;
                 for (step, post) in steps {
+                    charge(0)?;
                     if taken.contains(step.transition()) {
                         left = true;
                         continue;
@@ -5491,15 +5514,21 @@ fn timed_step_for(
                     }
                     let mut taken = taken.clone();
                     taken.push(step.transition().clone());
-                    let known = next.iter().any(|other| {
-                        other.key == key
+                    let mut known = false;
+                    for other in &next {
+                        charge(0)?;
+                        known = other.key == key
                             && other.at.clocks() == post.clocks()
                             && other.first.as_ref().map(|first| &first.0)
                                 == first.as_ref().map(|first| &first.0)
                             && other.taken.len() == taken.len()
-                            && other.taken.iter().all(|one| taken.contains(one))
-                    });
+                            && other.taken.iter().all(|one| taken.contains(one));
+                        if known {
+                            break;
+                        }
+                    }
                     if !known {
+                        charge(key.len())?;
                         next.push(Chain {
                             at: post,
                             key,
@@ -5538,6 +5567,8 @@ enum TimedStepFailure {
     Stopped(fsl_eval::simulation::model::TimedStop),
     /// A state key did not encode.
     Key(ProbabilityDocumentError),
+    /// The search reached a work or storage limit, or was cancelled.
+    Issue(Box<ExactProbBuildIssue>),
     /// Every chain was searched and none reaches the model state the engine
     /// produced.
     Fault,
@@ -5568,6 +5599,7 @@ fn timed_step_failure(
         }
         TimedStepFailure::Stopped(_) => settled(&ExactProbBuildIssue::UndecidedSuccessor, subject),
         TimedStepFailure::Key(error) => document_failure(error, subject),
+        TimedStepFailure::Issue(issue) => settled(&issue, subject),
         TimedStepFailure::Fault => broken(),
     }
 }

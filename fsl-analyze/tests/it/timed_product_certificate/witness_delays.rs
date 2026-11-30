@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-204-AC-38: thechecker replays a timed witness path from the delays it
+//! FR-204-AC-38: the checker replays a timed witness path from the delays it
 //! states, so a delay the post-keys do not hold is no evidence.
 //!
 //! `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
