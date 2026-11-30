@@ -315,9 +315,18 @@ impl Invariant {
             self.identity.over().expect("an over node"),
             object.object().as_str(),
         )];
-        let context =
-            StateContext::clause(&self.clause, self.identity.occurrence().clone(), binding);
-        SafetyStates::clause(&self.clause, &context, SubjectKind::Ordinary).expect("translates")
+        let evaluator_clause = self.clause.evaluator_view();
+        let context = StateContext::clause(
+            &evaluator_clause,
+            self.identity.occurrence().clone(),
+            binding,
+        );
+        SafetyStates::clause(
+            &self.clause.evaluator_view(),
+            &context,
+            SubjectKind::Ordinary,
+        )
+        .expect("translates")
     }
 
     /// The product states of the TP-3 behaviour `0, 1, ..` whose clause atoms
@@ -331,8 +340,10 @@ impl Invariant {
         truths: &[bool],
     ) -> ClosureCertificate {
         let keys = self.monitor_keys(object);
-        let mut monitor = Monitor::bad_prefix(translate(&self.clause, 64).expect("translates"), 64)
-            .expect("a safety automaton");
+        let evaluator_clause = self.clause.evaluator_view();
+        let mut monitor =
+            Monitor::bad_prefix(translate(&evaluator_clause, 64).expect("translates"), 64)
+                .expect("a safety automaton");
         let all = (1u64 << monitor.automaton().atoms().len()) - 1;
         let mut state = monitor.initial().expect("initial state");
         let mut states = Vec::new();
@@ -365,9 +376,13 @@ impl Invariant {
             self.identity.over().expect("an over node"),
             object.object().as_str(),
         )];
-        let context =
-            StateContext::clause(&self.clause, self.identity.occurrence().clone(), binding);
-        SafetyTranslation::reachable_invariant(&self.clause, &context).expect("translates")
+        let evaluator_clause = self.clause.evaluator_view();
+        let context = StateContext::clause(
+            &evaluator_clause,
+            self.identity.occurrence().clone(),
+            binding,
+        );
+        SafetyTranslation::reachable_invariant(&evaluator_clause, &context).expect("translates")
     }
 }
 
@@ -2178,17 +2193,18 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
     let system = ModelSystem::new(subject.simulation.clone()).expect("subject");
     let systems = vec![&system; world.clause.quantifiers().len()];
     let letters =
-        CheckedHyperLetters::new(&world.package, &world.clause, systems.clone()).expect("letters");
-    let matcher = CheckedStepMatch::new(&world.package, &world.clause);
+        CheckedHyperLetters::new(&world.package, &world.evaluator_clause, systems.clone())
+            .expect("letters");
+    let matcher = CheckedStepMatch::new(&world.package, &world.evaluator_clause);
     let cancel = Cancel::new();
     let instance = instance();
     let limits = ModelCheckLimits::default();
     let mut product = ProjectedProduct::new(ProjectedInputs {
         systems,
         instance: &instance,
-        body: world.clause.body(),
-        profile: world.clause.profile(),
-        align_skip: world.clause.align_skip(),
+        body: world.evaluator_clause.formula(),
+        profile: world.evaluator_clause.profile(),
+        align_skip: world.evaluator_clause.align_skip(),
         letters: &letters,
         matcher: Some(&matcher),
         max_automaton_states: limits.max_automaton_states,

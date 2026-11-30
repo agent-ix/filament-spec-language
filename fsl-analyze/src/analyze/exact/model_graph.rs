@@ -161,6 +161,8 @@ pub(super) fn distributions(
     let mut admission =
         ProbabilityKeyAdmission::new(scope.meter, scope.storage, storage_bytes, cancel);
     if let Some(workload) = workload {
+        let workload = super::claim_subject::evaluator_workload(system, workload)
+            .ok_or(ProbabilityDocumentError::Unsupported)?;
         let steps = system
             .weighted_steps_with_budget(state, workload, identity, &mut admission, cancel)
             .map_err(|error| admission.expansion_refusal(error))?

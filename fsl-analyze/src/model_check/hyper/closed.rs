@@ -84,15 +84,17 @@ impl Run<'_, '_> {
         instances: &[Vec<ParameterBinding>],
         mut totals: Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
-        let clause = self.request.clause;
-        let depth = horizon(clause.body()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
+        let source_clause = self.request.clause;
+        let evaluator_clause = self.request.evaluator_clause;
+        let depth =
+            horizon(evaluator_clause.formula()).ok_or_else(|| fault("a-body-has-a-horizon"))?;
         let limits = self.request.limits;
         if !self.witness && !self.projected {
             return self.decide_closed_universal(instances, depth, totals);
         }
         let mut lists: Vec<Vec<ClosedExecution>> = Vec::with_capacity(self.systems.len());
         for (index, system) in self.systems.iter().enumerate() {
-            let skips: BTreeSet<String> = clause
+            let skips: BTreeSet<String> = evaluator_clause
                 .align_skip()
                 .iter()
                 .filter_map(|key| system.operation_text_of(key))
@@ -107,14 +109,14 @@ impl Run<'_, '_> {
             }
         }
         totals.depth = depth;
-        let universals = clause.universals();
+        let universals = source_clause.universals();
         let mut matched = false;
         let mut fold = instance_fold(instances)?;
         'instances: for instance in instances {
             // What this instance ended with, `None` while it holds.
             let mut ended = None;
             let inputs = ClosedInputs {
-                clause,
+                clause: evaluator_clause,
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
@@ -209,7 +211,7 @@ impl Run<'_, '_> {
         if let Some(outcome) = combined(fold, &totals)? {
             return Ok(outcome);
         }
-        if !clause.mu_universal().is_empty() && !matched {
+        if !source_clause.mu_universal().is_empty() && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),
@@ -230,7 +232,8 @@ impl Run<'_, '_> {
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let selected = self.symmetric || self.request.reductions.constraint.is_some();
         totals.depth = depth;
-        let clause = self.request.clause;
+        let source_clause = self.request.clause;
+        let evaluator_clause = self.request.evaluator_clause;
         let mut meter = Meter::new(self.request.meter).with_cancel(self.cancel.clone());
         let mut matched = false;
         let mut reductions = Vec::new();
@@ -238,7 +241,7 @@ impl Run<'_, '_> {
         for instance in instances {
             let cut = totals.boundary;
             let inputs = ClosedInputs {
-                clause,
+                clause: evaluator_clause,
                 instance,
                 letters: self.request.letters,
                 matcher: self.request.matcher,
@@ -291,7 +294,7 @@ impl Run<'_, '_> {
         if let Some(outcome) = combined(fold, &totals)? {
             return Ok(outcome);
         }
-        if !clause.mu_universal().is_empty() && !matched {
+        if !source_clause.mu_universal().is_empty() && !matched {
             return Ok(HyperOutcome::Undecided {
                 cause: UndecidedCause::VacuousMatch,
                 stats: totals.stats(),
@@ -302,9 +305,9 @@ impl Run<'_, '_> {
                 stats: totals.stats(),
             });
         }
-        if !self.copy.classes.is_empty() {
+        if !self.copy.classes().is_empty() {
             reductions.push(AppliedReduction::CopySwap {
-                classes: self.copy.classes.clone(),
+                classes: self.copy.classes().to_vec(),
             });
         }
         Ok(HyperOutcome::HoldsReduced {
@@ -585,7 +588,7 @@ impl Run<'_, '_> {
         totals: &Totals,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let inputs = ClosedInputs {
-            clause: self.request.clause,
+            clause: self.request.evaluator_clause,
             instance,
             letters: self.request.letters,
             matcher: self.request.matcher,
@@ -642,9 +645,10 @@ impl Run<'_, '_> {
             let execution = tuple
                 .get(*component)
                 .ok_or_else(|| fault("an-undefined-component-is-traced"))?;
-            let key = closed_found_state_key(system, self.request.clause, execution, &found)
-                .map_err(ModelCheckRefusal::Encoding)?
-                .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
+            let key =
+                closed_found_state_key(system, self.request.evaluator_clause, execution, &found)
+                    .map_err(ModelCheckRefusal::Encoding)?
+                    .ok_or_else(|| fault("an-undefined-position-is-a-state"))?;
             state_keys.push(key);
             named.push(
                 variables

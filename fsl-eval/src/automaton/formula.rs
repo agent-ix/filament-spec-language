@@ -11,10 +11,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_semantic_value::bound::TemporalUpper;
-use fsl_semantics::check::{
+use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
+use filament_semantic_value::bound::TemporalUpper;
 
 use crate::automaton::error::AutomatonError;
 use crate::automaton::key_state::{Occurrence, PastOperator, Polarity};

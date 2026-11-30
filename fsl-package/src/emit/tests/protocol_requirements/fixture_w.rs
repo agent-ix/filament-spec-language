@@ -1174,13 +1174,11 @@ pub(in crate::emit::tests) fn tc134_clock() -> filament_contract_model::ClockCon
     }
 }
 
-fn tc134_timed_graph() -> fsl_semantics::check::CheckedGraph {
+fn tc134_timed_graph() -> fsl_semantics::CheckedGraph {
     tc134_timed_graph_with(|source| source)
 }
 
-fn tc134_timed_graph_with(
-    edit: impl FnOnce(String) -> String,
-) -> fsl_semantics::check::CheckedGraph {
+fn tc134_timed_graph_with(edit: impl FnOnce(String) -> String) -> fsl_semantics::CheckedGraph {
     let domain = document();
     let packages =
         fsl_semantics::model::intake::package_input([domain.as_slice()]).expect("model intake");
@@ -1206,7 +1204,7 @@ fn tc134_timed_graph_with(
 /// One clock selection per clock-reading declaration of `graph`, including
 /// temporal clauses, awaits and `compensate` windows.
 pub(in crate::emit::tests) fn tc134_selections(
-    graph: &fsl_semantics::check::CheckedGraph,
+    graph: &fsl_semantics::CheckedGraph,
 ) -> Vec<crate::emit::TemporalClockSelection> {
     let source = graph.source().clone();
     let mut selections = Vec::new();

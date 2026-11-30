@@ -258,6 +258,8 @@ fn check_universal_atoms_and_certificate<'a>(
         .expect("source oracle compiles before source deletion");
     let source = compiled.checked();
     let source_clause = &source.graph().hyper_clauses()[0];
+    let evaluator_clause = clause.evaluator_view();
+    let source_evaluator_clause = source_clause.evaluator_view();
     let snapshot = std::fs::read(ws.path("start.json")).expect("snapshot");
     let snapshots = [(
         fsl_semantics::model::observation::document_reference(&snapshot)
@@ -288,12 +290,18 @@ fn check_universal_atoms_and_certificate<'a>(
     let mut source_simulation = simulation.clone();
     source_simulation.input = ModelCheckInput::source(source);
     let source_system = ModelSystem::new(source_simulation).expect("source system");
-    let package_letters =
-        CheckedHyperLetters::for_evaluator(bare, clause, vec![&package_system, &package_system])
-            .expect("package letters");
-    let source_letters =
-        CheckedHyperLetters::new(source, source_clause, vec![&source_system, &source_system])
-            .expect("source letters");
+    let package_letters = CheckedHyperLetters::for_evaluator(
+        bare,
+        &evaluator_clause,
+        vec![&package_system, &package_system],
+    )
+    .expect("package letters");
+    let source_letters = CheckedHyperLetters::new(
+        source,
+        &source_evaluator_clause,
+        vec![&source_system, &source_system],
+    )
+    .expect("source letters");
     let parameter = &clause.parameters()[0];
     let instance = package_system
         .instances(&ValueType::Reference(parameter.object.clone()))
@@ -340,14 +348,20 @@ fn check_universal_atoms_and_certificate<'a>(
                 if !matches!(formula, fsl_semantics::check::FormulaNode::Holds { .. }) {
                     continue;
                 }
-                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(index);
+                let evaluator_atom =
+                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
                 let mut source_meter = Meter::new(UNLIMITED);
                 let mut package_meter = Meter::new(UNLIMITED);
                 let expected = source_letters
-                    .atom(atom, &instance, &[left, right], &mut source_meter)
+                    .atom(evaluator_atom, &instance, &[left, right], &mut source_meter)
                     .expect("source atom");
                 let actual = package_letters
-                    .atom(atom, &instance, &[left, right], &mut package_meter)
+                    .atom(
+                        evaluator_atom,
+                        &instance,
+                        &[left, right],
+                        &mut package_meter,
+                    )
                     .expect("package atom");
                 assert_eq!(actual, expected);
                 assert!(!source_meter.charge_log_truncated());
@@ -377,10 +391,11 @@ fn check_universal_atoms_and_certificate<'a>(
         10_000,
     )
     .expect("checker independently rebuilds package clause");
-    let matcher = CheckedStepMatch::for_evaluator(bare, clause);
+    let matcher = CheckedStepMatch::for_evaluator(bare, &evaluator_clause);
     let outcome = check_hyper(
         HyperCheckRequest {
             clause,
+            evaluator_clause: &evaluator_clause,
             subjects: subjects
                 .iter()
                 .map(|subject| ModelSubject {

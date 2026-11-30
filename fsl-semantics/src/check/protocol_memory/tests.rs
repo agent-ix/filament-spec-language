@@ -10,8 +10,8 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::{
-    AccessClass, CheckCause, CheckedAccess, CheckedGraph, PackageDeclarations, ProtocolAnchorCause,
-    SemanticCheckRefusal,
+    AccessClass, CheckCause, CheckedAccess, FslCheckedGraph, PackageDeclarations,
+    ProtocolAnchorCause, SemanticCheckRefusal,
 };
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{
@@ -82,7 +82,7 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
     (text, assembled)
 }
 
-fn checks(declarations: &str) -> CheckedGraph {
+fn checks(declarations: &str) -> FslCheckedGraph {
     let (_, assembled) = assemble(declarations);
     assembled
         .check(
@@ -124,7 +124,7 @@ fn located<'t>(text: &'t str, cause: &ProtocolAnchorCause) -> &'t str {
     &text[span.start..span.end]
 }
 
-fn models(graph: &CheckedGraph) -> Vec<MemoryModelName> {
+fn models(graph: &FslCheckedGraph) -> Vec<MemoryModelName> {
     graph
         .protocol("Flow")
         .expect("the checked protocol")

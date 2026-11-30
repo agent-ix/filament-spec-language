@@ -25,11 +25,10 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{
-    CallableFunction, CheckedGraph, CheckedOperationFrame, CheckedStateClause,
-};
+use fsl_semantics::check::{CallableFunction, CheckedOperationFrame, CheckedStateClause};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::package_input;
+use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::execute::{

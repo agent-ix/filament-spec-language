@@ -29,7 +29,7 @@ use fsl_replay::{
     ModelTraceValue, ReachedLimit, ReplayRefusal, TerminalValue, UndecidedCause,
     DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WITNESS_SET,
 };
-use fsl_semantics::check::FormulaNodeId;
+use filament_checked::model::temporal::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::counter::ZERO;

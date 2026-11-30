@@ -9,9 +9,10 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::check::{CheckedGraph, SourceOwner};
+use crate::check::SourceOwner;
 use crate::model::clock_reference::identity::DeclarationScope;
 use crate::model::clock_reference::identity::PlaceTemplate;
+use crate::CheckedGraph;
 
 /// One actual named member's original declaration, before URI normalization.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -363,6 +364,19 @@ impl SourceDeclarations {
         self.node_scopes
             .get(node)
             .or_else(|| self.model_scopes.get(node))
+    }
+
+    /// Resolve an exact original declaration scope to its retained node when
+    /// that scope identifies one node unambiguously. The caller must still
+    /// verify the node's role in its own checked or admitted package.
+    pub fn node_for_scope(&self, scope: &DeclarationScope) -> Option<&NodeKey> {
+        let mut matching = self
+            .node_scopes
+            .iter()
+            .chain(&self.model_scopes)
+            .filter_map(|(node, candidate)| (candidate == scope).then_some(node));
+        let node = matching.next()?;
+        matching.next().is_none().then_some(node)
     }
 
     /// The original source scope attached to this actual checked node.

@@ -6,8 +6,9 @@
 //! conditions are Boolean combinations of comparisons of such terms.
 
 use fsl_semantics::check::{
-    ArithmeticOp, CheckedGraph, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex,
+    ArithmeticOp, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex,
 };
+use fsl_semantics::CheckedGraph;
 use std::ops::ControlFlow;
 
 use super::expand::{Exp, Expander, TermLocus};

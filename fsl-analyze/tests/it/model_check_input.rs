@@ -961,8 +961,8 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
     let mut verdicts = Vec::new();
     for node in package.graph().temporal_clauses() {
         let key = node.identity();
-        let clause = input
-            .temporal_clause(
+        let (package_source_clause, _package_evaluator_clause) = input
+            .temporal_clause_with_source(
                 &filament_semantic_value::provenance::OccurrenceKey::new(
                     key.clone(),
                     node.claim().clone(),
@@ -972,7 +972,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
             .unwrap_or_else(|refusal| panic!("{}: {refusal}", node.clause().name()));
         let source_letters = source_system.clause_letters(node).expect("source letters");
         let package_letters = package_system
-            .package_clause_letters(&clause, &key)
+            .package_clause_letters(&package_source_clause, &key)
             .expect("package letters");
         let from_source = run(
             &source.simulation,
@@ -984,7 +984,7 @@ fn the_model_checker_decides_a_package_form_clause_as_its_source_form() {
         let from_package = run(
             &over_bytes,
             ModelCheckItem::Clause {
-                clause: &clause,
+                clause: &package_source_clause,
                 letters: &package_letters,
             },
         );

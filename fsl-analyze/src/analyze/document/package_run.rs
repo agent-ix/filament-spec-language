@@ -3013,8 +3013,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 note: None,
             })
         };
-        let clause = input
-            .hyper_clause(&claim, crate::plan::MODEL_BASED_POSITIONS)
+        let (source_clause, evaluator_clause, source) = input
+            .hyper_clause_with_source(&claim, crate::plan::MODEL_BASED_POSITIONS)
             .map_err(|refusal| match refusal {
                 PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending {
                     fact, ..
@@ -3023,16 +3023,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             })?;
         use fsl_eval::simulation::model::ModelEvaluator;
         package
-            .hyper_reference_literals(&clause)
+            .hyper_reference_literals(&evaluator_clause)
             .map_err(|_| pending("hyper-reference-bindings"))?;
         // Hyper requirements are reconstructed from the authenticated form.
         // requirement_items currently carries HP-1 rows only. Every admitted
         // object parameter is a Reference (a bounded type position); the
         // universal infinite-trace clause itself is the unbounded domain.
-        let requirements = clause
-            .claim()
-            .requirements(key, &[], &[], &[])
-            .map_err(|_| fault())?;
+        let requirements = source.requirements().as_ref().map_err(|_| fault())?.clone();
         let own_subject = self.own_subject(index, selection)?;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut settings = temporal_settings(&temporal);
@@ -3104,7 +3101,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }),
             Box::new(PackageHyperSubject::new(
                 input,
-                clause,
+                source_clause,
+                evaluator_clause,
+                source,
                 self.binding.clone(),
                 self.limits,
             )),

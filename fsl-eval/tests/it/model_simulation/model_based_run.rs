@@ -871,9 +871,7 @@ fn text_partitions_are_independent_of_max_value_bits() {
         let empty = result
             .partitions
             .iter()
-            .find(|partition| {
-                partition.path == [1] && partition.kind == ModelBoundaryKind::TextEmpty
-            })
+            .find(|partition| partition.path == [1] && partition.kind == ModelBoundaryKind::Empty)
             .expect("the text root has an empty partition");
         assert_eq!(
             empty.status,
@@ -900,18 +898,18 @@ fn text_partitions_are_independent_of_max_value_bits() {
     assert_eq!(
         text.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>(),
         [
-            ModelBoundaryKind::TextEmpty,
-            ModelBoundaryKind::TextSingleton,
-            ModelBoundaryKind::TextUpperEndpoint,
+            ModelBoundaryKind::Empty,
+            ModelBoundaryKind::Singleton,
+            ModelBoundaryKind::UpperEndpoint,
             ModelBoundaryKind::UpperRefusal,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
         ]
     );
     assert_eq!(wide.provenance.size_bounded.len(), 1);
@@ -965,15 +963,15 @@ fn text_value_cases_keep_normalization_partitions_and_seeded_members() {
             .map(|partition| partition.kind)
             .collect::<Vec<_>>(),
         [
-            ModelBoundaryKind::TextEmpty,
-            ModelBoundaryKind::TextSingleton,
-            ModelBoundaryKind::TextUpperEndpoint,
+            ModelBoundaryKind::Empty,
+            ModelBoundaryKind::Singleton,
+            ModelBoundaryKind::UpperEndpoint,
             ModelBoundaryKind::UpperRefusal,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
-            ModelBoundaryKind::TextNormalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
+            ModelBoundaryKind::Normalization,
         ]
     );
     for case in &nfc_result.provenance.cases[9..] {

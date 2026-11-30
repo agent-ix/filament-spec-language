@@ -12,8 +12,9 @@ use filament_contract_model::{
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
-use fsl_semantics::check::{Capability, CheckedGraph, NodeTag, RequirementRecord};
+use fsl_semantics::check::{Capability, NodeTag, RequirementRecord};
 use fsl_semantics::family::ClaimExtent;
+use fsl_semantics::CheckedGraph;
 
 use super::{
     body_reference_targets, checked_literal_json, checked_occurrence, claim_aggregate,

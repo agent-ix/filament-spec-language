@@ -352,20 +352,6 @@ pub trait BehaviourSampler {
     fn walk(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Self::Walk;
 }
 
-fn serial_sample_batch<S: BehaviourSampler>(
-    sampler: &mut S,
-    test: &TestSubject,
-    seed: u64,
-    traces: &[u64],
-) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
-    traces
-        .first()
-        .copied()
-        .map(|trace| (trace, sampler.sample(test, seed, trace)))
-        .into_iter()
-        .collect()
-}
-
 /// One behaviour sampled step by step (FR-190).
 pub trait RegenerationWalk {
     /// Take the next step.
@@ -495,6 +481,7 @@ fn witness(
         end,
         path_probability,
         value,
+        wire: None,
     }
 }
 
@@ -1469,6 +1456,7 @@ fn check_sampled_with_meter<S: BehaviourSampler>(
             initial: subject.initial,
             binding: subject.binding.clone(),
             reference: subject.reference.clone(),
+            binding_wire: None,
             traces: TraceRange {
                 first: u64::from(index),
                 step: u64::from(tests),

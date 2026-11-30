@@ -159,7 +159,8 @@ impl<'a> SourcePlan<'a> {
     /// Model compatibility is admitted separately against the plan grammar.
     #[ix_trace_rs::string_edge]
     pub fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
-        node.clause().clock() == "model-steps" && StepPolicy::new(node.clause()).is_some()
+        node.clause().clock() == "model-steps"
+            && StepPolicy::new(&node.clause().evaluator_view()).is_some()
     }
 
     /// The rules of `synthesis` over `system`, evaluating under `limits`.
@@ -728,7 +729,7 @@ impl<'a> SourcePlan<'a> {
             let policy = self
                 .policies
                 .get(self.policy_cache.len())
-                .and_then(|node| StepPolicy::new(node.clause()))
+                .and_then(|node| StepPolicy::new(&node.clause().evaluator_view()))
                 .ok_or(RuleStop::Cancelled(filament_exact::CancelCause::Requested))?;
             let mut cache = std::mem::take(&mut self.policy_cache);
             self.policy_capacity(&mut cache, 1)?;

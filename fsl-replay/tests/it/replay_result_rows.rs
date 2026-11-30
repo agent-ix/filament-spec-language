@@ -160,7 +160,7 @@ fn an_observed_temporal_replay_writes_its_row() {
     let undefined = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
         ObservedTemporalKind::UndefinedEvaluation {
             locus: fsl_eval::temporal::ObservedLocus::Atom(
-                fsl_semantics::check::FormulaNodeId::from_arena_index(4),
+                filament_checked::model::temporal::FormulaNodeId::from_arena_index(4),
             ),
             cause: fsl_eval::temporal::UndefinedCause::Kernel(
                 filament_exact::Undefined::DivisionByZero,
@@ -196,7 +196,7 @@ fn an_observed_temporal_replay_writes_its_row() {
         TemporalPosition::new(3),
         TemporalOutcome::InsufficientData(InsufficientDataEvaluation {
             at: TemporalPosition::new(3),
-            atom: fsl_semantics::check::FormulaNodeId::from_arena_index(5),
+            atom: filament_checked::model::temporal::FormulaNodeId::from_arena_index(5),
             data: InsufficientData {
                 count: 2,
                 min_count: 4,
