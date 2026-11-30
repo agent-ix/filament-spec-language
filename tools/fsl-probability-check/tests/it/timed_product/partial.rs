@@ -332,13 +332,14 @@ fn native_mean_time_replay_requires_the_offered_original_continuation() {
         "the producer must reach the native replay seam"
     );
     assert!(requests.is_empty());
-    if let fsl_analyze::analyze::Settlement::Terminal(record) = settlement {
-        assert_ne!(
-            record.value(),
-            &fsl_replay::TerminalValue::Refuted,
-            "missing continuation never acquires a replay token"
-        );
-    }
+    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+        panic!("the changed continuation reaches a replay verdict: {settlement:?}");
+    };
+    assert_ne!(
+        record.value(),
+        &fsl_replay::TerminalValue::Refuted,
+        "missing continuation never acquires a replay token"
+    );
 }
 
 #[trace("FR-1042-AC-11", "FR-202-AC-3")]
@@ -382,13 +383,14 @@ fn a_finite_lower_equal_to_the_claim_threshold_acquires_no_replay_token() {
         "the producer must reach the native replay seam"
     );
     assert!(requests.is_empty());
-    if let fsl_analyze::analyze::Settlement::Terminal(record) = settlement {
-        assert_ne!(
-            record.value(),
-            &fsl_replay::TerminalValue::Refuted,
-            "an accepted lower equal to the bound is no strict refutation"
-        );
-    }
+    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+        panic!("the changed lower reaches a replay verdict: {settlement:?}");
+    };
+    assert_ne!(
+        record.value(),
+        &fsl_replay::TerminalValue::Refuted,
+        "an accepted lower equal to the bound is no strict refutation"
+    );
 }
 
 #[trace("FR-1042-AC-11", "FR-201-AC-81")]
@@ -405,12 +407,13 @@ fn a_strict_clock_target_cannot_use_the_closed_digital_lower_route() {
         requests.is_empty(),
         "a strict dense target has no closed digital proof"
     );
-    if let fsl_analyze::analyze::Settlement::Terminal(record) = settlement {
-        assert!(
-            !matches!(record.value(), fsl_replay::TerminalValue::Proved { .. }),
-            "rounding a strict dense clock must not certify the false 2 ms minimum: {record:?}"
-        );
-    }
+    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+        panic!("the strict dense target has an explicit bounded verdict: {settlement:?}");
+    };
+    assert!(
+        !matches!(record.value(), fsl_replay::TerminalValue::Proved { .. }),
+        "rounding a strict dense clock must not certify the false 2 ms minimum: {record:?}"
+    );
 }
 
 #[trace("FR-1042-AC-11", "FR-921-AC-5")]
