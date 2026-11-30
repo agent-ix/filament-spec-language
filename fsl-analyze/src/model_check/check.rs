@@ -112,7 +112,7 @@ use fsl_eval::simulation::{
     InitialStateRefusal, Location, NotSimulated, Permutation, RequiresBound, SubjectSystem,
     SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress, ZeroProgressError,
 };
-use fsl_eval::temporal::{AtomReading, CaptureReading};
+use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_package::TemporalClockSelection;
@@ -518,6 +518,79 @@ type Reading = (Vec<StateId>, Vec<BoundedState>, Option<Finding>);
 
 /// Each instance's atom observations by canonical model state.
 type AtomReadings = BTreeMap<StateKey, BTreeMap<usize, Vec<Option<AtomReading>>>>;
+
+const ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES: usize = 128;
+
+#[implements("FR-255-AC-40")]
+fn atom_reading_retained_bytes(reading: &AtomReading) -> usize {
+    let mut bytes = std::mem::size_of::<AtomReading>();
+    if let AtomReading::Undefined(cause) = reading {
+        bytes = bytes.saturating_add(match cause {
+            UndefinedCause::Kernel(_) => 0,
+            UndefinedCause::Family(record) => {
+                record.fields.iter().fold(0_usize, |total, (name, value)| {
+                    total
+                        .saturating_add(std::mem::size_of::<(&'static str, String)>())
+                        .saturating_add(name.len())
+                        .saturating_add(value.capacity())
+                        .saturating_add(64)
+                })
+            }
+            UndefinedCause::InsufficientData(_) => 0,
+        });
+    }
+    bytes
+}
+
+/// Charge and retain one atom reading before exposing it to a later cache
+/// lookup. A denied charge leaves `atom_readings` untouched.
+#[implements("FR-255-AC-40")]
+fn retain_atom_reading(
+    atom_readings: &mut AtomReadings,
+    retained: &Budget,
+    state_key: &StateKey,
+    instance: usize,
+    index: usize,
+    atom_count: usize,
+    reading: AtomReading,
+) -> Result<AtomReading, AtomReadingCacheStop> {
+    let has_state = atom_readings.contains_key(state_key);
+    let has_instance = atom_readings
+        .get(state_key)
+        .is_some_and(|instances| instances.contains_key(&instance));
+    let bytes = ATOM_READING_CACHE_ENTRY_OVERHEAD_BYTES
+        .saturating_add(if has_state {
+            0
+        } else {
+            std::mem::size_of::<(StateKey, AtomReadings)>()
+                .saturating_add(state_key.as_bytes().len())
+        })
+        .saturating_add(if has_instance {
+            0
+        } else {
+            std::mem::size_of::<(usize, Vec<Option<AtomReading>>)>().saturating_add(
+                atom_count.saturating_mul(std::mem::size_of::<Option<AtomReading>>()),
+            )
+        })
+        .saturating_add(atom_reading_retained_bytes(&reading));
+    retained
+        .charge(Setting::AnalysisRetainedBytes, widen(bytes))
+        .map_err(AtomReadingCacheStop::Budget)?;
+    let slot = atom_readings
+        .entry(state_key.clone())
+        .or_default()
+        .entry(instance)
+        .or_insert_with(|| vec![None; atom_count])
+        .get_mut(index)
+        .ok_or(AtomReadingCacheStop::MissingSlot)?;
+    *slot = Some(reading.clone());
+    Ok(reading)
+}
+
+enum AtomReadingCacheStop {
+    Budget(BudgetStop),
+    MissingSlot,
+}
 
 /// One successor of an expansion: the transition identity's order bytes, the
 /// successor's state-key bytes and state key, the transition (none for the
@@ -2986,6 +3059,44 @@ where
         )
     }
 
+    /// Retain an atom reading only after charging its key, map nodes, slot
+    /// vector, and owned undefined cause to the run's shared byte budget.
+    #[implements("FR-126-AC-7", "FR-255-AC-40")]
+    fn retain_atom_reading(
+        &mut self,
+        state_key: &StateKey,
+        instance: usize,
+        index: usize,
+        atom_count: usize,
+        reading: AtomReading,
+    ) -> Step<AtomReading> {
+        match retain_atom_reading(
+            &mut self.atom_readings,
+            self.retained,
+            state_key,
+            instance,
+            index,
+            atom_count,
+            reading,
+        ) {
+            Ok(reading) => Ok(reading),
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Limit(limit))) => Err(Self::stopped(
+                ModelCheckLimit::AnalysisRetainedBytes,
+                limit.configured_bound(),
+            )
+            .into()),
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
+                Err(Finish::Stopped(IncompleteCause::Cancelled { source }, None).into())
+            }
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Accounting(_))) => {
+                Err(fault("a-byte-charge-is-no-kernel-charge").into())
+            }
+            Err(AtomReadingCacheStop::MissingSlot) => {
+                Err(fault("a-clause-atom-has-a-cache-slot").into())
+            }
+        }
+    }
+
     fn automaton(error: AutomatonError) -> Halt {
         match error {
             AutomatonError::StateLimit { limit } => {
@@ -4196,17 +4307,13 @@ where
                             )
                             .into(),
                         })?;
-                    let readings = self
-                        .atom_readings
-                        .entry(node.state_key.clone())
-                        .or_default()
-                        .entry(instance)
-                        .or_insert_with(|| vec![None; atoms.len()]);
-                    let slot = readings
-                        .get_mut(index)
-                        .ok_or_else(|| fault("a-clause-atom-has-a-cache-slot"))?;
-                    *slot = Some(reading.clone());
-                    reading
+                    self.retain_atom_reading(
+                        &node.state_key,
+                        instance,
+                        index,
+                        atoms.len(),
+                        reading,
+                    )?
                 }
             };
             match reading {
@@ -4925,5 +5032,74 @@ mod worker_determinism_tests {
             frontier_fingerprint(&sequential_frontier),
             0x4af4_e346_6be5_c4e7
         );
+    }
+}
+
+#[cfg(test)]
+mod atom_reading_cache_tests {
+    use super::{retain_atom_reading, AtomReadingCacheStop, AtomReadings, StateKey};
+    use filament_exact::{Cancel, ScalarLimits};
+    use fsl_eval::temporal::AtomReading;
+    use fsl_foundation::budget::{Budget, BudgetStop};
+    use fsl_foundation::{Setting, SettingLimits};
+    use ix_trace_rs::trace;
+
+    struct RetainedLimit(u64);
+
+    impl SettingLimits for RetainedLimit {
+        fn bounds(&self) -> Vec<(Setting, u64)> {
+            vec![(Setting::AnalysisRetainedBytes, self.0)]
+        }
+
+        fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+            if setting == Setting::AnalysisRetainedBytes {
+                self.0 = bound;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-255-AC-40")]
+    fn denied_atom_reading_charge_leaves_the_cache_empty() {
+        let cancel = Cancel::new();
+        let budget = Budget::from_settings(
+            &RetainedLimit(0),
+            ScalarLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+                work_units: u64::MAX,
+                result_units: u64::MAX,
+            },
+            &cancel,
+        );
+        let state_key = StateKey::from_canonical_bytes(b"model-state".to_vec());
+        let mut readings = AtomReadings::new();
+
+        let result = retain_atom_reading(
+            &mut readings,
+            &budget,
+            &state_key,
+            0,
+            0,
+            1,
+            AtomReading::True,
+        );
+
+        assert!(matches!(
+            result,
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == Setting::AnalysisRetainedBytes
+        ));
+        assert!(readings.is_empty());
+        assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), 0);
     }
 }

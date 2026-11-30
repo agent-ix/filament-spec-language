@@ -251,6 +251,82 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
     }
 }
 
+/// FR-255-AC-40: a denied atom-cache admission stops the run before a cached
+/// reading can be reused without its retained-byte charge.
+#[trace("FR-255-AC-40")]
+#[test]
+fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
+    use fsl_analyze::analyze::{analyze_items, model_item, split_records, Engines, ModelItem};
+    use fsl_foundation::{RequestIndex, Setting};
+
+    let world = model_world::World::new(
+        model_world::counter(),
+        "post Toggle using v on M::Counter::inc { self.value = 3 - pre(self.value) }\n",
+        BOUNDED,
+        &[model_world::Clause {
+            activation: ORIGIN,
+            formula: "always[0,2] (holds(c.value = 0) or holds(c.value = 1))",
+        }],
+        &[
+            ("a", json!({"value": {"integer": "0"}})),
+            ("b", json!({"value": {"integer": "0"}})),
+        ],
+    );
+    let letters = CountingLetters::new(&world.clauses[0]);
+    let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
+    let item = ModelItem {
+        request: ModelCheckRequest {
+            workers: 1,
+            temporal_clock_selections: &temporal_clock_selections,
+            subject: world.subject(&["a", "b"], UNLIMITED),
+            item: ModelCheckItem::Clause {
+                clause: &world.clauses[0],
+                letters: &letters,
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: Default::default(),
+        },
+        stutter_closure: false,
+        certificate: CertificateRequest {
+            temporal_clock_selections: &temporal_clock_selections,
+            subject: world.subject(&["a", "b"], UNLIMITED),
+            item: ModelCheckItem::Clause {
+                clause: &world.clauses[0],
+                letters: &letters,
+            },
+            smt_encoding: Default::default(),
+        },
+        engines: Default::default(),
+        replay: Box::new(|_| panic!("a budget-stopped run has no counterexample")),
+    };
+    let mut item = item;
+    assert!(item.engines.set(Setting::AnalysisRetainedBytes, 16 * 1024));
+    let records = analyze_items(
+        &Engines::fsl().expect("the engines register"),
+        vec![model_item(RequestIndex::new(0), item).expect("a clause run")],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    let (mut records, found) = split_records(records, &world.package);
+    assert!(found.is_empty());
+    let result = records.remove(0);
+    let printed = format!("{:?}", result.value());
+    assert!(printed.contains("AnalysisRetainedBytes"), "{printed}");
+    let evaluations = letters.evaluation_counts();
+    let total: usize = evaluations.values().sum();
+    assert!(
+        total > 0,
+        "the budget admits graph work and at least one read"
+    );
+    assert!(
+        evaluations.values().all(|count| *count == 1),
+        "{evaluations:?}"
+    );
+}
+
 /// The integer field `field` of `object` at each position of
 /// `counterexample`.
 fn values(

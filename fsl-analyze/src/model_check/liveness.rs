@@ -96,6 +96,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits};
@@ -497,7 +498,7 @@ struct Certify<'r> {
 /// The bindings' run over `system`, after the settlements no exploration
 /// reaches: a cancelled resolution or request, no initial state, no
 /// instance.
-#[implements("FR-126-AC-26")]
+#[implements("FR-126-AC-26", "FR-126-AC-3")]
 fn decide_bindings<S: LiveSubject>(
     system: &S,
     bound: Bound<'_, S>,
@@ -548,6 +549,7 @@ fn decide_bindings<S: LiveSubject>(
         request,
         constraint: bound.constraint,
         retained: bound.retained,
+        expansions: Rc::new(RefCell::new(BTreeMap::new())),
         dead_constrained: RefCell::new(BTreeSet::new()),
         cancel,
         meter: RefCell::new(Meter::new(meter)),
@@ -560,11 +562,68 @@ fn decide_bindings<S: LiveSubject>(
     run.decide(totals)
 }
 
+#[implements("FR-255-AC-42")]
+fn model_state_retained_bytes(state: &fsl_semantics::model::state::ModelState) -> usize {
+    let mut bytes = std::mem::size_of::<fsl_semantics::model::state::ModelState>();
+    for (population, objects) in &state.populations {
+        bytes = bytes
+            .saturating_add(std::mem::size_of::<(
+                filament_checked::key::DeclarationKey,
+                BTreeMap<String, fsl_semantics::model::state::StateObject>,
+            )>())
+            .saturating_add(population.package.capacity())
+            .saturating_add(population.node.capacity())
+            .saturating_add(objects.len().saturating_mul(std::mem::size_of::<(
+                String,
+                fsl_semantics::model::state::StateObject,
+            )>()));
+        for (object_key, object) in objects {
+            bytes = bytes
+                .saturating_add(object_key.capacity())
+                .saturating_add(std::mem::size_of::<fsl_semantics::model::state::StateObject>())
+                .saturating_add(object.type_identity.package.capacity())
+                .saturating_add(object.type_identity.node.capacity())
+                .saturating_add(object.fields.len().saturating_mul(std::mem::size_of::<(
+                    filament_checked::key::DeclarationKey,
+                    filament_exact::Value,
+                )>()));
+            for (field, value) in &object.fields {
+                bytes = bytes
+                    .saturating_add(field.package.capacity())
+                    .saturating_add(field.node.capacity())
+                    .saturating_add(value.retained_bytes());
+            }
+        }
+    }
+    bytes = bytes.saturating_add(state.extents.capacity().saturating_mul(std::mem::size_of::<
+        filament_semantic_value::relationship_extent::RelationshipExtent<
+            filament_checked::key::DeclarationKey,
+        >,
+    >()));
+    for extent in &state.extents {
+        bytes = bytes
+            .saturating_add(extent.relationship.package.capacity())
+            .saturating_add(extent.relationship.node.capacity())
+            .saturating_add(
+                extent
+                    .instances
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<
+                        filament_semantic_value::relationship_extent::RelationshipInstance,
+                    >()),
+            );
+    }
+    bytes
+}
+
 /// What the liveness engine reads of a subject beside [`SubjectSystem`]: a
 /// model subject offers symmetry and partial-order reduction, a protocol
 /// subject neither, so its run is never reduced.
 trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     type Reconstruction: Clone + std::fmt::Debug;
+
+    /// Heap storage owned by a successor state beyond its canonical key.
+    fn successor_state_retained_bytes(&self, state: &Self::State) -> usize;
 
     fn reconstruction(
         &self,
@@ -683,6 +742,12 @@ fn retained<'l, S: LiveSubject>(
 impl<'a> LiveSubject for ModelSystem<'a> {
     type Reconstruction = Vec<u8>;
 
+    #[implements("FR-255-AC-42")]
+    fn successor_state_retained_bytes(&self, state: &Self::State) -> usize {
+        std::mem::size_of::<ModelSimState>()
+            .saturating_add(model_state_retained_bytes(state.state()))
+    }
+
     fn reconstruction(
         &self,
         state: &ModelSimState,
@@ -765,6 +830,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         for (transition, state) in &expansion.successors {
             bytes = bytes
                 .saturating_add(transition.retained_bytes())
+                .saturating_add(self.successor_state_retained_bytes(state))
                 .saturating_add(
                     self.canonical_state_key(state)
                         .map_or(usize::MAX, |key| key.as_bytes().len()),
@@ -826,6 +892,21 @@ where
     M::Component: Send + Sync,
 {
     type Reconstruction = Self::State;
+
+    #[implements("FR-255-AC-42")]
+    fn successor_state_retained_bytes(&self, state: &Self::State) -> usize {
+        let model_state = model_state_retained_bytes(state.model().state());
+        let protocol_key = self
+            .canonical_state_key(state)
+            .map_or(usize::MAX, |key| key.as_bytes().len());
+        state
+            .retained_bytes(self.memory())
+            .saturating_add(state.over().retained_bytes())
+            .saturating_add(model_state)
+            // The canonical protocol key bounds the dynamic component,
+            // instance records, and their owned nested values.
+            .saturating_add(protocol_key)
+    }
 
     fn reconstruction(
         &self,
@@ -910,6 +991,7 @@ where
                         .binder_record()
                         .map_or(0, |value| value.retained_bytes()),
                 )
+                .saturating_add(self.successor_state_retained_bytes(state))
                 .saturating_add(
                     self.canonical_state_key(state)
                         .map_or(usize::MAX, |key| key.as_bytes().len()),
@@ -1575,6 +1657,54 @@ mod cache_budget_tests {
     }
 }
 
+#[cfg(test)]
+mod successor_retained_bytes_tests {
+    use super::model_state_retained_bytes;
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::Value;
+    use fsl_semantics::model::state::{ModelState, StateObject};
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    fn declaration(suffix: &str) -> DeclarationKey {
+        DeclarationKey {
+            package: "test/retained-state".to_owned(),
+            node: format!("ix://test/retained-state/{suffix}"),
+        }
+    }
+
+    fn state(value: String) -> (ModelState, Value) {
+        let value = Value::String(value);
+        let state = ModelState {
+            populations: BTreeMap::from([(
+                declaration("population"),
+                BTreeMap::from([(
+                    "object".to_owned(),
+                    StateObject {
+                        type_identity: declaration("Object"),
+                        fields: BTreeMap::from([(declaration("Object/value"), value.clone())]),
+                    },
+                )]),
+            )]),
+            extents: Vec::new(),
+        };
+        (state, value)
+    }
+
+    #[test]
+    #[trace("FR-255-AC-42")]
+    fn deep_model_successor_fields_contribute_to_retained_bytes() {
+        let (small_state, small_value) = state(String::new());
+        let (deep_state, deep_value) = state("owned-state-payload".repeat(512));
+        let small_bytes = model_state_retained_bytes(&small_state);
+        let deep_bytes = model_state_retained_bytes(&deep_state);
+        let value_growth = deep_value.retained_bytes() - small_value.retained_bytes();
+
+        assert!(deep_bytes > small_bytes);
+        assert!(deep_bytes - small_bytes >= value_growth);
+    }
+}
+
 /// An expansion returned to a caller, with successor keys reused separately.
 struct ExpansionReuse<T, State> {
     expansion: Arc<Bounded<T, State>>,
@@ -1594,9 +1724,9 @@ struct LassoSystem<'r, S: LiveSubject> {
     readings: RefCell<BTreeMap<(StateKey, bool), Reading>>,
     /// One worker batch of raw expansions, consumed by model-state identity.
     prefetched: PrefetchedExpansions<S::State, Tr<S>>,
-    /// Exact raw expansions by model key, shared by all monitor states and
-    /// charged to the run's one retained-byte budget.
-    expansions: RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>,
+    /// Exact raw expansions by model key, shared by all bindings and monitor
+    /// states, and charged to the run's one retained-byte budget.
+    expansions: Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>>,
     retained: &'r Budget,
     /// Complete product keys reused for repeated model/property pairs in this
     /// pass. The exact bytes remain the FR-101 identity.
@@ -2734,6 +2864,8 @@ struct Run<'r, S: LiveSubject> {
     constraint: Option<&'r str>,
     /// The item's `analysis.retained_bytes` allowance, one for all bindings.
     retained: &'r Budget,
+    /// Raw model expansions shared by every binding in this liveness run.
+    expansions: Rc<RefCell<BTreeMap<StateKey, Arc<Bounded<Tr<S>, S::State>>>>>,
     /// The model states the constraint cut in the model-only passes.
     dead_constrained: RefCell<BTreeSet<StateKey>>,
     instance_bound: Option<InstanceBound>,
@@ -3174,7 +3306,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             start,
             readings: RefCell::new(BTreeMap::new()),
             prefetched: RefCell::new(BTreeMap::new()),
-            expansions: RefCell::new(BTreeMap::new()),
+            expansions: Rc::clone(&self.expansions),
             retained: self.retained,
             product_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),
             successor_keys: RefCell::new(ByteCache::new(LASSO_CACHE_BYTES_PER_MAP)),

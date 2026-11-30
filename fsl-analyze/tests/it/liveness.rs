@@ -896,14 +896,22 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
     assert!(!matches!(run(None).value(), TerminalValue::Incomplete(_)));
 }
 
-/// FR-126-AC-3: monitor states that share a canonical model key reuse one
-/// retained raw expansion.
+/// FR-126-AC-3: monitor states and bindings that share a canonical model key
+/// reuse one retained raw expansion.
 #[cfg(feature = "engine-probe")]
 #[trace("FR-126-AC-3")]
 #[test]
 fn liveness_expands_each_model_key_once() {
-    let fixture = counter(document(false), "", "always eventually holds(c.value = 3)");
-    let letters = fixture.letters(is_three);
+    let fixture = fixture(
+        document(false),
+        CONTRACT,
+        "",
+        "always eventually holds(c.value = 3)",
+        &[("a", 0), ("b", 0)],
+    );
+    // Keep every bound instance proved so the run reaches the next binding;
+    // the shared raw expansion is then observed across both bindings.
+    let letters = fixture.letters(|_| Some(true));
     let request = fsl_analyze::model_check::ModelCheckRequest {
         workers: 1,
         temporal_clock_selections: &fixture.temporal_clock_selections,
@@ -928,7 +936,10 @@ fn liveness_expands_each_model_key_once() {
     let outcome =
         fsl_analyze::model_check::check_model_with_probe_counters(request, &Cancel::new(), &probe)
             .expect("checked");
-    assert!(matches!(outcome, ModelCheckOutcome::Holds { .. }));
+    assert!(
+        matches!(outcome, ModelCheckOutcome::Holds { .. }),
+        "{outcome:?}"
+    );
     let snapshot = probe.snapshot();
     assert!(snapshot.product_states > snapshot.distinct_model_keys);
     assert_eq!(
