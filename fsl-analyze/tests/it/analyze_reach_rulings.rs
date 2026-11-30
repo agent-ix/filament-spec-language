@@ -190,8 +190,8 @@ fn state_graph_instance_keys_and_budget_stops() {
         instance["key"].get("type").is_some(),
         "the key is in typed canonical form: {instance}"
     );
-    assert!(
-        instance["key"].to_string().contains("\"a\""),
+    assert_eq!(
+        instance["key"]["identity"], "61",
         "the key names counter a: {instance}"
     );
 

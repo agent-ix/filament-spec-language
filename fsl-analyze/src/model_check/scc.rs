@@ -12,7 +12,7 @@ pub struct Component {
     pub cyclic: bool,
 }
 
-impl<S, T, F> RetainedGraph<S, T, F> {
+impl<S, T, F, R> RetainedGraph<S, T, F, R> {
     /// Decompose all retained states, including disconnected and frontier states.
     ///
     /// Two iterative Kosaraju passes use O(V + E) time and storage and no

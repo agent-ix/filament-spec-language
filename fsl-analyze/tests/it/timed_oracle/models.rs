@@ -189,10 +189,9 @@ pub(super) fn two_clocks(bounded: bool, claims: &str) -> World {
     )
 }
 
-/// QSL-3444, FR-922-AC-4 subjects B and C: `first` runs after 0 ms and resets
-/// `x`; `third` needs `third_guard` and `y > 1 ms`. Time is bounded below 1 ms
-/// by `y` before `first` and by `phase_one` after it, so time diverges only
-/// through `third`.
+/// QSL-3444 and FR-922 subjects B/C: `first` runs after 0 ms and resets `x`;
+/// `third` is constrained by `third_guard` and `y > 1 ms` inside the
+/// overlapping two-clock region, then sets `late`.
 pub(super) fn forced_third(third_guard: &str, phase_one: &str, claims: &str) -> World {
     model(
         &timed_world::document(

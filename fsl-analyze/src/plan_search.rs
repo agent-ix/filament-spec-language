@@ -9,7 +9,7 @@
 //! canonical state key, the policy monitor states and the step count, and
 //! hands the caller-evaluated goal, objective and policy rules to the
 //! [`PlanRules`] it is given. Every reported plan is replayed natively
-//! ([`replay`]) and every certificate is checked by [`certificate::check`],
+//! ([`replay`]) and every certificate is checked by `certificate::check`,
 //! a function separate from the search, before a result claims `optimal`
 //! or `infeasible`.
 

@@ -456,6 +456,11 @@ impl World {
             .expect("a checked claim has an occurrence");
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),
+            fsl_route::deadlock::ItemObligation {
+                subject: fsl_replay::SubjectIdentity::of(&self.subject(keys, UNLIMITED)),
+                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                reductions: Default::default(),
+            },
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
