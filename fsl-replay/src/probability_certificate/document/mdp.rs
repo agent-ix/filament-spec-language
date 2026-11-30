@@ -1236,22 +1236,24 @@ fn check_with_context(
     let captured = offer
         .side
         .map(|_| super::super::cyclic::CapturedStates::default());
-    let (mut graph, mut objective, mut bound, mut reward, mut event) =
-        subject(system, claims, item, &mut cx, captured.as_ref())?;
-    let mut target_match = targets_match(&graph, &document.targets, &mut cx)?;
+    let first = subject(system, claims, item, &mut cx, captured.as_ref())?;
+    let mut target_match = targets_match(&first.0, &document.targets, &mut cx)?;
+    let mut found = Some(first);
     // A reward `lower` whose targets the named states do not reach is checked
     // over its whole product when that fits `max_states`, an omitted successor
     // taking the base's least value 0 (FR-1042-AC-19).
     if !target_match && cx.reward && cx.expanded.take().is_some() {
-        // Working storage holds what is retained, and the discarded named graph
-        // and rows are released; the work meter only accumulates, and the work
-        // the named attempt spent stays charged. The reward route captures no
-        // model states, so nothing else is charged twice.
+        // The named graph is dropped before the whole product is built, so the
+        // restored working storage count matches what is held. The work meter
+        // only accumulates, and the work the named attempt spent stays
+        // charged. The reward route captures no model states, so nothing else
+        // is charged twice.
+        found = None;
         cx.storage = before_named;
         match subject(system, claims, item, &mut cx, captured.as_ref()) {
             Ok(whole) => {
-                (graph, objective, bound, reward, event) = whole;
-                target_match = targets_match(&graph, &document.targets, &mut cx)?;
+                target_match = targets_match(&whole.0, &document.targets, &mut cx)?;
+                found = Some(whole);
             }
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::States,
@@ -1260,6 +1262,8 @@ fn check_with_context(
             Err(error) => return Err(error),
         }
     }
+    let (graph, objective, bound, reward, event) =
+        found.ok_or(ProbabilityDocumentError::Malformed)?;
     if document.optimization != objective
         || document.event != event
         || !target_match
