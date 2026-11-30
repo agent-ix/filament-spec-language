@@ -9,6 +9,8 @@ mod compile_limits;
 pub mod config_version_spine;
 mod dependency_handoff;
 mod effect_decision;
+#[cfg(feature = "test-support")]
+mod emit_memory;
 mod export_selection;
 mod extraction_request_refusals;
 mod fr311_s3_forms;

@@ -309,6 +309,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::probability_certificate::document::value_bounds::write_value_bounds_measure_certificate", "C-1"),
     ("fsl_replay::probability_certificate::document::value_bounds::write_value_bounds_proof_document", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_document", "C-1"),
+    ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_bytes", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_long_run", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_weighted_long_run", "C-1"),
     ("fsl_replay::probability_certificate::witness::ProbabilitySubsystemCertificate::from_value_bound", "C-2"),

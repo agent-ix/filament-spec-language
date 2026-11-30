@@ -934,6 +934,13 @@ pub(super) fn replay_subsystem(
     if !matches!(claim.form, ProbForm::MeanOfFraction { .. }) || !witness.paths.is_empty() {
         return Err(ProbabilityWitnessError::Refused);
     }
+    // A time-window fraction over a timed subject is certified on the timed
+    // product (FR-204 "Time-window measures").
+    if super::super::document::is_timed_witness_claim(system, claim) {
+        return super::super::document::replay_window_subsystem(
+            system, claim, witness, limits, cancel, work,
+        );
+    }
     let subsystem = witness
         .subsystem
         .as_ref()
