@@ -2425,13 +2425,14 @@ fn check_document_bytes(
         }
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Graph)?;
-    let explored = bound_side == Some(SubsystemBoundKind::Lower)
+    let mut explored = bound_side == Some(SubsystemBoundKind::Lower)
         && offer.role == CertificateRole::Claim
         && fairness_records.is_empty()
         && partial::admits(claim);
-    let subject = if explored {
+    let mut found = None;
+    if explored {
         let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
-        partial::explored_subject(
+        let named = partial::explored_subject(
             system,
             claims,
             item,
@@ -2448,9 +2449,24 @@ fn check_document_bytes(
             &mut meter,
             &mut storage,
             control,
-        )?
-    } else {
-        subject_graph_with_identity(
+        );
+        // A cyclic expected-reward `lower` whose named states do not reach
+        // every row it names is checked over its whole product, where an
+        // omitted successor takes the base's least value 0 (FR-1042-AC-19);
+        // the whole product then stops at `max_states` as before.
+        let cyclic_reward =
+            document.cyclic_dtmc && matches!(claim.form, ProbForm::ExpectedReward { .. });
+        match named {
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                ..
+            }) if cyclic_reward => explored = false,
+            named => found = Some(named?),
+        }
+    }
+    let subject = match found {
+        Some(subject) => subject,
+        None => subject_graph_with_identity(
             system,
             claims,
             item,
@@ -2463,7 +2479,7 @@ fn check_document_bytes(
             &mut meter,
             &mut storage,
             control,
-        )?
+        )?,
     };
     let (graph, objective, bound, bounded_ranks, event, failures, reward, _captured) = subject;
     if objective != document.optimization

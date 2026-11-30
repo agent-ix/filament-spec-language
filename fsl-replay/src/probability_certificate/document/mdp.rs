@@ -1235,18 +1235,24 @@ fn check_with_context(
     let captured = offer
         .side
         .map(|_| super::super::cyclic::CapturedStates::default());
-    let (graph, objective, bound, reward, event) =
+    let (mut graph, mut objective, mut bound, mut reward, mut event) =
         subject(system, claims, item, &mut cx, captured.as_ref())?;
-    let mut targets = document.targets.iter();
-    let mut target_match = true;
-    for (key, state) in &graph.states {
-        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
-        if state.terminal == Some(true) && targets.next() != Some(key) {
-            target_match = false;
+    let mut target_match = targets_match(&graph, &document.targets, &mut cx)?;
+    // A reward `lower` whose targets the named states do not reach is checked
+    // over its whole product when that fits `max_states`, an omitted successor
+    // taking the base's least value 0 (FR-1042-AC-19).
+    if !target_match && cx.reward && cx.expanded.take().is_some() {
+        match subject(system, claims, item, &mut cx, captured.as_ref()) {
+            Ok(whole) => {
+                (graph, objective, bound, reward, event) = whole;
+                target_match = targets_match(&graph, &document.targets, &mut cx)?;
+            }
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                ..
+            }) => return Err(ProbabilityDocumentError::ObjectiveMismatch),
+            Err(error) => return Err(error),
         }
-    }
-    if targets.next().is_some() {
-        target_match = false;
     }
     if document.optimization != objective
         || document.event != event
@@ -1481,6 +1487,23 @@ fn check_with_context(
         accepted.document = Some(bytes.into());
     }
     Ok(result)
+}
+
+/// Whether the graph's terminal target states are exactly `targets`, in order.
+fn targets_match(
+    graph: &CheckerGraph,
+    targets: &[ProbabilityProductKey],
+    cx: &mut Context<'_, '_>,
+) -> Result<bool, ProbabilityDocumentError> {
+    let mut targets = targets.iter();
+    let mut matched = true;
+    for (key, state) in &graph.states {
+        cx.tick(CyclicMdpProbabilityPhase::Rows)?;
+        if state.terminal == Some(true) && targets.next() != Some(key) {
+            matched = false;
+        }
+    }
+    Ok(matched && targets.next().is_none())
 }
 
 /// The offered `ranking` covers exactly the named states of a partial lower,
