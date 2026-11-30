@@ -93,13 +93,15 @@ use filament_exact::{
     Meter, NodeKey, ObjectReference, Refusal, Reservation, ReservationDenied, ScalarLimits,
     Undefined, UniverseId, ValueType,
 };
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use filament_semantic_value::selection::DefinitionRef;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::selection::DefinitionRef;
-use fsl_foundation::IdentityLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::OperationKey;
 use fsl_semantics::family::ClassifyFailure;
@@ -3774,7 +3776,7 @@ pub(super) fn clock_reference_domains(
     roots: &[(NodeKey, Vec<u32>, ValueType)],
     selectors: Option<&domain::ClockSelectorMaxima>,
 ) -> Vec<crate::simulation::ClockReferenceDomain> {
-    use fsl_foundation::bound::DomainKey;
+    use filament_semantic_value::bound::DomainKey;
     // Use original member types: finite composite roots may have been reduced
     // to Boolean by the ordinary classifier, while still carrying references.
     let generated = system.generation_domains();
@@ -4126,7 +4128,10 @@ fn rebuild_model_trace(
                 let state_findings = system.findings_at_stop(&current);
                 if !state_findings.is_empty() {
                     let (_, state_key) = system
-                        .state_key(&current, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &current,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|refusal| {
                             ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                         })?;
@@ -4142,7 +4147,10 @@ fn rebuild_model_trace(
         };
         if !at_state.is_empty() {
             let (_, state_key) = system
-                .state_key(&current, fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    &current,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|refusal| {
                     ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                 })?;

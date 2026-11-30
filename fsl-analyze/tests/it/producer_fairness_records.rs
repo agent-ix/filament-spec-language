@@ -499,7 +499,10 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
         panic!("one post-state");
     };
     let raw = system
-        .state_key(grown, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            grown,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .unwrap()
         .0;
     let grown =

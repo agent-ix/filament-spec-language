@@ -47,7 +47,7 @@ fn symbolic_capacity_survives_and_unknown_destination_names_its_endpoint() {
     let checked = graph.protocol("Flow").expect("checked protocol");
     assert_eq!(checked.channels[0].name, "Notices");
     assert!(
-        matches!(&checked.channels[0].capacity, fsl_forms::ChannelCapacity::Symbolic(name) if name == "Outstanding")
+        matches!(&checked.channels[0].capacity, filament_semantic_value::protocol::ChannelCapacity::Symbolic(name) if name == "Outstanding")
     );
     let invalid = source.replace("to Inspector", "to MissingReceiver");
     assert_locus(

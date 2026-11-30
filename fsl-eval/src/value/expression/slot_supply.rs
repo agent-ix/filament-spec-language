@@ -445,7 +445,7 @@ fn admit_slot_supply_with(
                             &seeds,
                             clock_declarations
                                 .as_ref()
-                                .map(|table| (table, fsl_foundation::IdentityLimits::default())),
+                                .map(|table| (table, filament_semantic_value::identity_limits::IdentityLimits::default())),
                         )
                     {
                         return Err(protocol_reference_failure(observation, key, failure));

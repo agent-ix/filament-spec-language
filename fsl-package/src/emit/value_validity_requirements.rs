@@ -10,7 +10,7 @@ use filament_contract_model::{
     RequirementExtent, RequirementItemRow, RequirementRecord as WireRecord, ValueValidityRecord,
 };
 use filament_exact::{NodeKey, PathSegment};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{Capability, CheckedGraph, NodeTag, RequirementRecord};
 use fsl_semantics::family::ClaimExtent;
@@ -99,8 +99,10 @@ fn record_names_of(
     let mut names = Vec::new();
     if let ClaimExtent::Unbounded(domains) = source.requirements().extent() {
         names.extend(domains.iter().map(|(key, _)| match key {
-            fsl_foundation::bound::DomainKey::Node { node, .. } => node.clone(),
-            fsl_foundation::bound::DomainKey::Population { member_type, .. } => member_type.clone(),
+            filament_semantic_value::bound::DomainKey::Node { node, .. } => node.clone(),
+            filament_semantic_value::bound::DomainKey::Population { member_type, .. } => {
+                member_type.clone()
+            }
         }));
     }
     let mut owner = None;
@@ -281,7 +283,7 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
             operands.push(PathSegment::Text(domains.len().to_string()));
             for (domain, kind) in domains.iter() {
                 match domain {
-                    fsl_foundation::bound::DomainKey::Node { node, path } => {
+                    filament_semantic_value::bound::DomainKey::Node { node, path } => {
                         operands.push(PathSegment::Text("node".to_owned()));
                         operands.push(PathSegment::Node(node.clone()));
                         operands.push(PathSegment::Text(path.len().to_string()));
@@ -290,7 +292,7 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
                                 .map(|index| PathSegment::Text(index.to_string())),
                         );
                     }
-                    fsl_foundation::bound::DomainKey::Population {
+                    filament_semantic_value::bound::DomainKey::Population {
                         member_type,
                         ordinal,
                     } => {
@@ -979,7 +981,7 @@ pub(super) fn rows(
                     .iter()
                     .map(|(key, kind)| {
                         let key = match key {
-                            fsl_foundation::bound::DomainKey::Node { node, path } => {
+                            filament_semantic_value::bound::DomainKey::Node { node, path } => {
                                 DomainKey::Node {
                                     node: emitted
                                         .get(node)
@@ -988,7 +990,7 @@ pub(super) fn rows(
                                     path: path.clone(),
                                 }
                             }
-                            fsl_foundation::bound::DomainKey::Population {
+                            filament_semantic_value::bound::DomainKey::Population {
                                 member_type,
                                 ordinal,
                             } => DomainKey::Population {

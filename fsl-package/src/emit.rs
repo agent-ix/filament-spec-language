@@ -39,10 +39,9 @@ use filament_contract_model::{
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::node_table::{scoped, DebugTable, DebugWith, With};
-use fsl_foundation::source::provenance::{
-    OccurrenceKey, PackageSourceMap, RawSourceRef, SourceRegion,
-};
+use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_semantics::check::wire_id::{StructuralIds, StructuralKeys};
 use fsl_semantics::check::{
@@ -3089,8 +3088,10 @@ fn member_value(
             interval: interval.map(|interval| ir::CheckedOperationInterval::Integer {
                 lower: integer(interval.lower()),
                 upper: match interval.upper() {
-                    fsl_foundation::bound::TemporalUpper::Finite(value) => Some(integer(value)),
-                    fsl_foundation::bound::TemporalUpper::Open => None,
+                    filament_semantic_value::bound::TemporalUpper::Finite(value) => {
+                        Some(integer(value))
+                    }
+                    filament_semantic_value::bound::TemporalUpper::Open => None,
                 },
             }),
         },
@@ -3746,7 +3747,7 @@ fn source_artifact(source: &RawSourceRef) -> CheckedSourceRef {
 fn catalog_selections(
     layers: &[HeaderLayer],
     laws: &[DefinitionReference],
-    extensions: &[fsl_foundation::selection::DefinitionRef],
+    extensions: &[filament_semantic_value::selection::DefinitionRef],
 ) -> (CheckedSelection, Vec<CheckedArtifactRef>) {
     // A law's `DefinitionRef` is also part of the application-node keys that
     // name the law.
@@ -8601,7 +8602,7 @@ fn emit_package_nodes(
             role: CheckedSelectionRole::TemporalProfile,
             definition: CheckedArtifactRef {
                 authority: "agent-ix".into(),
-                identity: refinement.profile().identity.as_str().into(),
+                identity: refinement.profile().selection.identity.as_str().into(),
             },
         };
         if !profile_selections.contains(&selection) {
@@ -10354,7 +10355,7 @@ fn temporal_clock_invalid_field(
     clock_name: &str,
     clock: &filament_contract_model::ClockConfiguration,
 ) -> Option<&'static str> {
-    if !fsl_foundation::selection::valid_selection_identity(clock_name) {
+    if !filament_semantic_value::selection::valid_selection_identity(clock_name) {
         return Some("clock_name");
     }
     clock_configuration_invalid_field(clock)
@@ -10368,7 +10369,8 @@ pub fn clock_configuration_invalid_field(
 ) -> Option<&'static str> {
     use filament_contract_model::ClockConfiguration;
 
-    let valid_name = |value: &str| fsl_foundation::selection::valid_selection_identity(value);
+    let valid_name =
+        |value: &str| filament_semantic_value::selection::valid_selection_identity(value);
     match clock {
         ClockConfiguration::EventPosition { sequence_authority } => {
             (!valid_name(sequence_authority)).then_some("sequence_authority")

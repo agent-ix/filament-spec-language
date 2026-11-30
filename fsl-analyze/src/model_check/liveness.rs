@@ -101,6 +101,7 @@ use std::sync::Arc;
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{
     translate, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton, StateId, SubjectKind,
@@ -126,7 +127,7 @@ use fsl_eval::simulation::{
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::{IdentityLimits, Setting};
+use fsl_foundation::Setting;
 use fsl_replay::{
     undefined_finding, AppliedReduction, ClauseIdentity, ClauseRootRefusal, ClosureStutter,
     Combined, CounterexampleKind, IncompleteCause, Instance, InstanceBound, InstanceFold,
@@ -1915,8 +1916,8 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 mod key_encoding_tests {
     use super::{canonical_api, PropertyKey};
     use crate::model_check::product::ProductKey;
+    use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::automaton::GbaBuilder;
-    use fsl_foundation::IdentityLimits;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -2376,9 +2377,9 @@ struct Explored<'r, S: LiveSubject> {
 impl<S: LiveSubject> Explored<'_, S> {
     #[implements("FR-126-AC-32")]
     fn state_at(&self, id: ProductStateId) -> Result<LState<S::State>, ModelCheckRefusal> {
-        self.graph
-            .state_at(&self.product, id)
-            .map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
+        self.graph.state_at(&self.product, id).map_err(|error| {
+            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
+        })
     }
 }
 

@@ -386,7 +386,10 @@ fn walk(
     };
     let key = |state: &ModelSimState, active: bool| {
         let (model, _) = system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ProbabilityDocumentError::Malformed)?;
         super::keys::on_each_state_key(over, instance, active, &model, io, cancel)
     };

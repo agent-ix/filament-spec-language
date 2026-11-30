@@ -37,8 +37,8 @@ use std::rc::Rc;
 
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::IdentityLimits;
 use fsl_semantics::check::{CheckedFormula, FormulaNodeId, TemporalProfile};
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Sink, Writer};

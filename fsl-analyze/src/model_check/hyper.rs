@@ -110,6 +110,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::FairnessGranularity;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{AutomatonError, PropertyAutomaton};
 use fsl_eval::fairness::{
@@ -135,7 +136,7 @@ use fsl_eval::temporal::{
     TemporalPosition, TupleLetters,
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::{IdentityLimits, Setting};
+use fsl_foundation::Setting;
 use fsl_replay::{
     AppliedReduction, BoundCovers, HyperCounterexample, HyperCounterexampleKind, HyperLocus,
     HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined, IncompleteCause,
@@ -718,7 +719,9 @@ impl Built<'_, '_> {
             Self::Witness(product) => graph.state_at(product, id),
             Self::Projected(product) => graph.state_at(product, id),
         };
-        rebuilt.map_err(|error| error.model_refusal(fsl_foundation::IdentityLimits::default()))
+        rebuilt.map_err(|error| {
+            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
+        })
     }
     fn key(&self, state: &HyperState) -> fsl_eval::hyper::HyperKey {
         match self {
@@ -2209,7 +2212,10 @@ impl<'a> Run<'_, 'a> {
             .zip(&state.components)
             .map(|(slot, component)| {
                 self.systems[*slot]
-                    .state_key(component, fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        component,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
                     .map_err(ModelCheckRefusal::Encoding)
             })
@@ -2270,7 +2276,7 @@ impl<'a> Run<'_, 'a> {
                 let start = system
                     .state_key(
                         &root_state.components[component],
-                        fsl_foundation::IdentityLimits::default(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .map_err(ModelCheckRefusal::Encoding)?
                     .0;
@@ -2279,7 +2285,10 @@ impl<'a> Run<'_, 'a> {
                     .iter()
                     .position(|state| {
                         system
-                            .state_key(state, fsl_foundation::IdentityLimits::default())
+                            .state_key(
+                                state,
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            )
                             .is_ok_and(|(bytes, _)| bytes == start)
                     })
                     .and_then(|index| u32::try_from(index).ok())

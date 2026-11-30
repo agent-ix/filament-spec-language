@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_foundation::bound::TemporalUpper;
+use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };

@@ -19,7 +19,7 @@ use filament_exact::Identifier;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::model::observation::{AdmissionFailure, FrameChange, SelectedObject};
 
 /// The labels `source()` gives the unit, as the request's source reference

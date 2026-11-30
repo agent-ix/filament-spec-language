@@ -1237,6 +1237,7 @@ name = "fsl-cst"
 version = "0.1.0"
 dependencies = [
  "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-semantic-value",
  "fsl-cst",
  "fsl-foundation",
  "fsl-proptest-policy",
@@ -2428,6 +2429,7 @@ name = "qsl3300-drop-profile"
 version = "0.0.0"
 dependencies = [
  "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=2123da1768598d3f8476afb547f60ca019b36b31)",
+ "filament-semantic-value",
  "fsl-foundation",
  "fsl-semantics",
  "ix-trace-rs",

@@ -8,11 +8,12 @@ use filament_exact::{IllTyped, IllTypedCause};
 use filament_exact::{Integer, TextProfile, ValueType};
 use filament_semantic_value::call::WrongSnapshotCause;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::protocol::AccessOrdering;
 use filament_semantic_value::semantic_node::IdentityRefusal;
-use fsl_forms::{AccessOrdering, BinaryOperator};
+use fsl_forms::BinaryOperator;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_foundation::MemoryModelName;
 use fsl_foundation::Setting;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
@@ -1849,7 +1850,7 @@ pub enum TemporalCause {
     /// open end with `a = b`. Located at the interval.
     InvalidTimedInterval {
         /// Which condition the bounds broke.
-        reason: fsl_foundation::bound::InvalidTimedInterval,
+        reason: filament_semantic_value::bound::InvalidTimedInterval,
         /// The interval's span.
         span: Span,
     },
@@ -3398,7 +3399,7 @@ pub enum CheckCause {
     /// invariant.
     UnanchoredResult {
         /// The state clause kind, or `None` outside a state clause.
-        clause: Option<fsl_forms::StateClauseKind>,
+        clause: Option<filament_semantic_value::temporal::StateClauseKind>,
         /// The operation the clause names, or `None` when it names none.
         operation: Option<String>,
     },

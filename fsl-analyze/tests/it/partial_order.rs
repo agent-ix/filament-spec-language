@@ -14,6 +14,7 @@ use filament_exact::{
     Cancel, EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId,
 };
 use filament_semantic_value::catalog::Category;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::model_check::{retain_reduced, Ample, Atoms, Choice, Por, ProductStateId};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
@@ -21,7 +22,6 @@ use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
     ExpansionStop, Limits, Location, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::IdentityLimits;
 use fsl_replay::{
     settle_model_check, AppliedReduction, CertificateRequest, Certification, CounterexampleKind,
     IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,

@@ -288,7 +288,9 @@ pub fn check(
         .declarations
         .iter()
         .enumerate()
-        .find(|(_, declaration)| declaration.kind == fsl_forms::ProtocolNodeKind::Finish)
+        .find(|(_, declaration)| {
+            declaration.kind == filament_semantic_value::protocol::ProtocolNodeKind::Finish
+        })
         .map(|(index, declaration)| (ProtocolNodeId(index), declaration.name.name.clone()));
 
     let vias = protocol
@@ -338,7 +340,8 @@ fn observe_only_refusals(
     resolved: &[ProtocolNodeId],
     controls: &CheckedControlTree,
 ) -> Vec<(Span, SemanticCheckRefusal)> {
-    use fsl_forms::{AnchorSite, ProtocolNodeKind as K};
+    use filament_semantic_value::protocol::ProtocolNodeKind as K;
+    use fsl_forms::AnchorSite;
 
     let observed_roles: BTreeSet<&str> = protocol
         .roles
@@ -562,11 +565,12 @@ pub(crate) fn written_owner(
         Some(if to { &channel.to } else { &channel.from }.name.as_str())
     };
     match node.kind {
-        fsl_forms::ProtocolNodeKind::Attempt | fsl_forms::ProtocolNodeKind::Event => {
+        filament_semantic_value::protocol::ProtocolNodeKind::Attempt
+        | filament_semantic_value::protocol::ProtocolNodeKind::Event => {
             node.role.as_ref().map(|role| role.name.as_str())
         }
-        fsl_forms::ProtocolNodeKind::Send => channel(false),
-        fsl_forms::ProtocolNodeKind::Receive => channel(true),
+        filament_semantic_value::protocol::ProtocolNodeKind::Send => channel(false),
+        filament_semantic_value::protocol::ProtocolNodeKind::Receive => channel(true),
         _ => None,
     }
 }

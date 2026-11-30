@@ -17,6 +17,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use filament_exact::Meter;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
@@ -26,7 +27,6 @@ use fsl_eval::temporal::{
     TemporalRefusal, TemporalTrace,
 };
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, ClosureRule, ClosureStutter,
     CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome, ModelStep, ModelTraceRefusal,
@@ -710,7 +710,7 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
     let explored = fsl_analyze::model_check::retain(
         &reading_system,
         fsl_eval::simulation::Limits::default(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
     )
@@ -789,7 +789,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     let explored = fsl_analyze::model_check::retain(
         &message_read_system,
         fsl_eval::simulation::Limits::default(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
     )
@@ -916,7 +916,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     let bounded = fsl_analyze::model_check::retain(
         &loop_read_system,
         fsl_eval::simulation::Limits::default(),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
     )

@@ -5,11 +5,12 @@ use alloc::{format, string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{
     diagnostic::{LimitExceeded, StageFailure, Staged},
     setting::Setting,
     source::{
-        provenance::{OccurrenceKey, PackageSourceMap, RawSourceRef, SourceRegion},
+        provenance::{PackageSourceMap, RawSourceRef, SourceRegion},
         Source,
     },
 };
@@ -1217,7 +1218,7 @@ fn node_summary(node: &fsl_semantics::check::SemanticNode) -> Result<NodeSummary
 }
 
 fn occurrence_key_json(
-    key: &fsl_foundation::source::provenance::OccurrenceKey,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> OccurrenceKeyJson<'_> {
     OccurrenceKeyJson {
         node: key.node().to_string(),
@@ -1227,7 +1228,7 @@ fn occurrence_key_json(
 }
 
 fn requirement_json<'a>(
-    key: &'a fsl_foundation::source::provenance::OccurrenceKey,
+    key: &'a filament_semantic_value::provenance::OccurrenceKey,
     record: &'a fsl_semantics::check::RequirementRecord,
 ) -> RequirementJson<'a> {
     RequirementJson {
@@ -1981,7 +1982,7 @@ mod tests {
         fsl_analyze::model_check::retain(
             &Chain(states),
             fsl_eval::simulation::Limits::default(),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
             None,
             || false,
         )
@@ -3018,7 +3019,8 @@ mod tests {
     #[test]
     #[trace("FR-865-AC-2")]
     fn text_witness_renders_shop_paid_short_operands_in_source_order() {
-        use fsl_foundation::source::provenance::{OccurrenceKey, PackageSourceMap};
+        use filament_semantic_value::provenance::OccurrenceKey;
+        use fsl_foundation::source::provenance::PackageSourceMap;
 
         let text = "self.charged = 4000; self.total = 4200";
         let source = source_under("paid-short", "rules/paid-in-full.fsl", text);
@@ -3201,7 +3203,7 @@ mod tests {
         comparison_region: Option<(u64, u64)>,
         operand_count: usize,
     ) -> WitnessFixture {
-        use fsl_foundation::source::provenance::OccurrenceKey;
+        use filament_semantic_value::provenance::OccurrenceKey;
 
         let source = source_under("fixture", "rules/fixture.fsl", text);
         let region = |start: u64, end: u64| {

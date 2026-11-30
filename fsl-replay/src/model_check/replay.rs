@@ -39,6 +39,7 @@ use filament_exact::{Meter, Rational, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::fairness::{
     check_loop, Constraint, EdgeLabel, Identity, LassoFairness, LoopStep, Strength,
 };
@@ -67,7 +68,6 @@ use fsl_eval::temporal::{
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, TerminalKeys, TerminalMismatch};
 use fsl_semantics::library::LibraryName;
@@ -2148,7 +2148,7 @@ impl ProtocolReplay<'_> {
                     system
                         .memory()
                         .models()
-                        .contains(&fsl_foundation::MemoryModelName::Tso),
+                        .contains(&filament_semantic_value::memory::MemoryModelName::Tso),
                 ) {
                     ModelTraceSettlement::Reproduced {
                         value: ModelTraceValue::Truth(false),

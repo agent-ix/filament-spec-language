@@ -13,13 +13,13 @@
 
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::model::{
     claim_start, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
     PendingClauseForm, TimedState, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
@@ -432,9 +432,10 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         };
         for found in &graph.undefined {
             let state = graph.nodes[found.node].discrete();
-            let Ok((_, state_key)) =
-                system.state_key(state, fsl_foundation::IdentityLimits::default())
-            else {
+            let Ok((_, state_key)) = system.state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            ) else {
                 return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
             };
             let Some(cause) = found.reading.cause.clone() else {
@@ -674,7 +675,10 @@ fn digital_predicate_values(
             [fsl_eval::simulation::model::PredicateReading::False] => values.push(false),
             [fsl_eval::simulation::model::PredicateReading::Undefined { cause, location }] => {
                 let (_, state_key) = system
-                    .state_key(node.discrete(), fsl_foundation::IdentityLimits::default())
+                    .state_key(
+                        node.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
                     .map_err(|_| ())?;
                 undefined.push((
                     index,
@@ -709,7 +713,10 @@ fn digital_constraint_undefined(
             continue;
         };
         let (_, state_key) = system
-            .state_key(timed.discrete(), fsl_foundation::IdentityLimits::default())
+            .state_key(
+                timed.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| Refusal::Failed(super::items::BROKEN))?;
         undefined.push((
             node,

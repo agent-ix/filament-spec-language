@@ -1399,7 +1399,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
         let text = identity
             .encode(quire_canonical::Limits::new(
-                fsl_foundation::IdentityLimits::default().input_bytes,
+                filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ))
             .map_err(clock_identity_halt)?;
         ClockPlaceReference::new(owner.universe().clone(), &text)
@@ -6217,7 +6217,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = TypeEnvironment::new(
                 [crate::test_ids::declared_type()],
@@ -6445,7 +6445,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations.models = vec![model];
@@ -6802,7 +6802,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations.models = vec![model];
@@ -6919,7 +6919,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations.models = vec![model];
@@ -7037,7 +7037,7 @@ mod tests {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = TypeEnvironment::new([record], []).expect("one record admits");
             declarations
@@ -7229,7 +7229,7 @@ mod tests {
                 let mut declarations = PackageDeclarations::new(
                     fsl_semantics::check::fixture_source(),
                     "fixture".to_owned(),
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
                 declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
                     [crate::test_ids::declared_type()],
@@ -7340,7 +7340,7 @@ mod tests {
                 let mut declarations = PackageDeclarations::new(
                     fsl_semantics::check::fixture_source(),
                     "fixture".to_owned(),
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
                 declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
                     [crate::test_ids::declared_type()],

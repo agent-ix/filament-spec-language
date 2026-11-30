@@ -42,7 +42,7 @@ selection.
 
 - A seed, a trace index, a step number, a choice index and a list of
   positive exact rational weights.
-- For a sample, the sampler's `DefinitionRef` (FR-101's `fsl_foundation::selection`).
+- For a sample, the sampler's `DefinitionRef` (FR-101's `filament_semantic_value::selection`).
 
 ## Outputs
 

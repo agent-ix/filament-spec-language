@@ -54,13 +54,13 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{
-    AbstractSideForm, ArgumentForm, ExpressionForm, FairnessConstraintForm,
-    FairnessGranularity as FormGranularity, FairnessKind as FormKind, FairnessSide,
-    ProtocolDeclarationForm, ProtocolNodeKind, RefinementForm, RefinementRowForm, StepRowForm,
-    StepSourceForm, StepTargetForm,
+    AbstractSideForm, ArgumentForm, ExpressionForm, FairnessConstraintForm, FairnessSide,
+    ProtocolDeclarationForm, RefinementForm, RefinementRowForm, StepRowForm, StepSourceForm,
+    StepTargetForm,
 };
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::{Code, Span};
 pub use history::{HistoryRow, HistoryUpdate};
 pub use internal_list::{AbstractStepClass, AbstractStepKind, ListDefect, ListDefectKind};
@@ -100,7 +100,7 @@ pub struct RefinementDeclaration {
     /// The declaration as S2 built it.
     pub form: RefinementForm,
     /// The profile selection the `using` alias resolved to.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
 }
 
 /// Which kind of row a missing row would have been.
@@ -781,7 +781,7 @@ impl CheckedRefinement {
             abstract_key: Box::new(abstract_key),
             profile: filament_contract_model::CheckedArtifactRef {
                 authority: "agent-ix".into(),
-                identity: self.profile.identity.as_str().into(),
+                identity: self.profile.selection.identity.as_str().into(),
             },
             populations,
             objects,
@@ -1035,9 +1035,9 @@ fn v2_class_catalog(
     let memory = |class: KeyedMemoryClass| match class {
         KeyedMemoryClass::Drain(model) => RefinementMemoryClass::Drain {
             memory_model: match model {
-                fsl_foundation::MemoryModelName::Sc => RefinementMemoryModel::Sc,
-                fsl_foundation::MemoryModelName::Tso => RefinementMemoryModel::Tso,
-                fsl_foundation::MemoryModelName::Ra => RefinementMemoryModel::Ra,
+                filament_semantic_value::memory::MemoryModelName::Sc => RefinementMemoryModel::Sc,
+                filament_semantic_value::memory::MemoryModelName::Tso => RefinementMemoryModel::Tso,
+                filament_semantic_value::memory::MemoryModelName::Ra => RefinementMemoryModel::Ra,
             },
             drain: RefinementDrain::StoreBufferFlush,
         },
@@ -1543,7 +1543,7 @@ impl RefinementFairness {
 /// A refinement between two models that checked (ADR-020 RM-1 to RM-6).
 pub struct CheckedRefinement {
     pub(crate) name: String,
-    pub(crate) profile: ProfileSelection,
+    pub(crate) profile: AuthoredProfileSelection,
     pub(crate) abstract_model: String,
     /// The canonical selected package for the abstract side; its identity
     /// is independent of the source alias (FR-135).
@@ -1605,7 +1605,7 @@ pub struct CheckedRefinement {
     pub(crate) declaration_span: Span,
     /// The `declaration` occurrence of the refinement's V2 node, which keys
     /// its FR-144 requirement record; set when S3 writes the record.
-    pub(crate) requirement: Option<fsl_foundation::source::provenance::OccurrenceKey>,
+    pub(crate) requirement: Option<filament_semantic_value::provenance::OccurrenceKey>,
     /// FR-146: the populations a model subject's per-step simulation
     /// records range over; `None` when it writes none.
     pub(crate) simulation: Option<SimulationRoots>,
@@ -1723,7 +1723,7 @@ impl CheckedRefinement {
     /// for, which a package that emits never holds.
     pub fn requirement_occurrence(
         &self,
-    ) -> Option<&fsl_foundation::source::provenance::OccurrenceKey> {
+    ) -> Option<&filament_semantic_value::provenance::OccurrenceKey> {
         self.requirement.as_ref()
     }
 
@@ -1755,7 +1755,7 @@ impl CheckedRefinement {
     /// TP-5 form.
     pub(crate) fn requirements(&self, node: NodeKey) -> crate::family::Requirements {
         let domains = std::collections::BTreeMap::from([(
-            fsl_foundation::bound::DomainKey::Node {
+            filament_semantic_value::bound::DomainKey::Node {
                 node,
                 path: Vec::new(),
             },
@@ -1781,7 +1781,7 @@ impl CheckedRefinement {
     }
 
     /// The infinite-trace profile selection.
-    pub fn profile(&self) -> &ProfileSelection {
+    pub fn profile(&self) -> &AuthoredProfileSelection {
         &self.profile
     }
 
@@ -2500,13 +2500,13 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
         refusals: Vec::new(),
     };
     let mut nodes = declarations.nodes_used;
-    if TemporalProfile::from_identity(&declaration.selection.identity)
+    if TemporalProfile::from_identity(&declaration.selection.selection.identity)
         != Some(TemporalProfile::InfiniteTrace)
     {
         findings.refuse(
             form.profile.span,
             RefinementCause::WrongProfile {
-                selected: declaration.selection.identity.clone(),
+                selected: declaration.selection.selection.identity.clone(),
             },
         );
     }
@@ -2521,7 +2521,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
                     clause.span,
                     RefinementCause::Unsupported {
                         feature: UnsupportedFeature::ProtocolAbstractSide,
-                        profile: declaration.selection.identity.clone(),
+                        profile: declaration.selection.selection.identity.clone(),
                     },
                 );
             }
@@ -2560,7 +2560,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
             RefinementCause::AbstractRelationships {
                 form: "relationship",
                 refinement: form.name.name.clone(),
-                profile: declaration.selection.identity.clone(),
+                profile: declaration.selection.selection.identity.clone(),
             },
         );
         return (RefinementCheck::Refused(findings.refusals), nodes);
@@ -2580,7 +2580,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
         &mut findings,
         env,
         form,
-        &declaration.selection.identity,
+        &declaration.selection.selection.identity,
         &subject,
     );
     let clause_refused = matches!(subject, ListSubject::Refused);
@@ -2733,7 +2733,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
             written,
             selection,
             rows,
-            profile: declaration.selection.identity.clone(),
+            profile: declaration.selection.selection.identity.clone(),
             refusals: findings.refusals,
             name_span: form.name.span,
             typing: protocol::Typing {
@@ -3539,7 +3539,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 &bounds,
                 RowContext {
                     parameters: vec![("self".to_owned(), ValueType::Reference(source.id.clone()))],
-                    kind: fsl_forms::StateClauseKind::Invariant,
+                    kind: filament_semantic_value::temporal::StateClauseKind::Invariant,
                     operation: None,
                     label: format!("{}.{written}", target.name),
                     range_agnostic: false,
@@ -3673,10 +3673,14 @@ impl<'c, 'a> Checker<'c, 'a> {
                 declarations.checking_limits,
                 &mut *self.nodes,
                 match kind {
-                    fsl_forms::StateClauseKind::Invariant
-                    | fsl_forms::StateClauseKind::Constraint => fsl_forms::ClauseKind::Invariant,
-                    fsl_forms::StateClauseKind::Precondition => fsl_forms::ClauseKind::Precondition,
-                    fsl_forms::StateClauseKind::Postcondition => {
+                    filament_semantic_value::temporal::StateClauseKind::Invariant
+                    | filament_semantic_value::temporal::StateClauseKind::Constraint => {
+                        fsl_forms::ClauseKind::Invariant
+                    }
+                    filament_semantic_value::temporal::StateClauseKind::Precondition => {
+                        fsl_forms::ClauseKind::Precondition
+                    }
+                    filament_semantic_value::temporal::StateClauseKind::Postcondition => {
                         fsl_forms::ClauseKind::Postcondition
                     }
                 },
@@ -4173,7 +4177,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 ArgumentForm::Expression(expression) => {
                     let context = RowContext {
                         parameters: parameters.clone(),
-                        kind: fsl_forms::StateClauseKind::Postcondition,
+                        kind: filament_semantic_value::temporal::StateClauseKind::Postcondition,
                         operation: Some(concrete.name().to_owned()),
                         label: format!("step {}", concrete.name()),
                         range_agnostic: false,
@@ -4252,7 +4256,7 @@ impl<'c, 'a> Checker<'c, 'a> {
         context_parameters.extend(concrete.parameters().iter().cloned());
         let context = |parameters: &Vec<(String, ValueType)>| RowContext {
             parameters: parameters.clone(),
-            kind: fsl_forms::StateClauseKind::Postcondition,
+            kind: filament_semantic_value::temporal::StateClauseKind::Postcondition,
             operation: Some(concrete.name().to_owned()),
             label: format!("step {}", concrete.name()),
             range_agnostic: false,
@@ -4373,21 +4377,14 @@ impl<'c, 'a> Checker<'c, 'a> {
             };
             // A refinement row writes its kind (S1 refuses a kindless row,
             // FSpec FR-375); an unwritten granularity reads as `whole`.
-            let kind = match written.kind {
-                Some(FormKind::Weak) => FairnessKind::Weak,
-                Some(FormKind::Strong) => FairnessKind::Strong,
-                None => {
-                    self.fault("a-refinement-fairness-row-writes-its-kind");
-                    continue;
-                }
+            let Some(kind) = written.kind else {
+                self.fault("a-refinement-fairness-row-writes-its-kind");
+                continue;
             };
             let constraint = FairnessConstraint::new(
                 kind,
                 operation,
-                match written.granularity {
-                    None | Some(FormGranularity::Whole) => FairnessGranularity::Whole,
-                    Some(FormGranularity::Each) => FairnessGranularity::Each,
-                },
+                written.granularity.unwrap_or(FairnessGranularity::Whole),
             );
             // FR-137: two rows of one set with one kind, operation and
             // granularity conflict; neither is dropped.
@@ -4412,7 +4409,7 @@ impl<'c, 'a> Checker<'c, 'a> {
 /// as and the concrete operation whose arguments it may name.
 struct RowContext {
     parameters: Vec<(String, ValueType)>,
-    kind: fsl_forms::StateClauseKind,
+    kind: filament_semantic_value::temporal::StateClauseKind,
     operation: Option<String>,
     /// The row, as a refusal names it: `Type.field` or `step operation`.
     label: String,

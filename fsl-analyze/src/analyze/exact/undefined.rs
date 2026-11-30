@@ -108,7 +108,10 @@ pub(super) fn run(
                 ),
                 &|state| {
                     system
-                        .state_key(state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .ok()
                         .map(|(_, key)| key)
                 },
@@ -324,7 +327,10 @@ fn materialize_inner(
             .key(control)
             .map_err(ProbabilityWitnessError::from)?;
         let (raw, _) = system
-            .state_key(initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ProbabilityWitnessError::Refused)?;
         keys::formula_state_key(reference, &raw, &control, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
@@ -360,7 +366,7 @@ fn materialize_inner(
         let raw = system
             .state_key_bytes_with_budget(
                 initial,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
                 &mut admission,
                 cancel,
             )
@@ -380,7 +386,10 @@ fn materialize_inner(
         .map_err(ProbabilityWitnessError::from)?
     } else {
         let (raw, _) = system
-            .state_key(initial, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .map_err(|_| ProbabilityWitnessError::Refused)?;
         keys::model_state_key(reference, &raw, limits.document, cancel)
             .map_err(ProbabilityWitnessError::from)?
@@ -447,7 +456,10 @@ fn materialize_inner(
                     )
                 } else {
                     system
-                        .state_key(&state, fsl_foundation::IdentityLimits::default())
+                        .state_key(
+                            &state,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
                         .map_err(|_| ProbabilityWitnessError::Refused)?
                         .1
                 },
@@ -472,7 +484,15 @@ fn materialize_inner(
                     continue;
                 }
                 for (transition, post) in candidate_draw.successors {
-                    if target_matches_model(system, &step.target, &post)? {
+                    if system
+                        .state_key(
+                            &post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .map_err(|_| ProbabilityWitnessError::Refused)?
+                        .0
+                        == step.target.model
+                    {
                         if matched.is_some() {
                             if step.draw.is_some() {
                                 return Err(ProbabilityWitnessError::Refused);
@@ -536,7 +556,7 @@ fn materialize_inner(
             let raw = system
                 .state_key_bytes_with_budget(
                     &state,
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
                     cancel,
                 )
@@ -545,7 +565,7 @@ fn materialize_inner(
                 .pending_key_bytes_with_budget(
                     action,
                     &draw,
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &mut admission,
                     cancel,
                 )

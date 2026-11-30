@@ -51,8 +51,9 @@ use std::rc::Rc;
 
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Integer, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{CheckedActivation, CheckedProtocol};
 use fsl_semantics::family::ClaimExtent;
@@ -1206,7 +1207,7 @@ pub fn load_buffering_shapes(
         .map_err(ProtocolRefusal::Memory)?;
     if !governing
         .values()
-        .any(|model| *model == fsl_foundation::MemoryModelName::Ra)
+        .any(|model| *model == filament_semantic_value::memory::MemoryModelName::Ra)
     {
         return Ok(Vec::new());
     }
@@ -1262,7 +1263,7 @@ pub fn package_load_buffering_shapes(
         .map_err(ProtocolRefusal::Memory)?;
     if !governing
         .values()
-        .any(|model| *model == fsl_foundation::MemoryModelName::Ra)
+        .any(|model| *model == filament_semantic_value::memory::MemoryModelName::Ra)
     {
         return Ok(Vec::new());
     }
@@ -1329,7 +1330,10 @@ pub struct ProtocolSystem<'a, M: MemoryModel> {
     message_reads: Option<BTreeSet<String>>,
     /// The model governing each `parallel`: its outermost `parallel`'s
     /// resolved model (FR-219, ADR-025 MM-3).
-    governing: BTreeMap<fsl_semantics::check::ProtocolNodeId, fsl_foundation::MemoryModelName>,
+    governing: BTreeMap<
+        fsl_semantics::check::ProtocolNodeId,
+        filament_semantic_value::memory::MemoryModelName,
+    >,
     /// Static weak-parallel ancestors of each protocol control, inner first.
     weak_ancestors: BTreeMap<fsl_semantics::check::ProtocolNodeId, Vec<access::WeakAncestor>>,
     /// Static paths of weak parallel controls, for filtering branch steps.
@@ -1534,7 +1538,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         Ok(ProtocolStateReconstruction {
             model_key: quire_canonical::to_vec(
                 &self.model.key(&state.model),
-                quire_canonical::Limits::new(fsl_foundation::IdentityLimits::default().input_bytes),
+                quire_canonical::Limits::new(
+                    filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+                ),
             )?,
             instances: state.instances.clone(),
             memory: state.memory.clone(),
@@ -1553,7 +1559,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .model
             .restore_state_key_for_reconstruction(
                 &reconstruction.model_key,
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|error| error.to_string())?;
         Ok(ProtocolState {
@@ -1994,7 +2000,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         .get(queue.channel)
                         .is_some_and(|channel| {
                             channel.delivery
-                                == fsl_semantics::check::ChannelDelivery::ExactlyOncePremise
+                                == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
                         })
             })
         })
@@ -3684,8 +3690,8 @@ fn package_binder_value(
 }
 
 /// The identity limits exploration encodes under.
-fn identity_limits() -> fsl_foundation::IdentityLimits {
-    fsl_foundation::IdentityLimits::default()
+fn identity_limits() -> filament_semantic_value::identity_limits::IdentityLimits {
+    filament_semantic_value::identity_limits::IdentityLimits::default()
 }
 
 /// FR-120 "Contract clauses": an undecided protocol slot as data.

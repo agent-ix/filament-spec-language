@@ -10,7 +10,7 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use fsl_forms::{BinaryOperator, ExprId, ExprNode, ExpressionForm, HybridForm, SpanId};
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
 
 use super::callee::Callees;
@@ -30,7 +30,7 @@ pub struct HybridDeclaration {
     /// The declaration as S2 built it.
     pub form: HybridForm,
     /// The unit's profile selection the `using` alias names.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
 }
 
 /// What the check of a unit's hybrid declarations produced.

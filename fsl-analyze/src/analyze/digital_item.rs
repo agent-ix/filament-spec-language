@@ -10,11 +10,11 @@
 //! is declined with `not_digitisable` (FR-243).
 
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ModelSystem, TimedSubjectRefusal, TimedSystem, DEFAULT_MAX_CLOCKS,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     settle_model_check, CertificateRequest, DeclineCode, ModelCheckItem, NotDigitisable,

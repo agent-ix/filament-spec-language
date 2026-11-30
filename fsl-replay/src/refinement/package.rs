@@ -5,10 +5,11 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
 use filament_contract_model::{CheckedNodeId, CheckedTerm, RefinementKey, RefinementStepTarget};
 use filament_exact::{NodeKey, Value, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput, RowReading, StateObservation};
 use fsl_eval::simulation::ExpansionStop;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_package::{
     BarePackage, BareWorld, ReaderProtocolProjection, RefinementRowRefusal, RefinementView,
 };

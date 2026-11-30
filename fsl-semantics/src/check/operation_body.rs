@@ -15,7 +15,7 @@
 
 use filament_exact::EffectiveId;
 use fsl_forms::{DeclarationSpans, DeclaredName, Expression};
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 
 use super::state_clause::ClauseOperation;
 use filament_checked::key::DeclarationKey;
@@ -34,7 +34,7 @@ pub struct OperationBodyDeclaration {
     /// identity.
     pub label: DeclaredName,
     /// The profile selection the body's `using` alias resolved to.
-    pub selection: ProfileSelection,
+    pub selection: AuthoredProfileSelection,
     /// The object type `M::T` the target names, by its effective identity.
     pub context: EffectiveId,
     /// The operation the target resolved to, and the type declaring it.

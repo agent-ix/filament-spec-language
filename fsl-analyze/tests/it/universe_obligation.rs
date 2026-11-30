@@ -10,9 +10,11 @@
 //! request indices, and a `proved` result joins only the obligation at its own
 //! index.
 
+use filament_semantic_value::bound::DomainKey;
 use fsl_analyze::model_check::{RequestRefusal, SubjectContext};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_foundation::bound::{DomainKey, DomainKind, FiniteBound, ProofBound};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{node_occurrence, SubjectIdentity, TerminalRecord};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};

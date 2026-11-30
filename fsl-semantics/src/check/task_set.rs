@@ -27,11 +27,11 @@ use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, Node
 use std::collections::BTreeMap;
 
 use filament_exact::{Integer, NodeKey, Origin, PathSegment, Rational, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{
     ArrivalForm, CriticalityForm, ModeSwitchForm, PolicyForm, ReleaseForm, ResponseForm,
     SchedulableForm, SignedQuantityForm, TaskForm, TasksetForm,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 
 use super::probabilistic::{exact_value, ExactFault};

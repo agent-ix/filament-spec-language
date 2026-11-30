@@ -21,8 +21,11 @@ fn empty_graph() -> CheckedGraph {
     .expect("an empty source reads")
     .reference()
     .clone();
-    let mut declarations =
-        PackageDeclarations::new(source, "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source,
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
         [
             filament_semantic_value::declaration::CompositeDeclaration::new(

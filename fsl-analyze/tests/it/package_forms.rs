@@ -463,7 +463,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
         .temporal_clauses()
         .first()
         .expect("the source declares its timed clause");
-    let occurrence = fsl_foundation::source::provenance::OccurrenceKey::new(
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         source_clause.identity(),
         source_clause.claim().clone(),
     );
@@ -1209,7 +1209,7 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
     assert_eq!(clauses.len(), 4);
     for source in clauses {
         let mut form = bare
-            .temporal_clause_form(&fsl_foundation::source::provenance::OccurrenceKey::new(
+            .temporal_clause_form(&filament_semantic_value::provenance::OccurrenceKey::new(
                 source.identity(),
                 source.claim().clone(),
             ))

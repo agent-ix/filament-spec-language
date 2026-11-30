@@ -358,7 +358,10 @@ fn a_locked_node_is_checked_for_divergence() {
     let start = timed.initial().remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a state key")
             .1
     };
@@ -755,7 +758,10 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
     let start = timed.initial().remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
-            .state_key(state, fsl_foundation::IdentityLimits::default())
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
             .expect("a key")
             .1
     };

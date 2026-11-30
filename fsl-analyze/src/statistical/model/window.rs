@@ -415,7 +415,10 @@ impl Shared<'_, '_, '_> {
             position: u64::try_from(position).map_err(|_| broken())?,
             state_key: self
                 .system
-                .state_key(state.discrete(), fsl_foundation::IdentityLimits::default())
+                .state_key(
+                    state.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
                 .map_err(|_| broken())?
                 .1,
             locus,

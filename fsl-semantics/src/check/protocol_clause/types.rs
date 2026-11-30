@@ -567,7 +567,7 @@ pub enum ControlStep {
 impl CheckedControl {
     /// How a protocol system walks this control.
     pub fn step(&self) -> ControlStep {
-        use fsl_forms::ProtocolNodeKind as K;
+        use filament_semantic_value::protocol::ProtocolNodeKind as K;
         match self.kind {
             K::Sequence => ControlStep::Sequence,
             K::Branch => ControlStep::Branch,
@@ -676,7 +676,7 @@ pub struct CheckedControl {
     /// The node.
     pub node: ProtocolNodeId,
     /// Its kind.
-    pub kind: fsl_forms::ProtocolNodeKind,
+    pub kind: filament_semantic_value::protocol::ProtocolNodeKind,
     /// Its own name.
     pub name: String,
     /// The names of the nodes from the `run` root down to and including

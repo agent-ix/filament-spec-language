@@ -5,7 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_forms::{BinderKind, ProtocolDeclarationForm, ProtocolNodeKind};
+use filament_semantic_value::protocol::ProtocolNodeKind;
+use fsl_forms::{BinderKind, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 

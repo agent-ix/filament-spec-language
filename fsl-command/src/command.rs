@@ -4401,7 +4401,7 @@ fn extension_catalog(
     extensions: &[wire::Extension],
     intake: &mut Intake<'_>,
 ) -> Result<fsl_semantics::library::bundle::DefinitionCatalog> {
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{CapabilityId, ExtensionDefinitionSource};
 
     validate_extension_entries(extensions)?;

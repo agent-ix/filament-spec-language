@@ -195,7 +195,7 @@ fn bounded_quantity_add_and_less_than_preserve_operand_types() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     });
     let graph = package.semantic_graph();
@@ -237,7 +237,7 @@ fn bounded_quantity_ordering_keeps_dimension_and_unit_refusals() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     };
     let refusals = declarations
@@ -281,7 +281,7 @@ fn bounded_quantity_negation_is_operator_ineligible() {
         ..PackageDeclarations::new(
             fixture_source(),
             "fixture",
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     };
     let refusals = declarations

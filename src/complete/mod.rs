@@ -117,7 +117,7 @@ fn parse_with_catalog_using(
     let source = fsl_cst::diagnostic::read_source(identity, path, bytes, limits.source_bytes)?;
     let mut base = context.parse_source(source.clone(), limits)?;
     let refused = base.selections().profiles.iter().find_map(|selection| {
-        editor::profile_refusal(catalog, &selection.identity)
+        editor::profile_refusal(catalog, &selection.selection.identity)
             .map(|refusal| (selection.identity_span, refusal))
     });
     if let Some((identity_span, (code, cause, message))) = refused {

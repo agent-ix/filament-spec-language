@@ -342,7 +342,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                     &header.declared,
                     RowContext {
                         parameters,
-                        kind: fsl_forms::StateClauseKind::Postcondition,
+                        kind: filament_semantic_value::temporal::StateClauseKind::Postcondition,
                         operation: Some(concrete.name().to_owned()),
                         label: format!("{}.{}", header.object_name, header.form.field.name),
                         range_agnostic: true,

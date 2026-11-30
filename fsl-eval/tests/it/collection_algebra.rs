@@ -839,7 +839,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.enums = vec![color.clone(), level.clone()];
             declarations
@@ -909,7 +909,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types.clone();
             declarations.models = vec![crate::support::model::object_model(
@@ -1001,7 +1001,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types.clone();
             declarations.models = vec![crate::support::model::object_model(
@@ -1066,7 +1066,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types =
                 TypeEnvironment::new([crate::support::ids::declared_type()], []).unwrap();
@@ -1114,7 +1114,7 @@ mod checked {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types =
                 TypeEnvironment::new([crate::support::ids::declared_type()], []).unwrap();
