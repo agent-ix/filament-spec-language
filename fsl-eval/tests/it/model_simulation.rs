@@ -1583,7 +1583,7 @@ fn expansion_leaves_its_inputs_unchanged() {
 
 #[trace("TC-473", "FR-120-AC-11")]
 #[test]
-fn candidate_writes_share_unchanged_objects_without_changing_parent_or_siblings() {
+fn candidate_writes_isolate_parent_and_siblings_and_share_unchanged_keys() {
     use std::sync::Arc;
 
     let mut world = world(vec![increment()], &clauses(&[CAN_INC, INC]));
@@ -1598,34 +1598,40 @@ fn candidate_writes_share_unchanged_objects_without_changing_parent_or_siblings(
         )
         .expect("parent encodes");
     let expansion = system.successors(parent).expect("both receivers expand");
-    assert_eq!(
-        expansion.successors.len(),
-        2,
-        "findings: {:?}; values: {:?}",
-        expansion.findings,
-        expansion
+    // The declaration frame grants Counter.value across this population,
+    // so each receiver leaves the other object's value free to range.
+    assert!(expansion.findings.is_empty(), "{:?}", expansion.findings);
+    assert_eq!(expansion.successors.len(), 6);
+    let child_at = |first: &str, second: &str| {
+        &expansion
             .successors
             .iter()
-            .map(|(_, child)| (
-                int_field(child.state(), "c1", "value"),
-                int_field(child.state(), "c2", "value")
-            ))
-            .collect::<Vec<_>>()
-    );
-    for (_, child) in &expansion.successors {
-        let first_changed = int_field(child.state(), "c1", "value") == "1";
-        let changed = if first_changed { "c1" } else { "c2" };
-        let unchanged = if first_changed { "c2" } else { "c1" };
+            .find(|(_, child)| {
+                int_field(child.state(), "c1", "value") == first
+                    && int_field(child.state(), "c2", "value") == second
+            })
+            .expect("the independently written state is a successor")
+            .1
+    };
+    let first = child_at("1", "0");
+    let sibling = child_at("0", "1");
+    for (child, changed, unchanged) in [(first, "c1", "c2"), (sibling, "c2", "c1")] {
         assert_eq!(int_field(child.state(), changed, "value"), "1");
         assert_eq!(int_field(child.state(), unchanged, "value"), "0");
-        assert!(Arc::ptr_eq(
-            &parent.state().populations[&counters()][unchanged],
-            &child.state().populations[&counters()][unchanged]
-        ));
         assert!(!Arc::ptr_eq(
             &parent.state().populations[&counters()][changed],
             &child.state().populations[&counters()][changed]
         ));
+        for object in ["c1", "c2"] {
+            let (parent_key, _) = parent.state().populations[&counters()]
+                .get_key_value(object)
+                .expect("parent key");
+            let (child_key, _) = child.state().populations[&counters()]
+                .get_key_value(object)
+                .expect("child key");
+            assert!(Arc::ptr_eq(parent_key, child_key));
+            assert_eq!(int_field(child.state(), object, "label"), "0");
+        }
         assert_ne!(
             system
                 .state_key(
