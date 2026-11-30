@@ -466,6 +466,7 @@ fn walk(
     })
 }
 
+#[implements("FR-875-AC-3")]
 fn roots(
     system: &ModelSystem<'_>,
     subject: &Subject<'_>,
@@ -475,9 +476,11 @@ fn roots(
 ) -> Result<Vec<Root>, ProbabilityDocumentError> {
     let mut spent = Spent::default();
     let mut found = Vec::new();
-    for start in &instances.initials {
-        for over in &instances.overs {
-            for reference in &instances.each {
+    // Instance by instance, the initial state varying fastest: the first
+    // failing root is then the first failing instance in key order.
+    for over in &instances.overs {
+        for reference in &instances.each {
+            for start in &instances.initials {
                 let walked = walk(
                     system,
                     subject,
