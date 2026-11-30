@@ -3,206 +3,9 @@
 //! XF-2's transform over the product with the measure's elapsed clock and
 //! certified in `timed-product/v1` with `form: "elapsed-quantile"`.
 
-use std::collections::BTreeMap;
-
 use super::*;
 use crate::exact_probabilistic::{MeasurePhase, MonitorState, MonitorVerdict};
 use ix_trace_rs::implements;
-
-/// The transform's value at every state of an acyclic product: a decided
-/// measure's terminal reward `[M op c] - q`, otherwise the minimum over the
-/// state's choices of the expected successor value. `None` when the product
-/// has a cycle, a pending dead end or a decided state that is no measure's end.
-#[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
-fn transform_values(
-    product: &ProbProduct,
-    q: &Rational,
-    maximum: bool,
-    workload: bool,
-    cancel: &Cancel,
-    tripped: &mut Option<filament_exact::CancelCause>,
-) -> Option<Vec<Rational>> {
-    let count = product.states.len();
-    let decided: BTreeMap<usize, MonitorVerdict> = product
-        .decided
-        .iter()
-        .map(|(state, verdict)| (state.index(), *verdict))
-        .collect();
-    let terminal = |index: usize| -> Option<Option<Rational>> {
-        match product.states[index].monitor {
-            Some(MonitorState::Measure {
-                phase: MeasurePhase::Complete | MeasurePhase::Censored,
-                ..
-            }) => {
-                let hit = match decided.get(&index)? {
-                    MonitorVerdict::Accept => Rational::from_integer(1_i64.into()),
-                    MonitorVerdict::Reject => Rational::from_integer(0_i64.into()),
-                };
-                Some(Some(hit.sub(q)))
-            }
-            // A time-lock or any other decided pending state has no reward.
-            _ if decided.contains_key(&index) => None,
-            _ => Some(None),
-        }
-    };
-    let ids: Vec<_> = product.ids().collect();
-    let mut values: Vec<Option<Rational>> = vec![None; count];
-    // Depth-first postorder with a colour per state: a back edge is a cycle.
-    let mut colour = vec![0_u8; count];
-    for root in 0..count {
-        if colour[root] != 0 {
-            continue;
-        }
-        let mut stack = vec![(root, false)];
-        while let Some((state, done)) = stack.pop() {
-            if let Some(cause) = cancel.tripped() {
-                *tripped = Some(cause);
-                return None;
-            }
-            if done {
-                colour[state] = 2;
-                let value = match terminal(state)? {
-                    Some(reward) => reward,
-                    None => {
-                        let mut choices: Vec<(
-                            &crate::exact_probabilistic::ProductAction,
-                            Rational,
-                        )> = Vec::new();
-                        for edge in product.outgoing(ids[state]) {
-                            if edge.probability == Rational::from_integer(0_i64.into()) {
-                                continue;
-                            }
-                            let successor = values[edge.to.index()].clone()?;
-                            let weighted = edge.probability.mul(&successor);
-                            match choices
-                                .iter_mut()
-                                .find(|(action, _)| same_mean_time_choice(action, &edge.choice))
-                            {
-                                Some((_, total)) => *total = total.add(&weighted),
-                                None => choices.push((&edge.choice, weighted)),
-                            }
-                        }
-                        {
-                            let mut totals = choices.into_iter().map(|(_, total)| total);
-                            if workload {
-                                let value = totals.next()?;
-                                totals.next().is_none().then_some(value)?
-                            } else if maximum {
-                                totals.max()?
-                            } else {
-                                totals.min()?
-                            }
-                        }
-                    }
-                };
-                values[state] = Some(value);
-                continue;
-            }
-            match colour[state] {
-                2 => continue,
-                1 => return None,
-                _ => {}
-            }
-            colour[state] = 1;
-            stack.push((state, true));
-            if terminal(state)?.is_none() {
-                for edge in product.outgoing(ids[state]) {
-                    match colour[edge.to.index()] {
-                        1 => return None,
-                        0 => stack.push((edge.to.index(), false)),
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-    values.into_iter().collect()
-}
-
-/// Whether the actions that attain each state's value, followed from `start`,
-/// reach a state whose measure is activated (active, complete or censored).
-fn tight_actions_activate(product: &ProbProduct, values: &[Rational], start: usize) -> bool {
-    let ids: Vec<_> = product.ids().collect();
-    let mut seen = vec![false; product.states.len()];
-    let mut layer = vec![start];
-    seen[start] = true;
-    while !layer.is_empty() {
-        let mut next = Vec::new();
-        for state in layer {
-            if matches!(
-                product.states[state].monitor,
-                Some(MonitorState::Measure {
-                    phase: MeasurePhase::Active | MeasurePhase::Complete | MeasurePhase::Censored,
-                    ..
-                })
-            ) {
-                return true;
-            }
-            let mut choices: Vec<(
-                &crate::exact_probabilistic::ProductAction,
-                Rational,
-                Vec<usize>,
-            )> = Vec::new();
-            for edge in product.outgoing(ids[state]) {
-                if edge.probability == Rational::from_integer(0_i64.into()) {
-                    continue;
-                }
-                let weighted = edge.probability.mul(&values[edge.to.index()]);
-                match choices
-                    .iter_mut()
-                    .find(|(action, _, _)| same_mean_time_choice(action, &edge.choice))
-                {
-                    Some((_, total, targets)) => {
-                        *total = total.add(&weighted);
-                        targets.push(edge.to.index());
-                    }
-                    None => choices.push((&edge.choice, weighted, vec![edge.to.index()])),
-                }
-            }
-            for (_, total, targets) in choices {
-                if total == values[state] {
-                    for target in targets {
-                        if !seen[target] {
-                            seen[target] = true;
-                            next.push(target);
-                        }
-                    }
-                }
-            }
-        }
-        layer = next;
-    }
-    false
-}
-
-/// The policy that takes, at every state, the first choice attaining the
-/// state's transform value (the maximum for `>=`, the minimum for `<=`).
-fn tight_policy(product: &ProbProduct, values: &[Rational]) -> Option<Vec<Option<usize>>> {
-    let ids: Vec<_> = product.ids().collect();
-    let mut policy = vec![None; product.states.len()];
-    for (state, entry) in policy.iter_mut().enumerate() {
-        let mut choices: Vec<(&crate::exact_probabilistic::ProductAction, Rational)> = Vec::new();
-        for edge in product.outgoing(ids[state]) {
-            if edge.probability == Rational::from_integer(0_i64.into()) {
-                continue;
-            }
-            let weighted = edge.probability.mul(&values[edge.to.index()]);
-            match choices
-                .iter_mut()
-                .find(|(action, _)| same_mean_time_choice(action, &edge.choice))
-            {
-                Some((_, total)) => *total = total.add(&weighted),
-                None => choices.push((&edge.choice, weighted)),
-            }
-        }
-        if let Some((action, _)) = choices.iter().find(|(_, total)| *total == values[state]) {
-            *entry = Some(crate::exact_probabilistic::choice_index(
-                product, ids[state], action,
-            )?);
-        }
-    }
-    Some(policy)
-}
 
 /// FR-877: refute an elapsed-quantile claim with a path set, under a scheduler
 /// attaining the transform's extremum, over the decided measures the refutation
@@ -214,9 +17,7 @@ struct Refutation<'a> {
     checker: &'a ProbabilityCheckSubject<'a>,
     claim: &'a fsl_semantics::check::CheckedProbabilisticClaim,
     product: &'a ProbProduct,
-    values: &'a [Rational],
     start: crate::exact_probabilistic::ProbStateId,
-    q: &'a Rational,
     at_least: bool,
     binding: Option<&'a filament_exact::ObjectReference>,
     limits: &'a crate::exact_probabilistic::ExactProbLimits,
@@ -226,100 +27,174 @@ struct Refutation<'a> {
     work: &'a filament_exact::WorkScope,
 }
 
-fn refute(request: Refutation<'_>) -> EngineReport {
-    use crate::exact_probabilistic::{produce_quantile_witness, WitnessError, WitnessScope};
-    let Refutation {
-        system,
-        checker,
-        claim,
-        product,
+fn refute_symbolic(
+    request: Refutation<'_>,
+    solution: &crate::exact_probabilistic::elapsed_region::Solution,
+    region: bool,
+    scale: u64,
+) -> EngineReport {
+    match solution.finite_paths(
+        request.product,
+        request.limits,
+        request.cancel,
+        request.work,
+    ) {
+        Ok(Some(produced)) => {
+            return replay_timed_paths(
+                request.system,
+                request.checker,
+                request.claim,
+                request.product,
+                produced,
+                request.start,
+                request.binding,
+                request.limits,
+                request.cancel,
+                request.subject,
+                request.tamper_witness,
+                request.work,
+            )
+        }
+        Ok(None) => {}
+        Err(refusal) => return build_refusal(refusal, request.subject),
+    }
+    let identity = match claim_subject::claim_identity(request.claim) {
+        Ok(identity) => identity,
+        Err(error) => return graph_failure(error, request.limits, request.subject),
+    };
+    let key_of = |state: &crate::exact_probabilistic::ProbKey| {
+        state
+            .certificate_state
+            .clone()
+            .ok_or(ProbabilityDocumentError::Malformed)
+    };
+    let mut values = Vec::new();
+    let mut targets = Vec::new();
+    for state in &solution.witness_states {
+        let key = match key_of(&request.product.states[*state]) {
+            Ok(key) => key,
+            Err(error) => return document_failure(error, request.subject),
+        };
+        if request
+            .product
+            .decided
+            .iter()
+            .any(|(id, verdict)| id.index() == *state && *verdict == MonitorVerdict::Accept)
+        {
+            targets.push(key.clone());
+        }
+        values.push(fsl_replay::ExactProbabilityValue {
+            state: key,
+            value: solution.values[*state].clone(),
+        });
+    }
+    values.sort_by(|left, right| left.state.cmp(&right.state));
+    targets.sort();
+    targets.dedup();
+    let timed = match fsl_eval::simulation::model::TimedSystem::new(
+        request.system,
+        &request.claim.subject.alias,
+    ) {
+        Ok(timed) => timed,
+        Err(error) => return EngineReport::Refused(subject_refusal(&error)),
+    };
+    let document = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: identity.clone(),
+        targets,
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: match (&request.claim.scheduler, request.at_least) {
+            (ProbScheduler::Workload(_), true) => ProbabilityObjective::WorkloadMaximum,
+            (ProbScheduler::Workload(_), false) => ProbabilityObjective::WorkloadMinimum,
+            (_, true) => ProbabilityObjective::Maximum,
+            (_, false) => ProbabilityObjective::Minimum,
+        },
+        timed: Some(TimedProbabilityObjective {
+            route: if region {
+                TimedProbabilityRoute::Region
+            } else {
+                TimedProbabilityRoute::Digital
+            },
+            unit: timed.source().unit_node.clone(),
+            scale,
+            form: TimedProbabilityForm::ElapsedQuantile,
+            chain: None,
+        }),
         values,
-        start,
-        q,
-        at_least,
-        binding,
-        limits,
-        cancel,
-        subject,
-        tamper_witness,
-        work,
-    } = request;
-    let Some(policy) = tight_policy(product, values) else {
+        ranking: Vec::new(),
+        policy: None,
+    };
+    let document_limits =
+        ProbabilityDocumentLimits::for_exact(request.limits, request.system.meter_limits());
+    let bytes = match fsl_replay::write_elapsed_quantile_subsystem(
+        &document,
+        document_limits,
+        request.cancel,
+    ) {
+        Ok(bytes) => bytes,
+        Err(error) => return document_failure(error, request.subject),
+    };
+    let subsystem = match fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+        &bytes,
+        document_limits,
+        request.cancel,
+    ) {
+        Ok(subsystem) => subsystem,
+        Err(error) => return document_failure(error, request.subject),
+    };
+    let mut scheduler = Vec::new();
+    for (state, action) in &solution.recipe {
+        let key = match key_of(&request.product.states[*state]) {
+            Ok(key) => key,
+            Err(error) => return document_failure(error, request.subject),
+        };
+        let action = match canonical_action(request.system, request.product, action, &key_of) {
+            Ok(action) => action,
+            Err(error) => return document_failure(error, request.subject),
+        };
+        scheduler.push((
+            key,
+            fsl_replay::ProbabilisticSchedulerChoice::Deterministic(action),
+        ));
+    }
+    scheduler.sort_by(|left, right| left.0.cmp(&right.0));
+    let initial = request.system.initial();
+    let [first] = initial.as_slice() else {
         return not_yet();
     };
-    let decided: BTreeMap<usize, MonitorVerdict> = product
-        .decided
-        .iter()
-        .map(|(state, verdict)| (state.index(), *verdict))
-        .collect();
-    // The counted measures: `M < c` accepts a `>=` claim's refutation, and
-    // `M > c` (a rejected or censored measure) a `<=` claim's.
-    let counted = if at_least {
-        MonitorVerdict::Accept
-    } else {
-        MonitorVerdict::Reject
+    let initial_key = match key_of(&request.product.states[request.start.index()]) {
+        Ok(key) => key,
+        Err(error) => return document_failure(error, request.subject),
     };
-    let measure = |state: &crate::exact_probabilistic::ProbKey| {
-        matches!(
-            state.monitor,
-            Some(MonitorState::Measure {
-                phase: MeasurePhase::Complete | MeasurePhase::Censored,
-                ..
-            })
-        )
+    let mut witness = ProbabilisticCounterexample {
+        item: identity.clone(),
+        binding: request.binding.cloned(),
+        instance: None,
+        initial: first.clone(),
+        initial_key,
+        scheduler,
+        paths: Vec::new(),
+        subsystem: Some(Box::new(subsystem)),
     };
-    // The replay prices against the mass of decided measures, so a run that
-    // ends in a decided state that is no measure's end is a nonactivation the
-    // producer must leave out of the mass too.
-    let never = product
-        .states
-        .iter()
-        .enumerate()
-        .map(|(index, state)| decided.contains_key(&index) && !measure(state))
-        .collect::<Vec<_>>();
-    let accepting = product
-        .states
-        .iter()
-        .enumerate()
-        .map(|(index, state)| {
-            never[index] || (measure(state) && decided.get(&index) == Some(&counted))
-        })
-        .collect::<Vec<_>>();
-    let produced = match produce_quantile_witness(
-        product,
-        &policy,
-        WitnessScope::EveryScheduler,
-        start,
-        &accepting,
-        &never,
-        q,
-        at_least,
-        limits,
-        &mut |_| Ok(()),
-    ) {
-        Ok(produced) => produced,
-        Err(WitnessError::Limit { limit, value }) => {
-            return settled(&ExactProbBuildIssue::Limit { limit, value }, subject);
-        }
-        Err(_) => return broken(),
-    };
-    let produced = match require_witness(produced) {
-        Ok(produced) => produced,
-        Err(report) => return *report,
-    };
-    replay_timed_paths(
-        system,
-        checker,
-        claim,
-        product,
-        produced,
-        start,
-        binding,
-        limits,
-        cancel,
-        subject,
-        tamper_witness,
-        work,
+    if let Some(tamper) = request.tamper_witness {
+        tamper(&mut witness);
+    }
+    finish_replay(
+        request.checker.replay_witness_with_work_scope(
+            &identity,
+            &witness,
+            request.limits,
+            request.cancel,
+            Some(request.work),
+        ),
+        request.claim,
+        request.system,
+        &witness,
+        &[],
+        request.limits,
+        request.subject,
     )
 }
 
@@ -340,8 +215,10 @@ pub(super) fn run(
     // `>= c` by its maximum over the region product, whose `M < c` is strict.
     let at_least = matches!(threshold, Bound::AtLeast(_));
     let workload = matches!(claim.scheduler, ProbScheduler::Workload(_));
-    let optimization = if workload {
-        ProbabilityObjective::Workload
+    let optimization = if workload && at_least {
+        ProbabilityObjective::WorkloadMaximum
+    } else if workload {
+        ProbabilityObjective::WorkloadMinimum
     } else if at_least {
         ProbabilityObjective::Maximum
     } else {
@@ -367,14 +244,15 @@ pub(super) fn run(
         scalar_bits: limits.max_rational_bits,
         accounting: meter,
     };
-    let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
+    let admitted =
+        crate::exact_probabilistic::admit_in_scope(simulation.clone(), work.clone(), cancel);
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
-        Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        Err(failure) => return build_refusal(failure, subject),
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
@@ -404,7 +282,23 @@ pub(super) fn run(
         Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(_))
     );
     let strict = crate::exact_probabilistic::timed_region_route(&timed, claim);
-    let region_route = strict || route_unavailable;
+    let region_route = strict
+        || route_unavailable
+        || matches!(
+            route,
+            Some(crate::exact_probabilistic::TimedRoute::Product { region: true })
+        );
+    let exact_kernel = crate::exact_probabilistic::symbolic_elapsed_claim(&system, claim);
+    if region_route && !exact_kernel {
+        // A legacy grid walk does not establish either region values or
+        // unreachable activation for a source kernel outside this quotient.
+        return match route {
+            Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) => {
+                settled(&ExactProbBuildIssue::RegionNotBuilt(cause), subject)
+            }
+            _ => not_yet(),
+        };
+    }
     let certificate_scale = match crate::exact_probabilistic::timed_certificate_scale(
         &system,
         &timed,
@@ -419,11 +313,28 @@ pub(super) fn run(
         claim,
         limits,
     };
-    let (built, monitor) =
-        match build_retaining_monitor_routed(product_request, work.clone(), region_route, cancel) {
-            Ok(built) => built,
+    let (built, monitor, region_analysis) = if region_route && exact_kernel {
+        let build_timed =
+            match fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias) {
+                Ok(timed) => timed,
+                Err(error) => return EngineReport::Refused(subject_refusal(&error)),
+            };
+        match crate::exact_probabilistic::elapsed_region::build(
+            &system,
+            build_timed,
+            claim,
+            &limits,
+            cancel,
+        ) {
+            Ok((built, analysis)) => (built, None, analysis),
             Err(refusal) => return build_refusal(refusal, subject),
-        };
+        }
+    } else {
+        match build_retaining_monitor_routed(product_request, work.clone(), region_route, cancel) {
+            Ok((built, monitor)) => (built, monitor, None),
+            Err(refusal) => return build_refusal(refusal, subject),
+        }
+    };
     let product = match built {
         ProbBuild::Built(product) => product,
         ProbBuild::Partial { .. } => return not_yet(),
@@ -503,23 +414,20 @@ pub(super) fn run(
     if let Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) = route {
         return settled(&ExactProbBuildIssue::RegionNotBuilt(cause), subject);
     }
-    let mut tripped = None;
     let zero = Rational::from_integer(0_i64.into());
-    let reward_offset = if workload { &zero } else { q };
-    let values = transform_values(
+    let solved = match crate::exact_probabilistic::elapsed_region::solve(
         &product,
-        reward_offset,
+        q,
         at_least,
-        workload,
+        region_analysis.as_ref(),
+        &limits,
         cancel,
-        &mut tripped,
-    );
-    if let Some(cause) = tripped {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
-    }
-    let Some(values) = values else {
-        return not_yet();
+        &work,
+    ) {
+        Ok(solution) => solution,
+        Err(refusal) => return build_refusal(refusal, subject),
     };
+    let values = solved.values.clone();
     let Some(value) = values.get(start.index()) else {
         return broken();
     };
@@ -528,30 +436,20 @@ pub(super) fn run(
     // as a witness path set under a scheduler attaining the extremum.
     // A maximum of exactly 0 proves the claim only when no tight action leads
     // to an activated state (FR-201, ADR-028 CE-4).
-    let misses_bound = if workload {
-        (at_least && value > q)
-            || (at_least && value == q && tight_actions_activate(&product, &values, start.index()))
-            || (!at_least && value < q)
-    } else {
-        (at_least && *value > zero)
-            || (at_least
-                && *value == zero
-                && tight_actions_activate(&product, &values, start.index()))
-            || (!at_least && *value < zero)
-    };
+    let misses_bound = (at_least && *value > zero)
+        || (at_least && *value == zero && solved.tight_activates)
+        || (!at_least && *value < zero);
     if misses_bound {
         let binding = match claim_binding(&system, claim) {
             Ok(binding) => binding,
             Err(error) => return graph_failure(error, &limits, subject),
         };
-        return refute(Refutation {
+        let refutation = Refutation {
             system: &system,
             checker: &checker,
             claim,
             product: &product,
-            values: &values,
             start: *start,
-            q,
             at_least,
             binding: binding.as_ref().map(|binding| &binding.reference),
             limits: &limits,
@@ -559,7 +457,8 @@ pub(super) fn run(
             subject,
             tamper_witness,
             work: &work,
-        });
+        };
+        return refute_symbolic(refutation, &solved, region_route, certificate_scale);
     }
     let values = values
         .into_iter()
@@ -606,7 +505,7 @@ pub(super) fn run(
         reward: None,
         optimization,
         timed: Some(TimedProbabilityObjective {
-            route: if at_least {
+            route: if region_route || at_least {
                 TimedProbabilityRoute::Region
             } else {
                 TimedProbabilityRoute::Digital

@@ -111,9 +111,19 @@ impl Region {
         if !self.zero.is_empty() {
             // Every clock at an integer first enters the open interval above
             // it, including the interval immediately below its cap.
-            let lowest = self.zero.clone();
+            let mut lowest = BTreeSet::new();
+            for clock in &self.zero {
+                if self.integer[*clock] + 1 >= self.caps[*clock] {
+                    next.integer[*clock] = self.caps[*clock];
+                    next.saturated.insert(*clock);
+                } else {
+                    lowest.insert(*clock);
+                }
+            }
             next.zero.clear();
-            next.open.insert(0, lowest);
+            if !lowest.is_empty() {
+                next.open.insert(0, lowest);
+            }
         } else if let Some(top) = self.open.last() {
             // The clocks of the top class reach the next integer together.
             for clock in top {
@@ -334,21 +344,14 @@ mod tests {
 
     #[trace("FR-922-AC-1")]
     #[test]
-    fn a_clock_below_its_cap_enters_the_open_region_before_saturating() {
+    fn a_clock_at_its_largest_constant_saturates_on_positive_delay() {
         let at_cap_minus_one = Region::of(&[2], &[ClockPlace::Integer(1)])
             .expect("an integer below the cap is a region");
-        let open = at_cap_minus_one.successor();
+        let above = at_cap_minus_one.successor();
         assert_eq!(
-            open.places(),
-            vec![ClockPlace::Open {
-                integer: 1,
-                class: 1
-            }]
-        );
-        assert_eq!(
-            open.successor().places(),
+            above.places(),
             vec![ClockPlace::Saturated],
-            "the cap is reached only after crossing the open interval",
+            "every value above the largest compared constant is saturated",
         );
     }
 

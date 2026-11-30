@@ -509,7 +509,7 @@ pub use probability_certificate::{
     read_value_bounds_probability_certificate, read_value_bounds_probability_proof_document,
     read_weighted_long_run_probability_certificate, write_fair_probability_certificate,
     write_long_run_probability_certificate, write_measure_probability_certificate,
-    write_probability_certificate, write_probability_proof_document,
+    write_probability_certificate, write_elapsed_quantile_subsystem, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_value_bounds_certificate,
     write_value_bounds_measure_certificate, write_value_bounds_proof_document,
     write_weighted_long_run_probability_certificate, ActivationPhase, BoundMembers,

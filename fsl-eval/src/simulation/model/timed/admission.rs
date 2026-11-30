@@ -383,31 +383,36 @@ pub enum RouteChoice {
 }
 
 /// Whether the region process builds the claim `conditions` describes, which
-/// `cause` sends to it. EN-5 and its checker both read this one list. A strict
-/// claim is built for every form it has a route for (the grid walk). A
-/// reachable time-lock is built only for the deadline event, and a single
-/// window not opening at zero only over free delays; neither under a workload
-/// scheduler (QSL-3495 6.4). A later position is named, not built: the oracle
-/// rows of an `on each` activation (QSL-3445) settle a refused certificate on
-/// the deadline product. A window under a given delay or a workload settles a
-/// rejected or refused certificate too. Each stays `incomplete` until the
-/// window monitor of QSL-3324 and the work of QSL-3496 build it.
+/// `cause` sends to it. This declares capabilities; producer and checker
+/// separately construct and validate their products. Free-delay elapsed
+/// quantiles use the symbolic region quotient, including later activation
+/// and source time-locks. Workload and fairness capabilities remain distinct.
 pub const fn region_built(cause: RegionCause, conditions: RouteConditions) -> bool {
     match cause {
         RegionCause::Strict => true,
         RegionCause::TimeLock => {
-            matches!(conditions.form, ClaimForm::DeadlineEvent) && !conditions.workload
+            (matches!(conditions.form, ClaimForm::DeadlineEvent) && !conditions.workload)
+                || (matches!(
+                    conditions.form,
+                    ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
+                ) && matches!(conditions.delays, DelayClass::Free)
+                    && !conditions.fairness)
         }
         RegionCause::SingleWindow => {
             matches!(conditions.delays, DelayClass::Free) && !conditions.workload
         }
+        RegionCause::LaterPosition | RegionCause::OtherElapsed => {
+            matches!(
+                conditions.form,
+                ClaimForm::ElapsedAtMost | ClaimForm::OtherElapsed
+            ) && matches!(conditions.delays, DelayClass::Free)
+                && !conditions.fairness
+        }
         RegionCause::MixedDelays
         | RegionCause::Fairness
-        | RegionCause::LaterPosition
         | RegionCause::OtherFormula
         | RegionCause::UnweightedTimeFraction
-        | RegionCause::DelayWeightedFraction
-        | RegionCause::OtherElapsed => false,
+        | RegionCause::DelayWeightedFraction => false,
     }
 }
 
@@ -815,9 +820,10 @@ mod tests {
 
     /// QSL-3495 6.4: a reachable time-lock is built on regions for the
     /// deadline event, and a single window over free delays; each only under
-    /// no workload. A later position, a window over given delays, mixed
-    /// delays and fairness are named and not built.
-    #[trace("FSpec-FR-421-AC-8", "FR-921-AC-5")]
+    /// no workload. Free elapsed quantiles additionally build later positions
+    /// and source locks. Other later forms and unsupported delay policies
+    /// retain their named capability boundary.
+    #[trace("FSpec-FR-421-AC-8", "FR-921-AC-5", "FR-877-AC-8", "FR-877-AC-10")]
     #[test]
     fn a_time_lock_and_a_free_single_window_are_built_and_the_rest_are_named() {
         let never = || -> Result<bool, ()> { panic!("no time-lock fact is read") };
@@ -842,6 +848,23 @@ mod tests {
         assert_eq!(
             en5_route(later, never),
             Ok(RouteChoice::NotBuilt(RegionCause::LaterPosition))
+        );
+        let elapsed = closed(DelayClass::Free, F::ElapsedAtMost, Later);
+        assert_eq!(en5_route(elapsed, never), Ok(RouteChoice::Region));
+        let elapsed_origin = closed(DelayClass::Free, F::ElapsedAtMost, Origin);
+        assert_eq!(
+            en5_route(elapsed_origin, || Ok::<_, ()>(true)),
+            Ok(RouteChoice::Region)
+        );
+        assert_eq!(
+            en5_route(
+                RouteConditions {
+                    workload: true,
+                    ..elapsed
+                },
+                never
+            ),
+            Ok(RouteChoice::Region)
         );
         let window = closed(DelayClass::Free, F::SingleWindow, Origin);
         assert_eq!(en5_route(window, never), Ok(RouteChoice::Region));
