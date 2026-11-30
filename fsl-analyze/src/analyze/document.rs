@@ -5427,7 +5427,7 @@ fn write_run(
     records.sort_by_key(TerminalRecord::request_index);
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
-    let document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
     let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::with_capacity(records.len());
     let mut unavailable = BTreeSet::new();
@@ -5534,25 +5534,44 @@ fn write_run(
         }
         items.push(item);
     }
-    for (written, _) in simulated {
+    let mut simulated_categories = Vec::with_capacity(simulated.len());
+    for (written, category) in simulated {
         let mut item = written.clone();
-        hold_item(&mut item, &outcome.graphs, None)?;
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, None) {
+            let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
+                return Err(error);
+            };
+            let index = item["request_index"].as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .map(RequestIndex::new).ok_or(AnalyzeDocumentError::Fault)?;
+            let record = unavailable_graph_record(index, &cause);
+            item = unavailable_graph_item(&record, item["claim_name"].clone())?;
+            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
+            unavailable.insert(index);
+            records.push(record);
+        } else {
+            simulated_categories.push(*category);
+        }
         items.push(item);
     }
+    records.sort_by_key(TerminalRecord::request_index);
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
     let counterexamples: Vec<_> = outcome
         .counterexamples
         .into_iter()
         .filter(|found| !unavailable.contains(&found.request_index))
         .collect();
-    let routes = routes
-        .iter()
-        .filter(|(index, _)| !unavailable.contains(index))
-        .map(|(index, route)| (*index, *route))
-        .collect();
-    let base = super::analyze_document_routed(&records, &counterexamples, &routes)
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
-    let mut document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    if !unavailable.is_empty() {
+        let routes = routes
+            .iter()
+            .filter(|(index, _)| !unavailable.contains(index))
+            .map(|(index, route)| (*index, *route))
+            .collect();
+        let base = super::analyze_document_routed(&records, &counterexamples, &routes)
+            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    }
     document["items"] = Value::Array(items.clone());
     document["aggregate"] = json!({
         "status": if gaps.is_empty() { "complete" } else { "incomplete" },
@@ -5575,7 +5594,7 @@ fn write_run(
         records
             .iter()
             .map(|record| record.value().category().exit_code())
-            .chain(simulated.iter().map(|(_, category)| category.exit_code())),
+            .chain(simulated_categories.iter().map(|category| category.exit_code())),
     )
     .unwrap_or(0);
     Ok(SettledRun {

@@ -335,6 +335,18 @@ mod tests {
         assert_eq!(held["certificate"]["document"]["identity"], written);
     }
 
+    #[trace("FR-621-AC-16", "FR-621-AC-31")]
+    #[test]
+    fn a_certificate_owner_is_completed_without_a_graph() {
+        let structural = id("own", "own", "leaf");
+        let mut value = json!({"certificate": {"identity": {
+            "node_id": structural, "model": null, "ordinal": 0}}});
+        complete_identity_models(&mut value, Some("test/m"));
+        assert!(!needs_hold(&value), "certificate ids stay structural");
+        assert_eq!(value["certificate"]["identity"]["node_id"], structural);
+        assert_eq!(value["certificate"]["identity"]["model"], "test/m");
+    }
+
     /// FR-621-AC-17, FSpec FR-322 "Scope": a peer assumption id of a key is
     /// held in the graph of the package of the peer guarantee's component,
     /// not the graph its own `package` member names.
