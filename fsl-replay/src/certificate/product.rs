@@ -298,8 +298,9 @@ impl<'a> PackageHyperClosureRequest<'a> {
         }
         let clause = CheckedHyperClause::of_package_form(form, world.types(), position_limit)
             .map_err(|_| ProductClosureRefusal::Input("package-hyper-clause"))?;
+        let evaluator_clause = clause.evaluator_view();
         package
-            .hyper_reference_literals(&clause)
+            .hyper_reference_literals(&evaluator_clause)
             .map_err(|_| ProductClosureRefusal::Input("package-hyper-reference-bindings"))?;
         Ok(Self {
             clause,
@@ -338,6 +339,7 @@ impl<'a> PackageHyperClosureRequest<'a> {
     fn originals(&self) -> HyperOriginals<'_, 'a> {
         HyperOriginals {
             clause: &self.clause,
+            evaluator_clause: self.clause.evaluator_view(),
             evaluator: self.evaluator,
             subjects: self.subjects,
             meter: self.meter,
@@ -347,6 +349,7 @@ impl<'a> PackageHyperClosureRequest<'a> {
 
 struct HyperOriginals<'c, 'a> {
     clause: &'c CheckedHyperClause,
+    evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
     evaluator: &'a dyn ModelEvaluator,
     subjects: &'a [ModelSubject<'a>],
     meter: ScalarLimits,
@@ -428,13 +431,18 @@ fn alias_systems<'a>(
     request: &HyperOriginals<'_, 'a>,
 ) -> Result<Vec<ModelSystem<'a>>, ProductClosureRefusal> {
     let clause = request.hyper_clause()?;
+    let evaluator_clause = &request.evaluator_clause;
     request
         .subjects
         .iter()
         .zip(clause.aliases())
         .map(|(subject, alias)| {
-            ModelSystem::for_hyper_alias(subject.simulation.clone(), clause, alias.as_str())
-                .map_err(|_| ProductClosureRefusal::Input("model-subject"))
+            ModelSystem::for_hyper_alias(
+                subject.simulation.clone(),
+                &evaluator_clause,
+                alias.as_str(),
+            )
+            .map_err(|_| ProductClosureRefusal::Input("model-subject"))
         })
         .collect()
 }
@@ -454,6 +462,7 @@ pub(crate) fn complete_scope(
     complete_hyper_scope(
         &HyperOriginals {
             clause: request.hyper_clause()?,
+            evaluator_clause: request.hyper_clause()?.evaluator_view(),
             evaluator: request.package,
             subjects: request.subjects,
             meter: request.meter,
@@ -590,6 +599,7 @@ pub fn check_product_closure(
         ProductClosureClause::Hyper(clause) => checked_hyper(
             &HyperOriginals {
                 clause,
+                evaluator_clause: clause.evaluator_view(),
                 evaluator: request.package,
                 subjects: request.subjects,
                 meter: request.meter,
@@ -717,14 +727,17 @@ fn check(
             .ok_or(ProductClosureRefusal::Input("instance-key"))?;
         instance.push(found.clone());
     }
-    let letters =
-        CheckedHyperLetters::for_evaluator(request.evaluator, clause, variable_systems.clone())
-            .map_err(|_| ProductClosureRefusal::Input("letters"))?;
-    let matcher = CheckedStepMatch::for_evaluator(request.evaluator, clause);
+    let evaluator_clause = &request.evaluator_clause;
+    let letters = CheckedHyperLetters::for_evaluator(
+        request.evaluator,
+        evaluator_clause,
+        variable_systems.clone(),
+    )
+    .map_err(|_| ProductClosureRefusal::Input("letters"))?;
+    let matcher = CheckedStepMatch::for_evaluator(request.evaluator, evaluator_clause);
     let copy = certificate.reduction.as_ref();
     if let Some(copy) = copy {
-        let evaluator_clause = clause.evaluator_view();
-        if copy != &fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause) {
+        if copy != &fsl_eval::hyper::fairness_preserving_copy_group(evaluator_clause) {
             return Err(ProductClosureRefusal::Input("copy-group"));
         }
     }
@@ -736,6 +749,7 @@ fn check(
         .collect();
     let mut product = Product::build(ProductBuild {
         clause,
+        evaluator_clause,
         instance: &instance,
         systems: variable_systems.clone(),
         letters: &letters,
@@ -913,6 +927,7 @@ enum Product<'r, 's> {
 
 struct ProductBuild<'r, 's> {
     clause: &'r CheckedHyperClause,
+    evaluator_clause: &'r filament_checked::model::hyper::CheckedHyperClause,
     instance: &'r [ParameterBinding],
     systems: Vec<&'r ModelSystem<'s>>,
     letters: &'r CheckedHyperLetters<'r, 's>,
@@ -927,6 +942,7 @@ impl<'r, 's> Product<'r, 's> {
     fn build(inputs: ProductBuild<'r, 's>) -> Result<Self, ProductClosureRefusal> {
         let ProductBuild {
             clause,
+            evaluator_clause,
             instance,
             systems,
             letters,
@@ -941,15 +957,15 @@ impl<'r, 's> Product<'r, 's> {
                 HyperProduct::new(HyperInputs {
                     systems,
                     instance,
-                    body: clause.body(),
-                    profile: clause.profile(),
+                    body: evaluator_clause.formula(),
+                    profile: evaluator_clause.profile(),
                     sense: if matches!(clause.form(), Some(HyperForm::SingleExistential)) {
                         BodySense::Itself
                     } else {
                         BodySense::Negated
                     },
                     letters,
-                    matcher: (!clause.mu_universal().is_empty()).then_some(matcher),
+                    matcher: (!evaluator_clause.mu_universal().is_empty()).then_some(matcher),
                     max_automaton_states: limits.max_automaton_states,
                     meter,
                     cancel,
@@ -962,12 +978,19 @@ impl<'r, 's> Product<'r, 's> {
             Some(HyperForm::ForallExistsSafety) => WitnessProduct::new(WitnessInputs {
                 systems,
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
-                universal: clause.universals(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
+                universal: evaluator_clause
+                    .quantifiers()
+                    .iter()
+                    .filter(|quantifier| {
+                        quantifier.kind() == filament_checked::model::hyper::QuantifierKind::Forall
+                    })
+                    .count(),
                 letters,
-                universal_match: (!clause.mu_universal().is_empty()).then_some(matcher),
-                existential_match: (!clause.mu_existential().is_empty()).then_some(matcher),
+                universal_match: (!evaluator_clause.mu_universal().is_empty()).then_some(matcher),
+                existential_match: (!evaluator_clause.mu_existential().is_empty())
+                    .then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
                 meter,
@@ -977,11 +1000,11 @@ impl<'r, 's> Product<'r, 's> {
             Some(HyperForm::ProjectionAligned) => ProjectedProduct::new(ProjectedInputs {
                 systems,
                 instance,
-                body: clause.body(),
-                profile: clause.profile(),
-                align_skip: clause.align_skip(),
+                body: evaluator_clause.formula(),
+                profile: evaluator_clause.profile(),
+                align_skip: evaluator_clause.align_skip(),
                 letters,
-                matcher: (!clause.mu_universal().is_empty()).then_some(matcher),
+                matcher: (!evaluator_clause.mu_universal().is_empty()).then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter,
                 cancel,

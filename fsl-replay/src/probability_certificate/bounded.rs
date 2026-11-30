@@ -19,6 +19,7 @@ pub fn probabilistic_formula_monitor_context(
     let profile = fsl_semantics::check::TemporalProfile::from_identity(claim.profile.identity())
         // The checker refuses a non-temporal profile (`not-temporal-profile`,
         // probabilistic/claim.rs), so a checked claim always has one.
+        .map(fsl_semantics::evaluator::temporal_profile)
         .ok_or(ExactProbabilityGraphError::ClaimNotBound)?;
     let occurrence = claim
         .occurrence()
@@ -177,10 +178,11 @@ fn enumerate_controlled(
     if limits.states == 0 {
         return Err(state_limit(0, 1));
     }
+    let evaluator_formula = formula.formula().evaluator_view();
     let mut monitor = QualifiedBoundedMonitor::new(
         // The document ceiling counts product states, not internal NFA
         // states. Each newly queued product is checked against it below.
-        formula.formula(),
+        &evaluator_formula,
         context,
         u64::MAX,
     )

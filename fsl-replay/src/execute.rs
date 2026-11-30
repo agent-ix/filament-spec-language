@@ -1256,12 +1256,13 @@ fn replay_observed_temporal(
         }
         None => TemporalTrace::Finite { len },
     };
+    let evaluator_profile = clause.evaluator_view().profile();
     if matches!(trace, TemporalTrace::Lasso { .. })
-        && clause.profile() != fsl_semantics::check::TemporalProfile::InfiniteTrace
+        && evaluator_profile != filament_checked::model::temporal::TemporalProfile::InfiniteTrace
     {
         return Err(ReplayRefusal::ObservedTemporalRefusal(
             fsl_eval::temporal::TemporalRefusal::LassoUnderBoundedProfile {
-                profile: clause.profile(),
+                profile: evaluator_profile,
             },
         ));
     }
@@ -1336,7 +1337,9 @@ fn replay_observed_temporal(
             outcome,
             // FR-331-AC-9: an observed packet names an undefined atom only.
             evaluation.undefined.and_then(|first| match first.locus {
-                fsl_eval::temporal::ObservedLocus::Atom(atom) => Some(atom),
+                fsl_eval::temporal::ObservedLocus::Atom(atom) => Some(
+                    fsl_semantics::check::FormulaNodeId::from_arena_index(atom.index()),
+                ),
                 fsl_eval::temporal::ObservedLocus::Activation
                 | fsl_eval::temporal::ObservedLocus::Capture(_) => None,
             }),

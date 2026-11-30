@@ -830,6 +830,7 @@ fn with_hyper_replay<T>(
     let cancel = Cancel::new();
     let replay = HyperReplay {
         clause: item.clause,
+        evaluator_clause: item.clause.evaluator_view(),
         systems,
         instance: &bindings,
         letters: &letters,

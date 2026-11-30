@@ -90,6 +90,50 @@ impl TaskQueueBound {
     /// Builds the FR-418 queue rows for one S3-checked task set, in its task
     /// source order. Every row is derived from the checked declaration; the
     /// certificate reader independently recomputes it before acceptance.
+    pub fn from_evaluator_task_set(
+        task_set: &filament_checked::model::task::CheckedTaskSet,
+    ) -> Option<Vec<Self>> {
+        task_set
+            .tasks()
+            .iter()
+            .map(|task| {
+                let (arrival, interarrival) = match task.arrival() {
+                    filament_checked::model::task::Arrival::Periodic { period } => {
+                        (TaskArrivalKind::Periodic, period.clone())
+                    }
+                    filament_checked::model::task::Arrival::Sporadic { min_interarrival } => {
+                        (TaskArrivalKind::Sporadic, min_interarrival.clone())
+                    }
+                };
+                let work_upper = match (task.wcet(), task.criticality()) {
+                    (
+                        filament_checked::model::task::Wcet::Single(wcet),
+                        filament_checked::model::task::Criticality::Lo,
+                    ) => wcet.clone(),
+                    (
+                        filament_checked::model::task::Wcet::Dual { hi, .. },
+                        filament_checked::model::task::Criticality::Hi,
+                    ) => hi.clone(),
+                    _ => return None,
+                };
+                let max_jobs = Self::candidate_max_jobs(&interarrival, task.deadline())?;
+                Some(Self {
+                    task_set: task_set.name().to_owned(),
+                    task: task.name().to_owned(),
+                    arrival,
+                    interarrival,
+                    relative_deadline: task.deadline().clone(),
+                    max_jitter: task.jitter().clone(),
+                    work_lower: task.bcet().clone(),
+                    work_upper,
+                    max_jobs,
+                })
+            })
+            .collect()
+    }
+
+    /// Builds rows from the source checker record where certificate identity
+    /// still needs its source-side task-set selection.
     pub fn from_checked_task_set(task_set: &fsl_semantics::check::TaskSet) -> Option<Vec<Self>> {
         task_set
             .tasks
@@ -349,7 +393,7 @@ impl TaskProductCertificate {
         if !plan.releases.is_empty() {
             return None;
         }
-        let queue_bounds = TaskQueueBound::from_checked_task_set(plan.task_set)?;
+        let queue_bounds = TaskQueueBound::from_evaluator_task_set(plan.task_set)?;
         Self::closed_no_release_product(queue_bounds)
     }
 }

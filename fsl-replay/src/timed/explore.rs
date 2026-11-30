@@ -17,13 +17,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_eval::fairness::{components, EdgeLabel, Graph as Digraph, Identity};
 use fsl_eval::simulation::model::{
     ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem,
 };
 use fsl_eval::simulation::Limits;
-use fsl_semantics::check::ClockOp;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 
