@@ -583,7 +583,7 @@ fn run_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> Result<(Work
         "sample" => {
             let epsilon = u32::try_from(at(0)?).map_err(|e| AxisError(e.to_string()))?;
             let world = mc::service(epsilon, parser)?;
-            timed(&mut || mc::run_sample(&world))
+            timed(&mut || mc::run_sample(&world, 1))
         }
         other => Err(AxisError(format!("unknown axis {other}"))),
     }

@@ -1264,7 +1264,6 @@ impl<'c> Shared<'_, '_, 'c> {
         trace: u64,
         evaluating: &mut dyn FnMut(),
     ) -> Result<Drawn, SampleHalt> {
-        self.truths.clear();
         let (binding, start) = self.start(test)?;
         // A timed formula, measure or delay-weighted fraction reads a time
         // window.
@@ -1605,6 +1604,45 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         }
         let workers = self.sample_batch_width().min(traces.len());
         let ordered = self.worker_factory.scope.ordered_batch(traces.len());
+        if workers == 1 {
+            for (index, trace) in traces.iter().copied().enumerate() {
+                if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
+                    ordered.cancel();
+                    break;
+                }
+                let ticket = ordered.ticket(index);
+                let mut shared = self.shared.borrow_mut();
+                shared
+                    .system
+                    .set_probability_admission(Some(ticket.admission()));
+                if let Some(observer) = &self.worker_observer {
+                    observer(trace, WorkerSampleEvent::Started);
+                }
+                let observer = self.worker_observer.clone();
+                let mut evaluating = || {
+                    if let Some(observer) = &observer {
+                        observer(trace, WorkerSampleEvent::Evaluating);
+                    }
+                };
+                let result = shared.sample(test, seed, trace, &mut evaluating);
+                let result = match (result, cancel.cause()) {
+                    (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
+                    (result, _) => result,
+                };
+                if let Some(observer) = &self.worker_observer {
+                    observer(trace, WorkerSampleEvent::Finished);
+                }
+                let keep_going = receive(trace, result);
+                shared.system.set_probability_admission(None);
+                drop(shared);
+                drop(ticket);
+                if !keep_going {
+                    ordered.cancel();
+                    break;
+                }
+            }
+            return;
+        }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let stopped = std::sync::atomic::AtomicBool::new(false);
         let (sender, receiver) = std::sync::mpsc::channel();
