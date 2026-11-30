@@ -275,12 +275,21 @@ fn shared_request_accounting_bypasses_source_reuse() {
     let initial = timed.initial().remove(0);
     timed.guarded_expansion(initial.discrete()).expect("warm");
     system.share_evaluation_meter(METER);
+    let before = system
+        .evaluation_meter()
+        .consumed(filament_exact::LimitKind::WorkUnits);
     timed
         .guarded_expansion(initial.discrete())
         .expect("shared evaluation");
     timed
         .guarded_expansion(initial.discrete())
         .expect("shared evaluation again");
+    assert!(
+        system
+            .evaluation_meter()
+            .consumed(filament_exact::LimitKind::WorkUnits)
+            > before
+    );
     assert_eq!(timed.task_source_expansion_count(), 3);
     assert_eq!(
         timed.task_source_memo_entries(),

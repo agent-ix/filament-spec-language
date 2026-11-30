@@ -465,7 +465,11 @@ fn reduced_en6_native_outcome(third: u32, claim: &str) {
         json!([{"claim": claim, "backend": "en-6"}]),
     )
     .item(0);
-    eprintln!("BReduced work {third} {claim} EN6 native outcome: {item}");
+    eprintln!(
+        "BReduced work {third} {claim} EN6: {}, cause {}",
+        label(&item),
+        item["record"]["cause"]
+    );
     match label(&item) {
         "proved" => {
             assert_eq!(item["certificate"]["accepted"], true, "{item}");
