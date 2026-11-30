@@ -50,6 +50,36 @@ pub(super) fn run(
         Err(error) => return document_failure(error.into(), subject),
     };
     let reference = binding.as_ref().map(|binding| &binding.reference);
+    let timed_product =
+        if fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject.alias).is_ok() {
+            let timed_request = ProductRequest {
+                subject: fsl_eval::model_subject::ModelSubject {
+                    simulation: simulation.clone(),
+                    proof_bounds: request.subject.proof_bounds.clone(),
+                },
+                claim,
+                limits,
+            };
+            match build_retaining_monitor_in_scope(timed_request, work.clone(), cancel) {
+                Ok((ProbBuild::Undefined(path), monitor)) => {
+                    return undefined::run(
+                        simulation.clone(),
+                        claim,
+                        path,
+                        monitor,
+                        &limits,
+                        cancel,
+                        subject,
+                        tamper_witness,
+                        &work,
+                    );
+                }
+                Ok(built) => Some(built),
+                Err(error) => return build_refusal(error, subject),
+            }
+        } else {
+            None
+        };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, scalar);
     let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
@@ -81,8 +111,12 @@ pub(super) fn run(
         ),
         Err(error) => return document_failure(error, subject),
     };
+    let built = match timed_product {
+        Some(built) => Ok(built),
+        None => build_retaining_monitor_in_scope(request, work.clone(), cancel),
+    };
     let (mut product, lower_product) =
-        match build_retaining_monitor_in_scope(request, work.clone(), cancel) {
+        match built {
             Ok((ProbBuild::Built(product), _)) => (product, None),
             Ok((
                 ProbBuild::Partial {

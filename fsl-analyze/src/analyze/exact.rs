@@ -894,10 +894,23 @@ fn run_timed(
         Ok(built) => built,
         Err(refusal) => return build_refusal(refusal, subject),
     };
-    let (built, _) = built;
-    let product = match timed_product(built, &limits, subject) {
-        Ok(product) => product,
-        Err(report) => return *report,
+    let (built, monitor) = built;
+    let product = match built {
+        ProbBuild::Built(product) => product,
+        ProbBuild::Partial { .. } => return not_yet(),
+        ProbBuild::Undefined(path) => {
+            return undefined::run(
+                simulation,
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
     };
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();
@@ -1541,6 +1554,7 @@ fn run_timed_mean(
     decided: Option<bool>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_chain: Option<&dyn Fn(&mut fsl_replay::TimedChain)>,
+    tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
 ) -> EngineReport {
     let claim = request.claim;
     let ProbForm::MeanTime { bound, .. } = &claim.form else {
@@ -1611,9 +1625,23 @@ fn run_timed_mean(
             return build_refusal(refusal, subject);
         }
     };
-    let product = match timed_product(built, &limits, subject) {
-        Ok(product) => product,
-        Err(report) => return *report,
+    let (built, monitor) = built;
+    let product = match built {
+        ProbBuild::Built(product) => product,
+        ProbBuild::Partial { .. } => return not_yet(),
+        ProbBuild::Undefined(path) => {
+            return undefined::run(
+                simulation,
+                claim,
+                path,
+                monitor,
+                &limits,
+                cancel,
+                subject,
+                tamper_witness,
+                &work,
+            );
+        }
     };
     let [(_, _, start)] = product.initial.as_slice() else {
         return not_yet();
@@ -2005,7 +2033,7 @@ fn run(
         return measure::run(request, cancel, tamper, tamper_witness);
     }
     if matches!(&request.claim.form, ProbForm::MeanTime { .. }) {
-        return run_timed_mean(request, cancel, region, tamper, tamper_chain);
+        return run_timed_mean(request, cancel, region, tamper, tamper_chain, tamper_witness);
     }
     if matches!(
         &request.claim.form,

@@ -30,13 +30,11 @@ pub(super) fn run(
     let ProbForm::LongRunFraction { bound, weight, .. } = &claim.form else {
         return not_yet();
     };
+    let delay_weight = matches!(weight, Some(fsl_semantics::check::Weighting::Delay));
     let weight = match weight {
         Some(fsl_semantics::check::Weighting::Reward(name)) => Some(name),
         Some(fsl_semantics::check::Weighting::Delay) => {
-            // QSL-3580 owns timed Delay weighting and its certificate path.
-            // `not_yet` yields typed Unsupported(NOT_YET) from EN-5; keep it
-            // until that route is implemented.
-            return not_yet();
+            None
         }
         None => None,
     };
@@ -158,6 +156,19 @@ pub(super) fn run(
             }
         }
     };
+    if product
+        .states
+        .iter()
+        .any(|state| state.certificate_state.is_some())
+    {
+        return not_yet();
+    }
+    if every && weight.is_some() {
+        return not_yet();
+    }
+    if delay_weight {
+        return not_yet();
+    }
     let kind = if every {
         ProductKind::Mdp
     } else {

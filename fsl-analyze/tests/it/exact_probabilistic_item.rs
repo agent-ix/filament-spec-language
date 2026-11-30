@@ -39,6 +39,7 @@ mod outcomes;
 mod subject_api;
 mod subsystem_refutation;
 mod temporal_profile;
+mod timed_undefined;
 
 /// `Link` delivers within two attempts: the least delivery probability over
 /// every scheduler is 24/25 (send_b twice), the greatest 99/100.
