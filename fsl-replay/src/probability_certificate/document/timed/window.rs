@@ -1012,9 +1012,8 @@ pub(super) fn activation_key(
     key: &ProbabilityProductKey,
     activation: &filament_exact::ObjectReference,
 ) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
-    let mut product: serde_json::Value =
-        serde_json::from_slice(key.as_bytes())
-            .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
+    let mut product: serde_json::Value = serde_json::from_slice(key.as_bytes())
+        .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
     let members = product
         .as_array_mut()
         .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?;
@@ -1335,9 +1334,7 @@ pub(in crate::probability_certificate) fn replay(
     }
     let activation = match &claim.activation {
         fsl_semantics::check::ClaimActivation::Origin if witness.instance.is_none() => None,
-        fsl_semantics::check::ClaimActivation::Each {
-            value_type, ..
-        } => {
+        fsl_semantics::check::ClaimActivation::Each { value_type, .. } => {
             let Some(instance) = witness.instance.as_ref() else {
                 return Err(Error::Refused);
             };

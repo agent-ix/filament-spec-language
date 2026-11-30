@@ -885,8 +885,8 @@ fn run_timed(
     );
     let free_under_workload = matches!(claim.scheduler, ProbScheduler::Workload(_))
         && !crate::exact_probabilistic::every_delay_given(&system, claim);
-    let free_timed_steps = timed_steps_each
-        && !crate::exact_probabilistic::every_delay_given(&system, claim);
+    let free_timed_steps =
+        timed_steps_each && !crate::exact_probabilistic::every_delay_given(&system, claim);
     if window && (region || free_under_workload || free_timed_steps) {
         return not_yet();
     }
@@ -928,11 +928,7 @@ fn run_timed(
             );
         }
     };
-    let starts: Vec<_> = product
-        .initial
-        .iter()
-        .map(|(_, _, state)| *state)
-        .collect();
+    let starts: Vec<_> = product.initial.iter().map(|(_, _, state)| *state).collect();
     let Some(first_start) = starts.first().copied() else {
         return not_yet();
     };

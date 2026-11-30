@@ -219,12 +219,15 @@ fn configured<'s, 'a, 'c>(
     let bindings = over_bindings
         .into_iter()
         .flat_map(|(instance, reference)| {
-            each_bindings.iter().cloned().map(move |each| ProductBinding {
-                instance: instance.clone(),
-                reference: reference.clone(),
-                each: each.as_ref().map(|(_, reference)| reference.clone()),
-                activation_binding: each.map(|(instance, _)| instance),
-            })
+            each_bindings
+                .iter()
+                .cloned()
+                .map(move |each| ProductBinding {
+                    instance: instance.clone(),
+                    reference: reference.clone(),
+                    each: each.as_ref().map(|(_, reference)| reference.clone()),
+                    activation_binding: each.map(|(instance, _)| instance),
+                })
         })
         .collect();
     // A plain deadline form on the region route takes the symbolic tail
@@ -4294,7 +4297,8 @@ impl<'c> Builder<'_, '_, 'c> {
                     let source = self.nodes[at].state.clone();
                     let binding = self.binding_of(at)?;
                     monitor_decided(
-                        self.window_after(&source, &mut probe, binding, &[], None)?.as_ref(),
+                        self.window_after(&source, &mut probe, binding, &[], None)?
+                            .as_ref(),
                     )
                 }
                 Some(residual) => {

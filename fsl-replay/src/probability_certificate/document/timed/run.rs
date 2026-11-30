@@ -79,7 +79,8 @@ impl StepsWatch<'_> {
                 if amount == &json!(["above-bound"]) {
                     return Some(self.at_least);
                 }
-                let value = Rational::from_integer(Integer::from(amount.as_str()?.parse::<u64>().ok()?));
+                let value =
+                    Rational::from_integer(Integer::from(amount.as_str()?.parse::<u64>().ok()?));
                 Some(if self.at_least {
                     value >= self.threshold
                 } else {
@@ -246,7 +247,6 @@ impl Keyed {
             _ => None,
         }
     }
-
 }
 
 #[implements("FR-204-AC-30", "FR-204-AC-38")]
@@ -399,17 +399,15 @@ fn operations(
                 Operations::Recorded
             })
         }
-        ProductAction::WorkloadResolve { schedule, delay } => {
-            (workload
-                && running
-                && instant
-                && *delay == 0
-                && step
-                    .action
-                    .as_ref()
-                    .is_some_and(|action| schedules(system, schedule, action)))
-            .then_some(Operations::Recorded)
-        }
+        ProductAction::WorkloadResolve { schedule, delay } => (workload
+            && running
+            && instant
+            && *delay == 0
+            && step
+                .action
+                .as_ref()
+                .is_some_and(|action| schedules(system, schedule, action)))
+        .then_some(Operations::Recorded),
         ProductAction::FreeDelays(rows) => {
             let [row] = rows.as_slice() else {
                 return None;
@@ -529,16 +527,16 @@ fn timed_steps_key(
     watch: &StepsWatch<'_>,
     key: ProbabilityProductKey,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    let mut root: JsonValue =
-        serde_json::from_slice(key.as_bytes()).map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    let mut root: JsonValue = serde_json::from_slice(key.as_bytes())
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let members = root
         .get_mut(4)
         .and_then(JsonValue::as_array_mut)
         .and_then(|model| model.get_mut(1))
         .and_then(JsonValue::as_array_mut)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
-    let elapsed = time_units(&reached.elapsed, subject.grid)
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
+    let elapsed =
+        time_units(&reached.elapsed, subject.grid).ok_or(ProbabilityDocumentError::Unsupported)?;
     let window = match phase {
         Phase::StepsInactive => 0,
         Phase::StepsActive(_) => elapsed,
@@ -555,11 +553,16 @@ fn timed_steps_key(
     };
     let (activated, count) = match phase {
         Phase::StepsInactive => (false, "0".to_owned()),
-        Phase::StepsActive(count)
-        | Phase::StepsComplete(count)
-        | Phase::StepsCensored(count) => {
+        Phase::StepsActive(count) | Phase::StepsComplete(count) | Phase::StepsCensored(count) => {
             let above = Rational::from_integer(Integer::from(count)) > watch.threshold;
-            (true, if above { "above-bound".to_owned() } else { count.to_string() })
+            (
+                true,
+                if above {
+                    "above-bound".to_owned()
+                } else {
+                    count.to_string()
+                },
+            )
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
@@ -1087,8 +1090,7 @@ pub(super) fn paths_run(
                 Some(step) => Keyed::read(&step.post_key),
                 None => Keyed::read(&witness.initial_key),
             };
-            let Some(expected) = terminal.as_ref().and_then(|key| watch.outcome_key(key))
-            else {
+            let Some(expected) = terminal.as_ref().and_then(|key| watch.outcome_key(key)) else {
                 return Ok(false);
             };
             if frontier.iter().any(|reached| {

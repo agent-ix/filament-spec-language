@@ -208,14 +208,22 @@ fn has_operation(witness: &ProbabilisticCounterexample, name: &str) -> bool {
             .as_ref()
             .is_some_and(|action| action.operation.contains(&format!("/Call/{name}\"")));
         let scheduled = match &step.choice {
-            ProductAction::Identity(schedule)
-            | ProductAction::WorkloadResolve { schedule, .. } => Some(schedule),
+            ProductAction::Identity(schedule) | ProductAction::WorkloadResolve { schedule, .. } => {
+                Some(schedule)
+            }
             _ => None,
         };
         let choice_matches = scheduled
-            .and_then(|schedule| serde_json::from_slice::<serde_json::Value>(schedule.as_bytes()).ok())
+            .and_then(|schedule| {
+                serde_json::from_slice::<serde_json::Value>(schedule.as_bytes()).ok()
+            })
             .and_then(|schedule| schedule.get(0).cloned())
-            .and_then(|operation| operation.get("node").and_then(serde_json::Value::as_str).map(str::to_owned))
+            .and_then(|operation| {
+                operation
+                    .get("node")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
             .is_some_and(|operation| operation.ends_with(&format!("/Call/{name}")));
         action_matches || choice_matches
     })
@@ -232,8 +240,9 @@ fn operation_count(witness: &ProbabilisticCounterexample) -> usize {
             }
         }
         let schedule = match &step.choice {
-            ProductAction::Identity(schedule)
-            | ProductAction::WorkloadResolve { schedule, .. } => Some(schedule),
+            ProductAction::Identity(schedule) | ProductAction::WorkloadResolve { schedule, .. } => {
+                Some(schedule)
+            }
             _ => None,
         };
         if let Some(operation) = schedule
@@ -646,8 +655,7 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
             path.steps
                 .last()
                 .filter(|step| {
-                    measure_key(&step.post_key)
-                        == (StepCountKey::AboveBound, "complete".to_owned())
+                    measure_key(&step.post_key) == (StepCountKey::AboveBound, "complete".to_owned())
                 })
                 .map(|step| &step.post_key)
         })
@@ -657,8 +665,7 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
         (StepCountKey::AboveBound, "complete".to_owned())
     );
 
-    let (workload_boundary, workload_max_value) =
-        refuted_probability(&world, "WorkloadMax", false);
+    let (workload_boundary, workload_max_value) = refuted_probability(&world, "WorkloadMax", false);
     assert_eq!(workload_max_value, ratio(1, 2));
     assert!(has_operation(&workload_boundary, "reply"));
     let workload_boundary_key = workload_boundary
@@ -668,8 +675,7 @@ fn timed_steps_accept_zero_and_boundary_counts_across_same_time_ties() {
             path.steps
                 .last()
                 .filter(|step| {
-                    measure_key(&step.post_key)
-                        == (StepCountKey::Exact(2), "complete".to_owned())
+                    measure_key(&step.post_key) == (StepCountKey::Exact(2), "complete".to_owned())
                 })
                 .map(|step| &step.post_key)
         })
