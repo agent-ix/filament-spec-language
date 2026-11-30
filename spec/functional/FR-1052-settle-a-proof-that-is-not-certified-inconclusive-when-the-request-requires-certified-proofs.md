@@ -31,6 +31,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-301
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-322
+    type: depends_on
 ---
 # FR-1052: Settle a proof that is not certified inconclusive when the request requires certified proofs
 
@@ -46,8 +48,11 @@ or solver outside the core proved it and no core checker re-checked it, and
 A request MAY instead require certified proofs, on every route that can
 settle `proved`. Under that policy a `proved` result whose certification is not `certified` SHALL
 settle `inconclusive`, so a reader who must act only on checked proofs never
-receives an unchecked `proved`. The policy is off by default; with it off,
-every result and every label is as it is without this requirement.
+receives an unchecked `proved`. The effective policy is `AdmitAny` by default
+except when the source profile defined below selects `RequireCertified`. An
+explicit `require_certified` boolean overrides that default on package-backed
+request routes: `true` selects `RequireCertified` and `false` selects
+`AdmitAny`.
 
 The policy is `CertificationPolicy`:
 
@@ -63,7 +68,9 @@ pub enum CertificationPolicy {
 ```
 
 The type is `fsl-replay`'s, the one definition every route takes. Each route
-selects it as follows; an absent member is `false`:
+selects it as follows. The `require_certified` member is an explicit selector
+when present; when absent on a package-backed request route, the checked-package
+profile determines its default as specified below:
 
 | Route | Selected by |
 | --- | --- |
@@ -76,8 +83,10 @@ selects it as follows; an absent member is `false`:
 | A monitor request's provider-routed `items` (FR-644) | The request member `require_certified`, a JSON boolean read only beside `items` |
 
 The driver's commands that send these requests select it with the flag
-`--require-certified`, which sets the member (FSpec FR-301). An assurance
-profile turns it on (see "Assurance profile" below).
+`--require-certified`, which sets the member to `true` (FSpec FR-301). The
+request member can also explicitly be `false`. When it is absent, the selected
+source profile and checked-package lock determine the default (see "Assurance
+profile" below).
 
 ## Rationale
 
@@ -91,16 +100,38 @@ the policy still gives the labelled proof.
 
 ### Assurance profile
 
-No assurance profile that a request can name is defined in FSL or in FSpec
-today; the quoin `AssuranceProfile` artifact selects a repository's review
-requirements and is not an input of `analyze`. Selecting one is not specified
-here. When an assurance profile is defined, it SHALL set
-`CertificationPolicy::RequireCertified`; until then the policy is off unless a
-request or caller selects it.
+FSpec FR-322's checked-package lock SHALL preserve the exact source profile
+selection `{role: assurance_profile, definition: {authority: agent-ix,
+identity: filament.assurance.certified/v1}}`. This source profile is selected
+through the existing profile declaration and selection mechanism; it does not
+add a request member or a second selector. The Quoin `AssuranceProfile`
+artifact governs review requirements and is not a runtime selector.
+
+For every package-backed request route in the route table, FSL SHALL determine
+the profile from the resulting checked-package lock: from the compiled package
+when the request supplies a source program, or from the supplied package lock
+when the request supplies a checked package. If that lock contains the exact
+selection above and `require_certified` is absent, the route SHALL use
+`CertificationPolicy::RequireCertified`. With that selection, an explicit
+`require_certified: true` also selects `RequireCertified`, and an explicit
+`require_certified: false` overrides the default and selects
+`CertificationPolicy::AdmitAny`. Without that exact profile selection, an
+absent or explicit false member selects `AdmitAny`; an explicit true member
+selects `RequireCertified`.
+
+This default and override rule SHALL apply to every package-backed
+analyze/run/monitor/plan/transfer route in the route table, after its source
+has been compiled or its checked-package lock has been read. Source-free or
+internal functions have no source profile and SHALL continue to use their
+explicit `CertificationPolicy` argument. The profile changes only the
+effective certification policy; all other settlement behavior remains as
+specified below.
 
 ## Inputs
 
 - FR-281's `AnalyzeRequest`, with its `certification` member.
+- The source profile selection in the checked-package lock (FSpec FR-322),
+  when the route is package-backed.
 - The terminal record each item settles to under FR-281's settlement map,
   after every certificate check, replay and coverage check that map runs.
 
@@ -176,6 +207,10 @@ Each item's terminal record, changed only as "Behavior" states.
 
 ## Acceptance Criteria
 
+Unless a criterion explicitly selects the `filament.assurance.certified/v1`
+source profile, its request/package has no such profile. Thus the default cases
+below exercise `AdmitAny` without that profile.
+
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-1052-AC-1 | Over FR-751-AC-1's `Braking` without `t`, the `inductive-solver` entry with no certificate settles `proved`, `Uncertified` with `require_certified` absent and with it `false`; with `require_certified` `true` it settles `inconclusive`, basis `unsettled`, with `proof-not-certified` recording a basis of type `inductive-solver` and certification `uncertified`, and the record carries no `certification` member. The same entry with FR-751-AC-1's accepted certificate settles `proved`, `Certified` with the member absent and with it `true`. | Test (TC-3240) |
@@ -194,6 +229,7 @@ Each item's terminal record, changed only as "Behavior" states.
 | FR-1052-AC-14 | A monitor request's provider-routed item that settles `proved`, `uncertified` or `trusted` by default settles `inconclusive` under `require_certified` `true`; `require_certified` without `items` is refused. | Test (TC-3240) |
 | FR-1052-AC-15 | `analyze_items` over an item whose engine proves it `uncertified` settles it `proved` under `AdmitAny` and `inconclusive` with `proof-not-certified` under `RequireCertified`. | Test (TC-3240) |
 | FR-1052-AC-16 | A global-conformance claim over a protocol with an `exactly-once-premise` channel and every obligation satisfied settles `proved`, `uncertified`. | Test (TC-3240) |
+| FR-1052-AC-17 | For each package-backed analyze, run, monitor, plan and transfer route in the route table, a checked-package lock containing `{role: assurance_profile, definition: {authority: agent-ix, identity: filament.assurance.certified/v1}}` selects `RequireCertified` when `require_certified` is absent; explicit `true` also selects `RequireCertified` and explicit `false` selects `AdmitAny`. Without that exact selection, absent and explicit `false` select `AdmitAny`, while explicit `true` selects `RequireCertified`. Source-free/internal functions continue to use their explicit `CertificationPolicy` argument. | Test (TC-3240) |
 
 ## Dependencies
 
@@ -204,6 +240,6 @@ Each item's terminal record, changed only as "Behavior" states.
   `require_certified`.
 - FSpec FR-301: the `--require-certified` flag, which the driver implements
   (FR-287); FSL holds no command line.
-- An assurance profile that sets the policy, which neither FSL nor FSpec
-  defines yet.
+- FSpec FR-322: source profile selections persisted in the checked-package
+  lock, including the `assurance_profile` selection defined above.
 - FR-281's `AnalyzeRequest`, FR-620's reader, FR-621's `aggregate`.
