@@ -10,7 +10,7 @@ use filament_contract_model::{
     CheckedTerm, LawRole, ModelForm, TemporalBinding, TemporalClauseName, TemporalForm, ValueForm,
 };
 use filament_exact::{Origin, Role};
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 
 use super::graph::Graph;
 use super::ViewRefusal;

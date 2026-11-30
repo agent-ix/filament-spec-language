@@ -66,11 +66,11 @@ pub use request::{
 
 use filament_exact::{Cancel, ObjectReference, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::diagnostic::exit_category_of;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::StatisticalRecord;

@@ -25,7 +25,7 @@ use fsl_eval::value::{
     QualifiedName, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
 use fsl_forms::{BinaryOperator, ClauseKind, Expression, FunctionDeclaration, TypeForm};
-use fsl_foundation::selection::ProfileSelection;
+use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::IntakeLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
@@ -539,9 +539,11 @@ fn package_with_types(
         .map(|(index, _)| {
             (
                 index,
-                ProfileSelection {
-                    alias: "text".to_owned(),
-                    identity: DefinitionRole::TextProfile.identity().to_owned(),
+                AuthoredProfileSelection {
+                    selection: filament_semantic_value::selection::ProfileSelection {
+                        alias: "text".to_owned(),
+                        identity: DefinitionRole::TextProfile.identity().to_owned(),
+                    },
                     span: fsl_foundation::Span { start: 0, end: 0 },
                     identity_span: fsl_foundation::Span { start: 0, end: 0 },
                 },
@@ -553,7 +555,7 @@ fn package_with_types(
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations.functions = functions;
@@ -841,7 +843,7 @@ fn unresolved_object_reference_refuses_at_input_admission() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations
@@ -1285,7 +1287,7 @@ fn lifecycle_receiver_and_parameter_boolean_components() {
             let mut declarations = PackageDeclarations::new(
                 fsl_semantics::check::fixture_source(),
                 "fixture".to_owned(),
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             );
             declarations.types = types;
             declarations

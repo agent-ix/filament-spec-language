@@ -4075,7 +4075,7 @@ pub(crate) mod checking_tests {
                 ..crate::check::PackageDeclarations::new(
                     super::fixtures::fixture_source(),
                     "fixture",
-                    fsl_foundation::IdentityLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
                 )
             }
             .check(
@@ -4199,7 +4199,7 @@ pub(crate) mod checking_tests {
             ..crate::check::PackageDeclarations::new(
                 super::fixtures::fixture_source(),
                 "fixture",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(

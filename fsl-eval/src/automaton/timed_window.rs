@@ -44,7 +44,7 @@ use crate::temporal::{
     UndefinedEvaluation,
 };
 use filament_exact::{Integer, Rational};
-use fsl_foundation::bound::TimedInterval;
+use filament_semantic_value::bound::TimedInterval;
 use fsl_semantics::check::{
     BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, ClockOp, FormulaNode,
     FormulaNodeId, TimedPropertyForm, UnaryTemporal,

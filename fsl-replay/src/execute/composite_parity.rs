@@ -17,12 +17,12 @@ use std::collections::BTreeMap;
 
 use filament_exact::{plan_equality, planned_equality, Meter, Outcome, ScalarLimits, Value};
 use filament_exact::{Cancel, IntegerInterval};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedPhase, SuppliedRun, SuppliedStop,
 };
-use fsl_foundation::bound::DomainKey;
 
 use super::argument::{self, Stopped};
 use super::composite_domain::derive;

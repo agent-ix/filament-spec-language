@@ -105,9 +105,9 @@ fn selections(parsed: &fsl_cst::ParsedSource) -> Vec<TemporalClockSelection> {
             };
             let selected = profiles
                 .iter()
-                .find(|profile| profile.alias == clause.profile.alias)
+                .find(|profile| profile.selection.alias == clause.profile.alias)
                 .expect("the temporal profile is selected");
-            let clock = match selected.identity.as_str() {
+            let clock = match selected.selection.identity.as_str() {
                 "filament.temporal.event-position.false-extension/v1" => {
                     ClockConfiguration::EventPosition {
                         sequence_authority: "counter-event-sequence".into(),

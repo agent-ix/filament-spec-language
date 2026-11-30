@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{
     check_protocol, check_protocol_constrained, ModelCheckRefusal, ProtocolCheckRequest,
 };
@@ -26,8 +28,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::{Code, MemoryModelName, SourceIdentity};
+use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_protocol_closure, check_protocol_components, replay_protocol_trace,

@@ -20,20 +20,21 @@ use std::sync::Arc;
 
 use crate::model::clause_observation::Observation;
 use filament_exact::{CollectionKind, EffectiveId, Identifier, NodeKey, ValueType};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessOperation};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::TemporalOperator;
 use fsl_forms::{
     BinaryOperator, ExprId, ExprNode, ExprRef, Expression, ExpressionSpans, HyperBehavioursForm,
     HyperFiniteForm, IntervalUpper, ModelRelationForm, NameForm, OperatorInterval, QuantifierForm,
-    QuantifierKind, SpanId, StepLabelForm, TemporalFormulaForm, TemporalNodeForm, TemporalOperator,
-    TypeFormHead,
+    QuantifierKind, SpanId, StepLabelForm, TemporalFormulaForm, TemporalNodeForm, TypeFormHead,
 };
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{Code, StageFailure, Staged};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 

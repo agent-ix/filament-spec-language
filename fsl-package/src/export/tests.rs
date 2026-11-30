@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::Code;
 use fsl_semantics::check::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, Capability, CheckedBinding, FrameBinding,

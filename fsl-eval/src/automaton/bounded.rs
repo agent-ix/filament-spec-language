@@ -31,8 +31,8 @@
 //! supplies the counted false letters through the remaining horizon and
 //! closes the last region.
 
-use fsl_foundation::bound::TemporalUpper;
-use fsl_foundation::IdentityLimits;
+use filament_semantic_value::bound::TemporalUpper;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::check::{
     Activation, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode, FormulaNodeId,
     TemporalProfile, UnaryTemporal,

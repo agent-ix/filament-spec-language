@@ -26,7 +26,7 @@ use crate::model::operation::OperationDeclaration;
 use crate::value::member::Member;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::ExpressionLocation as Location;
-use fsl_forms::StateClauseKind;
+use filament_semantic_value::temporal::StateClauseKind;
 
 /// One lowered `pre` or `post` clause, as the transition pass reads it.
 pub(crate) struct TransitionClause<'a> {

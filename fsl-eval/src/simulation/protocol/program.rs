@@ -16,11 +16,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
+use filament_semantic_value::protocol::{
+    AccessOrdering, ChannelDelivery, ChannelOverflow, LossSelector,
+};
 use fsl_semantics::check::{
-    AccessOrdering, CaptureOwner, ChannelDelivery, ChannelOverflow, CheckedActivation, CheckedBody,
-    CheckedCommit, CheckedJoinPolicy, CheckedLifetime, CheckedOrdering, CheckedOutstanding,
-    CheckedProtocol, CheckedTerminalMember, ControlStep, EdgeKind, LossSelector, Port,
-    ProtocolNodeId,
+    CaptureOwner, CheckedActivation, CheckedBody, CheckedCommit, CheckedJoinPolicy,
+    CheckedLifetime, CheckedOrdering, CheckedOutstanding, CheckedProtocol, CheckedTerminalMember,
+    ControlStep, EdgeKind, Port, ProtocolNodeId,
 };
 
 use super::{Capacities, ProtocolRefusal, Unsupported};

@@ -391,7 +391,7 @@ mod tests {
     use filament_exact::{CancelCause, Integer, Rational};
     use filament_semantic_value::catalog::InternalFault;
     use filament_semantic_value::model_transition::ModelTransition;
-    use fsl_foundation::selection::DefinitionRef;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_foundation::AccountingSetting;
     use ix_trace_rs::trace;
 

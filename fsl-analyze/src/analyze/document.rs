@@ -18,7 +18,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
-use fsl_foundation::source::provenance::{OccurrenceKey, RawSourceRef};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -1515,7 +1516,7 @@ fn probabilistic_item(
                 .unwrap_or("0")
                 .parse::<u64>()
                 .map_err(|_| ())?;
-            let sampler = fsl_foundation::selection::DefinitionRef::new(
+            let sampler = filament_semantic_value::selection::DefinitionRef::new(
                 "agent-ix",
                 "filament.simulation.sampler/v1",
             )

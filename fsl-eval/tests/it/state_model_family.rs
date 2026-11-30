@@ -216,7 +216,7 @@ fn declarations_over(
         declarations.source.clone(),
         "fixture".to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .expect("main's dispatch bridge links the declared query");
     let offset = declarations.functions.len();
@@ -373,11 +373,11 @@ fn five_source_model_forms_have_the_declared_nodes_and_types() {
     assert_eq!(dispatch.function_state(candidate.body).unwrap().name, READY);
 }
 
-#[trace("TC-790", "FR-300-AC-2")]
+#[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
 #[test]
 fn five_negative_source_units_refuse_at_s3_with_owned_raw_catalog_pairs_and_loci() {
     for (body, raw_code, raw_cause, authored) in [
-        ("function F using v(r: M::A): Boolean pure { deref(r).missing }", "ill_typed", "type-mismatch", "missing"),
+        ("function F using v(r: M::A): Boolean pure { deref(r).missing }", "missing_declaration", "missing-name", "missing"),
         // The undeclared target remains covered by
         // `tc790_all_instances_missing_target_type_refuses_during_assembly` at S2;
         // this row is TC-790's distinct admitted non-population S3 control.
@@ -451,23 +451,23 @@ fn available_source_attribute_and_reaches_have_declared_nodes_and_types() {
 }
 
 /// Successful native source assembly followed by an owned S3 refusal.
-#[trace("TC-790", "FR-300-AC-2")]
+#[trace("TC-790", "FR-300-AC-2", "FR-363-AC-9")]
 #[test]
 fn available_source_attribute_and_reaches_negatives_have_owned_raw_pairs_and_loci() {
     for (body, authored, mut expected_cause, expected_code) in [
         (
-            // FR-056-AC-9, FR-363: a field absent from the effective static
-            // type (deref(g).nope) is an ill_typed check refusal keeping its
+            // FR-056-AC-9, FR-363-AC-9: an absent model field after `deref`
+            // is a missing_declaration check refusal keeping its qualified
             // owner, spelling and token span. The span is the token's place
             // in the compiled source, set below.
             "function F using v(r: M::A): Boolean pure { deref(r).missing }",
             "missing",
             CheckCause::UnknownField {
-                owner: "A".into(),
+                owner: "M::A".into(),
                 field: "missing".into(),
                 span: None,
             },
-            ("ill_typed", "type-mismatch"),
+            ("missing_declaration", "missing-name"),
         ),
         (
             // FR-104-AC-4: `flag` is a declared Boolean field, so it is

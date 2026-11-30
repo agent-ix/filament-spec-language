@@ -39,6 +39,7 @@ use filament_exact::{Meter, Rational, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::fairness::{
     check_loop, Constraint, EdgeLabel, Identity, LassoFairness, LoopStep, Strength,
 };
@@ -67,7 +68,6 @@ use fsl_eval::temporal::{
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, TerminalKeys, TerminalMismatch};
 use fsl_semantics::library::LibraryName;
@@ -2148,7 +2148,7 @@ impl ProtocolReplay<'_> {
                     system
                         .memory()
                         .models()
-                        .contains(&fsl_foundation::MemoryModelName::Tso),
+                        .contains(&filament_semantic_value::memory::MemoryModelName::Tso),
                 ) {
                     ModelTraceSettlement::Reproduced {
                         value: ModelTraceValue::Truth(false),
@@ -3320,9 +3320,9 @@ pub struct ModelTraceRun {
     pub observation: Option<DecisiveObservation>,
     /// The number of replayed positions, loop states included.
     pub positions: usize,
-    /// Of an `Undefined` outcome: the steps reaching the failing position and
-    /// the evaluation there.
-    pub undefined: Option<(Vec<crate::ModelStep>, UndefinedEvaluation)>,
+    /// The first position whose letters had no value, when the run read one:
+    /// the steps reaching it and its site.
+    pub undefined: Option<(Vec<crate::ModelStep>, UndefinedSite)>,
     /// The evaluation meter the run charged.
     pub meter: Meter,
 }
@@ -3425,27 +3425,17 @@ pub fn evaluate_model_trace(
         .ok_or_else(|| fault("a-replayed-final-state-exists"))?
         .state_key
         .clone();
-    let undefined = match &outcome {
-        Ok(TemporalOutcome::Undefined(undefined)) => replayed
-            .undefined
-            .take()
-            .filter(|(position, _)| *position == undefined.at.index())
-            .and_then(|(position, locus)| {
-                let at = usize::try_from(position).ok()?;
-                let evaluation = UndefinedEvaluation {
-                    site: UndefinedSite {
-                        position,
-                        state_key: positions.get(at)?.state_key.clone(),
-                        locus,
-                        transition: None,
-                        time: None,
-                    },
-                    cause: undefined.cause.clone(),
-                };
-                Some((payload.prefix.get(..at)?.to_vec(), evaluation))
-            }),
-        _ => None,
-    };
+    let undefined = replayed.undefined.take().and_then(|(position, locus)| {
+        let at = usize::try_from(position).ok()?;
+        let site = UndefinedSite {
+            position,
+            state_key: positions.get(at)?.state_key.clone(),
+            locus,
+            transition: None,
+            time: None,
+        };
+        Some((payload.prefix.get(..at)?.to_vec(), site))
+    });
     Ok(ModelTraceEnd::Evaluated(Box::new(ModelTraceRun {
         bound_over,
         terminal_state,

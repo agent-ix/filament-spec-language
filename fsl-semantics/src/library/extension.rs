@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::CheckedExtensionDefinition;
-use fsl_foundation::selection::DefinitionRef;
+use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::Code;
 use ix_trace_rs::string_edge;
 use serde_json::Value;

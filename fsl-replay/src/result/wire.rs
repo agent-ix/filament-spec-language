@@ -17,8 +17,8 @@ use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Declaration, OperationClauseKind,
 };
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::catalog_category;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::witness::{
     InvocationBinding, ObservationIdentity, RuntimeValuePath, SeparationStep, ValuePathStep,
     ValuePathSubject,

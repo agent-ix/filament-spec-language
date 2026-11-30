@@ -53,7 +53,7 @@ and only a stage constructor produces one. The gate is a prerequisite of
   - every type defined in `filament-contract-model` except its addressing
     values.
 - The gate SHALL treat a fieldless enum from `fsl-source`, `fsl-cst` or
-  `fsl-forms` (such as `StateClauseKind`) as closed vocabulary that S3
+  `fsl-forms` (such as `QuantifierKind`) as closed vocabulary that S3
   carries forward; it is outside the set.
 - The gate SHALL treat as an addressing value, outside the set, a
   `filament-contract-model` identity key or clock row that a stage entry

@@ -15,8 +15,8 @@
 
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_forms::StateClauseKind;
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::{

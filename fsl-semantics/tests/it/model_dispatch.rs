@@ -743,7 +743,7 @@ fn a_dispatch_family_with_more_than_128_redefinition_steps_passes_the_checked_br
         ),
         crate::TEST_PACKAGE_NAME.to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED),
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("expected a checked dispatch family, got {refusal:?}"));
     assert_eq!(declarations.dispatch_tables.len(), 1);
@@ -850,7 +850,7 @@ fn the_checked_bridge_counts_every_walk_against_one_family_steps() {
                 family_steps,
                 ..ModelNormalizationLimits::UNLIMITED
             }),
-            fsl_foundation::IdentityLimits::default(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
     };
     assert!(

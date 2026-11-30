@@ -1205,6 +1205,7 @@ name = "fsl-cst"
 version = "0.1.0"
 dependencies = [
  "filament-exact",
+ "filament-semantic-value",
  "fsl-cst",
  "fsl-foundation",
  "fsl-proptest-policy",
@@ -2397,6 +2398,7 @@ name = "qsl3300-drop-profile"
 version = "0.0.0"
 dependencies = [
  "filament-exact",
+ "filament-semantic-value",
  "fsl-foundation",
  "fsl-semantics",
  "ix-trace-rs",

@@ -886,7 +886,10 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
         .next()
         .expect("initial state");
     let (model_key, _) = system
-        .state_key(&initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            &initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("initial model key");
     let model_product = ProbabilityProductKey::for_model_state(None, &model_key)
         .expect("the initial model key forms a product key");
@@ -1608,8 +1611,8 @@ fn charged_link_rewards(source: &str) -> String {
 #[trace("TC-2066", "FR-120-AC-35", "FR-192-AC-1", "FR-203-AC-13")]
 #[test]
 fn native_probability_reward_admission_preserves_accounting_stop() {
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod, StatisticalRefusal};
     let claims = format!("{DELIVERED}\n{EVENTUALLY}");
     let mut one_model = prob_world::link(&claims);
@@ -1718,9 +1721,9 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
 #[test]
 fn native_probability_reward_admission_cancellation_keeps_its_cause() {
     use filament_exact::CancelCause;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::analyze::statistical_item;
     use fsl_analyze::statistical::StatisticalRequest;
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     use fsl_replay::{IncompleteCause, TerminalValue};
     use std::sync::{Arc, OnceLock};
@@ -2676,9 +2679,9 @@ fn on_each_admission_stop_is_not_an_internal_failure() {
 #[test]
 fn on_each_statistical_cancellation_keeps_its_cause() {
     use filament_exact::CancelCause;
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::analyze::statistical_item;
     use fsl_analyze::statistical::StatisticalRequest;
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     use fsl_replay::{IncompleteCause, TerminalValue};
     let world = World::new(&prob_world::link(ON_EACH_SAMPLED));
@@ -2731,12 +2734,12 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
 #[trace("TC-3211", "FR-875-AC-5")]
 #[test]
 fn on_each_statistical_evidence_builds_no_product() {
+    use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::analyze::statistical_item;
     use fsl_analyze::exact_probabilistic::{
         product_construction_counts, reset_product_construction_counts,
     };
     use fsl_analyze::statistical::StatisticalRequest;
-    use fsl_foundation::selection::DefinitionRef;
     use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
     let world = World::new(&prob_world::link(ON_EACH_SAMPLED));
     let engines = Engines::fsl().unwrap();

@@ -278,13 +278,14 @@ use filament_exact::Identifier;
 
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
 use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::node_table::{
     scoped, standalone, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap,
     NodeValueMap, Seq, ValueMap, With,
 };
-use fsl_foundation::source::provenance::{OccurrenceKey, SourceRegion};
+use fsl_foundation::source::provenance::SourceRegion;
 use std::fmt;
 
 pub use check::Scope;
@@ -556,10 +557,7 @@ pub use type_form::{I128Limit, IntegerOutsideI128, IntegerSite, TypeFormFault};
 // function rather than two.
 pub use field_refinement::RefinementObligation;
 /// Checked declaration discriminants and channel premises read by later layers.
-pub use fsl_forms::{
-    AccessOrdering, ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector,
-    ProtocolNodeKind, QuantifierKind, StateClauseKind,
-};
+pub use fsl_forms::QuantifierKind;
 pub use hybrid::{
     hybrid_horizon, ArithmeticOp, CaptureIndex, CheckedFunctionRef, CheckedHybridClaim,
     CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
@@ -1045,7 +1043,7 @@ pub struct CheckedGraph {
     source_object_identity_fields: BTreeMap<filament_checked::key::DeclarationKey, Vec<String>>,
     /// FR-110 "Extension selection": the extension definitions the unit
     /// selects, ascending by `(authority, identity)`.
-    extension_selections: Vec<fsl_foundation::selection::DefinitionRef>,
+    extension_selections: Vec<filament_semantic_value::selection::DefinitionRef>,
     /// The selected extensions' definitions as IR's reader holds them, in
     /// the order of `extension_selections`.
     extension_definitions: Vec<filament_contract_model::CheckedExtensionDefinition>,
@@ -1864,7 +1862,7 @@ impl CallableFunction<'_> {
 /// operation identity both have to match, and operations in a redefinition
 /// family receive no transferred facts.
 fn clause_preconditions<'a>(
-    kind: fsl_forms::StateClauseKind,
+    kind: filament_semantic_value::temporal::StateClauseKind,
     context: &filament_exact::EffectiveId,
     operation: Option<&filament_checked::key::DeclarationKey>,
     redefinition_family: &BTreeSet<filament_checked::key::DeclarationKey>,
@@ -1877,7 +1875,7 @@ fn clause_preconditions<'a>(
     >,
 ) -> &'a [facts::CheckedFacts] {
     match (kind, operation) {
-        (fsl_forms::StateClauseKind::Postcondition, Some(key))
+        (filament_semantic_value::temporal::StateClauseKind::Postcondition, Some(key))
             if !redefinition_family.contains(key) =>
         {
             facts
@@ -3951,10 +3949,12 @@ impl PackageDeclarations {
         let mut precondition_reads = Vec::new();
         let clause_order: Vec<usize> = (0..state_clause_forms.len())
             .filter(|index| {
-                state_clause_forms[*index].kind == fsl_forms::StateClauseKind::Precondition
+                state_clause_forms[*index].kind
+                    == filament_semantic_value::temporal::StateClauseKind::Precondition
             })
             .chain((0..state_clause_forms.len()).filter(|index| {
-                state_clause_forms[*index].kind != fsl_forms::StateClauseKind::Precondition
+                state_clause_forms[*index].kind
+                    != filament_semantic_value::temporal::StateClauseKind::Precondition
             }))
             .collect();
         let mut clause_refusals: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
@@ -4023,8 +4023,10 @@ impl PackageDeclarations {
                             refusals.push(refusal);
                             break 'clause;
                         }
-                        if let (fsl_forms::StateClauseKind::Precondition, Some(operation)) =
-                            (clause.kind, &clause.operation)
+                        if let (
+                            filament_semantic_value::temporal::StateClauseKind::Precondition,
+                            Some(operation),
+                        ) = (clause.kind, &clause.operation)
                         {
                             precondition_reads.extend(probabilistic::precondition_reads(
                                 operation,
@@ -4033,8 +4035,10 @@ impl PackageDeclarations {
                                 &probabilistic::PreconditionSite::Clause(clause.name.clone()),
                             ));
                         }
-                        if let (fsl_forms::StateClauseKind::Precondition, Some(operation_key)) =
-                            (clause.kind, &clause.operation_key)
+                        if let (
+                            filament_semantic_value::temporal::StateClauseKind::Precondition,
+                            Some(operation_key),
+                        ) = (clause.kind, &clause.operation_key)
                         {
                             operation_precondition_facts
                                 .entry((clause.context.clone(), operation_key.clone()))
@@ -4659,10 +4663,18 @@ impl PackageDeclarations {
                     (
                         clause.name.as_str(),
                         protocol_requirement::UnitDeclarationKind::Other(match clause.kind {
-                            fsl_forms::StateClauseKind::Invariant => "invariant",
-                            fsl_forms::StateClauseKind::Constraint => "constraint",
-                            fsl_forms::StateClauseKind::Precondition => "pre",
-                            fsl_forms::StateClauseKind::Postcondition => "post",
+                            filament_semantic_value::temporal::StateClauseKind::Invariant => {
+                                "invariant"
+                            }
+                            filament_semantic_value::temporal::StateClauseKind::Constraint => {
+                                "constraint"
+                            }
+                            filament_semantic_value::temporal::StateClauseKind::Precondition => {
+                                "pre"
+                            }
+                            filament_semantic_value::temporal::StateClauseKind::Postcondition => {
+                                "post"
+                            }
                         }),
                     )
                 })
@@ -4713,8 +4725,8 @@ impl PackageDeclarations {
             .iter()
             .filter_map(|selection| {
                 Some((
-                    selection.alias.as_str(),
-                    TemporalProfile::from_identity(&selection.identity)?,
+                    selection.selection.alias.as_str(),
+                    TemporalProfile::from_identity(&selection.selection.identity)?,
                 ))
             })
             .collect();
@@ -8149,7 +8161,7 @@ impl PackageDeclarations {
             let mut domains = std::collections::BTreeMap::new();
             if !bounded {
                 domains.insert(
-                    fsl_foundation::bound::DomainKey::Node {
+                    filament_semantic_value::bound::DomainKey::Node {
                         node: claims::wire(lowered.key.clone()),
                         path: Vec::new(),
                     },
@@ -9704,7 +9716,10 @@ fn population_domain_key(
     object_types: &BTreeMap<filament_checked::key::DeclarationKey, filament_exact::EffectiveId>,
     object_nodes: &BTreeMap<filament_checked::key::DeclarationKey, filament_exact::NodeKey>,
     domain: state_clause::PopulationDomain,
-) -> Result<fsl_foundation::bound::DomainKey, filament_semantic_value::catalog::InternalFault> {
+) -> Result<
+    filament_semantic_value::bound::DomainKey,
+    filament_semantic_value::catalog::InternalFault,
+> {
     let node =
         object_node_of(object_types, object_nodes, domain.object.clone()).ok_or_else(|| {
             filament_semantic_value::catalog::InternalFault::new(
@@ -10086,7 +10101,7 @@ impl CheckedGraph {
     /// FR-110 "Extension selection": the extension definitions the unit
     /// selects, ascending by `(authority, identity)`. The lock's
     /// `definition_selections` end with these rows.
-    pub fn extension_selections(&self) -> &[fsl_foundation::selection::DefinitionRef] {
+    pub fn extension_selections(&self) -> &[filament_semantic_value::selection::DefinitionRef] {
         &self.extension_selections
     }
 
@@ -10792,7 +10807,7 @@ impl CheckedGraph {
         object: &Identifier,
         field: &Identifier,
     ) -> Result<
-        Option<fsl_foundation::bound::DomainKey>,
+        Option<filament_semantic_value::bound::DomainKey>,
         filament_semantic_value::catalog::InternalFault,
     > {
         let Some(context) = self
@@ -10821,7 +10836,7 @@ impl CheckedGraph {
             .own_field_ordinal(&declaring, attribute.field().name())
             .ok_or_else(|| fault("field-is-declared-by-its-owner"))?;
         let ordinal = u32::try_from(position).map_err(|_| fault("field-ordinal-past-u32"))?;
-        Ok(Some(fsl_foundation::bound::DomainKey::Node {
+        Ok(Some(filament_semantic_value::bound::DomainKey::Node {
             node: claims::wire(node.clone()),
             path: vec![0, ordinal],
         }))
@@ -10839,7 +10854,7 @@ impl CheckedGraph {
         model: &Identifier,
         population: &Identifier,
     ) -> Result<
-        Option<fsl_foundation::bound::DomainKey>,
+        Option<filament_semantic_value::bound::DomainKey>,
         filament_semantic_value::catalog::InternalFault,
     > {
         let Some(domain) = self
@@ -10868,8 +10883,10 @@ impl CheckedGraph {
     pub fn population_key(
         &self,
         domain: state_clause::PopulationDomain,
-    ) -> Result<fsl_foundation::bound::DomainKey, filament_semantic_value::catalog::InternalFault>
-    {
+    ) -> Result<
+        filament_semantic_value::bound::DomainKey,
+        filament_semantic_value::catalog::InternalFault,
+    > {
         population_domain_key(&self.object_types, &self.object_nodes, domain)
     }
 
@@ -11498,7 +11515,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
     }
@@ -11537,7 +11554,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -11600,7 +11617,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -11707,7 +11724,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(
@@ -11938,7 +11955,7 @@ mod tests {
             ..PackageDeclarations::new(
                 family::fixtures::fixture_source(),
                 "test-package",
-                fsl_foundation::IdentityLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
         }
         .check(

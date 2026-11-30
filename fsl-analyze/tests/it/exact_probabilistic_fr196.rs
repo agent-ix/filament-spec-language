@@ -145,7 +145,10 @@ fn conditional_workload_has_literal_three_fifths_value() {
         .first()
         .expect("the model has its literal initial state");
     let (initial_model, _) = system
-        .state_key(initial, fsl_foundation::IdentityLimits::default())
+        .state_key(
+            initial,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
         .expect("initial model key");
     let instance = system
         .reference_model()

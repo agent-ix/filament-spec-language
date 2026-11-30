@@ -13,7 +13,7 @@ use filament_contract_model::{
     CheckedLiteralValue, CheckedNodeId, CheckedOccurrenceRole, CheckedOperationInterval,
     CheckedSemanticNodeV2, CheckedTerm,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
     AtomSlot, BinaryTemporal, HyperForm, PackageFormulaNode, PackageHyperForm,
     PackageHyperParameter, PackageHyperQuantifier, TemporalProfile, UnaryTemporal,

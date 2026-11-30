@@ -1093,13 +1093,13 @@ impl StateModel {
     pub fn population_domain_key(
         &self,
         population: &crate::check::PopulationDomain,
-    ) -> Option<fsl_foundation::bound::DomainKey> {
+    ) -> Option<filament_semantic_value::bound::DomainKey> {
         let member = self.type_key(population.object())?;
         let member_type = self.views.iter().find_map(|view| {
             crate::check::lowering::AdmittedModel::from_view(&view.view).model_node_key(member)
         })?;
         let ordinal = u32::try_from(population.ordinal).ok()?;
-        Some(fsl_foundation::bound::DomainKey::Population {
+        Some(filament_semantic_value::bound::DomainKey::Population {
             member_type,
             ordinal,
         })

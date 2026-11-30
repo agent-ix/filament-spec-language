@@ -753,9 +753,11 @@ pub(super) fn prepare(
     } else {
         None
     };
-    let sampler =
-        fsl_foundation::selection::DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
-            .map_err(|error| invalid("model_based_test", format!("{error:?}")))?;
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .map_err(|error| invalid("model_based_test", format!("{error:?}")))?;
     let request = fsl_eval::simulation::model::ModelBasedTestRequest {
         clause: Some(clause_identity),
         profile: sampler,
@@ -805,9 +807,9 @@ pub(super) fn prepare(
 mod tests {
     use super::undefined_cause_record;
     use filament_exact::{NodeKey, Origin, PathSegment, Role, Undefined};
+    use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::simulation::model::ModelBasedUndefined;
     use fsl_eval::temporal::UndefinedCause;
-    use fsl_foundation::source::provenance::OccurrenceKey;
     use ix_trace_rs::trace;
     use serde_json::json;
 

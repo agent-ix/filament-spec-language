@@ -24,7 +24,8 @@ use filament_contract_model::{
 use filament_exact::{
     EffectiveId, MemberId, MemberOwner, NodeKey, Origin, OriginalDeclarationKey, Role, UnitId,
 };
-use fsl_foundation::{source::provenance::OccurrenceKey, RequestIndex};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 

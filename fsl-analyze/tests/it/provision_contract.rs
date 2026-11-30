@@ -7,6 +7,7 @@
 //! wire projection remain integration obligations, not coverage claimed here.
 
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze, AnalyzeLimits, AnalyzeRefusal, AnalyzeRequest, ClaimItem, ClaimRefusal, ClauseLimits,
@@ -16,7 +17,6 @@ use fsl_analyze::analyze::{
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_analyze::provider;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use fsl_route::request::ExtentClassification;

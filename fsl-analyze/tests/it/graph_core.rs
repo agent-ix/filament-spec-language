@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::{
     retain, Product, ProductFinding, ProductKey, ProductStateId, ProductTransition,
     PropertyComponent, RetainedGraph,
@@ -16,7 +17,6 @@ use fsl_eval::simulation::{
     Expansion, ExpansionStop, Footprint, Limit, Limits, Location, OfferedReductions, Outcome,
     TransitionSystem,
 };
-use fsl_foundation::IdentityLimits;
 use ix_trace_rs::trace;
 
 type Graph = RetainedGraph<usize, String, usize, usize>;

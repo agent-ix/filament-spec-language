@@ -146,8 +146,11 @@ fn source_declared_nodes_carry_their_source_owner() {
         None,
         name("s"),
     );
-    let mut declarations =
-        PackageDeclarations::new(source(), "pkg", fsl_foundation::IdentityLimits::default());
+    let mut declarations = PackageDeclarations::new(
+        source(),
+        "pkg",
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     declarations.types = p_and_tree_types();
     declarations.enums = vec![status];
     declarations.functions = vec![keep];
@@ -204,7 +207,7 @@ fn point_and_list_under(owner: &str) -> Emission {
     let mut declarations = PackageDeclarations::new(
         RawSourceRef::new("agent-ix", owner).expect("a source owner"),
         "pkg",
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     declarations.types = types;
     let checked = declarations
@@ -424,7 +427,7 @@ fn acme_dispatch_package(root: &str) -> CheckedPackage {
         source(),
         "pkg".to_owned(),
         &mut meter,
-        fsl_foundation::IdentityLimits::default(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
     )
     .unwrap_or_else(|refusal| panic!("{root} links and checks: {refusal:?}"));
     declarations.types = types;

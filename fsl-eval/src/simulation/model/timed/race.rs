@@ -198,7 +198,7 @@ pub fn sample_timed(
 ///
 /// The first position is at time zero. The run ends when the next position
 /// would pass the window's end, keeping that step as the crossing step; at an
-/// idle tail ([`quiescent_end`]); or at a time-lock, where delay is bounded and no identity
+/// idle tail (`quiescent_end`); or at a time-lock, where delay is bounded and no identity
 /// races. Tied transitions are retained in their race order; only the first
 /// has a positive delay and every later tied transition has delay zero. A
 /// tick subject runs no race: each step is FR-408's untimed step, stamps move

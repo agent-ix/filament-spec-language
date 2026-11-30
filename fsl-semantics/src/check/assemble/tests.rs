@@ -1032,8 +1032,8 @@ fn using_aliases_resolve_to_the_units_profile_selections() {
         .function_selections
         .get(&0)
         .expect("f's alias resolved to a recorded selection");
-    assert_eq!(selection.alias, "v");
-    assert_eq!(selection.identity, "filament.value.complete/v1");
+    assert_eq!(selection.selection.alias, "v");
+    assert_eq!(selection.selection.identity, "filament.value.complete/v1");
     assert_eq!(
         &unit_text[selection.span.start..selection.span.end],
         PROFILE_V.trim_end()
@@ -2578,7 +2578,7 @@ fn a_predicate_assembles_as_a_function_of_kind_predicate() {
         .expect("Positive's resolved signature");
     assert_eq!(parameters, &[("x".to_owned(), int(0, 9))]);
     assert_eq!(result, &ValueType::Boolean);
-    assert_eq!(package.function_selections[&0].alias, "v");
+    assert_eq!(package.function_selections[&0].selection.alias, "v");
     package
         .check(
             CheckMode::Linked,

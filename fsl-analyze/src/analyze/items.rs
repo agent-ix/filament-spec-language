@@ -6,10 +6,10 @@
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::CatalogCoded;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, DEFAULT_MAX_CLOCKS};
 use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal, ProtocolTransition};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{settle_statistical, settle_statistical_refusal, SubjectLimits};
