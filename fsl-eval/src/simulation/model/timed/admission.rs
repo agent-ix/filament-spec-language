@@ -59,8 +59,9 @@ pub enum ClaimForm {
     DelayWeightedFraction,
     /// Any other bounded-window or temporal formula.
     OtherFormula,
-    /// A timed `eventually` or `always` whose operand is a timed `eventually`
-    /// or `always`, nested to any depth over one state predicate, such as
+    /// A Boolean combination (`and`, `or`) of timed windows and state
+    /// predicates, read the same way (QSL-3693), or a timed `eventually` or
+    /// `always` whose operand is a timed `eventually` or `always`, nested to any depth over one state predicate, such as
     /// `always[0, 0] eventually[2, 2] P` or `always[0, 4] always[2, 2] P`. No
     /// table row admits it on digital clocks; the region process reads it
     /// with FR-196's window monitor (QSL-3324).

@@ -611,6 +611,32 @@ fn a_nested_window_over_free_delays_needs_regions() {
     );
 }
 
+/// A Boolean combination of windows is read by the same window monitor as a
+/// nested window, over the region process on both sides (QSL-3693). A window
+/// whose operand is itself a combination holding a window is no combination
+/// of windows: the table reads it as another formula, which is not built.
+#[trace("TC-2490", "FR-921-AC-5")]
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_combination_of_windows_needs_regions_and_a_nested_combination_is_refused() {
+    let world = models::skew(&every(
+        "Both",
+        "probability >= 0.4 [ eventually[0 ms, 4 ms] holds(c.late) and eventually[1 ms, 4 ms] holds(c.late) ]",
+    ));
+    assert_region(&world, "Both");
+    let either = models::skew(&every(
+        "Either",
+        "probability >= 0.4 [ eventually[0 ms, 4 ms] holds(c.late) or holds(c.inflight) ]",
+    ));
+    assert_region(&either, "Either");
+    let nested = models::skew(&every(
+        "Refused",
+        "probability >= 0.4 [ eventually[0 ms, 4 ms] holds(c.late) and \
+         eventually[0 ms, 4 ms] (holds(c.inflight) and eventually[0 ms, 1 ms] holds(c.late)) ]",
+    ));
+    assert_region_not_built(&nested, "Refused", RegionCause::OtherFormula);
+}
+
 #[trace("TC-2490", "FR-921-AC-5")]
 #[trace("FSpec-FR-331-AC-74")]
 #[test]

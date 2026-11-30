@@ -1221,7 +1221,6 @@ fn non_punctual_nested_always_reads_the_next_attempt_in_its_window() {
 ///   after a loss, `1/10 * 999/1000`, which is lower.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3693: Boolean combinations of windows are not admitted on the region route (route.rs OtherFormula); incomplete until then"]
 fn a_conjunction_of_windows_needs_a_delivery_after_one_and_by_four_ms() {
     let claims = low_and_high(
         "Conjunction",
@@ -1235,6 +1234,60 @@ fn a_conjunction_of_windows_needs_a_delivery_after_one_and_by_four_ms() {
         &[
             ("ConjunctionLow", ratio(9, 100)),
             ("ConjunctionHigh", ratio(999, 1000)),
+        ],
+    );
+}
+
+/// `Retx` as above; `eventually[1 ms, 4 ms] D or always[0 ms, 1 ms] not D` is
+/// read at position 0.
+///
+/// - The left disjunct holds exactly when `T <= 4` (item 1 above).
+/// - The right one holds exactly when `T > 1` (the attempt at exactly 1 ms is
+///   not the delivery), as in the conjunction.
+///
+/// `T <= 4` or `T > 1` holds for every `T`, including a run that never
+/// delivers, so the value is `1` under every scheduler: minimum and maximum
+/// are both `1`. (The conjunction of the same two windows has minimum
+/// `9/100`, so the combinator is read, not an operand alone.)
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_disjunction_of_windows_holds_whatever_the_delivery_time() {
+    let claims = low_and_high(
+        "Disjunction",
+        "0.999",
+        "1",
+        "eventually[1 ms, 4 ms] holds(c.late) or always[0 ms, 1 ms] holds(not c.late)",
+    );
+    let world = retx(GUARD, true, "", &claims);
+    assert_proved_values(
+        &world,
+        &[
+            ("DisjunctionLow", ratio(1, 1)),
+            ("DisjunctionHigh", ratio(1, 1)),
+        ],
+    );
+}
+
+/// `Retx` as above; `eventually[1 ms, 4 ms] D or eventually[0 ms, 0 ms] D`:
+/// position 0 is the only position at 0 ms and `D` is false there, so the
+/// right disjunct is false on every behaviour and the disjunction has the
+/// value of the left window alone: minimum `99/100`, maximum `9999/10000`
+/// (at least two and at most four attempts by 4 ms, each lost with `1/10`).
+#[trace("FR-204-AC-21")]
+#[test]
+fn a_disjunction_with_a_false_window_has_the_value_of_the_other() {
+    let claims = low_and_high(
+        "FalseArm",
+        "0.99",
+        "0.9999",
+        "eventually[1 ms, 4 ms] holds(c.late) or eventually[0 ms, 0 ms] holds(c.late)",
+    );
+    let world = retx(GUARD, true, "", &claims);
+    assert_proved_values(
+        &world,
+        &[
+            ("FalseArmLow", ratio(99, 100)),
+            ("FalseArmHigh", ratio(9999, 10000)),
         ],
     );
 }
