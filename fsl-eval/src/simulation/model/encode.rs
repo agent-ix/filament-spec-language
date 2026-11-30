@@ -1390,6 +1390,7 @@ pub(super) fn object_enc(
     projection::object(model, object, typing, placeholder)
 }
 
+#[implements("FR-120-AC-37", "FR-126-AC-26")]
 pub(super) fn initial_object_enc(
     model: &StateModel,
     object: &fsl_semantics::model::state::StateObject,

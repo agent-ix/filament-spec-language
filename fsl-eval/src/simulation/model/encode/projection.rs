@@ -559,12 +559,14 @@ impl ValueSink for InitialProjectionSink<'_> {
     ) -> Result<Option<&'t [StateField]>, Self::Error> {
         self.retained.cached_fields(fields, object_type)
     }
+    #[implements("FR-120-AC-37", "FR-126-AC-26")]
     fn select_object(&mut self, population: &DeclarationKey, key: &str) {
         self.selected = self
             .overrides
             .get(population)
             .and_then(|objects| objects.get(key));
     }
+    #[implements("FR-120-AC-37", "FR-126-AC-26")]
     fn field<'v>(
         &mut self,
         object: &'v StateObject,
@@ -686,6 +688,7 @@ pub(super) fn object(
     retained(|sink| project_object(sink, model, source, typing, Some(placeholder)))
 }
 
+#[implements("FR-120-AC-37", "FR-126-AC-26")]
 pub(super) fn initial_object(
     model: &StateModel,
     source: &StateObject,
@@ -710,6 +713,7 @@ pub(super) fn model_state(model: &StateModel, state: &ModelState, typing: Typing
     retained(|sink| project_model_state(sink, model, state, typing))
 }
 
+#[implements("FR-120-AC-37", "FR-126-AC-26")]
 pub(super) fn initial_model_state(
     model: &StateModel,
     state: &ModelState,
@@ -775,6 +779,7 @@ pub(super) fn project_population<S: ValueSink>(
     })
 }
 
+#[implements("FR-120-AC-4")]
 pub(super) fn project_semantic<S: ValueSink>(
     sink: &mut S,
     model: &StateModel,
