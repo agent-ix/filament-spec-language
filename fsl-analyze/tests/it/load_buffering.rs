@@ -373,7 +373,7 @@ fn rmw_unit(body: &str) -> String {
         pre RmwZ using v on M::Cell::both { self.id = 2 }\n\
         post Keep using v on M::Cell::both { self.v = pre(self.v) and self.w = 1 }\n\
         post Write using v on M::Cell::both { self.v != pre(self.v) and self.w = 1 }\n\
-        post Either using v on M::Cell::both { (self.v = 0 or self.v = 1) and self.w = 1 }\n";
+        post Either using v on M::Cell::both { (self.v = pre(self.v) or self.v - pre(self.v) = 1) and self.w = 1 }\n";
     let run = format!(
         "parallel Both {{ branch t sequence T {{ {body} }} \
          branch s sequence S {{ {} {} {} }} }} join all [t, s];",
@@ -537,30 +537,62 @@ fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
 #[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
 #[test]
 fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
+    use filament_checked::model::protocol::AccessClass;
+    use fsl_eval::simulation::protocol::InstanceAccess;
+
     let lx = load("Lx", "X", "relaxed");
     let sy = store("Sy", "Y");
-    let cases: Vec<(String, &[(&str, &str)])> = vec![
-        (format!("{} {sy}", rmw("W", "X", "relaxed", "Write")), &[]),
-        (format!("{lx} {}", rmw("W", "Y", "relaxed", "Write")), &[]),
+    let cases: Vec<(String, &str, &[(&str, &str)])> = vec![
+        (
+            format!("{} {sy}", rmw("W", "X", "relaxed", "Write")),
+            "W",
+            &[],
+        ),
+        (
+            format!("{lx} {}", rmw("W", "Y", "relaxed", "Write")),
+            "W",
+            &[],
+        ),
         (
             format!("{lx} {} {sy}", rmw("W", "Z", "acquire", "Write")),
+            "W",
             &[("Lx", "Sy")],
         ),
         (
             format!("{} {sy}", rmw("R", "X", "relaxed", "Either")),
+            "R",
             &[("R", "Sy")],
         ),
         (
             format!("{lx} {} {sy}", rmw("R", "Z", "acquire", "Either")),
+            "R",
             &[("Lx", "Sy")],
         ),
         (
             format!("{} {}", rmw("F", "X", "relaxed", "Keep"), store("Sx", "X")),
+            "F",
             &[],
         ),
     ];
-    for (body, expected) in cases {
+    for (body, node, expected) in cases {
         let case = Case::with_three_cells(&rmw_unit(&body));
+        let accesses = case.accesses(&selection(Ra));
+        let attempt = accesses
+            .attempt(&format!("Both/t/T/{node}"))
+            .expect("the RMW fixture attempt");
+        let [instance] = attempt.instances.as_slice() else {
+            panic!("one selected RMW receiver");
+        };
+        assert!(
+            matches!(
+                &instance.access,
+                InstanceAccess::Access {
+                    class: AccessClass::Rmw,
+                    ..
+                }
+            ),
+            "{node} has a read/write footprint before its application effects"
+        );
         assert_source_and_package_shapes(&case, Ra, expected);
     }
     let body = format!("{} {sy}", rmw("F", "X", "relaxed", "Keep"));
