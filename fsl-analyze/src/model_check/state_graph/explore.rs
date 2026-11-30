@@ -343,13 +343,10 @@ impl Exploration<'_, '_, '_> {
                             .clone()
                     })
                     .collect();
-                let expansions = super::super::check::parallel_map(
-                    states,
-                    self.workers,
-                    |state| self.system.successors(state),
-                );
-                for (position, (at, expansion)) in
-                    chunk.iter().copied().zip(expansions).enumerate()
+                let expansions = super::super::check::parallel_map(states, self.workers, |state| {
+                    self.system.successors(state)
+                });
+                for (position, (at, expansion)) in chunk.iter().copied().zip(expansions).enumerate()
                 {
                     match self.visit(&mut walk, at, &mut known, expansion)? {
                         Ok(()) => {}
