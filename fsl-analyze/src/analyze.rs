@@ -1417,17 +1417,17 @@ impl DocumentGraphs {
             .map_err(GraphUnavailable::Unreadable)
     }
 
-    /// The graph of `package`, emitted and read back through the strict
-    /// reader against `packages`: the graph a result document of a run over
-    /// `package` indexes, so a reader of a request can resolve a document-held
-    /// id the run wrote (FSL FR-621 "Node ids in an item").
+    /// The full canonical graph a result over `package` indexes, from strict
+    /// read-back or the emitter's retained graph when only temporal clock
+    /// selections are missing. This resolves held identities and provides no
+    /// evaluation facts (FSL FR-621 "Node ids in an item").
     ///
     /// # Errors
     ///
     /// [`AnalyzeRefusal::Package`] with the reader's own refusal when the
     /// strict reader refuses the package, as the analyze route reports it;
-    /// [`AnalyzeRefusal::Emission`] when the package emits no admitted bytes
-    /// or they hold no readable graph.
+    /// [`AnalyzeRefusal::Emission`] when no complete canonical graph is
+    /// available or the emitted bytes hold no readable graph.
     pub fn of_package(
         package: &CheckedPackage,
         packages: &fsl_semantics::model::intake::PackageInput,
