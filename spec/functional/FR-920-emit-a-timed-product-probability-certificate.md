@@ -93,6 +93,25 @@ would have refused the certificate before reading a value.
   lower bounds require a ranking. A minimum-side partial lower document
   instead follows FR-1042's named-row lower rules, without claiming that
   its prefix establishes global properness or an infinite exact value.
+- A minimum-side expected-elapsed `lower` SHALL omit `ranking` and
+  `policy`. AC-81's maximum-side finite witness SHALL carry both: its
+  `values` and `ranking` name the pretarget states, while `policy` also
+  names every state reachable under its support on the original infinite
+  continuation, including goal-observation states. Each `choice` SHALL be
+  FR-196's canonical product-action body, or FR-202's existing randomized
+  body `{"type":"randomized","choices":[{"choice":<action>,"probability":<rational>},...]}`.
+  Every randomized weight SHALL be positive, the actions distinct and the
+  weights sum exactly to one. The first idle delay from a running state is
+  the `enter-idle-delay` action; subsequent idle delays are `idle-delay`.
+  The replayed witness scheduler SHALL equal this offered policy. Each
+  pretarget supported successor SHALL be named or an independently
+  rederived goal observation, whose terminal value and rank are zero.
+  Each reachable bottom component of the original policy chain SHALL
+  contain a positive-probability observation edge and a positive elapsed
+  edge, establishing almost-sure recurrent observations and time divergence
+  on this finite digital TS-5 route. Missing continuation rows, an offered
+  delay-only continuation or a different witness policy SHALL NOT acquire
+  a reproduced token, even when the pretarget equations hold.
 
 ### Keys
 
