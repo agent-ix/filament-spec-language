@@ -223,24 +223,13 @@ fn clock_predicates(world: &crate::timed_world::World) -> Vec<NodeKey> {
     .unwrap_or_else(|refusal| {
         let wire: serde_json::Value = serde_json::from_slice(emission.package().bytes())
             .expect("the emitted package is JSON");
-        let rejected = match &refusal {
-            fsl_package::V2ReadRefusal::Envelope { refusal, .. } => refusal
-                .loci
-                .first()
-                .and_then(|locus| locus.path.as_ref())
-                .and_then(|path| {
-                    let node_path = path
-                        .as_str()
-                        .split('/')
-                        .take(4)
-                        .collect::<Vec<_>>()
-                        .join("/");
-                    wire.pointer(&node_path)
-                }),
-            _ => None,
-        };
+        let rejected = refusal.pointer.as_deref().and_then(|path| {
+            let node_path = path.split('/').take(4).collect::<Vec<_>>().join("/");
+            wire.pointer(&node_path)
+        });
+        let fragment = serde_json::json!({ "node": rejected });
         panic!(
-            "the strict reader admits the written bytes: {refusal:?}; emitted node: {rejected:?}"
+            "the strict reader admits the written bytes: {refusal:?}; emitted fragment: {fragment}"
         );
     });
     // A written id names its operands by their position in this package, so
