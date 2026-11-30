@@ -381,7 +381,7 @@ pub enum InventoryPackageFailure {
     /// The caller's intake-byte ceiling was reached before the FCD inventory
     /// parser ran.
     #[error("inventory input bytes exceed the configured limit: {0}")]
-    InputLimit(#[source] fsl_foundation::diagnostic::LimitExceeded),
+    InputLimit(fsl_foundation::diagnostic::LimitExceeded),
     /// An embedded FCD inventory limit was reached before the FCD parser ran.
     #[error("inventory exceeds FCD {limit}: {actual} > {maximum}")]
     FcdLimit {

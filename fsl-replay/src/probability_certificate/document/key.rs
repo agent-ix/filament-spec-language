@@ -364,8 +364,16 @@ fn timed_model_form(parts: Vec<NodeRef<'_>>) -> bool {
                 deadline.first().map(|part| part.node()),
                 Some(Node::String("elapsed"))
             );
+            // FR-920: a time-window measure's `["window",H,w]`, digital only.
+            let window = matches!(
+                deadline.first().map(|part| part.node()),
+                Some(Node::String("window"))
+            );
+            if window && region {
+                return false;
+            }
             if deadline.len() != if region { 4 } else { 3 }
-                || !(elapsed || matches!(deadline[0].node(), Node::String("deadline")))
+                || !(elapsed || window || matches!(deadline[0].node(), Node::String("deadline")))
                 || canonical_count(deadline[1]).is_none()
                 || canonical_count(deadline[2]).is_none()
                     && !(elapsed && matches!(deadline[2].node(), Node::Null))
@@ -545,10 +553,13 @@ pub(super) fn admit_parts(
             model.next().map(|part| part.node()),
             Some(Node::String("filament.simulation.state-key/v1"))
         )
-        || !model.next().is_some_and(model_form)
     {
         return Err(ProbabilityDocumentError::Malformed);
     }
+    let Some(state) = model.next().filter(|state| model_form(*state)) else {
+        return Err(ProbabilityDocumentError::Malformed);
+    };
+    let window = window_key(state);
     match parts[5].node() {
         Node::Null => {}
         Node::Array(mut monitor) if monitor.len() == 2 => {
@@ -573,28 +584,37 @@ pub(super) fn admit_parts(
                     third.map(|part| part.node()),
                     Some(Node::String("pending" | "accept" | "reject"))
                 );
-            // FR-920: an elapsed measure's `["measure",null,phase]`.
+            // FR-920: an elapsed measure's `["measure",null,phase]`; a
+            // time-window measure's also takes `unactivated`, and its
+            // fraction is `["fraction",null,phase]`.
             let measure = matches!(tag, Some(Node::String("measure")))
+                && matches!(second.map(|part| part.node()), Some(Node::Null))
+                && match third.map(|part| part.node()) {
+                    Some(Node::String("inactive" | "active" | "complete" | "censored")) => true,
+                    Some(Node::String("unactivated")) => window,
+                    _ => false,
+                };
+            let fraction = window
+                && matches!(tag, Some(Node::String("fraction")))
                 && matches!(second.map(|part| part.node()), Some(Node::Null))
                 && matches!(
                     third.map(|part| part.node()),
-                    Some(Node::String(
-                        "inactive" | "active" | "complete" | "censored"
-                    ))
+                    Some(Node::String("collecting" | "complete"))
                 );
             let timed_formula = matches!(tag, Some(Node::String("timed-formula")))
                 && matches!((second, third), (Some(root), Some(nested)) if nested_timed_formula_key(root, nested));
-            if !(deadline || measure || timed_formula) {
+            if !(deadline || measure || fraction || timed_formula) {
                 return Err(ProbabilityDocumentError::Malformed);
             }
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     }
-    if parts[6..7]
-        .iter()
-        .any(|part| !matches!(part.node(), Node::Null))
-    {
-        return Err(ProbabilityDocumentError::Unsupported);
+    match (window, parts[6].node()) {
+        (_, Node::Null) => {}
+        // FR-920: only a time-window measure's key carries an accumulator.
+        (true, Node::Array(accumulator)) if window_accumulator(accumulator.clone()) => {}
+        (true, _) => return Err(ProbabilityDocumentError::Malformed),
+        (false, _) => return Err(ProbabilityDocumentError::Unsupported),
     }
     match parts.get(7).map(|part| part.node()) {
         None | Some(Node::Null) => {}
@@ -613,6 +633,62 @@ pub(super) fn admit_parts(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     Ok(())
+}
+
+/// Whether a timed model member's claim-clock slot is a time-window
+/// measure's `["window",H,w]`.
+fn window_key(model: NodeRef<'_>) -> bool {
+    let Node::Array(parts) = model.node() else {
+        return false;
+    };
+    matches!(
+        parts.clone().nth(5).map(|slot| slot.node()),
+        Some(Node::Array(slot)) if matches!(
+            slot.clone().next().map(|tag| tag.node()),
+            Some(Node::String("window"))
+        )
+    )
+}
+
+/// FR-920's accumulator of a time-window measure, in FR-196's encoding:
+/// `["steps",activated,amount]`, `["reward",activated,reward,unit,amount]`
+/// or `["weighted-fraction",reward,unit,true_sum,total_sum]`. The values
+/// themselves are the rebuild's to compare.
+fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
+    let parts = accumulator.collect::<Vec<_>>();
+    let above = |part: NodeRef<'_>| {
+        matches!(part.node(), Node::Array(tag)
+            if tag.len() == 1 && matches!(tag.clone().next().map(|tag| tag.node()), Some(Node::String("above-bound"))))
+    };
+    let rational = |part: NodeRef<'_>| {
+        matches!(part.node(), Node::Array(pair)
+            if pair.len() == 2 && pair.clone().all(|term| matches!(term.node(), Node::String(_))))
+    };
+    let reward =
+        |part: NodeRef<'_>| matches!(part.node(), Node::Array(reward) if reward.len() == 2);
+    let unit = |part: NodeRef<'_>| matches!(part.node(), Node::Null | Node::Array(_));
+    match parts.first().map(|tag| tag.node()) {
+        Some(Node::String("steps")) => {
+            parts.len() == 3
+                && matches!(parts[1].node(), Node::Bool(_))
+                && (matches!(parts[2].node(), Node::String(_)) || above(parts[2]))
+        }
+        Some(Node::String("reward")) => {
+            parts.len() == 5
+                && matches!(parts[1].node(), Node::Bool(_))
+                && reward(parts[2])
+                && unit(parts[3])
+                && (rational(parts[4]) || above(parts[4]))
+        }
+        Some(Node::String("weighted-fraction")) => {
+            parts.len() == 5
+                && reward(parts[1])
+                && unit(parts[2])
+                && rational(parts[3])
+                && rational(parts[4])
+        }
+        _ => false,
+    }
 }
 
 /// The alternative a non-null `pending` member of a document key has.
@@ -810,6 +886,75 @@ mod tests {
         assert_eq!(
             ProbabilityProductKey::for_model_state_with_limits(None, model, exact, &cancel),
             Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+        );
+    }
+
+    /// FR-920: a key whose claim-clock slot is `["window",H,w]` admits the
+    /// time-window measure's monitor and accumulator shapes; the same members
+    /// on another key, or a malformed accumulator, are not admitted.
+    #[trace("FSpec-FR-725-AC-4")]
+    #[test]
+    fn a_window_key_admits_the_window_monitor_and_accumulators() {
+        let discrete: Value = serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
+        let key = |window: bool, monitor: Value, accumulator: Value| {
+            let encoded = crate::digital_probability_product_key(crate::DigitalProductKeyInput {
+                binding: None,
+                discrete: discrete.clone(),
+                unit: json!(["declared", ["package", "model", "unit", 0]]),
+                scale: 1,
+                clocks: Vec::new(),
+                deadline: (!window).then_some(crate::DigitalDeadlineKey {
+                    limit: 5,
+                    elapsed: 2,
+                }),
+                tail: crate::DigitalTail::Running,
+                monitor: Some(monitor),
+                accumulator: Some(accumulator),
+                pending: None,
+                elapsed: None,
+                window: window.then_some((5, 2)),
+            })
+            .unwrap();
+            let parsed: Value = serde_json::from_slice(encoded.as_bytes()).unwrap();
+            let bytes = serde_json::to_vec(&parsed).unwrap();
+            let document = quire_canonical::read_bounded(&bytes, 1 << 20, 1 << 20).unwrap();
+            let Node::Array(parts) = document.root().node() else {
+                panic!("a key is an array");
+            };
+            admit_parts(&parts.collect::<Vec<_>>(), false)
+        };
+        let reward = json!([["package", "model", "reward", 1], "cost"]);
+        let steps = json!(["steps", true, "2"]);
+        let accumulate = json!(["reward", true, reward, null, ["4", "1"]]);
+        let fraction = json!(["weighted-fraction", reward, null, ["3", "1"], ["4", "1"]]);
+        let measure = |phase: &str| json!(["measure", null, phase]);
+        let collecting = json!(["fraction", null, "collecting"]);
+        assert_eq!(key(true, measure("active"), steps.clone()), Ok(()));
+        assert_eq!(
+            key(
+                true,
+                measure("unactivated"),
+                json!(["steps", false, ["above-bound"]])
+            ),
+            Ok(())
+        );
+        assert_eq!(key(true, measure("censored"), accumulate.clone()), Ok(()));
+        assert_eq!(key(true, collecting.clone(), fraction.clone()), Ok(()));
+        assert_eq!(
+            key(false, measure("active"), steps),
+            Err(ProbabilityDocumentError::Unsupported)
+        );
+        assert_eq!(
+            key(false, collecting, fraction.clone()),
+            Err(ProbabilityDocumentError::Malformed)
+        );
+        assert_eq!(
+            key(true, measure("active"), json!(["steps", true])),
+            Err(ProbabilityDocumentError::Malformed)
+        );
+        assert_eq!(
+            key(true, measure("pending"), fraction),
+            Err(ProbabilityDocumentError::Malformed)
         );
     }
 }

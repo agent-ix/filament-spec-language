@@ -514,6 +514,14 @@ fn replay_probabilistic_witness_impl(
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
+        // A time-window measure's subsystem is its timed-product document.
+        if super::document::is_window_claim(claim)
+            && super::document::is_timed_witness_claim(system, claim)
+        {
+            return super::document::replay_window_subsystem(
+                system, claim, witness, limits, cancel, work,
+            );
+        }
         return if matches!(claim.form, ProbForm::MeanOfFraction { .. }) {
             measure::replay_subsystem(system, claim, witness, limits, cancel, work)
         } else {

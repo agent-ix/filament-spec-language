@@ -283,11 +283,27 @@ pub struct RequirementResults {
 
 /// Successful compilation with the core's document and exact emitted bytes.
 pub struct CompileOutcome {
-    package_bytes: Vec<u8>,
+    artifact: CompileArtifact,
     document: fsl_replay::OutcomeDocument,
     handoff_compiled: Option<crate::emit_checked_v2::Compiled>,
     handoff_temporal_selections: Vec<crate::emit_checked_v2::ClockSelection>,
     sources: crate::Sources,
+}
+
+/// The compilation artifact is either an encoded checked package or a native
+/// model unit. Keeping the artifact lets callers share its owned bytes.
+enum CompileArtifact {
+    Package(fsl_package::EmittedPackage),
+    ModelUnit(fsl_semantics::model::intake::CompiledModelUnit),
+}
+
+impl CompileArtifact {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Package(package) => package.bytes(),
+            Self::ModelUnit(unit) => unit.bytes(),
+        }
+    }
 }
 
 /// Caller-selected model/library files and stage ceilings for `check` (FR-866).
@@ -622,7 +638,7 @@ fn check_source_file(
 impl CompileOutcome {
     /// The completed package artifact, with no command wrapper.
     pub fn package_bytes(&self) -> &[u8] {
-        &self.package_bytes
+        self.artifact.bytes()
     }
 
     /// The outcome projected from the actual staged package result.
@@ -3368,7 +3384,7 @@ fn extraction_record(
 /// Compile a `1-draft` source-only job through the spine (FR-027).
 /// Failures expose no partial artifact.
 pub fn compile(path: &Path) -> std::result::Result<Vec<u8>, Box<RunError>> {
-    compile_outcome(path).map(|outcome| outcome.package_bytes)
+    compile_outcome(path).map(|outcome| outcome.artifact.bytes().to_vec())
 }
 
 /// Compile once, retaining the actual core outcome document and package bytes.
@@ -3388,7 +3404,7 @@ pub fn compile_with_overrides(
     path: &Path,
     overrides: &RequestOverrides<'_>,
 ) -> std::result::Result<Vec<u8>, Box<RunError>> {
-    compile_outcome_with_overrides(path, overrides).map(|outcome| outcome.package_bytes)
+    compile_outcome_with_overrides(path, overrides).map(|outcome| outcome.artifact.bytes().to_vec())
 }
 
 /// Compile once, taking request members supplied beside the request file
@@ -3561,7 +3577,7 @@ fn compile_outcome_inner(
                 filament_semantic_value::catalog::Category::Success,
             );
             let mut outcome = CompileOutcome {
-                package_bytes: compiled.bytes().to_vec(),
+                artifact: CompileArtifact::ModelUnit(compiled),
                 document,
                 handoff_compiled: None,
                 handoff_temporal_selections: Vec::new(),
@@ -3572,12 +3588,12 @@ fn compile_outcome_inner(
                 .as_deref()
                 .map(|output| output.to_string_lossy().into_owned());
             if let Some(output) = &output {
-                output_file::write_new_file(output, &outcome.package_bytes)?;
+                output_file::write_new_file(output, outcome.artifact.bytes())?;
             }
             outcome.document =
                 outcome
                     .document
-                    .with_packaged(outcome.package_bytes.len(), written, None);
+                    .with_packaged(outcome.artifact.bytes().len(), written, None);
             return Ok(outcome);
         }
         if request.models.is_none() {
@@ -3609,7 +3625,7 @@ fn compile_outcome_inner(
                 directory,
                 &request,
                 handoff,
-                &outcome.package_bytes,
+                outcome.artifact.bytes(),
                 compiled,
                 std::mem::take(&mut outcome.handoff_temporal_selections),
             )?;
@@ -3618,7 +3634,7 @@ fn compile_outcome_inner(
             .as_deref()
             .map(|output| output.to_string_lossy().into_owned());
         if let Some(output) = &output {
-            output_file::write_new_file(output, &outcome.package_bytes)?;
+            output_file::write_new_file(output, outcome.artifact.bytes())?;
         }
         let handoff = request.handoff.as_ref().map(|handoff| {
             directory
@@ -3629,7 +3645,7 @@ fn compile_outcome_inner(
         outcome.document =
             outcome
                 .document
-                .with_packaged(outcome.package_bytes.len(), written, handoff);
+                .with_packaged(outcome.artifact.bytes().len(), written, handoff);
         Ok(outcome)
     });
     if request_limit_is_configured {
@@ -4176,7 +4192,7 @@ fn complete_sources(
                 fsl_replay::locate_in_checked(&checked, &program_identity, &selection)
                     .map_err(RunCause::CallSite)?;
             }
-            let package_bytes = emitted.package().bytes().to_vec();
+            let artifact = CompileArtifact::Package(emitted.package().clone());
             let handoff_temporal_selections = if request.handoff.is_some() {
                 handoff_clock_selections(&checked, selections)
             } else {
@@ -4199,7 +4215,7 @@ fn complete_sources(
                         emitted,
                     });
             Ok(CompileOutcome {
-                package_bytes,
+                artifact,
                 document,
                 handoff_compiled,
                 handoff_temporal_selections,
