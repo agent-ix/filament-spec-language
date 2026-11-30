@@ -373,6 +373,7 @@ const LARGEST_STEP: u64 = 5;
 /// `expansion.max_candidates`, with no truth, no counterexample and no
 /// decisive record.
 #[trace("TC-2246", "FR-641-AC-7")]
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 #[test]
 fn a_model_trace_over_its_candidate_bound_is_incomplete() {
     let report = stuttering_under(LARGEST_STEP - 1);
@@ -398,6 +399,19 @@ fn a_model_trace_over_its_candidate_bound_is_incomplete() {
         }),
         "{written}"
     );
+    let fsl_replay::spine::NativeRunResult::Clause(read_back) =
+        fsl_replay::spine::read_native_run_result(&bytes).expect("the written record reads back")
+    else {
+        panic!("the clause result writer selects a clause result");
+    };
+    assert!(matches!(
+        read_back.outcome(),
+        Some(fsl_replay::spine::NativeRunOutcome::Incomplete {
+            limit: "max_candidates",
+            value: Some("4"),
+            setting: Some("expansion.max_candidates"),
+        })
+    ));
 }
 
 /// FR-641-AC-7: a step with exactly `max_candidates` candidates is expanded

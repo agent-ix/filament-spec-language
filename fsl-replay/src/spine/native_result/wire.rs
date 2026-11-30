@@ -251,11 +251,8 @@ impl Outcome {
     /// The stop of an evaluation meter or session charge.
     #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
     pub(super) fn metered(record: &filament_exact::Incomplete) -> Self {
-        Self::reached(
-            AccountingLimits::limit_field(record.limit_kind),
-            record.limit,
-            AccountingLimits::setting_name(record.limit_kind),
-        )
+        let (limit, value, setting) = AccountingLimits::reached(record);
+        Self::reached(limit, value, setting)
     }
 
     /// A refusal with no locus or location.

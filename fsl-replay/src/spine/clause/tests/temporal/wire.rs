@@ -155,6 +155,57 @@ fn a_budget_stop_names_its_bound_and_setting() {
     }
 }
 
+/// FR-267-AC-43 (FSpec FR-352-AC-30): a model-trace run stopped by
+/// `max_candidates` 1 writes `value` `"1"` and `setting`
+/// `expansion.max_candidates` and reads back; the reader refuses the record
+/// without either member and with another setting, so its `max_candidates`
+/// branch is the only thing admitting this outcome.
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
+#[test]
+fn a_candidate_bound_stop_names_its_bound_and_setting() {
+    let stopped = document(&with_disposition(ClauseDisposition::Temporal(
+        TemporalVerdict::ExpansionLimitReached(crate::model_check::limits::ReachedLimit {
+            limit: crate::ModelCheckLimit::MaxCandidates,
+            value: 1,
+        }),
+    )));
+    assert_eq!(
+        stopped["disposition"]["outcome"],
+        json!({
+            "kind": "incomplete",
+            "limit": "max_candidates",
+            "value": "1",
+            "setting": "expansion.max_candidates",
+        })
+    );
+    let record = read(&stopped).expect("the written record reads back");
+    assert!(matches!(
+        record.outcome(),
+        Some(crate::spine::NativeRunOutcome::Incomplete {
+            limit: "max_candidates",
+            value: Some("1"),
+            setting: Some("expansion.max_candidates"),
+        })
+    ));
+    for member in ["value", "setting"] {
+        refuses(
+            &edited(&stopped, |value| {
+                value["disposition"]["outcome"]
+                    .as_object_mut()
+                    .expect("an object")
+                    .remove(member);
+            }),
+            &format!("disposition.outcome.{member}"),
+        );
+    }
+    refuses(
+        &edited(&stopped, |value| {
+            value["disposition"]["outcome"]["setting"] = json!("accounting.work_units");
+        }),
+        "disposition.outcome.setting",
+    );
+}
+
 /// FR-330-AC-2's lasso violation: stage `evaluate`, `violation`, `closed-scope`,
 /// no witness, and the observed-arm counterexample at position 0.
 #[trace("TC-1160", "FR-267-AC-13")]
@@ -820,6 +871,7 @@ fn a_progress_contradiction_round_trips_its_typed_dimensions() {
 /// family-`undefined` and infinite-trace `violated` rows write and read back
 /// to equal verdicts; dropping a listed member refuses naming it.
 #[trace("TC-1160", "FR-267-AC-15")]
+#[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 #[test]
 fn insufficient_data_window_limit_and_family_undefined_rows_round_trip() {
     // A wire vector: FR-330 refuses a window aggregate over a model subject
