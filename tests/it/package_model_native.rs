@@ -364,7 +364,8 @@ fn counterexample(document: &Value) -> &Value {
 
 fn assert_native_binding(binding: &Value) {
     assert_eq!(binding["type"], "reference");
-    assert_eq!(binding["identity"], "a");
+    // FSpec FR-181: the UTF-8 bytes of the object identity "a".
+    assert_eq!(binding["identity"], "61");
     assert_eq!(
         binding["object_type"],
         json!({"owner_effective_type":null,
@@ -540,6 +541,10 @@ fn source_model_witness_reference_mutations_name_the_offending_member() {
     ] {
         for (name, value) in [
             ("identity", Some(json!(17))),
+            ("identity", Some(json!("a"))),
+            ("identity", Some(json!(""))),
+            ("identity", Some(json!("6A"))),
+            ("identity", Some(json!("ff"))),
             ("universe", Some(json!([]))),
             (
                 "object_type",
@@ -729,6 +734,10 @@ fn source_model_witness_checks_references_inside_sequence_arguments() {
     let base = "/disposition/temporal/counterexample/prefix/0/transition/arguments/0/elements/0";
     for (name, value) in [
         ("identity", Some(json!(false))),
+        ("identity", Some(json!("a"))),
+        ("identity", Some(json!(""))),
+        ("identity", Some(json!("6A"))),
+        ("identity", Some(json!("ff"))),
         ("universe", Some(json!([]))),
         (
             "object_type",

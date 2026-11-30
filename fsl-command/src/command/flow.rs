@@ -1395,7 +1395,8 @@ mod tests {
             denied["items"][0]["counterexample"]["over_binding"]["identity"]
                 .as_str()
                 .expect("stable subject identity")
-                .contains("CONN-1")
+                // FSpec FR-181: the UTF-8 bytes of `CONN-1` in hex.
+                .contains("434f4e4e2d31")
         );
 
         let rerun = analyze_flow_report(&report(false), &Supported, &Cancel::new())
