@@ -499,7 +499,7 @@ pub fn extract_quire_fences(
             ),
         };
         let map = match body_map(original, &extraction, &body_selection) {
-            Ok((map, language)) if language == "quire" => map,
+            Ok((map, "quire")) => map,
             Ok(_) => continue,
             Err(cause) => {
                 return Err(Box::new(Error {
