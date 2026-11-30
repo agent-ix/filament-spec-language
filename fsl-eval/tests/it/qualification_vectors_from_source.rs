@@ -5122,29 +5122,17 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc187,
         "U11s",
-        Status::Partial {
-            evidence: PACKAGE_UNIT_ROWS,
-            remainder: "the node `L`, the retained edges and that the imported `m` is not re-checked are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(PACKAGE_UNIT_ROWS),
     ),
     (
         TestCase::Tc187,
         "U11t",
-        Status::Partial {
-            evidence: PACKAGE_UNIT_ROWS,
-            remainder: "the retained roots `m` and `m2` are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(PACKAGE_UNIT_ROWS),
     ),
     (
         TestCase::Tc187,
         "U11u",
-        Status::Partial {
-            evidence: PACKAGE_UNIT_ROWS,
-            remainder: "that the refusal is at `z` is not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(PACKAGE_UNIT_ROWS),
     ),
     (
         TestCase::Tc187,
@@ -5159,29 +5147,17 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
     (
         TestCase::Tc187,
         "U11y",
-        Status::Partial {
-            evidence: PACKAGE_TURN_ROWS,
-            remainder: "the retained `L` and `m2` are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(PACKAGE_TURN_ROWS),
     ),
     (
         TestCase::Tc187,
         "U11z1",
-        Status::Partial {
-            evidence: PACKAGE_TURN_ROWS,
-            remainder: "the retained `P.L` and `m2` are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(PACKAGE_TURN_ROWS),
     ),
     (
         TestCase::Tc187,
         "U11z2",
-        Status::Partial {
-            evidence: PACKAGE_TURN_ROWS,
-            remainder: "the retained `P.L` and `x` are not asserted",
-            owner: "QSL-3306",
-        },
+        Status::Elsewhere(PACKAGE_TURN_ROWS),
     ),
     (
         TestCase::Tc187,

@@ -4,7 +4,9 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_specification::{QualificationVector, TestCase, QUALIFICATION_VECTORS};
 use fsl_eval::value::S6aRewardEvaluator;
-use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::{
+    AssemblyCause, AssemblyRefusal, PackageDeclarations, TopologyFault, TopologyRetained,
+};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, package_input, PackageInput};
 use fsl_semantics::value::{admit_integer_division, DefinitionRole};
@@ -226,6 +228,36 @@ fn backend_division_rows_match_div07_and_div14() {
 /// Runs a unit against the authored package inputs and returns its first
 /// assembly refusal as the stable code/cause pair, or `None` when it checks.
 fn refusal(packages: PackageInput, unit_body: &str) -> Option<(String, String)> {
+    let declarations = match assembled(packages, unit_body) {
+        Ok(declarations) => declarations,
+        Err(refusal) => {
+            let error = refusal.errors.first().expect("one assembly error");
+            return Some((
+                error.cause.code().as_str().to_owned(),
+                error.cause.catalog_code().cause().to_owned(),
+            ));
+        }
+    };
+    declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &S6aRewardEvaluator,
+        )
+        .err()
+        .map(|errors| {
+            let error = errors.first().expect("one check error");
+            (
+                error.cause.code().as_str().to_owned(),
+                error.cause.cause().unwrap_or_default().to_owned(),
+            )
+        })
+}
+
+fn assembled(
+    packages: PackageInput,
+    unit_body: &str,
+) -> Result<PackageDeclarations, AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let unit_source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -251,36 +283,51 @@ fn refusal(packages: PackageInput, unit_body: &str) -> Option<(String, String)> 
         ModelNormalizationLimits::default(),
     )
     .expect("selected authored domain packages admit");
-    let declarations = match PackageDeclarations::assemble(
+    PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "qualification-package-vector".to_owned(),
         unit,
         models,
         Vec::new(),
-    ) {
-        Ok(declarations) => declarations,
-        Err(refusal) => {
-            let error = refusal.errors.first().expect("one assembly error");
-            return Some((
-                error.cause.code().as_str().to_owned(),
-                error.cause.catalog_code().cause().to_owned(),
-            ));
-        }
-    };
-    declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &S6aRewardEvaluator,
-        )
-        .err()
-        .map(|errors| {
-            let error = errors.first().expect("one check error");
-            (
-                error.cause.code().as_str().to_owned(),
-                error.cause.cause().unwrap_or_default().to_owned(),
-            )
-        })
+    )
+}
+
+fn unit_graph_error(packages: PackageInput, unit_body: &str) -> (String, fsl_semantics::check::AssemblyError) {
+    let unit_source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         model P = \"acme/p\";\n\
+         model Q = \"acme/q\";\n\
+         model G = \"acme/g\";\n\
+         {unit_body}"
+    );
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("qualification", "package-vector"),
+        "package-vector.native",
+        unit_source.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("source intake");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let unit = fsl_forms::build_unit(&parsed).expect("source forms");
+    let models = admit_unit(
+        &unit.selections().models,
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("selected authored domain packages admit");
+    let refusal = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "qualification-package-vector".to_owned(),
+        unit,
+        models,
+        Vec::new(),
+    )
+    .expect_err("the unit graph row is refused during assembly");
+    let mut errors = refusal.errors;
+    assert_eq!(errors.len(), 1, "one assembly error");
+    (unit_source, errors.remove(0))
 }
 
 /// FR-091-AC-55 and FSpec FR-142-AC-18 / TC-187 U11r-U11u: imported unit
@@ -328,6 +375,66 @@ fn imported_unit_rows_match_the_published_u11r_through_u11u_outcomes() {
         Some(("invalid_package".to_owned(), "invalid-value".to_owned())),
         "U11u: zero scale is invalid even when the target is imported"
     );
+
+    let (source, error) = unit_graph_error(
+        package_input_from(&[P_WITH_ROOT]),
+        "unit a : P::L = rational(1, 1) * b;\n\
+         unit b : P::L = rational(1, 1) * a;\n",
+    );
+    assert_eq!(error.cause.code().as_str(), "invalid_package", "U11s");
+    assert_eq!(error.cause.catalog_code().cause(), "definition-cycle", "U11s");
+    assert_eq!(&source[error.span.start..error.span.end], "P::L", "U11s node");
+    let AssemblyCause::UnitGraphTopology { fault, retained } = error.cause else {
+        panic!("U11s retains a unit graph cycle, got {:?}", error.cause);
+    };
+    assert_eq!(fault, TopologyFault::TargetCycle, "U11s");
+    let edges = retained
+        .iter()
+        .filter_map(|item| match item {
+            TopologyRetained::Edge { from, to } => Some((from.as_str(), to.as_str())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(edges, [("a", "b"), ("b", "a")], "U11s retained edges");
+    assert!(
+        retained.iter().all(|item| !matches!(
+            item,
+            TopologyRetained::Unit { name, .. } if name.ends_with("::m")
+        )),
+        "U11s does not re-check imported m: {retained:?}"
+    );
+
+    let (_, error) = unit_graph_error(
+        package_input_from(&[P_WITH_ROOT]),
+        "unit m2 : P::L = rational(1, 1);\n",
+    );
+    let AssemblyCause::UnitGraphTopology { fault, retained } = error.cause else {
+        panic!("U11t retains two roots, got {:?}", error.cause);
+    };
+    assert_eq!(fault, TopologyFault::TwoRoots, "U11t");
+    let roots = retained
+        .iter()
+        .filter_map(|item| match item {
+            TopologyRetained::Unit { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(roots.iter().any(|name| name.ends_with("::m")), "{roots:?}");
+    assert!(roots.iter().any(|name| name.ends_with("m2")), "{roots:?}");
+
+    let (source, error) = unit_graph_error(
+        package_input_from(&[P_WITH_ROOT]),
+        "unit z : P::L = rational(0, 1) * P::m;\n",
+    );
+    assert_eq!(&source[error.span.start..error.span.end], "z", "U11u refusal location");
+    let AssemblyCause::UnitGraphTopology { fault, retained } = error.cause else {
+        panic!("U11u retains its zero scale, got {:?}", error.cause);
+    };
+    assert_eq!(fault, TopologyFault::ZeroScale, "U11u");
+    assert!(retained.iter().any(|item| matches!(
+        item,
+        TopologyRetained::Scale(scale) if scale == &filament_exact::Rational::from_integer(filament_exact::Integer::zero())
+    )));
 }
 
 /// FSpec FR-142-AC-16/18, FSL FR-091-AC-55 / TC-187 U11y/z1/z2: imported
@@ -373,6 +480,67 @@ fn imported_dimension_turns_match_u11y_and_u11z1_u11z2() {
         Some(("missing_declaration".to_owned(), "missing-name".to_owned())),
         "U11z2: the P.L turn precedes the later zero-scale unit in Q"
     );
+
+    for (id, packages, body, expected_unit) in [
+        (
+            "U11y",
+            package_input_from(&[P_WITHOUT_ROOT]),
+            "dimension Area = P::L ^ 2;\nunit m2 : Area = rational(1, 1);\n".to_owned(),
+            "m2",
+        ),
+        (
+            "U11z1",
+            {
+                let mut packages = package_input_from(&[P_WITHOUT_ROOT]);
+                add_derived_dimension(
+                    &mut packages,
+                    "acme/p",
+                    "Area",
+                    "ix://acme/p/dimension/L",
+                );
+                packages
+            },
+            "unit m2 : P::Area = rational(1, 1);\n".to_owned(),
+            "m2",
+        ),
+        (
+            "U11z2",
+            package_input_from(&[P_WITHOUT_ROOT, Q_WITH_ROOT]),
+            "dimension X = P::L * Q::T;\n\
+             unit x : X = rational(1, 1);\n\
+             unit t : Q::T = rational(0, 1) * Q::s;\n"
+                .to_owned(),
+            "x",
+        ),
+    ] {
+        let (source, error) = unit_graph_error(packages, &body);
+        assert_eq!(error.cause.code().as_str(), "missing_declaration", "{id}");
+        assert_eq!(error.cause.catalog_code().cause(), "missing-name", "{id}");
+        assert!(
+            source[error.span.start..error.span.end].contains("L"),
+            "{id}: refusal points at the missing base L, got {:?}",
+            &source[error.span.start..error.span.end]
+        );
+        let AssemblyCause::UnitGraphTopology { fault, retained } = error.cause else {
+            panic!("{id}: expected a unit graph refusal, got {:?}", error.cause);
+        };
+        assert_eq!(fault, TopologyFault::UnknownTarget, "{id}");
+        assert!(
+            retained.iter().any(|item| matches!(
+                item,
+                TopologyRetained::Dimension { name, .. }
+                    if name == "P::L" || name.ends_with("/dimension/L")
+            )),
+            "{id}: missing base L is retained: {retained:?}"
+        );
+        assert!(
+            retained.iter().any(|item| matches!(
+                item,
+                TopologyRetained::Unit { name, .. } if name.ends_with(expected_unit)
+            )),
+            "{id}: the local unit is retained: {retained:?}"
+        );
+    }
 }
 
 /// FSpec FR-142-AC-19 and TC-187 U34: same-spelled local and package units
