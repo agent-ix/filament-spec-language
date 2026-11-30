@@ -192,7 +192,7 @@ fn collect_time_unit_scales(
     source: Option<&SourceCheck<'_>>,
     bare: Option<&BarePackage<'_>>,
 ) -> BTreeMap<Box<str>, ClockScale> {
-    use fsl_semantics::check::TimeUnitCause;
+    use fsl_semantics::source::TimeUnitCause;
     let mut scales = BTreeMap::new();
     for binding in &rows.bindings {
         let Some(unit) = clock_time_unit(&binding.clock) else {

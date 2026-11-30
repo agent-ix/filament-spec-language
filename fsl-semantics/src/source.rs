@@ -21,10 +21,11 @@ pub use crate::check::{
     CheckedTerminalMember, CheckedTerminalPredicate, CheckedTimedPredicate, ClockConstraint,
     ClockId, CollectionWrite, ControlStep, ConvexPart, EdgeKind, ElementBinding, EnumBinding,
     FormulaNode, FormulaNodeId, ModelTimeSource, Operator, PackageStateGraphForm, PlaceStep, Port,
-    PredicateRole, ProbForm, ProtocolNodeId, QuantifiedFamily, ReachTarget, ReadReward, Reward,
-    Scope, SlotRef, StateAlternative, StateGraphForm, StatePredicate, StepClass, StepTarget,
-    TemporalClauseNode, TerminalKeys, TimeSourceKind, TimedModel, TimedPropertyForm, UnaryTemporal,
-    Urgency, VariantTypeDeclaration, Written,
+    PredicateRole, ProbForm, ProtocolNodeId, QuantifiedFamily, ReachTarget, ReadReward,
+    RefinementV2EncodingError, Reward, Scope, SlotRef, StateAlternative, StateGraphForm,
+    StatePredicate, StepClass, StepRow, StepTarget, TemporalClauseNode, TerminalKeys,
+    TimeSourceKind, TimeUnitCause, TimedModel, TimedPropertyForm, UnaryTemporal, Urgency,
+    VariantTypeDeclaration, Written,
 };
 pub use crate::check::{PackageClauseRefusal, PackageProbabilisticRefusal};
 

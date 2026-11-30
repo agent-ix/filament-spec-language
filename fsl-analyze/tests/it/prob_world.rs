@@ -764,7 +764,7 @@ impl World {
         mut check: impl FnMut(
             &str,
             &fsl_replay::ProbabilityCheckSubject<'_>,
-            &[CheckedProbabilisticClaim],
+            &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
         ),
     ) {
         let cancel = filament_exact::Cancel::new();
@@ -774,11 +774,15 @@ impl World {
             &cancel,
         )
         .expect("the source subject admits");
-        check(
-            "source",
-            &source,
-            self.package.graph().probabilistic_model().claims(),
-        );
+        let source_claims: Vec<_> = self
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .map(fsl_semantics::evaluator::probabilistic_claim)
+            .collect();
+        check("source", &source, &source_claims);
         let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let emission = fsl_package::emit_checked(&self.package, fsl_package::EmitLimits::fixture())
             .expect("the checked package emits");

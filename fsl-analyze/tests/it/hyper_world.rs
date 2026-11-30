@@ -462,6 +462,7 @@ pub(crate) struct World {
     pub(crate) text: String,
     pub(crate) package: CheckedPackage,
     pub(crate) clause: CheckedHyperClause,
+    pub(crate) evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
     packages: fsl_semantics::model::intake::PackageInput,
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     initial: Vec<DocumentRef>,
@@ -804,6 +805,7 @@ impl World {
             Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => *clause,
             other => panic!("{declaration}: one checked hyper clause, not {other:?}"),
         };
+        let evaluator_clause = clause.evaluator_view();
         let mut snapshots = BTreeMap::new();
         let initial = starts
             .iter()
@@ -825,6 +827,7 @@ impl World {
             text,
             package,
             clause,
+            evaluator_clause,
             packages: package_input(documents.iter().copied()).unwrap(),
             snapshots,
             initial,
@@ -911,6 +914,7 @@ impl World {
         check_hyper(
             HyperCheckRequest {
                 clause: &self.clause,
+                evaluator_clause: &self.evaluator_clause,
                 subjects: (0..self.clause.aliases().len())
                     .map(|_| self.subject())
                     .collect(),
@@ -970,6 +974,7 @@ impl World {
         check_hyper(
             HyperCheckRequest {
                 clause: &self.clause,
+                evaluator_clause: &self.evaluator_clause,
                 subjects: vec![self.subject()],
                 letters: &seams,
                 matcher: &seams,
@@ -995,6 +1000,7 @@ impl World {
         check_hyper(
             HyperCheckRequest {
                 clause: &self.clause,
+                evaluator_clause: &self.evaluator_clause,
                 subjects: vec![self.subject()],
                 letters,
                 matcher,
@@ -1010,7 +1016,9 @@ impl World {
 
     /// The source text of the body atom `atom`.
     pub(crate) fn atom_text(&self, atom: FormulaNodeId) -> &str {
-        let Some(FormulaNode::Holds { span }) = self.clause.body().nodes().get(atom.index()) else {
+        let source_atom = FormulaNodeId::from_arena_index(atom.index());
+        let Some(FormulaNode::Holds { span }) = self.clause.body().nodes().get(source_atom.index())
+        else {
             panic!("the letter reads only holds atoms");
         };
         &self.text[span.start..span.end]
@@ -1056,14 +1064,18 @@ pub(crate) fn per_trace<'s, 'w>(
 impl HyperLetters for Seams<'_> {
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
         meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
-        CheckedHyperLetters::new(&self.world.package, &self.world.clause, self.per_trace())
-            .map_err(|_| AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")))?
-            .atom(atom, instance, states, meter)
+        CheckedHyperLetters::new(
+            &self.world.package,
+            &self.world.evaluator_clause,
+            self.per_trace(),
+        )
+        .map_err(|_| AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")))?
+        .atom(atom, instance, states, meter)
     }
 }
 
@@ -1099,7 +1111,7 @@ impl StepMatch for Seams<'_> {
         steps: &[StepLabel<'_>],
         meter: &mut Meter,
     ) -> Result<MatchReading, MatchIncomplete> {
-        CheckedStepMatch::new(&self.world.package, &self.world.clause)
+        CheckedStepMatch::new(&self.world.package, &self.world.evaluator_clause)
             .universal(instance, steps, meter)
     }
 
@@ -1109,7 +1121,7 @@ impl StepMatch for Seams<'_> {
         steps: &[StepLabel<'_>],
         meter: &mut Meter,
     ) -> Result<MatchReading, MatchIncomplete> {
-        CheckedStepMatch::new(&self.world.package, &self.world.clause)
+        CheckedStepMatch::new(&self.world.package, &self.world.evaluator_clause)
             .existential(instance, steps, meter)
     }
 }
@@ -1240,6 +1252,7 @@ impl World {
         replay_hyper_trace_tuple(
             &HyperReplay {
                 clause: &self.clause,
+                evaluator_clause: self.evaluator_clause.clone(),
                 systems: seams_systems.per_trace(),
                 instance: &instance,
                 letters,
@@ -1264,8 +1277,8 @@ impl World {
         let mut product = HyperProduct::new(HyperInputs {
             systems: vec![&system; self.clause.quantifiers().len()],
             instance: &instance,
-            body: self.clause.body(),
-            profile: self.clause.profile(),
+            body: self.evaluator_clause.formula(),
+            profile: self.evaluator_clause.profile(),
             sense: BodySense::Negated,
             letters: &seams,
             matcher: (!self.clause.mu_universal().is_empty()).then_some(&seams as &dyn StepMatch),
@@ -1332,8 +1345,8 @@ impl World {
             systems: vec![&system; self.clause.quantifiers().len()],
             universal: self.clause.universals(),
             instance: &instance,
-            body: self.clause.body(),
-            profile: self.clause.profile(),
+            body: self.evaluator_clause.formula(),
+            profile: self.evaluator_clause.profile(),
             letters: &seams,
             universal_match: (!self.clause.mu_universal().is_empty())
                 .then_some(&seams as &dyn StepMatch),

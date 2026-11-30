@@ -28,7 +28,7 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::TemporalCounterexample;
-use fsl_semantics::check::{CheckedTemporalClause, FormulaNodeId, PackageDeclarations};
+use fsl_semantics::check::{CheckedTemporalClause, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -579,7 +579,7 @@ pub(crate) type Atom = Box<dyn Fn(&ModelSimState, &str) -> Option<bool>>;
 /// The letters of one clause: each `holds` atom, in the formula's node
 /// order, read by its own predicate.
 pub(crate) struct Letters {
-    holds: Vec<FormulaNodeId>,
+    holds: Vec<filament_checked::model::temporal::FormulaNodeId>,
     atoms: Vec<Atom>,
     /// The reading of a guarded `on each` activation's `when` condition.
     guard: Option<Atom>,
@@ -592,7 +592,7 @@ impl Letters {
     /// for the object under the instance's key. The atoms' node order is the
     /// translation's letter order (`PropertyAutomaton::atoms`).
     pub(crate) fn new(clause: &CheckedTemporalClause, atoms: Vec<Atom>) -> Self {
-        let holds = translate(clause, 1 << 20)
+        let holds = translate(&clause.evaluator_view(), 1 << 20)
             .expect("the clause translates")
             .atoms()
             .to_vec();
@@ -629,13 +629,16 @@ fn reading(truth: Option<bool>) -> AtomReading {
 }
 
 impl ModelLetters for Letters {
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
     fn atom(
         &self,
-        atom: FormulaNodeId,
+        atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
         _meter: &mut Meter,

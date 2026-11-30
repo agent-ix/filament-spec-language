@@ -211,7 +211,7 @@ pub(crate) enum ProtocolClauseSnapshot {
 
 impl ProtocolClauseSnapshot {
     /// The closed cause this payload belongs to.
-    pub(crate) fn cause(&self) -> WrongSnapshotCause {
+    pub(crate) fn cause(&self) -> filament_semantic_value::call::WrongSnapshotCause {
         match self {
             Self::WrongAnchor { .. } => WrongSnapshotCause::WrongAnchor,
             Self::ForbiddenPreRead { .. } => WrongSnapshotCause::ForbiddenPreRead,

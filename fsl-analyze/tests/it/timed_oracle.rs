@@ -6,7 +6,6 @@ use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TimedTrace,
 };
-use fsl_semantics::check::FormulaNodeId;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{self, World};
@@ -36,7 +35,7 @@ struct GridLetters {
 impl TemporalLetters for GridLetters {
     fn atom(
         &mut self,
-        _atom: FormulaNodeId,
+        _atom: filament_checked::model::temporal::FormulaNodeId,
         position: TemporalPosition,
         _meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
@@ -68,10 +67,12 @@ fn world() -> World {
 fn evaluate(world: &World, stamps: Vec<Rational>, late: Vec<bool>) -> TemporalOutcome {
     assert_eq!(stamps.len(), late.len());
     let trace = TimedTrace::through(stamps, exact(4, 1)).expect("complete timed trace");
-    let clause = world.package.graph().temporal_clauses()[0].clause();
+    let clause = world.package.graph().temporal_clauses()[0]
+        .clause()
+        .evaluator_view();
     let mut meter = Meter::new(world.system().meter_limits());
     evaluate_timed_at(
-        clause,
+        &clause,
         &trace,
         TemporalPosition::new(0),
         &mut GridLetters { late },

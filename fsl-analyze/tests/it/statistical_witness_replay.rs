@@ -105,10 +105,9 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     let ProbScheduler::Workload(name) = &world.claim("Two").scheduler else {
         panic!("a workload claim");
     };
-    let workload = world
-        .package
-        .graph()
-        .probabilistic_model()
+    let evaluator_model =
+        fsl_semantics::evaluator::probabilistic_model(world.package.graph().probabilistic_model());
+    let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
     let start = system.initial().remove(0);
@@ -403,10 +402,9 @@ fn a_cancelled_replay_is_refused_as_cancelled() {
     let ProbScheduler::Workload(name) = &checked.scheduler else {
         panic!("a workload claim");
     };
-    let workload = world
-        .package
-        .graph()
-        .probabilistic_model()
+    let evaluator_model =
+        fsl_semantics::evaluator::probabilistic_model(world.package.graph().probabilistic_model());
+    let workload = evaluator_model
         .workload(name)
         .expect("the workload is declared");
     let mut reader = witness_reader(&system, &world.package, checked, &sampler(), &cancel)
