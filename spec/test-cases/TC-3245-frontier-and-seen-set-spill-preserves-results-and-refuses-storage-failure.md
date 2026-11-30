@@ -17,7 +17,7 @@ relationships:
 Verify that an explicit resident-memory ceiling spills EN-1's frontier and
 seen set without changing a successful result, and that spill storage failures
 return a typed refusal without a model verdict. It verifies FR-126-AC-34,
-FR-126-AC-35, FR-625-AC-6 and NFR-139-AC-3.
+FR-126-AC-35, FR-127-AC-19, FR-625-AC-6 and NFR-139-AC-3.
 
 ## Test Procedure
 
@@ -25,10 +25,10 @@ Use a finite `Counter` graph large enough to force both frontier and seen-set
 spill under a positive caller-selected memory ceiling. Run one exact-mode
 refutation and one exact-mode fully explored proof with and without the
 ceiling. Repeat the pair in fingerprint mode using the same width and seed.
-Inject each supported scratch-store failure at create, read, write, verify and
-remove, run with a ceiling that cannot be met even after spilling, and submit a
-zero ceiling. Inspect the in-memory/spilled outcomes, scratch-directory
-lifecycle, incomplete terminal record and refusal fields.
+Inject each supported scratch-store failure at create, read, write, flush,
+verify, close and remove; run with a ceiling that cannot be met even after
+spilling; and submit a zero ceiling. Inspect the in-memory/spilled outcomes,
+scratch-directory lifecycle, incomplete terminal record and refusal fields.
 
 ## Expected Results
 
