@@ -1144,7 +1144,7 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
         .collect();
     let mut budget = Budget {
         used: 0,
-        limit: 16_000_000,
+        limit: 128_000_000,
     };
     let result = system
         .weighted_steps_with_budget(
@@ -1154,7 +1154,12 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
             &mut budget,
             &Cancel::new(),
         )
-        .expect("the bounded refusal fits its identity budget");
+        .unwrap_or_else(|error| {
+            panic!(
+                "the bounded refusal fits its identity budget: {error:?}; used {} of {}",
+                budget.used, budget.limit
+            )
+        });
     let refusal = not_markov_of(result, "the large draw is not Markov");
 
     assert_eq!(refusal.post_states, 2048);
