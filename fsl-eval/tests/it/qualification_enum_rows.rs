@@ -79,7 +79,9 @@ fn enum_members(body: &str) -> Vec<EnumValue> {
 }
 
 fn enum_members_from(source_name: &str, body: &str) -> Vec<EnumValue> {
-    source_declarations_for(source_name, body).enums[0].members.clone()
+    source_declarations_for(source_name, body).enums[0]
+        .members
+        .clone()
 }
 
 fn enum_member<'a>(members: &'a [EnumValue], case: &str) -> &'a EnumValue {

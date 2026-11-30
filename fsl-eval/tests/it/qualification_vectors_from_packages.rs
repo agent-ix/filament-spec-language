@@ -292,7 +292,10 @@ fn assembled(
     )
 }
 
-fn unit_graph_error(packages: PackageInput, unit_body: &str) -> (String, fsl_semantics::check::AssemblyError) {
+fn unit_graph_error(
+    packages: PackageInput,
+    unit_body: &str,
+) -> (String, fsl_semantics::check::AssemblyError) {
     let unit_source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -382,8 +385,16 @@ fn imported_unit_rows_match_the_published_u11r_through_u11u_outcomes() {
          unit b : P::L = rational(1, 1) * a;\n",
     );
     assert_eq!(error.cause.code().as_str(), "invalid_package", "U11s");
-    assert_eq!(error.cause.catalog_code().cause(), "definition-cycle", "U11s");
-    assert_eq!(&source[error.span.start..error.span.end], "P::L", "U11s node");
+    assert_eq!(
+        error.cause.catalog_code().cause(),
+        "definition-cycle",
+        "U11s"
+    );
+    assert_eq!(
+        &source[error.span.start..error.span.end],
+        "P::L",
+        "U11s node"
+    );
     let AssemblyCause::UnitGraphTopology { fault, retained } = error.cause else {
         panic!("U11s retains a unit graph cycle, got {:?}", error.cause);
     };
@@ -426,7 +437,11 @@ fn imported_unit_rows_match_the_published_u11r_through_u11u_outcomes() {
         package_input_from(&[P_WITH_ROOT]),
         "unit z : P::L = rational(0, 1) * P::m;\n",
     );
-    assert_eq!(&source[error.span.start..error.span.end], "z", "U11u refusal location");
+    assert_eq!(
+        &source[error.span.start..error.span.end],
+        "z",
+        "U11u refusal location"
+    );
     let AssemblyCause::UnitGraphTopology { fault, retained } = error.cause else {
         panic!("U11u retains its zero scale, got {:?}", error.cause);
     };
@@ -492,12 +507,7 @@ fn imported_dimension_turns_match_u11y_and_u11z1_u11z2() {
             "U11z1",
             {
                 let mut packages = package_input_from(&[P_WITHOUT_ROOT]);
-                add_derived_dimension(
-                    &mut packages,
-                    "acme/p",
-                    "Area",
-                    "ix://acme/p/dimension/L",
-                );
+                add_derived_dimension(&mut packages, "acme/p", "Area", "ix://acme/p/dimension/L");
                 packages
             },
             "unit m2 : P::Area = rational(1, 1);\n".to_owned(),

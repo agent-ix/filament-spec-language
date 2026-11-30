@@ -4709,8 +4709,12 @@ fn unit_graph_rows_retain_the_names_the_standard_states() {
         ("U11i", vec![unit("a"), TargetName("nothing".to_owned())]),
     ] {
         match id {
-            "U11g2" => assert!(vector(id).expected.contains("retaining `L` and `m3` (Vol's map is `L^3`)")),
-            "U11g4" => assert!(vector(id).expected.contains("retaining `L` and `m4` (Vol's map is `L^4`)")),
+            "U11g2" => assert!(vector(id)
+                .expected
+                .contains("retaining `L` and `m3` (Vol's map is `L^3`)")),
+            "U11g4" => assert!(vector(id)
+                .expected
+                .contains("retaining `L` and `m4` (Vol's map is `L^4`)")),
             _ => {}
         }
         let cases = unit_cases(vector(id)).expect("the row has a unit adapter");

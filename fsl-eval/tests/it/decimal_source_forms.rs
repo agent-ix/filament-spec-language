@@ -9,14 +9,14 @@
 //! Scalar vector limits are calibrated to the remaining budget at the tested
 //! node. The source function's `FunctionCall` charge is accounted separately.
 
-use filament_eval::FamilyOutcome;
 use filament_eval::CallFailure;
+use filament_eval::FamilyOutcome;
 use filament_exact::{
     ChargePoint, Integer, LimitKind, Meter, Outcome, Rational, ScalarLimits, Value,
 };
+use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::loss::ValueLoss;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_package::CheckedPackage;
@@ -542,7 +542,9 @@ fn d19_maximum_scale_boundary_has_no_source_or_call_form() {
             &ObjectEnvironment::default(),
             &mut Meter::new(UNLIMITED),
         ),
-        Err(CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 }))
+        Err(CallFailure::Input(InputRefusal::WrongValueKind {
+            parameter: 0
+        }))
     ));
 }
 
@@ -620,7 +622,10 @@ fn d01_equal_literals_retain_both_source_pairs() {
         .unwrap_or_else(|refusals| panic!("{name} source literal is admitted: {refusals:?}"));
         let result = call(&package, Vec::new(), UNLIMITED);
         let Outcome::Completed(Value::Decimal(value)) = result.outcome else {
-            panic!("{name} source literal evaluates to Decimal, got {:?}", result.outcome);
+            panic!(
+                "{name} source literal evaluates to Decimal, got {:?}",
+                result.outcome
+            );
         };
         assert_eq!(value.representation().coefficient(), &int(coefficient));
         assert_eq!(value.representation().scale(), scale);
@@ -628,10 +633,9 @@ fn d01_equal_literals_retain_both_source_pairs() {
     literal("(10,1)", 10, 1);
     literal("(100,2)", 100, 2);
 
-    let package = compile(
-        "function f using v(): Boolean pure { decimal(10, 1) = decimal(100, 2) }\n",
-    )
-    .expect("the equivalent source literals are admitted");
+    let package =
+        compile("function f using v(): Boolean pure { decimal(10, 1) = decimal(100, 2) }\n")
+            .expect("the equivalent source literals are admitted");
     assert!(matches!(
         call(&package, Vec::new(), UNLIMITED).outcome,
         Outcome::Completed(Value::Boolean(true))
