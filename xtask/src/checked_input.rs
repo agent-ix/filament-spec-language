@@ -1443,6 +1443,26 @@ mod tests {
         );
     }
 
+    /// TC-745 step 2 (CK-4): a parameter the body rebinds no longer states
+    /// the receiver's type, so every configuration type with that stage
+    /// method is named.
+    #[test]
+    #[trace("TC-745", "FR-270-AC-2")]
+    fn tc_745_a_rebound_receiver_parameter_names_every_candidate() {
+        let shadowed = "fn plant(parser: &fsl_cst::ParserContext) {\n    \
+                        let parser = held(parser); let _ = parser.parse_source(source, limits);\n}\n";
+        assert_eq!(
+            scan_planted(&[(REPLAY_PLANT, shadowed)]),
+            ["fsl_cst", "fsl_forms"].map(|layer| finding(
+                REPLAY_PLANT,
+                2,
+                Rule::Reconstruction,
+                "plant",
+                &format!("{layer}::ParserContext::parse_source")
+            ))
+        );
+    }
+
     /// TC-745 step 2 (CK-4): a configuration type's method stays a stage
     /// function when its signature names a pre-check representation through
     /// a `type` alias return, an out-parameter, a generic bound or a `where`
