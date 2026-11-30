@@ -84,6 +84,15 @@ would have refused the certificate before reading a value.
   a workload, `values` and `ranking` SHALL be empty arrays (no finite value or
   rank exists, and FR-921 rederives the infinity), and `targets`, which MAY be
   empty, SHALL be the complete target set of the product the engine built.
+- For FR-201-AC-81's finite TS-5 expected-elapsed witness, a `lower`
+  document SHALL retain the maximum objective of the original `AtMost`
+  claim, its finite policy values and observation-progress ranking. FR-202
+  SHALL check the offered policy's admissible infinite continuation on the
+  original product. This witness ranking is required in addition to the
+  numerical lower inequalities; it does not make ordinary expected-reward
+  lower bounds require a ranking. A minimum-side partial lower document
+  instead follows FR-1042's named-row lower rules, without claiming that
+  its prefix establishes global properness or an infinite exact value.
 
 ### Keys
 
