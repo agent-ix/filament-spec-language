@@ -973,7 +973,7 @@ impl<'p> PackageModelInput<'p> {
     /// FR-940 "Package form of a state-graph claim": the state-graph claim
     /// declared at the `claim` occurrence `claim`, read from the package's
     /// nodes ([`BarePackage::state_graph_claim_form`]) and rebuilt as S3
-    /// builds it ([`CheckedStateGraphClaim::of_package_form`]) within S3's
+    /// builds it (`CheckedStateGraphClaim::of_package_form`) within S3's
     /// domain `position_limit`. Its predicates are evaluated through the
     /// evaluator port ([`ModelEvaluator::evaluate_state_graph_predicate`]).
     ///

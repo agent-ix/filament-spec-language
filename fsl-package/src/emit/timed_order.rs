@@ -330,6 +330,7 @@ impl<'g> Graph<'g> {
             | CheckedTerm::ImplementationGuarantee { .. }
             | CheckedTerm::ComponentComposition { .. }
             | CheckedTerm::ExtensionForm { .. }
+            | CheckedTerm::ModelCorrespondence { .. }
             | CheckedTerm::NominalBody(_) => return Err(OrderFault::Malformed),
         }
         Ok(())

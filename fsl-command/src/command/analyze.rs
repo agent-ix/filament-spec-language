@@ -530,7 +530,7 @@ fn run_package(
             locus: pending.locus(),
         },
         PackageRunError::Document(AnalyzeDocumentError::Refused(refusal)) => {
-            RunCause::AnalyzeRefused(Box::new(refusal))
+            admission_cause(refusal)
         }
         PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
         PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
@@ -1306,14 +1306,16 @@ pub(super) fn settle_items<'u>(
         &binding,
         &routed.limits,
     );
-    if let Some(conflict) = routed.limits.engines.timed_conflict(
-        package,
-        &binding,
-        routed.items.as_ref().map_or(0, Vec::len),
-        &resolved,
-    ) {
-        return Err(engine_conflict(conflict));
-    }
+    routed
+        .limits
+        .engines
+        .admit_source_items(
+            package,
+            &binding,
+            routed.items.as_deref().unwrap_or_default(),
+            &resolved,
+        )
+        .map_err(admission_cause)?;
     let run = AnalyzeRun {
         selections: routed.items.as_deref().unwrap_or_default(),
         package,
@@ -1328,11 +1330,7 @@ pub(super) fn settle_items<'u>(
         settle_run(run, settle.negotiate, settle.cancel)
     })
     .map_err(|error| match error {
-        AnalyzeDocumentError::Refused(fsl_analyze::analyze::AnalyzeRefusal::EngineConflict {
-            position,
-            setting,
-        }) => engine_conflict((position, setting)),
-        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
         AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
@@ -1672,6 +1670,7 @@ struct RunMembers {
 /// Read `request`'s [`RunMembers`] through `intake`, refusing a malformed
 /// or unprovisioned document, trace or recording and an incomplete
 /// universe as FR-620 states.
+#[implements("FR-1050-AC-9")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
@@ -1682,6 +1681,11 @@ fn read_run_members(
     caller.apply_to_analyze(&mut limits);
     refuse_engine_conflict(request.items.as_deref(), &limits)?;
     let subject = read_subject(request.subject.clone(), &documents)?;
+    if let Some(protocol) = &subject.protocol {
+        protocol
+            .validate_quire_assignments()
+            .map_err(|reason| invalid("subject.protocol.roles", reason))?;
+    }
     Ok(RunMembers {
         documents,
         subject,
@@ -1697,9 +1701,30 @@ pub(super) fn refuse_engine_conflict(
     items: Option<&[ItemSelection]>,
     limits: &AnalyzeLimits,
 ) -> Result<()> {
+    limits.engines.admit_bounds().map_err(admission_cause)?;
     match limits.engines.conflict(items.unwrap_or_default()) {
         Some(conflict) => Err(engine_conflict(conflict)),
         None => Ok(()),
+    }
+}
+
+/// A run refusal as the command writes it: a caller limit one item also
+/// states, or one no item can carry, is `invalid-request`.
+#[implements("FR-255-AC-49")]
+fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
+    use fsl_analyze::analyze::AnalyzeRefusal;
+    match refusal {
+        AnalyzeRefusal::EngineConflict { position, setting } => {
+            engine_conflict((position, setting))
+        }
+        AnalyzeRefusal::CallerBound { setting, .. } => invalid(
+            setting.name(),
+            format!(
+                "`--limit {}` must be from 1 to 9007199254740991",
+                setting.name()
+            ),
+        ),
+        other => RunCause::AnalyzeRefused(Box::new(other)),
     }
 }
 

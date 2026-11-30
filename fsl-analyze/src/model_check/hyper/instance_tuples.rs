@@ -42,12 +42,12 @@ pub(crate) fn claim_instance_tuples(
     if subjects.iter().any(|subject| !subject.has_initial_state()) {
         return Err(NoClaimInstances::NoInitialState);
     }
-    if let Some(conflict) = subjects
+    if let Some(conflict) = parameters
         .iter()
-        .find_map(|subject| subject.identity_conflict())
+        .find_map(|parameter| parameter.system.identity_conflict(parameter.object))
     {
         return Err(NoClaimInstances::NotSimulated(
-            fsl_eval::simulation::NotSimulated::ConflictingIdentity(Box::new(conflict.clone())),
+            fsl_eval::simulation::NotSimulated::ConflictingIdentity(Box::new(conflict)),
         ));
     }
     let mut lists = Vec::with_capacity(parameters.len());

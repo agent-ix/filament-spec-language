@@ -749,7 +749,7 @@ fn rank_limit() -> ProbabilityDocumentError {
     ProbabilityDocumentError::Limit {
         limit: ProbabilityDocumentLimit::Rank,
         bound: MAX_RANK,
-        actual: u64::MAX,
+        actual: MAX_RANK + 1,
     }
 }
 

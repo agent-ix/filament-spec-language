@@ -328,13 +328,10 @@ fn single(
         let named = if proved || clause.parameters().len() != 1 {
             None
         } else {
-            clause
-                .parameters()
-                .first()
-                .zip(instance.instance.first())
-                .map(|(parameter, (_, key))| {
-                    fsl_replay::StateGraphInstance::new(parameter.name.as_str(), key.as_str())
-                })
+            match item_binding(clause, system, instance) {
+                Some(named) => named,
+                None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            }
         };
         let report = super::GraphReport {
             record: settled.record,
@@ -361,6 +358,35 @@ fn single(
         return undecided(cause, &method, budgets.witness_samples);
     }
     single_existential_item(reports)
+}
+
+/// The item-level binding of `instance`: the clause's object parameter bound
+/// to the reference its evidence writes. `Some(None)` for a clause with no
+/// object parameter, `None` when the key names no instance of `system`.
+#[implements("FR-621-AC-24", "FR-628-AC-4")]
+fn item_binding(
+    clause: &fsl_semantics::check::CheckedHyperClause,
+    system: &ModelSystem<'_>,
+    instance: &fsl_replay::ExistentialInstanceOutcome,
+) -> Option<Option<fsl_replay::StateGraphInstance>> {
+    let (Some(parameter), Some(declared), Some((_, key))) = (
+        clause.parameters().first(),
+        clause.parameter_object_type(0),
+        instance.instance.first(),
+    ) else {
+        return Some(None);
+    };
+    let instances = system
+        .claim_instances(&filament_exact::ValueType::Reference(declared.clone()))
+        .ok()?;
+    let bound = instances
+        .as_slice()
+        .iter()
+        .find(|found| &found.key == key)?;
+    let reference = system.written_reference(declared.clone(), bound).ok()?;
+    fsl_replay::StateGraphInstance::new(Some(parameter.name.as_str()), Some(&reference))
+        .ok()
+        .map(Some)
 }
 
 /// The item that runs the checked step relation `key` names (FR-179): the

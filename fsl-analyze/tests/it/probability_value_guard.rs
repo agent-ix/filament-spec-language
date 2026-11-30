@@ -147,9 +147,9 @@ fn a_rank_lowered_by_one_is_rejected_at_its_state() {
 
 /// The `on each` instance `m` starts undelivered, so it activates at once;
 /// under `Even` a send is lost with `1/2 * 1/10 + 1/2 * 1/5 = 3/20`, so the
-/// numerator at the start is `1 - (3/20)^2 = 391/400` over a denominator of
-/// 1. A numerator of `99/100` still meets the threshold `9/10` but not the
-/// start's equation, and is rejected `InequalityFails` at the start's
+/// numerator at the start is `1 - (3/20)^2 = 391/400` over a denominator
+/// of 1. A numerator of `99/100` still meets the threshold `9/10` but not
+/// the start's equation, and is rejected `InequalityFails` at the start's
 /// numerator.
 #[trace("FR-1051-AC-25")]
 #[test]

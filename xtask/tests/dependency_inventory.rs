@@ -26,16 +26,22 @@ fn cargo(arguments: &[&str]) -> std::process::Output {
 }
 
 /// Cargo's resolution of the locked manifests, with every feature enabled so
-/// that optional dependencies appear.
+/// that optional dependencies appear. It reads every platform's crates, so the
+/// registry cache must hold them (`cargo fetch`).
 fn metadata() -> Value {
-    let output = cargo(&[
-        "metadata",
-        "--locked",
-        "--offline",
-        "--all-features",
-        "--format-version",
-        "1",
-    ]);
+    cargo_metadata(&["--all-features"])
+}
+
+/// The workspace members' manifests alone. No dependency is resolved, so no
+/// crate outside the workspace needs to be in the registry cache.
+fn member_manifests() -> Value {
+    cargo_metadata(&["--no-deps"])
+}
+
+fn cargo_metadata(selection: &[&str]) -> Value {
+    let mut arguments = vec!["metadata", "--locked", "--offline", "--format-version", "1"];
+    arguments.extend(selection);
+    let output = cargo(&arguments);
     assert!(
         output.status.success(),
         "cargo metadata: {}",
@@ -377,7 +383,7 @@ fn locked_registry_dependencies_retain_their_grants_and_notices() {
 #[ignore = "runs in make test-deep-measurements (part of make ci)"]
 #[trace("NFR-002-M-3")]
 fn the_native_build_requires_no_optional_feature() {
-    let metadata = metadata();
+    let metadata = member_manifests();
     let members = array(&metadata, "workspace_members");
     let with_defaults: Vec<&str> = members
         .iter()

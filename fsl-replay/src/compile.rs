@@ -56,7 +56,7 @@ impl CompiledPackage {
 /// `packages` -- each a domain package document, keyed by its own
 /// package identity as [`crate::call_site`] and `replay` key theirs -- as
 /// I1's package input and `dependencies` as the dependency input, through the spine's parse, select, check and emit
-/// stages that [`crate::replay`] recompiles through, and return the emitted
+/// stages that [`crate::replay`](fn@crate::replay) recompiles through, and return the emitted
 /// package.
 ///
 /// `package_name` is the package manifest's top-level name, the library
@@ -65,7 +65,7 @@ impl CompiledPackage {
 /// `limits` are read as a replay request's stage limits are: each setting
 /// at its entry or its published default, with the default reader limit
 /// bounding the source bytes. `replay_limits` carries `replay.input_bytes`
-/// as [`crate::replay`]'s does, so a caller can raise it.
+/// as [`crate::replay`](fn@crate::replay)'s does, so a caller can raise it.
 /// The refusals are the replay recompile's: [`ReplayRefusal::Recompile`]
 /// with the stage's catalog code for a source that does not compile,
 /// [`ReplayRefusal::DependencyInput`] for a library that shares the unit's

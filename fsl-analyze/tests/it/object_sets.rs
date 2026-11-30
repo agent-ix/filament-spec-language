@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use filament_exact::{Cancel, Meter, ObjectReference};
+use filament_exact::{Cancel, Meter, ObjectReference, ValueType};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_analyze::model_check::{
     check_model, check_state_graph, ModelCheckRefusal, ModelCheckRequest, StateGraphItem,
@@ -24,18 +24,19 @@ use fsl_analyze::plan_search::{
 use fsl_analyze::plan_source::SourcePlan;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSystem, PopulationUniverse};
+use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_closure, check_components, check_product_closure, encode_hyper_query,
     encode_temporal_smt_query, CertificateRequest, ClosureCertificate, ComponentCertificate,
     HyperQueryRequest, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure,
     ProductClosureCertificate, ProductClosureClause, ProductClosureRequest, ProofCertificate,
-    SmtEncodingLimits, SmtQueryKind, StateGraphCertificate, StateGraphCertificateRequest,
-    StateGraphOutcome,
+    Refusal as SmtRefusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind,
+    StateGraphCertificate, StateGraphCertificateRequest, StateGraphOutcome,
 };
 use fsl_semantics::check::{CheckedStateGraphClaim, HyperForm};
 use fsl_semantics::model::intake::package_input;
-use fsl_semantics::model::observation::{document_reference, DocumentRef};
+use fsl_semantics::model::observation::{document_reference, AdmissionFailure, DocumentRef};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -141,6 +142,27 @@ const CONFLICT: Case = Case {
     held: &[("P1", &[("c", "Cat")]), ("P2", &[("c", "Dog")])],
     listed: &[("P1", &["c"]), ("P2", &["c"])],
     expect: Expect::Conflict,
+    ..BASE
+};
+/// FR-125-AC-13's own records: an `Animal` under `c` in `animals` and a `Dog`
+/// under `c` in `dogs`.
+const ANIMAL_AND_DOG: Case = Case {
+    name: "animal-and-dog",
+    populations: &[("animals", &["Animal"]), ("dogs", &["Dog"])],
+    held: &[("animals", &[("c", "Animal")]), ("dogs", &[("c", "Dog")])],
+    listed: &[("animals", &["c"]), ("dogs", &["c"])],
+    expect: Expect::Conflict,
+    ..BASE
+};
+/// `c` is a `Dog` in `P1` and a `Cat` in `P2`: a claim over `Cat` ranges over
+/// `P2` alone, so no population overlapping its type disagrees.
+const CONFLICT_OUTSIDE_OVER: Case = Case {
+    name: "conflict-outside-over",
+    populations: &[("P1", &["Dog"]), ("P2", &["Cat"])],
+    held: &[("P1", &[("c", "Dog")]), ("P2", &[("c", "Cat")])],
+    listed: &[("P1", &["c"]), ("P2", &["c"])],
+    over: "Cat",
+    expect: Expect::Instances(&["c"]),
     ..BASE
 };
 /// `CONFLICT` with a third overlapping population that has no universe: the
@@ -451,17 +473,31 @@ impl Route {
 }
 
 /// The key the reported binding names, in whichever form the route writes it.
-fn binding(item: &Json) -> Option<&str> {
+fn binding(item: &Json) -> Option<String> {
     let cx = &item["counterexample"];
-    [
-        &item["instance"]["key"],
-        &cx["over_binding"]["identity"],
+    // Graph evidence spells the identity as hex (FSpec FR-181).
+    let typed = [
+        &item["record"]["instance"]["key"]["identity"],
+        &item["instance"]["key"]["identity"],
         &cx["instance"]["key"]["identity"],
+    ]
+    .into_iter()
+    .find_map(Json::as_str);
+    if let Some(hex) = typed {
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+            .collect::<Option<Vec<_>>>()?;
+        return String::from_utf8(bytes).ok();
+    }
+    [
+        &cx["over_binding"]["identity"],
         &cx["instance"][0]["key"]["value"],
         &cx["instance"]["identity"],
     ]
     .into_iter()
     .find_map(Json::as_str)
+    .map(str::to_owned)
 }
 
 fn short(value: &Json) -> String {
@@ -480,7 +516,7 @@ fn judge(case: &Case, i: usize, document: &Json, at: usize) -> Option<String> {
     let record = &item["record"];
     let right = match case.expect {
         Expect::Instances(instances) => match instances.get(i) {
-            Some(key) => record["result"] == "refuted" && binding(item) == Some(*key),
+            Some(key) => record["result"] == "refuted" && binding(item).as_deref() == Some(*key),
             None => record["result"] == "proved",
         },
         Expect::NoInstance => {
@@ -1626,11 +1662,16 @@ fn timed_state_graph_ranges_over_the_admitted_keys() {
     check_route(Route::TimedStateGraph, TIMED_INSTANCES);
 }
 
-#[trace("TC-520", "FR-125-AC-8")]
+#[trace("TC-520", "FR-125-AC-8", "FR-165-AC-8")]
 #[test]
-#[ignore = "QSL-3497: a timed state-graph claim over two populations of one type is refused ambiguous (FR-125-AC-8)"]
 fn timed_state_graph_ranges_over_two_populations() {
     check_route(Route::TimedStateGraph, &[TIMED_TWO_POPULATIONS]);
+}
+
+#[trace("TC-520", "FR-125-AC-8", "FR-165-AC-8")]
+#[test]
+fn state_graph_ranges_over_two_populations_of_one_type() {
+    check_route(Route::StateGraph, &[TIMED_TWO_POPULATIONS]);
 }
 
 #[trace("TC-520", "FR-125-AC-7", "FR-125-AC-13", "FSpec-FR-361-AC-8")]
@@ -1821,6 +1862,89 @@ fn plan_policy_monitors_no_excluded_key() {
     check_plan_policies(&[UNADMITTED_KEY, UNADMITTED_ACROSS]);
 }
 
+/// Two populations hold the key `c`, typed `Cat` and `Dog`: the planner's
+/// rules refuse the subject and monitor neither record, and so does the
+/// metered instance listing they search with.
+#[trace("TC-520", "FR-1012-AC-14", "FR-125-AC-13", "FSpec-FR-361-AC-14")]
+#[test]
+fn plan_policy_refuses_conflicting_identity() {
+    let case = CONFLICT;
+    let library = case.library(
+        "type Lengths = Int[0,1];\n\
+         synthesis Reach using t0 grammar M::Animal domain Lengths satisfies { true };\n\
+         temporal C using t0 over (x: M::Animal) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
+    );
+    let system = ModelSystem::new(library.subject().simulation).expect("the subject admits");
+    let node = &library.package.graph().temporal_clauses()[0];
+    let synthesis = &library.package.graph().syntheses()[0];
+
+    let rules = SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
+        .map(|_| ())
+        .map_err(|error| format!("{error:?}"));
+    let listed = system
+        .instances_with_meter(&node.clause().over().1, &mut Meter::new(UNLIMITED))
+        .map_err(|error| format!("{error:?}"));
+    let rules = rules.expect_err("the plan rules refuse two types under one key");
+    let listed = listed.expect_err("the metered listing refuses two types under one key");
+    for seen in [rules, listed] {
+        assert!(
+            seen.contains("ConflictingIdentity")
+                && seen.contains("key: \"c\"")
+                && seen.contains(&ident("Cat"))
+                && seen.contains(&ident("Dog")),
+            "{seen}"
+        );
+    }
+}
+
+/// Two member records give `c` two types, and only one of their populations
+/// overlaps `over (x: M::Cat)`: every listing admits `c` as the `Cat` its
+/// overlapping population holds, and writes that type.
+#[trace("TC-520", "FR-125-AC-13", "FR-1012-AC-14", "FSpec-FR-361-AC-14")]
+#[test]
+fn a_conflict_outside_the_over_type_refuses_nothing() {
+    let case = CONFLICT_OUTSIDE_OVER;
+    let library = case.library(
+        "type Lengths = Int[0,1];\n\
+         synthesis Reach using t0 grammar M::Animal domain Lengths satisfies { true };\n\
+         temporal C using t0 over (x: M::Cat) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
+    );
+    let system = ModelSystem::new(library.subject().simulation).expect("the subject admits");
+    let node = &library.package.graph().temporal_clauses()[0];
+    let synthesis = &library.package.graph().syntheses()[0];
+    let over = &node.clause().over().1;
+    let ValueType::Reference(declared) = over else {
+        panic!("an object type: {over:?}");
+    };
+
+    SourcePlan::new(&library.package, synthesis, &system, vec![node], UNLIMITED)
+        .map(|_| ())
+        .expect("the plan rules admit the subject");
+    let listed = system
+        .instances_with_meter(over, &mut Meter::new(UNLIMITED))
+        .expect("the metered listing admits the subject");
+    let instances = system.instances(over).expect("the listing admits");
+    assert_eq!(listed, instances);
+    let [instance] = instances.as_slice() else {
+        panic!("one instance: {instances:?}");
+    };
+    assert_eq!(instance.key, "c");
+    let written = system
+        .written_reference(declared.clone(), instance)
+        .expect("the key is admitted");
+    assert!(
+        format!("{:?}", written.object_type()).contains(&ident("Cat")),
+        "{written:?}"
+    );
+    // Not row 7: the encoding refuses two populations listing one key under
+    // `constant-name`, as for `TWO_POPULATIONS`.
+    check_smt_temporal(&[(case, Some("ConstantName"))]);
+    check_plan_policies(&[case]);
+    check_route(Route::StateGraph, &[case]);
+    check_route(Route::SingleExistential, &[case]);
+    check_route(Route::ForallForall, &[case]);
+}
+
 #[trace("TC-900", "FR-315-AC-21", "FR-315-AC-62")]
 #[test]
 fn smt_temporal_refuses_in_its_table_order() {
@@ -1837,6 +1961,39 @@ fn smt_temporal_refuses_in_its_table_order() {
         (UNADMITTED_ACROSS, Some("ObjectLifecycle")),
         (TWO_POPULATIONS, Some("ConstantName")),
     ]);
+}
+
+/// A conflict found after the bound and initial-state outcomes is row 7 of
+/// FR-315's table, with that row's `subject-admission` code, not row 4.
+#[trace("TC-900", "FR-315-AC-62")]
+#[test]
+fn smt_temporal_conflicting_identity_is_row_seven() {
+    let library = ANIMAL_AND_DOG.library(
+        "temporal C using t0 over (x: M::Animal) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
+    );
+    let refused = encode_temporal_smt_query(
+        &library.subject(),
+        library.package.graph().temporal_clauses()[0].clause(),
+        SmtQueryKind::InductionBase { depth: 1 },
+        &SmtEncodingLimits::default(),
+    )
+    .expect_err("two types under one key");
+    assert_eq!(
+        (refused.code(), refused.row()),
+        (Some("subject-admission"), 7),
+        "{refused:?}"
+    );
+    let SmtEncodingRefusal::Refused(SmtRefusal::ConflictingIdentity(failure)) = &refused else {
+        panic!("the conflict refusal: {refused:?}");
+    };
+    let AdmissionFailure::Refused(record) = failure.as_ref() else {
+        panic!("an input refusal: {failure:?}");
+    };
+    assert_eq!(
+        (record.catalog.code(), record.catalog.cause()),
+        (Code::InvalidRuntimeInput.as_str(), "conflicting-identity"),
+        "{record:?}"
+    );
 }
 
 #[trace("TC-900", "FR-315-AC-62")]
