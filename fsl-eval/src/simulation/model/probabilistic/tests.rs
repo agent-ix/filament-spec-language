@@ -1135,10 +1135,7 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
     let world = World::new(&model);
     let system = world.system();
     let start = initial(&system);
-    let actions = system
-        .actions(&start)
-        .expect("expands")
-        .expect("decided");
+    let actions = system.actions(&start).expect("expands").expect("decided");
     let canonical_examples: Vec<_> = actions[0].draws[0]
         .successors
         .iter()
