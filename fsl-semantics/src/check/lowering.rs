@@ -4948,7 +4948,7 @@ impl<'a> Lowering<'a> {
     /// operand in its place; any other node builds its own type and member
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
-    #[implements("FR-093-AC-78")]
+    #[implements("FR-093-AC-78", "FR-093-AC-79")]
     fn lower_node<'n>(
         &mut self,
         node: CheckedNode<'n>,
