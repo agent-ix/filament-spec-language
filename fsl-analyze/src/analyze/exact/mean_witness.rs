@@ -54,7 +54,10 @@ pub(super) fn refute(
         }
         let edges = product.outgoing(state);
         let action = |wanted: &ProductAction| {
-            crate::exact_probabilistic::choice_index(product, state, wanted).map(ActionChoice)
+            crate::exact_probabilistic::choices_at(product, state)
+                .iter()
+                .position(|choice| crate::exact_probabilistic::same_action(choice, wanted))
+                .map(ActionChoice)
         };
         let selected = if let Some(enter) = action(&ProductAction::EnterIdleDelay) {
             SchedulerChoice::Deterministic(enter)

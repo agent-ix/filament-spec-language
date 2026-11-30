@@ -299,13 +299,14 @@ impl SourceGraph {
         let scale = base_scale
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
-        let caps = super::caps_of(&timed, &scale)?;
+        let form = Form::Labels(Vec::new());
+        let caps = super::caps_of(&timed, &form, &scale)?;
         let mut source = Builder {
             claim: builder.claim,
             system: builder.system,
             timed,
             workload: builder.workload,
-            form: Form::Labels(Vec::new()),
+            form,
             scale,
             base_scale,
             subdivisions,
@@ -328,6 +329,9 @@ impl SourceGraph {
             time_locked: Vec::new(),
             window_reward: None,
             step_weights: None,
+            partial: false,
+            omitted: Vec::new(),
+            observed_goals: Vec::new(),
             symbolic_elapsed: true,
             lattice_elapsed: builder.lattice_elapsed,
             source_mode: true,

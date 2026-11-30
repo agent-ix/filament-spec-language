@@ -187,7 +187,7 @@ pub fn induced_chain(product: &ProbProduct, policy: &[Option<usize>]) -> ProbPro
 }
 
 /// The distinct choices of `state` in edge order.
-fn choices_at(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
+pub(crate) fn choices_at(product: &ProbProduct, state: ProbStateId) -> Vec<&ProductAction> {
     let mut choices: Vec<&ProductAction> = Vec::new();
     for edge in product.outgoing(state) {
         if !choices
