@@ -169,7 +169,13 @@ fn ample_sets<'a, S: Clone>(
                     let target = graph
                         .state_at(system, edge.target)
                         .expect("retained metadata restores the target state");
-                    label(&source_state, &target, &edge.transition)
+                    label(
+                        &source_state,
+                        &target,
+                        graph
+                            .transition(edge)
+                            .expect("every retained edge names an interned transition"),
+                    )
                 })
                 .collect();
             (summarise(&source_state), operations)
