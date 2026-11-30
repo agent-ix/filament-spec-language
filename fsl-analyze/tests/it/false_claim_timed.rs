@@ -513,3 +513,31 @@ fn a_non_normal_window_residual_is_refused_by_the_checkers_own_key_reader() {
         "a normal residual the product does not reach: {checked:?}"
     );
 }
+
+/// The refuting witness of a single window above 0 over a free delay: the
+/// concrete run is read against the window key, whose model clocks only the
+/// run carries (its obligation clocks are the checker graph's), so the
+/// reproduced witness is retained.
+///
+/// `step` fires from 0 to 3 ms (free delay, invariant `x <= 3 ms`) and sets
+/// `late`; `eventually[1 ms, 4 ms] holds(c.late)` is 1, so `<= 0.01` is false.
+#[trace("FR-204-AC-21", "FR-196-AC-19")]
+#[test]
+fn the_concrete_witness_run_of_a_window_key_is_read_on_the_model_clocks_only() {
+    let body = format!(
+        "{}\
+         pre Step using v on M::Call::step {{ self.phase = 0 }}\n\
+         post Stepped using v on M::Call::step {{ self.phase = 1 and self.late = true }}\n\
+         time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+         probabilistic Win using ev on M over (c: M::Call) under every scheduler on origin \
+         {{ probability <= 0.01 [ eventually[1 ms, 4 ms] holds(c.late) ] }}\n",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[("step", &["phase", "late", "x"])]),
+        PROFILES,
+        &body,
+    );
+    let witness = refuting_witness(&world, "Win");
+    assert!(!witness.paths.is_empty(), "the reproduced witness is kept");
+}

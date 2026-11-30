@@ -54,6 +54,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_exact::Value;
@@ -218,10 +219,13 @@ impl CarriedView {
 /// `Ra`'s component (RA-1, PSC-1).
 #[derive(Clone, Debug, Default)]
 pub struct RaComponent {
-    shared: BTreeMap<Location, Shared>,
+    /// Each location and each thread's views are shared with the states
+    /// cloned from this one until one of them writes it, so a retained state
+    /// graph holds each unchanged one once.
+    shared: BTreeMap<Location, Arc<Shared>>,
     /// The race summary of each location with a non-atomic access (DR-3).
     races: BTreeMap<Location, RaceSummary>,
-    threads: BTreeMap<ThreadPath, Views>,
+    threads: BTreeMap<ThreadPath, Arc<Views>>,
     /// `S`, the global `seq_cst` fence view.
     sc: View,
     events: BTreeMap<Id, ScEvent>,
@@ -333,7 +337,11 @@ pub(super) fn releases(ordering: Option<AccessOrdering>) -> bool {
 }
 
 /// The position of message `id` in `location`'s sequence.
-fn position(shared: &BTreeMap<Location, Shared>, location: &Location, id: Id) -> Option<usize> {
+fn position(
+    shared: &BTreeMap<Location, Arc<Shared>>,
+    location: &Location,
+    id: Id,
+) -> Option<usize> {
     shared
         .get(location)?
         .messages
@@ -344,7 +352,7 @@ fn position(shared: &BTreeMap<Location, Shared>, location: &Location, id: Id) ->
 /// `into` joined with `from`: for each location the later message, for each
 /// thread the later SC event, and the race Booleans or-ed (DR-3). A message
 /// no longer live is skipped.
-fn join(shared: &BTreeMap<Location, Shared>, into: &mut View, from: &View) {
+fn join(shared: &BTreeMap<Location, Arc<Shared>>, into: &mut View, from: &View) {
     for (location, id) in &from.at {
         let Some(theirs) = position(shared, location, *id) else {
             continue;
@@ -369,7 +377,7 @@ fn join(shared: &BTreeMap<Location, Shared>, into: &mut View, from: &View) {
 
 impl Views {
     /// These views joined with `other`'s.
-    fn join(&mut self, shared: &BTreeMap<Location, Shared>, other: &Self) {
+    fn join(&mut self, shared: &BTreeMap<Location, Arc<Shared>>, other: &Self) {
         join(shared, &mut self.cur, &other.cur);
         join(shared, &mut self.acq, &other.acq);
         for (location, view) in &other.rel {
@@ -385,7 +393,10 @@ impl RaComponent {
     }
 
     fn held(&self, cell: &Cell) -> Option<(&Location, &Shared)> {
-        self.shared.iter().find(|(_, shared)| shared.cell == *cell)
+        self.shared
+            .iter()
+            .find(|(_, shared)| shared.cell == *cell)
+            .map(|(location, shared)| (location, &**shared))
     }
 
     /// The values of `cell`'s messages in mo, oldest first.
@@ -506,6 +517,7 @@ impl RaComponent {
     /// `S`.
     fn each_race_map(&mut self, mut f: impl FnMut(&mut RaceMap)) {
         for views in self.threads.values_mut() {
+            let views = Arc::make_mut(views);
             f(&mut views.cur.race);
             f(&mut views.acq.race);
             for view in views.rel.values_mut() {
@@ -513,7 +525,7 @@ impl RaComponent {
             }
         }
         for shared in self.shared.values_mut() {
-            for message in &mut shared.messages {
+            for message in &mut Arc::make_mut(shared).messages {
                 f(&mut message.view.race);
             }
         }
@@ -560,7 +572,7 @@ impl RaComponent {
         if access.reads {
             self.each_race_map(|map| clear_read(map, location, thread));
         }
-        if let Some(views) = self.threads.get_mut(thread) {
+        if let Some(views) = self.threads.get_mut(thread).map(Arc::make_mut) {
             for view in [&mut views.cur, &mut views.acq] {
                 if access.writes {
                     set_write(&mut view.race, location);
@@ -587,7 +599,7 @@ impl RaComponent {
             let value = state.cell(cell.cell).cloned();
             self.shared.insert(
                 cell.location.clone(),
-                Shared {
+                Arc::new(Shared {
                     key: Enc::shared(location_enc(cell.location, Some(cell.cell))),
                     cell: cell.cell.clone(),
                     messages: vec![Message {
@@ -597,7 +609,7 @@ impl RaComponent {
                         view: View::default(),
                         attached: false,
                     }],
-                },
+                }),
             );
         }
         let mut tip = self.tip();
@@ -607,7 +619,10 @@ impl RaComponent {
             set_write(&mut tip.race, location);
         }
         for shared in self.shared.values_mut() {
-            for message in &mut shared.messages {
+            if !shared.messages.iter().any(|m| m.view.at.is_empty()) {
+                continue;
+            }
+            for message in &mut Arc::make_mut(shared).messages {
                 if message.view.at.is_empty() {
                     message.view = tip.clone();
                 }
@@ -620,11 +635,11 @@ impl RaComponent {
             .collect();
         self.threads.insert(
             parent.clone(),
-            Views {
+            Arc::new(Views {
                 cur: tip.clone(),
                 acq: tip.clone(),
                 rel,
-            },
+            }),
         );
         if self.sc.at.is_empty() {
             self.sc = tip;
@@ -686,7 +701,7 @@ impl RaComponent {
         else {
             return;
         };
-        let Some(views) = self.threads.get_mut(thread) else {
+        let Some(views) = self.threads.get_mut(thread).map(Arc::make_mut) else {
             return;
         };
         views.cur.at.insert(location.clone(), id);
@@ -705,7 +720,7 @@ impl RaComponent {
         attached: bool,
     ) -> Id {
         let id = self.fresh();
-        if let Some(shared) = self.shared.get_mut(location) {
+        if let Some(shared) = self.shared.get_mut(location).map(Arc::make_mut) {
             shared.messages.insert(
                 slot,
                 Message {
@@ -731,7 +746,7 @@ impl RaComponent {
         release: bool,
         read: Option<&View>,
     ) {
-        let Some(views) = self.threads.get_mut(thread) else {
+        let Some(views) = self.threads.get_mut(thread).map(Arc::make_mut) else {
             return;
         };
         views.cur.at.insert(location.clone(), id);
@@ -754,6 +769,7 @@ impl RaComponent {
         if let Some(message) = self
             .shared
             .get_mut(location)
+            .map(Arc::make_mut)
             .and_then(|shared| shared.messages.iter_mut().find(|message| message.id == id))
         {
             message.view = view;
@@ -886,7 +902,7 @@ impl RaComponent {
                 write,
             },
         );
-        if let Some(views) = self.threads.get_mut(thread) {
+        if let Some(views) = self.threads.get_mut(thread).map(Arc::make_mut) {
             views.cur.frontier.insert(thread.clone(), id);
             if kind == EventKind::Fence {
                 for view in views.rel.values_mut() {
@@ -953,7 +969,7 @@ impl RaComponent {
                     .keys()
                     .any(|other| other != *path && path.is_prefix_of(other))
             })
-            .map(|(_, views)| views)
+            .map(|(_, views)| &**views)
     }
 
     /// RA-7: the first position of each location some running thread's
@@ -992,6 +1008,15 @@ impl RaComponent {
         let mut removed = BTreeSet::new();
         for (location, shared) in &mut self.shared {
             let first = from.get(location).copied().unwrap_or(0);
+            if first == 0
+                && !shared
+                    .messages
+                    .first()
+                    .is_some_and(|oldest| oldest.attached)
+            {
+                continue;
+            }
+            let shared = Arc::make_mut(shared);
             removed.extend(shared.messages.drain(..first).map(|message| message.id));
             if let Some(oldest) = shared.messages.first_mut() {
                 oldest.attached = false;
@@ -1058,10 +1083,12 @@ impl RaComponent {
             return Some(next);
         };
         if acquires(Some(ordering)) {
+            let views = Arc::make_mut(&mut views);
             let acquired = views.acq.clone();
             join(&next.shared, &mut views.cur, &acquired);
         }
         if releases(Some(ordering)) {
+            let views = Arc::make_mut(&mut views);
             let locations: Vec<Location> = next.shared.keys().cloned().collect();
             for location in locations {
                 views.rel.insert(location, views.cur.clone());
@@ -1070,7 +1097,7 @@ impl RaComponent {
         next.threads.insert(thread.clone(), views);
         if ordering == AccessOrdering::SeqCst {
             let fence_view = next.sc.clone();
-            if let Some(views) = next.threads.get_mut(thread) {
+            if let Some(views) = next.threads.get_mut(thread).map(Arc::make_mut) {
                 join(&next.shared, &mut views.cur, &fence_view);
             }
             if !next.sc_event(thread, EventKind::Fence, None, None, None) {
@@ -1087,7 +1114,7 @@ impl RaComponent {
     fn location_enc(&self, location: &Location) -> Enc {
         self.shared
             .get(location)
-            .map_or_else(|| location_enc(location, None), Shared::enc)
+            .map_or_else(|| location_enc(location, None), |shared| shared.enc())
     }
 
     /// `location` as a map key of this component, through `names`.
@@ -1186,7 +1213,7 @@ impl RaComponent {
         if let Some((location, shared)) = shared {
             members.push((
                 "location",
-                shared.map_or_else(|| location_enc(location, None), Shared::enc),
+                shared.map_or_else(|| location_enc(location, None), |shared| shared.enc()),
             ));
         }
         let named = |message: Option<Id>| {
@@ -1678,6 +1705,14 @@ impl MemoryModel for Ra {
                 component.races.len(),
             ))
             .saturating_add(tree_map_bytes::<ThreadPath, Views>(component.threads.len()))
+            // The reference counts of each shared location and thread.
+            .saturating_add(
+                (component
+                    .shared
+                    .len()
+                    .saturating_add(component.threads.len()))
+                .saturating_mul(3 * std::mem::size_of::<usize>()),
+            )
             .saturating_add(retained_view_bytes(&component.sc))
             .saturating_add(tree_map_bytes::<Id, ScEvent>(component.events.len()))
             .saturating_add(tree_set_bytes::<(Id, Id)>(component.order.len()))
@@ -1848,7 +1883,7 @@ impl MemoryModel for Ra {
         carried: &CarriedView,
     ) -> RaComponent {
         let mut next = component.clone();
-        if let Some(views) = next.threads.get_mut(thread) {
+        if let Some(views) = next.threads.get_mut(thread).map(Arc::make_mut) {
             join(&next.shared, &mut views.cur, &carried.0);
             join(&next.shared, &mut views.acq, &carried.0);
             next.collect();
@@ -1927,13 +1962,13 @@ impl MemoryModel for Ra {
         branches: &[ThreadPath],
     ) -> RaComponent {
         let mut next = component.clone();
-        let mut joined: Option<Views> = None;
+        let mut joined: Option<Arc<Views>> = None;
         for branch in branches {
             let Some(views) = next.threads.remove(branch) else {
                 continue;
             };
             match &mut joined {
-                Some(all) => all.join(&next.shared, &views),
+                Some(all) => Arc::make_mut(all).join(&next.shared, &views),
                 None => joined = Some(views),
             }
         }
