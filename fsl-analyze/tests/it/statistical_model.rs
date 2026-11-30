@@ -5670,17 +5670,22 @@ mod time_window_exact {
         )
     }
 
-    /// FR-204-AC-37: under every scheduler, with a free delay and on the
-    /// region route the window claim stops typed, with no value (pending
-    /// QSL-3683).
+    /// FR-204-AC-37: under a workload with a free delay, and on the region
+    /// route under a workload and under every scheduler, the window claim
+    /// stops typed, with no value (pending QSL-3683).
     #[trace("TC-709", "FR-204-AC-37")]
     #[test]
     fn exact_pending_window_forms_stop_typed() {
         let pending = ("unsupported/not-yet-implemented".to_owned(), None);
         assert_eq!(
-            exact_settled(&send_under(Some("10 ms: 1"), "", "every scheduler", W1)),
+            exact_settled(&send_under(
+                Some("10 ms: 1"),
+                "time invariant Early when { self.phase = 0 } { self.x < 9 ms }\n",
+                "every scheduler",
+                W1
+            )),
             pending,
-            "every scheduler"
+            "region route under every scheduler"
         );
         assert_eq!(
             exact_settled(&send_under(None, "", "Even", W1)),
@@ -5917,5 +5922,614 @@ mod time_window_exact {
             check(&world, &minimum),
             Err(ProbabilityDocumentError::OptimizationMismatch)
         ));
+    }
+
+    // --- Under every scheduler (FR-204-AC-30 to AC-34, AC-39) -----------------
+
+    use fsl_analyze::exact_probabilistic::{ProbBuild, ProbProduct, ProductAction};
+    use fsl_replay::{InconclusiveCause, ProbabilisticCounterexample};
+
+    const STEPS_AT_MOST_2: &str =
+        "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
+    const STEPS_AT_MOST_2_UPPER: &str =
+        "probability <= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 2]";
+    const STEPS_AT_LEAST_2: &str =
+        "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms >= 2]";
+    const FRACTION_5: &str =
+        "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost)";
+    const FRACTION_1: &str =
+        "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost)";
+    const SEND_BY: &str = "time invariant SendBy when { self.phase = 0 } { self.x <= 2 ms }\n";
+
+    fn claim_under(scheduler: &str, claim: &str) -> String {
+        format!(
+            "probabilistic Probe using ev on M over (c: M::Call) under {scheduler} on origin\n\
+             with alpha 0.4, beta 0.4, indifference 0.05\n\
+             {{ {claim} }}\n"
+        )
+    }
+
+    /// AC-29's `Send` (`send` given 2 ms at cost 1) with `reply` taking
+    /// `reply` at cost 3, and a second operation from `phase = 1`, `name`,
+    /// guarded `pre`, setting `post`, given 0 ms at cost `cost`; the claim is
+    /// read under every scheduler.
+    fn raced(
+        reply: &str,
+        (name, modifies): (&str, &[&str]),
+        pre: &str,
+        post: &str,
+        cost: u32,
+        claim: &str,
+    ) -> crate::timed_world::World {
+        let upper = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+        timed_world_with(
+            &[
+                ("send", &["phase"]),
+                ("reply", &["phase"]),
+                (name, modifies),
+            ],
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 delay M::Call::reply ~ discrete {{ {reply} }};\n\
+                 pre {upper} using v on M::Call::{name} {{ {pre} }}\n\
+                 post {upper}Done using v on M::Call::{name} {{ {post} }}\n\
+                 delay M::Call::{name} ~ discrete {{ 0 ms: 1 }};\n\
+                 {COSTS}reward cost on M::Call::{name} = {cost};\n\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
+                 weight Call::{name} = 1; }}\n\
+                 {}",
+                claim_under("every scheduler", claim)
+            ),
+        )
+    }
+
+    /// AC-30's tie of `reply` and `retry` (`phase = 1` to itself) at 2 ms.
+    fn tie(retry_cost: u32, claim: &str) -> crate::timed_world::World {
+        raced(
+            "0 ms: 1",
+            ("retry", &["phase"]),
+            "self.phase = 1",
+            "self.phase = 1",
+            retry_cost,
+            claim,
+        )
+    }
+
+    /// AC-31's tie of `reply` and `finish` (`phase >= 1` to 2, setting
+    /// `late`, so it fires once).
+    fn finishing(claim: &str) -> crate::timed_world::World {
+        raced(
+            "0 ms: 1",
+            ("finish", &["phase", "late"]),
+            "self.phase >= 1 and not self.late",
+            "self.late and self.phase = 2",
+            1,
+            claim,
+        )
+    }
+
+    /// AC-33's `Send` with no `delay` line and no clock guard, with
+    /// `invariant`, and a free `retry` (`phase = 1` to itself, cost 0) when
+    /// `retry`.
+    fn free(invariant: &str, retry: bool, claim: &str) -> crate::timed_world::World {
+        let mut operations: Vec<(&str, &[&str])> =
+            vec![("send", &["phase"]), ("reply", &["phase"])];
+        let mut declarations = String::new();
+        let mut weight = "";
+        if retry {
+            operations.push(("retry", &["phase"]));
+            declarations = "pre Retry using v on M::Call::retry { self.phase = 1 }\n\
+                            post Retried using v on M::Call::retry { self.phase = 1 }\n\
+                            reward cost on M::Call::retry = 0;\n"
+                .to_owned();
+            weight = "weight Call::retry = 1;";
+        }
+        timed_world_with(
+            &operations,
+            &format!(
+                "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+                 post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+                 pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+                 post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+                 {COSTS}{declarations}{invariant}\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; {weight} }}\n\
+                 {}",
+                claim_under("every scheduler", claim)
+            ),
+        )
+    }
+
+    /// The outcome of a settled item and its value: a proof's certified
+    /// value or a refuting subsystem's initial value. A path-set refutation
+    /// has neither; [`path_mass`] reads its mass.
+    fn every(world: &crate::timed_world::World) -> (String, Option<Rational>) {
+        let (word, value) = exact_settled(world);
+        let by_paths = word == "refuted" && subsystem_value(&settle(world)).is_none();
+        (word, if by_paths { None } else { value })
+    }
+
+    /// The mass of the violating paths of a path-set refutation.
+    fn path_mass(world: &crate::timed_world::World) -> Rational {
+        let record = settle(world);
+        assert!(subsystem_value(&record).is_none(), "{record:#?}");
+        record
+            .probabilistic_counterexample
+            .as_ref()
+            .unwrap_or_else(|| panic!("a witness: {record:#?}"))
+            .mass()
+            .clone()
+    }
+
+    fn refuted_by_paths() -> (String, Option<Rational>) {
+        ("refuted".to_owned(), None)
+    }
+
+    /// FSpec FR-421-AC-18 and FR-204-AC-39: each race state has one drawn
+    /// outcome with one winner, so every scheduler reads the workload's
+    /// values; the proofs' documents state `minimum` and the checker accepts
+    /// them.
+    #[trace("TC-709", "FR-204-AC-39", "FSpec-FR-421-AC-18")]
+    #[test]
+    fn every_scheduler_reads_a_run_with_no_choice() {
+        let send = |claim: &str| send_under(Some("10 ms: 1"), "", "every scheduler", claim);
+        assert_eq!(every(&send(W1)), refuted(ratio(3, 4)));
+        for claim in [
+            "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
+            "probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 4]",
+        ] {
+            let world = send(claim);
+            assert_eq!(every(&world), proved(ratio(1, 1)), "{claim}");
+            let document = document_of(&settle(&world));
+            assert_eq!(document["objective"]["optimization"], "minimum", "{claim}");
+            assert!(
+                matches!(
+                    check(&world, &document),
+                    Ok(ExactProbabilityCertificateCheck::Accepted(_))
+                ),
+                "{claim}"
+            );
+        }
+    }
+
+    #[trace("TC-639", "FR-204-AC-30")]
+    #[test]
+    fn every_scheduler_picks_the_order_of_a_tie() {
+        let low = tie(0, STEPS_AT_MOST_2);
+        assert_eq!(every(&low), refuted_by_paths());
+        assert_eq!(path_mass(&low), ratio(1, 1), "value 0 under `>=`");
+        let high = tie(0, STEPS_AT_MOST_2_UPPER);
+        assert_eq!(every(&high), refuted_by_paths());
+        assert_eq!(path_mass(&high), ratio(1, 1), "value 1 under `<=`");
+        let fraction = |bound: &str| tie(1, &format!("{FRACTION_5} {bound}"));
+        assert_eq!(every(&fraction("<= 0.78")), refuted(ratio(4, 5)));
+        assert_eq!(every(&fraction(">= 0.78")), refuted(ratio(3, 4)));
+        assert_eq!(every(&fraction(">= 0.7")), proved(ratio(3, 4)));
+    }
+
+    #[trace("TC-639", "FR-204-AC-31")]
+    #[test]
+    fn every_scheduler_weighs_each_picked_step_by_its_own_reward() {
+        let accumulate = finishing(
+            "probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 4]",
+        );
+        assert_eq!(every(&accumulate), proved(ratio(1, 1)));
+        assert_eq!(
+            every(&finishing(&format!("{FRACTION_5} <= 0.58"))),
+            refuted(ratio(3, 5))
+        );
+    }
+
+    #[trace("TC-639", "FR-204-AC-32")]
+    #[test]
+    fn every_scheduler_decides_a_leaky_tie() {
+        let leaky = |bound: &str| {
+            raced(
+                "0 ms: 1, 1 ms: 1",
+                ("retry", &["phase"]),
+                "self.phase = 1",
+                "self.phase = 1",
+                0,
+                &format!(
+                    "probability {bound} [steps from holds(c.phase = 0) until holds(c.phase = 2) within 5 ms <= 3]"
+                ),
+            )
+        };
+        assert_eq!(every(&leaky(">= 0.5")), proved(ratio(1, 2)));
+        assert_eq!(every(&leaky("<= 0.75")), proved(ratio(3, 4)));
+        // The product has a zero-delay cycle, so the refutation is the
+        // `time-window-measure` document, not a path set.
+        assert_eq!(every(&leaky(">= 0.6")), refuted(ratio(1, 2)));
+    }
+
+    #[trace("TC-639", "FR-204-AC-33")]
+    #[test]
+    fn every_scheduler_chooses_free_delays() {
+        let low = free("", false, STEPS_AT_MOST_2);
+        assert_eq!(every(&low), refuted_by_paths());
+        assert_eq!(path_mass(&low), ratio(1, 1), "value 0 under `>=`");
+        let high = free("", false, STEPS_AT_MOST_2_UPPER);
+        assert_eq!(every(&high), refuted_by_paths());
+        assert_eq!(path_mass(&high), ratio(1, 1), "value 1 under `<=`");
+        assert_eq!(
+            every(&free("", true, STEPS_AT_LEAST_2)),
+            proved(ratio(1, 1))
+        );
+    }
+
+    #[trace("TC-639", "FR-204-AC-34")]
+    #[test]
+    fn every_scheduler_values_a_zero_delay_self_loop_at_its_best_exit() {
+        for retry in [false, true] {
+            let fraction = |bound: &str| free(SEND_BY, retry, &format!("{FRACTION_1} {bound}"));
+            assert_eq!(
+                every(&fraction("<= 0.8")),
+                proved(ratio(3, 4)),
+                "retry {retry}"
+            );
+            assert_eq!(
+                every(&fraction(">= 0.5")),
+                refuted(ratio(0, 1)),
+                "retry {retry}"
+            );
+        }
+        // `retry` ties the best exit's value at each member of its loop; the
+        // witness takes the exit, so its chain is absorbing and replays.
+        let high = free(SEND_BY, true, &format!("{FRACTION_1} <= 0.5"));
+        assert_eq!(every(&high), refuted(ratio(3, 4)));
+        let product = product_of(&high);
+        let members: Vec<Vec<u8>> = retry_loops(&product)
+            .into_iter()
+            .map(|state| key_bytes(&product, state))
+            .collect();
+        let record = settle(&high);
+        let reached: Vec<_> = record
+            .probabilistic_counterexample
+            .as_ref()
+            .expect("a witness")
+            .evidence()
+            .scheduler
+            .iter()
+            .filter(|(key, _)| members.iter().any(|member| member == key.as_bytes()))
+            .collect();
+        assert!(!reached.is_empty(), "the witness enters the loop");
+        let retry = retry_loops(&product)[0];
+        let (retry, _) = schedule_at(&high, &product, retry, "retry");
+        for (_, choice) in reached {
+            assert_ne!(
+                *choice,
+                fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+                    fsl_replay::ProductAction::Identity(retry.clone())
+                )
+            );
+        }
+    }
+
+    fn product_of(world: &crate::timed_world::World) -> ProbProduct {
+        match fsl_analyze::exact_probabilistic::build_product(request(world), &Cancel::new()) {
+            Ok(ProbBuild::Built(product)) => product,
+            other => panic!("a product: {other:?}"),
+        }
+    }
+
+    /// The operation an edge's choice names, or the choice's own name.
+    fn choice_name(choice: &ProductAction) -> String {
+        match choice {
+            ProductAction::Identity(identity) => identity.operation.clone(),
+            other => format!("{other:?}"),
+        }
+    }
+
+    fn choices_of(product: &ProbProduct, state: usize) -> std::collections::BTreeSet<String> {
+        product
+            .edges
+            .iter()
+            .filter(|edge| edge.from.index() == state)
+            .map(|edge| choice_name(&edge.choice))
+            .collect()
+    }
+
+    /// Whether an identity's operation text names `operation`.
+    fn is_operation(text: &str, operation: &str) -> bool {
+        text.contains(&format!("/{operation}\""))
+    }
+
+    fn names(choices: &std::collections::BTreeSet<String>, operation: &str) -> bool {
+        choices.iter().any(|choice| is_operation(choice, operation))
+    }
+
+    fn key_bytes(product: &ProbProduct, state: usize) -> Vec<u8> {
+        product.states[state]
+            .certificate_state
+            .as_ref()
+            .expect("a timed key")
+            .as_bytes()
+            .to_vec()
+    }
+
+    /// The states with a `retry` edge back to themselves.
+    fn retry_loops(product: &ProbProduct) -> Vec<usize> {
+        product
+            .edges
+            .iter()
+            .filter(|edge| {
+                edge.from == edge.to && is_operation(&choice_name(&edge.choice), "retry")
+            })
+            .map(|edge| edge.from.index())
+            .collect()
+    }
+
+    /// `document` with the value of the state keyed `key` replaced.
+    fn with_value(document: &Json, key: &[u8], numerator: &str) -> Json {
+        let mut altered = document.clone();
+        let state = URL_SAFE_NO_PAD.encode(key);
+        let row = altered["values"]
+            .as_array_mut()
+            .expect("value rows")
+            .iter_mut()
+            .find(|row| row["state"] == state.as_str())
+            .expect("a row of the state");
+        row["value"] = json!({ "numerator": numerator, "denominator": "1" });
+        altered
+    }
+
+    /// The key an `InequalityFails` rejection names.
+    fn fails_at(world: &crate::timed_world::World, document: &Json) -> Vec<u8> {
+        match check(world, document) {
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
+                assert_eq!(
+                    rejection.rule,
+                    ProbabilityCertificateRule::InequalityFails,
+                    "{rejection:?}"
+                );
+                match rejection.at {
+                    fsl_replay::ProbabilityCertificateLocus::ProductState(key) => {
+                        key.as_bytes().to_vec()
+                    }
+                    other => panic!("a state locus: {other:?}"),
+                }
+            }
+            other => panic!("expected a rejection, got {other:?}"),
+        }
+    }
+
+    #[trace("TC-2490", "FR-921-AC-9")]
+    #[test]
+    fn a_window_document_stating_the_wrong_extremum_is_refused() {
+        let steps = send_under(
+            Some("10 ms: 1"),
+            "",
+            "every scheduler",
+            "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
+        );
+        let fraction = tie(1, &format!("{FRACTION_5} >= 0.7"));
+        for (world, stated) in [(&steps, "workload"), (&fraction, "maximum")] {
+            let mut document = document_of(&settle(world));
+            assert_eq!(document["objective"]["optimization"], "minimum");
+            document["objective"]["optimization"] = json!(stated);
+            assert!(
+                matches!(
+                    check(world, &document),
+                    Err(ProbabilityDocumentError::OptimizationMismatch)
+                ),
+                "{stated}"
+            );
+        }
+    }
+
+    #[trace("TC-2490", "FR-921-AC-10")]
+    #[test]
+    fn a_loop_member_valued_below_its_best_exit_is_rejected_there() {
+        let world = free("", true, STEPS_AT_LEAST_2);
+        let document = document_of(&settle(&world));
+        let product = product_of(&world);
+        let members = retry_loops(&product);
+        // A member another member leads to is checked after that member,
+        // whose value then reads the forged one; these have none.
+        let entered: Vec<usize> = members
+            .iter()
+            .copied()
+            .filter(|member| {
+                !product.edges.iter().any(|edge| {
+                    edge.to.index() == *member
+                        && edge.from.index() != *member
+                        && members.contains(&edge.from.index())
+                })
+            })
+            .collect();
+        assert!(!entered.is_empty(), "the retry self-loop");
+        for member in entered {
+            let key = key_bytes(&product, member);
+            let forged = with_value(&document, &key, "0");
+            assert_eq!(fails_at(&world, &forged), key);
+        }
+    }
+
+    /// FR-204-AC-34: only the state of `phase = 1`, `x = 3` and window clock
+    /// 2 has neither a unit delay nor anything but `reply` and
+    /// `EnterIdleDelay`.
+    #[trace("TC-2490", "FR-921-AC-11", "FR-204-AC-34")]
+    #[test]
+    fn a_forged_capped_state_is_rejected() {
+        let world = free(SEND_BY, false, &format!("{FRACTION_1} <= 0.8"));
+        let document = document_of(&settle(&world));
+        let product = product_of(&world);
+        let capped: Vec<usize> = (0..product.states.len())
+            .filter(|state| {
+                let choices = choices_of(&product, *state);
+                choices.len() == 2 && names(&choices, "reply") && choices.contains("EnterIdleDelay")
+            })
+            .collect();
+        let [capped] = capped[..] else {
+            panic!("one capped state: {capped:?}");
+        };
+        let before: Vec<usize> = product
+            .edges
+            .iter()
+            .filter(|edge| {
+                edge.to.index() == capped && matches!(edge.choice, ProductAction::UnitDelay)
+            })
+            .map(|edge| edge.from.index())
+            .collect();
+        let [before] = before[..] else {
+            panic!("one predecessor: {before:?}");
+        };
+        let forged = with_value(&document, &key_bytes(&product, capped), "1");
+        let first = key_bytes(&product, capped).min(key_bytes(&product, before));
+        assert_eq!(fails_at(&world, &forged), first);
+    }
+
+    fn tampered(
+        world: &crate::timed_world::World,
+        tamper: impl Fn(&mut ProbabilisticCounterexample),
+    ) -> AnalyzeRecord {
+        analyze(
+            fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
+                fsl_foundation::RequestIndex::new(0),
+                request(world),
+                tamper,
+            ),
+        )
+    }
+
+    fn replay_parity(record: &AnalyzeRecord) -> bool {
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Inconclusive(
+                InconclusiveCause::ReplayParity(_)
+            ))
+        )
+    }
+
+    /// The canonical schedule of the choice at `state` naming `operation`,
+    /// and the state its first edge reaches.
+    fn schedule_at(
+        world: &crate::timed_world::World,
+        product: &ProbProduct,
+        state: usize,
+        operation: &str,
+    ) -> (fsl_replay::Schedule, usize) {
+        let (identity, to) = product
+            .edges
+            .iter()
+            .filter(|edge| edge.from.index() == state)
+            .find_map(|edge| match &edge.choice {
+                ProductAction::Identity(identity)
+                    if is_operation(&identity.operation, operation) =>
+                {
+                    Some((identity.clone(), edge.to.index()))
+                }
+                _ => None,
+            })
+            .expect("the state offers the operation");
+        let schedule =
+            fsl_replay::Schedule::of(&world.system(), &identity).expect("a canonical schedule");
+        (schedule, to)
+    }
+
+    fn row_of(
+        product: &ProbProduct,
+        state: usize,
+        schedule: &fsl_replay::Schedule,
+    ) -> (
+        fsl_replay::ProbabilityProductKey,
+        fsl_replay::ProbabilisticSchedulerChoice,
+    ) {
+        (
+            product.states[state]
+                .certificate_state
+                .clone()
+                .expect("a timed key"),
+            fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+                fsl_replay::ProductAction::Identity(schedule.clone()),
+            ),
+        )
+    }
+
+    /// Rewrite the witness rows at the states `at` of `world`'s product to the
+    /// choice naming `operation` there.
+    fn picking(world: &crate::timed_world::World, at: &[usize], operation: &str) -> AnalyzeRecord {
+        let product = product_of(world);
+        let rows: Vec<(Vec<u8>, fsl_replay::Schedule)> = at
+            .iter()
+            .map(|state| {
+                let (schedule, _) = schedule_at(world, &product, *state, operation);
+                (key_bytes(&product, *state), schedule)
+            })
+            .collect();
+        let changed = AtomicUsize::new(0);
+        let record = tampered(world, |witness| {
+            for (key, choice) in &mut witness.scheduler {
+                if let Some((_, schedule)) = rows
+                    .iter()
+                    .find(|(row, _)| row.as_slice() == key.as_bytes())
+                {
+                    *choice = fsl_replay::ProbabilisticSchedulerChoice::Deterministic(
+                        fsl_replay::ProductAction::Identity(schedule.clone()),
+                    );
+                    changed.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+        assert!(changed.load(Ordering::Relaxed) > 0, "a row was rewritten");
+        record
+    }
+
+    #[trace("TC-2490", "FR-921-AC-13")]
+    #[test]
+    fn a_window_refutation_with_a_wrong_witness_or_side_is_refused() {
+        // `reply` picked first induces 3/4, which does not exceed 0.78.
+        let world = tie(1, &format!("{FRACTION_5} <= 0.78"));
+        let product = product_of(&world);
+        let ties: Vec<usize> = (0..product.states.len())
+            .filter(|state| {
+                let choices = choices_of(&product, *state);
+                names(&choices, "reply") && names(&choices, "retry")
+            })
+            .collect();
+        let record = picking(&world, &ties, "reply");
+        assert!(replay_parity(&record), "{record:#?}");
+        // `send` at once, then `retry` at a member of the self-loop, never
+        // leaves it.
+        let looping = free(SEND_BY, true, &format!("{FRACTION_1} >= 0.5"));
+        let product = product_of(&looping);
+        let (send, member) = schedule_at(&looping, &product, 0, "send");
+        assert!(retry_loops(&product).contains(&member), "a loop member");
+        let (retry, _) = schedule_at(&looping, &product, member, "retry");
+        let mut rows = vec![row_of(&product, 0, &send), row_of(&product, member, &retry)];
+        rows.sort_by(|left, right| left.0.cmp(&right.0));
+        let record = tampered(&looping, |witness| witness.scheduler = rows.clone());
+        assert!(replay_parity(&record), "{record:#?}");
+        // The honest certificate restated as an upper bound is on the wrong
+        // side of a `<=` claim.
+        let record = tampered(&world, |witness| {
+            let subsystem = witness.subsystem.as_ref().expect("a subsystem");
+            let mut document: Json =
+                serde_json::from_slice(subsystem.as_bytes()).expect("a JSON document");
+            document["kind"] = json!("upper");
+            let bytes = serde_json::to_vec(&document).expect("serializes");
+            *witness.subsystem.as_mut().expect("a subsystem").as_mut() =
+                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+                    &bytes,
+                    crate::long_run_support::limits(),
+                    &Cancel::new(),
+                )
+                .expect("the restated document reads");
+        });
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(TerminalValue::Inconclusive(
+                    InconclusiveCause::CertificateRejected {
+                        rule: fsl_replay::CertificateRule::Malformed,
+                        ..
+                    }
+                ))
+            ),
+            "{record:#?}"
+        );
     }
 }

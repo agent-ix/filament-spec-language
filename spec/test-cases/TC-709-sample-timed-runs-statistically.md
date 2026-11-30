@@ -16,7 +16,7 @@ relationships:
 
 Verify timed statistical measurement, exact delays on the `2^-q` grid, witness replay with draw recomputation, latency measures, regeneration, the exact route and time windows.
 
-Scope: FR-254-AC-1 to FR-254-AC-13, FR-193-AC-7 and FR-204-AC-27, FR-204-AC-28, FR-204-AC-36 and FR-204-AC-37.
+Scope: FR-254-AC-1 to FR-254-AC-13, FR-193-AC-7 and FR-204-AC-27, FR-204-AC-28, FR-204-AC-36, FR-204-AC-37 and FR-204-AC-39.
 
 ## Test Procedure
 
@@ -31,7 +31,7 @@ Fixtures: the stochastic `Rpc` variant and its `uniform` reply variant; a model 
 7. Keep a witness over a timed subject whose step races two identities, replay it from its recorded draws, then change one recorded delay, and separately one recorded choice index, and replay each; replay a race tied across two taken steps, and one whose middle tied pick is no longer enabled.
 8. Measure the claims of FR-254-AC-11, FR-254-AC-12 and FR-254-AC-13 with step 5's method, settings and seed over `Wake`: `time Wake dense unit ms;`, one object `c: Call { phase: Int[0, 1], x: Clock }`, initially `phase = 0` and `x = 0`, `x` never reset, no time invariant; `go` moves `phase` 0 to 1 with `discrete { 1 ms: 1 }`, weight 1; each claim over `(c: M::Call)` on origin unless it states `on each` (FSpec TC-374 ST-20, ST-21, ST-22). Inspect the end of any run of trace 0 the sampler records, and check that record.
 
-9. Decide the time-window claims of FR-204-AC-27 over `Send` with `reward cost on M::Call::send = 1;` and `reward cost on M::Call::reply = 3;`, and its variant with `reply` `discrete { 3 ms: 1 }`, with exact evidence, and measure the same claims as in step 5; then decide the claims of FR-204-AC-28, FR-204-AC-36 and FR-204-AC-37 over their variants. For each claim the table gives the exact result; a sampled estimate that disagrees with the exact value is a defect.
+9. Decide the time-window claims of FR-204-AC-27 over `Send` with `reward cost on M::Call::send = 1;` and `reward cost on M::Call::reply = 3;`, and its variant with `reply` `discrete { 3 ms: 1 }`, with exact evidence, and measure the same claims as in step 5; then decide the claims of FR-204-AC-28, FR-204-AC-36 and FR-204-AC-37 over their variants, and the claims of FR-204-AC-39 under every scheduler. For each claim the table gives the exact result; a sampled estimate that disagrees with the exact value is a defect.
 
 | Claim (each `on origin`, `over (c: M::Call)`) | Fixture | Exact |
 | --- | --- | --- |
@@ -42,9 +42,9 @@ Fixtures: the stochastic `Rpc` variant and its `uniform` reply variant; a model 
 | `probability >= 0.5 [accumulate cost from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 4]` | `Send` | `proved`, 1 |
 | `probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 11 ms <= 5]` | `Send` | `refuted`, 0 |
 | `probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5]` and its `accumulate cost` form | `Send` | `refuted`, 0 |
-| the FR-204-AC-28, AC-36 and AC-37 claims | their variants | as those criteria state |
+| the FR-204-AC-28, AC-36, AC-37 and AC-39 claims | their variants | as those criteria state |
 
-Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`, and step 7's `#[trace("TC-709", "FR-193-AC-7")]`. A step 8 test also carries the FSpec criterion it asserts, `#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]`, or the AC-12 and AC-21 pair, or the AC-13 and AC-22 pair. Step 9's tests carry `#[trace("TC-709", "FR-204-AC-27")]`, or AC-28, AC-36 or AC-37.
+Tag the tests `#[trace("TC-709", "FR-254-AC-n")]`, and step 7's `#[trace("TC-709", "FR-193-AC-7")]`. A step 8 test also carries the FSpec criterion it asserts, `#[trace("TC-709", "FR-254-AC-11", "FSpec-TC-374", "FSpec-FR-420-AC-20")]`, or the AC-12 and AC-21 pair, or the AC-13 and AC-22 pair. Step 9's tests carry `#[trace("TC-709", "FR-204-AC-27")]`, or AC-28, AC-36, AC-37 or AC-39; the AC-39 test also carries `FSpec-FR-421-AC-18`.
 
 ## Expected Results
 
