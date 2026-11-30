@@ -1543,7 +1543,8 @@ pub fn replay_model_trace_with_temporal_selections(
                 ModelSystem::new(simulation(subject))
             }
             .map_err(ReplayRefusal::Admission)?;
-            let formula = clause.map(|clause| FormulaReplay {
+            let evaluator_clause = clause.map(|clause| clause.evaluator_view());
+            let formula = evaluator_clause.as_ref().map(|clause| FormulaReplay {
                 clause,
                 letters,
                 meter,
@@ -1599,6 +1600,7 @@ pub fn replay_checked_source_model_trace(
         }));
     }
     let clause = node.clause();
+    let evaluator_clause = clause.evaluator_view();
     let payload = envelope.family_payload();
     if payload.fairness != clause.fairness() {
         return Err(refused(ModelTraceRefusal::FairnessSet {
@@ -1607,7 +1609,7 @@ pub fn replay_checked_source_model_trace(
         }));
     }
     let formula = Some(FormulaReplay {
-        clause,
+        clause: &evaluator_clause,
         letters,
         meter,
     });
@@ -1718,6 +1720,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
                 |_| Ok(()),
             )?;
             let payload = envelope.family_payload();
+            let evaluator_clause = clause.map(|clause| clause.evaluator_view());
             let simulation = simulation(&subject.model);
             let model = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
             admit_protocol_capacities(&model, &simulation, subject)?;
@@ -1735,7 +1738,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
             let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
             let replayed = ProtocolReplay {
                 payload,
-                clause,
+                clause: evaluator_clause.as_ref(),
                 letters,
                 meter,
             };
@@ -2088,10 +2091,8 @@ impl ProtocolReplay<'_> {
         }
         let fairness = match self.clause {
             Some(clause) => {
-                let protocol_fairness: Vec<_> = clause
-                    .protocol_fairness()
-                    .map(|(fairness, _)| fairness.clone())
-                    .collect();
+                let protocol_fairness: Vec<_> =
+                    clause.protocol_fairness().iter().cloned().collect();
                 system
                     .fairness_set_with_targets(clause.fairness(), &protocol_fairness)
                     .map_err(|error| match error {
@@ -2403,8 +2404,10 @@ fn resolve_item<'p, T: SubjectTransition>(
     envelope: &WitnessEnvelope<TemporalCounterexample<T>>,
     package: &'p CheckedPackage,
     anchors: DerivedAnchors<'_>,
-    check_fairness: impl FnOnce(&CheckedTemporalClause) -> Result<(), ReplayRefusal>,
-) -> Result<Option<&'p CheckedTemporalClause>, ReplayRefusal> {
+    check_fairness: impl FnOnce(
+        &fsl_semantics::check::CheckedTemporalClause,
+    ) -> Result<(), ReplayRefusal>,
+) -> Result<Option<&'p fsl_semantics::check::CheckedTemporalClause>, ReplayRefusal> {
     let (for_deadlock, for_race) = derived_items(envelope.family_payload());
     let for_lock = matches!(envelope.family_payload().kind, CounterexampleKind::TimeLock);
     if for_deadlock || for_race || for_lock {

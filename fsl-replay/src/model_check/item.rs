@@ -327,7 +327,7 @@ impl ModelCheckItem<'_> {
                     )?,
                     (None, Some(admitted)) => ClauseIdentity::of_admitted(
                         &fsl_package::BarePackage::new(admitted),
-                        clause,
+                        &clause.evaluator_view(),
                     )?,
                     (None, None) => {
                         return Err(ItemRefusal::Fault(InternalFault::new(
