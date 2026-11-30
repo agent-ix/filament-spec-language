@@ -492,6 +492,7 @@ pub enum DynamicsMember<'a> {
 ///
 /// A [`RegistrationRefusal`] for every defect [`descriptor_from_manifest`]
 /// refuses, and `InvalidMaxCases` for an absent, non-count or zero default.
+#[implements("FR-075-AC-24")]
 pub fn descriptor_from_manifest_with_max_cases<'a>(
     backend: Candidate,
     origin: ProviderOrigin,
@@ -522,6 +523,7 @@ pub fn descriptor_from_manifest_with_max_cases<'a>(
 /// Convert a provider manifest including its optional temporal dynamics.
 /// Checks the existing descriptor fields first, then dynamics, preserving
 /// FR-075's refusal precedence and an absent member exactly.
+#[implements("FR-075-AC-24")]
 pub fn descriptor_from_manifest_with_dynamics<'a>(
     backend: Candidate,
     origin: ProviderOrigin,

@@ -93,7 +93,7 @@ fn a_weak_item_is_given_only_backends_advertising_its_resolved_model() {
 /// manifest carrying `memory_models` advertises exactly them, and one
 /// without the member advertises `sc` only, so it is no candidate for a
 /// `tso` or `ra` item.
-#[trace("TC-671", "FR-226-AC-2")]
+#[trace("TC-671", "FR-226-AC-2", "FR-075-AC-24")]
 #[test]
 fn a_manifest_memory_models_member_is_read_and_its_absence_advertises_sc_only() {
     let converted = |id: &str, models: Option<&[MemoryModelName]>| {
