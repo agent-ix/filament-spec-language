@@ -94,6 +94,12 @@ pub struct Draw {
     pub rewards: Vec<(Identifier, Value)>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SuccessorOrdering {
+    Canonical,
+    Unordered,
+}
+
 /// The transition a weighted or sampled step takes: an operation's, or the
 /// terminal stutter step (ADR-018 SM-4), which no operation takes.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -843,7 +849,12 @@ impl ModelSystem<'_> {
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         Ok(self
-            .enabled_actions_impl(state, cancel, key_policy)?
+            .enabled_actions_impl(
+                state,
+                cancel,
+                key_policy,
+                SuccessorOrdering::Canonical,
+            )?
             .map(|mut actions| {
                 actions
                     .retain(|action| action.draws.iter().any(|draw| !draw.successors.is_empty()));
@@ -858,15 +869,21 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        self.enabled_actions_impl(state, None, None)
+        self.enabled_actions_impl(
+            state,
+            None,
+            None,
+            SuccessorOrdering::Canonical,
+        )
     }
 
-    #[implements("FR-187-AC-7", "FR-187-AC-8")]
+    #[implements("FR-187-AC-3", "FR-187-AC-7", "FR-187-AC-8")]
     fn enabled_actions_impl(
         &self,
         state: &ModelSimState,
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
+        successor_ordering: SuccessorOrdering,
     ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
         // No post-state presences: a postcondition's `present(self.v)`
         // read fails closed with `place-presence-unrecorded`. Dense timed
@@ -941,19 +958,26 @@ impl ModelSystem<'_> {
                     .get_mut(index)
                     .and_then(Option::take)
                     .ok_or_else(|| stop(BROKEN))?;
-                let key = match key_policy {
-                    Some(policy) => policy.key(self, successor.1.state())?,
-                    None => self
-                        .canonical_state_key(&successor.1)
-                        .map_err(|_| stop(BROKEN))?,
-                };
+                let key = (successor_ordering == SuccessorOrdering::Canonical)
+                    .then(|| match key_policy {
+                        Some(policy) => policy.key(self, successor.1.state()),
+                        None => self
+                            .canonical_state_key(&successor.1)
+                            .map_err(|_| stop(BROKEN)),
+                    })
+                    .transpose()?;
                 reached.push((key, successor));
             }
-            match key_policy {
-                Some(policy) => super::key_budget::sort(policy, &mut reached, |left, right| {
-                    policy.compare(left.0.as_bytes(), right.0.as_bytes())
-                })?,
-                None => reached.sort_by(|left, right| left.0.cmp(&right.0)),
+            if successor_ordering == SuccessorOrdering::Canonical {
+                match key_policy {
+                    Some(policy) => super::key_budget::sort(policy, &mut reached, |left, right| {
+                        let (Some(left), Some(right)) = (&left.0, &right.0) else {
+                            return Err(stop(BROKEN));
+                        };
+                        policy.compare(left.as_bytes(), right.as_bytes())
+                    })?,
+                    None => reached.sort_by(|left, right| left.0.cmp(&right.0)),
+                }
             };
             let draw = Draw {
                 transition: vector.transition,
@@ -1019,7 +1043,7 @@ impl ModelSystem<'_> {
     /// [`Self::actions`]; `runtime_invariant`/`established-invariant-broken`
     /// when `workload` gives no weight to an enabled operation, which a
     /// workload of another model's subject does.
-    #[implements("FR-187-AC-1", "FR-187-AC-2")]
+    #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-187-AC-3")]
     pub fn weighted_steps(
         &self,
         state: &ModelSimState,
@@ -1063,6 +1087,7 @@ impl ModelSystem<'_> {
         scope.finish(self.weighted_steps_impl(state, workload, Some(cancel), Some(&scope)))
     }
 
+    #[implements("FR-187-AC-3")]
     fn weighted_steps_impl(
         &self,
         state: &ModelSimState,
@@ -1070,7 +1095,14 @@ impl ModelSystem<'_> {
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
-        let actions = match self.enabled_actions_impl(state, cancel, key_policy)? {
+        // A Markov refusal needs only its first two canonical post-state keys;
+        // sorting every successor first can consume the caller's key budget.
+        let actions = match self.enabled_actions_impl(
+            state,
+            cancel,
+            key_policy,
+            SuccessorOrdering::Unordered,
+        )? {
             Ok(actions) => actions,
             Err(undecided) => return Ok(Err(Unsteppable::UndecidedSuccessor(undecided))),
         };
@@ -1166,12 +1198,13 @@ impl ModelSystem<'_> {
         Ok(Ok(steps.into_iter().map(|(_, step)| step).collect()))
     }
 
-    /// Capture the refusal's bounded post-state evidence through the same
-    /// canonical identity owner as the draw's successor ordering.
+    /// Capture the refusal's first two post-state keys in canonical order
+    /// without ordering every successor.
     pub(crate) fn not_markov_post_keys(&self, draw: &Draw) -> Result<Vec<StateKey>, ExpansionStop> {
         self.not_markov_post_keys_impl(draw, None, None)
     }
 
+    #[implements("FR-187-AC-3")]
     fn not_markov_post_keys_impl(
         &self,
         draw: &Draw,
@@ -1180,7 +1213,7 @@ impl ModelSystem<'_> {
     ) -> Result<Vec<StateKey>, ExpansionStop> {
         let mut keys: Vec<StateKey> = Vec::new();
         super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
-        for (_, post) in draw.successors.iter().take(2) {
+        for (_, post) in &draw.successors {
             if cancel.is_some_and(filament_exact::Cancel::poll) {
                 return Err(exhausted(ExpansionLimit::EvaluationMeter(
                     filament_exact::LimitKind::WorkUnits,
@@ -1190,18 +1223,40 @@ impl ModelSystem<'_> {
                 Some(policy) => policy.key(self, post.state())?,
                 None => self.canonical_state_key(post).map_err(|_| stop(BROKEN))?,
             };
-            // Candidate generation visits each assignment once and retains
-            // only its first satisfying result; sorted successors are distinct.
-            if let Some(previous) = keys.first() {
-                let order = match key_policy {
-                    Some(policy) => policy.compare(previous.as_bytes(), key.as_bytes())?,
-                    None => previous.cmp(&key),
-                };
-                if order != std::cmp::Ordering::Less {
-                    return Err(stop(BROKEN));
+            let compare = |left: &StateKey, right: &StateKey| match key_policy {
+                Some(policy) => policy.compare(left.as_bytes(), right.as_bytes()),
+                None => Ok(left.cmp(right)),
+            };
+            match keys.len() {
+                0 => keys.push(key),
+                1 => {
+                    let order = compare(&keys[0], &key)?;
+                    if order.is_eq() {
+                        return Err(stop(BROKEN));
+                    }
+                    if order.is_gt() {
+                        let first = std::mem::replace(&mut keys[0], key);
+                        keys.push(first);
+                    } else {
+                        keys.push(key);
+                    }
                 }
+                2 => {
+                    let first_order = compare(&keys[0], &key)?;
+                    if first_order.is_eq() {
+                        return Err(stop(BROKEN));
+                    }
+                    if first_order.is_gt() {
+                        let first = std::mem::replace(&mut keys[0], key);
+                        keys[1] = first;
+                        continue;
+                    }
+                    if compare(&keys[1], &key)?.is_gt() {
+                        keys[1] = key;
+                    }
+                }
+                _ => return Err(stop(BROKEN)),
             }
-            keys.push(key);
         }
         Ok(keys)
     }
